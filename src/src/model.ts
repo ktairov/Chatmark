@@ -55,6 +55,15 @@ export function visibleMessages(conversation:Conversation):Message[]{
   return conversation.messages.filter(message=>message.state==="active"&&!excluded.has(message.id));
 }
 
+export function withEditedMessage(conversation:Conversation,messageId:string,content:string,editedAt:string):Conversation|null{
+  const index=conversation.messages.findIndex(message=>message.id===messageId);
+  if(index<0)return null;
+  return {...conversation,messages:conversation.messages.map((message,messageIndex)=>{
+    if(messageIndex===index)return {...message,content,...(message.role==="summary"?{summary_edits:[...(message.summary_edits||[]),{content:message.content,edited_at:editedAt}]}:{})};
+    return messageIndex>index?{...message,inconsistent:true}:message;
+  })};
+}
+
 export function estimatedTokens(conversation:Conversation):number{
   const system=conversation.context.include_system_prompt?conversation.system_prompt.length:0;
   const messages=visibleMessages(conversation).filter(message=>conversation.context.include_summaries||message.role!=="summary");
