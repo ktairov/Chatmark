@@ -34,7 +34,14 @@ pub(crate) struct GenerationState {
 #[derive(Clone, Serialize)]
 struct GenerationChunk {
     conversation_id: String,
+    kind: String,
     delta: String,
+}
+
+#[derive(Debug, PartialEq)]
+enum StreamDelta {
+    Content(String),
+    Reasoning(String),
 }
 
 #[derive(Clone, Serialize)]
@@ -49,16 +56,18 @@ struct StreamCheckpoint<'a> {
     message_index: usize,
     unlocks: &'a UnlockedChats,
     prefix: String,
+    reasoning_prefix: String,
 }
 
 impl StreamCheckpoint<'_> {
-    fn save(&mut self, generated: &str, interrupted: bool) -> Result<(), String> {
+    fn save(&mut self, generated: &str, reasoning: &str, interrupted: bool) -> Result<(), String> {
         let message = self
             .conversation
             .messages
             .get_mut(self.message_index)
             .ok_or("Streaming response disappeared from the conversation.")?;
         message.content = format!("{}{}", self.prefix, generated);
+        message.reasoning = format!("{}{}", self.reasoning_prefix, reasoning);
         message.interrupted = interrupted;
         self.conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
         save_loaded(self.root, self.conversation, self.unlocks)
@@ -147,6 +156,22 @@ fn openai_request(
     (endpoint(&connection.base_url, "chat/completions"), body)
 }
 
+fn ollama_request(
+    connection: &ProviderConnection,
+    conversation: &Conversation,
+    model: &str,
+) -> (String, Value) {
+    let messages: Vec<Value> = active_messages(conversation)
+        .into_iter()
+        .map(|(role, content)| json!({"role":role,"content":content}))
+        .collect();
+    let mut body = json!({"model":model,"messages":messages,"stream":true});
+    body["think"] = json!(conversation.meta.thinking_mode != "off");
+    let base = connection.base_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    (endpoint(base, "api/chat"), body)
+}
+
 fn anthropic_request(
     connection: &ProviderConnection,
     conversation: &Conversation,
@@ -174,7 +199,7 @@ fn gemini_request(
         body["systemInstruction"] = json!({"parts":[{"text":conversation.system_prompt}]})
     }
     if conversation.meta.thinking_mode != "off" {
-        body["generationConfig"] = json!({"thinkingConfig":{"thinkingBudget":match conversation.meta.thinking_mode.as_str(){"low"=>1024,"medium"=>4096,"high"=>8192,_=>16000}}})
+        body["generationConfig"] = json!({"thinkingConfig":{"thinkingBudget":match conversation.meta.thinking_mode.as_str(){"low"=>1024,"medium"=>4096,"high"=>8192,_=>16000},"includeThoughts":true}})
     }
     (
         format!(
@@ -198,8 +223,9 @@ trait LlmProvider: Send + Sync {
         connection: &ProviderConnection,
         headers: &mut HeaderMap,
     ) -> Result<(), String>;
-    fn parse_delta(&self, data: &str) -> Option<String>;
+    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta>;
 }
+struct OllamaProvider;
 struct OpenAiCompatibleProvider;
 struct AnthropicProvider;
 struct GeminiProvider;
@@ -226,8 +252,28 @@ impl LlmProvider for OpenAiCompatibleProvider {
         }
         Ok(())
     }
-    fn parse_delta(&self, data: &str) -> Option<String> {
-        delta(&ProviderKind::OpenaiCompatible, data)
+    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
+        deltas(&ProviderKind::OpenaiCompatible, data)
+    }
+}
+impl LlmProvider for OllamaProvider {
+    fn request(
+        &self,
+        connection: &ProviderConnection,
+        conversation: &Conversation,
+        model: &str,
+    ) -> (String, Value) {
+        ollama_request(connection, conversation, model)
+    }
+    fn authenticate(
+        &self,
+        _connection: &ProviderConnection,
+        _headers: &mut HeaderMap,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
+        deltas(&ProviderKind::Ollama, data)
     }
 }
 impl LlmProvider for AnthropicProvider {
@@ -251,8 +297,8 @@ impl LlmProvider for AnthropicProvider {
         headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
         Ok(())
     }
-    fn parse_delta(&self, data: &str) -> Option<String> {
-        delta(&ProviderKind::Anthropic, data)
+    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
+        deltas(&ProviderKind::Anthropic, data)
     }
 }
 impl LlmProvider for GeminiProvider {
@@ -275,36 +321,104 @@ impl LlmProvider for GeminiProvider {
         );
         Ok(())
     }
-    fn parse_delta(&self, data: &str) -> Option<String> {
-        delta(&ProviderKind::Gemini, data)
+    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
+        deltas(&ProviderKind::Gemini, data)
     }
 }
 fn adapter(kind: &ProviderKind) -> Box<dyn LlmProvider> {
     match kind {
+        ProviderKind::Ollama => Box::new(OllamaProvider),
         ProviderKind::Anthropic => Box::new(AnthropicProvider),
         ProviderKind::Gemini => Box::new(GeminiProvider),
         _ => Box::new(OpenAiCompatibleProvider),
     }
 }
 
-fn delta(kind: &ProviderKind, data: &str) -> Option<String> {
+fn deltas(kind: &ProviderKind, data: &str) -> Vec<StreamDelta> {
     if data == "[DONE]" {
-        return None;
+        return vec![];
     }
-    let value: Value = serde_json::from_str(data).ok()?;
+    let Ok(value) = serde_json::from_str::<Value>(data) else {
+        return vec![];
+    };
     match kind {
-        ProviderKind::Anthropic => value
-            .pointer("/delta/text")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        ProviderKind::Ollama => [("/message/thinking", true), ("/message/content", false)]
+            .into_iter()
+            .filter_map(|(pointer, reasoning)| {
+                value
+                    .pointer(pointer)
+                    .and_then(Value::as_str)
+                    .and_then(|text| {
+                        (!text.is_empty()).then(|| {
+                            if reasoning {
+                                StreamDelta::Reasoning(text.into())
+                            } else {
+                                StreamDelta::Content(text.into())
+                            }
+                        })
+                    })
+            })
+            .collect(),
+        ProviderKind::Anthropic => {
+            let pointer =
+                if value.pointer("/delta/type").and_then(Value::as_str) == Some("thinking_delta") {
+                    "/delta/thinking"
+                } else {
+                    "/delta/text"
+                };
+            value
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(|text| {
+                    if pointer.ends_with("thinking") {
+                        StreamDelta::Reasoning(text.into())
+                    } else {
+                        StreamDelta::Content(text.into())
+                    }
+                })
+                .into_iter()
+                .collect()
+        }
         ProviderKind::Gemini => value
-            .pointer("/candidates/0/content/parts/0/text")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        _ => value
-            .pointer("/choices/0/delta/content")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+            .pointer("/candidates/0/content/parts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|part| {
+                let text = part.get("text").and_then(Value::as_str)?;
+                (!text.is_empty()).then(|| {
+                    if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                        StreamDelta::Reasoning(text.into())
+                    } else {
+                        StreamDelta::Content(text.into())
+                    }
+                })
+            })
+            .collect(),
+        _ => {
+            let delta = value.pointer("/choices/0/delta");
+            let reasoning = delta
+                .and_then(|item| {
+                    item.get("reasoning_content")
+                        .or_else(|| item.get("reasoning"))
+                        .or_else(|| item.get("thinking"))
+                })
+                .and_then(Value::as_str);
+            let content = delta
+                .and_then(|item| item.get("content"))
+                .and_then(Value::as_str);
+            reasoning
+                .filter(|text| !text.is_empty())
+                .map(|text| StreamDelta::Reasoning(text.into()))
+                .into_iter()
+                .chain(
+                    content
+                        .filter(|text| !text.is_empty())
+                        .map(|text| StreamDelta::Content(text.into())),
+                )
+                .collect()
+        }
     }
 }
 
@@ -316,7 +430,7 @@ async fn stream_completion(
     event_id: &str,
     stop: &AtomicBool,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
-) -> Result<(String, bool), String> {
+) -> Result<(String, String, bool), String> {
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
@@ -342,6 +456,7 @@ async fn stream_completion(
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
     let mut content = String::new();
+    let mut reasoning = String::new();
     let mut stream_failed = false;
     while let Some(chunk) = stream.next().await {
         if stop.load(Ordering::SeqCst) {
@@ -350,7 +465,7 @@ async fn stream_completion(
         let bytes = match chunk {
             Ok(value) => value,
             Err(error) => {
-                if content.is_empty() {
+                if content.is_empty() && reasoning.is_empty() {
                     return Err(error.to_string());
                 }
                 stream_failed = true;
@@ -362,15 +477,25 @@ async fn stream_completion(
             let line = buffer[..newline].trim().to_string();
             buffer.drain(..=newline);
             if let Some(data) = line.strip_prefix("data: ") {
-                if let Some(text) = adapter.parse_delta(data) {
-                    content.push_str(&text);
+                for delta in adapter.parse_deltas(data) {
+                    let (kind, text) = match delta {
+                        StreamDelta::Content(text) => {
+                            content.push_str(&text);
+                            ("content", text)
+                        }
+                        StreamDelta::Reasoning(text) => {
+                            reasoning.push_str(&text);
+                            ("reasoning", text)
+                        }
+                    };
                     if let Some(value) = checkpoint.as_mut() {
-                        value.save(&content, true)?
+                        value.save(&content, &reasoning, true)?
                     }
                     let _ = app.emit(
                         "generation-chunk",
                         GenerationChunk {
                             conversation_id: event_id.into(),
+                            kind: kind.into(),
                             delta: text,
                         },
                     );
@@ -387,9 +512,9 @@ async fn stream_completion(
         });
     }
     if let Some(value) = checkpoint.as_mut() {
-        value.save(&content, interrupted)?
+        value.save(&content, &reasoning, interrupted)?
     }
-    Ok((content, interrupted))
+    Ok((content, reasoning, interrupted))
 }
 
 #[tauri::command]
@@ -424,6 +549,7 @@ pub(crate) async fn generate_reply(
         id: uuid::Uuid::new_v4().to_string(),
         role: MessageRole::Assistant,
         content: String::new(),
+        reasoning: String::new(),
         created_at: chrono::Utc::now().to_rfc3339(),
         author: Some(connection.name.clone()),
         provider: Some(provider_id.clone()),
@@ -471,6 +597,7 @@ pub(crate) async fn generate_reply(
             message_index,
             unlocks: &unlocks,
             prefix: String::new(),
+            reasoning_prefix: String::new(),
         }),
     )
     .await;
@@ -479,7 +606,7 @@ pub(crate) async fn generate_reply(
         .lock()
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .remove(&conversation_id);
-    let (_, interrupted) = match completion {
+    let (_, _, interrupted) = match completion {
         Ok(value) => value,
         Err(error) => {
             conversation.messages[message_index].error = Some(error.clone());
@@ -540,7 +667,7 @@ pub(crate) async fn continue_reply(
         .ok_or("Choose a model first.")?;
     let mut request = conversation.clone();
     request.messages.truncate(index + 1);
-    request.messages.push(crate::conversations::Message{id:uuid::Uuid::new_v4().to_string(),role:MessageRole::User,content:"Continue the immediately preceding assistant response exactly where it stopped. Do not repeat existing text and do not add a preamble.".into(),created_at:chrono::Utc::now().to_rfc3339(),author:None,provider:None,model:None,thinking_mode:None,attachments:vec![],state:MessageState::Active,error:None,interrupted:false,input_tokens:None,output_tokens:None,cost:None,source_message_ids:vec![],compact_prompt:None,summary_edits:vec![],inconsistent:false});
+    request.messages.push(crate::conversations::Message{id:uuid::Uuid::new_v4().to_string(),role:MessageRole::User,content:"Continue the immediately preceding assistant response exactly where it stopped. Do not repeat existing text and do not add a preamble.".into(),reasoning:String::new(),created_at:chrono::Utc::now().to_rfc3339(),author:None,provider:None,model:None,thinking_mode:None,attachments:vec![],state:MessageState::Active,error:None,interrupted:false,input_tokens:None,output_tokens:None,cost:None,source_message_ids:vec![],compact_prompt:None,summary_edits:vec![],inconsistent:false});
     let stop = Arc::new(AtomicBool::new(false));
     generations
         .running
@@ -556,6 +683,7 @@ pub(crate) async fn continue_reply(
     )
     .map_err(|e| e.to_string())?;
     let prefix = conversation.messages[index].content.clone();
+    let reasoning_prefix = conversation.messages[index].reasoning.clone();
     let completion = stream_completion(
         &connection,
         &request,
@@ -569,6 +697,7 @@ pub(crate) async fn continue_reply(
             message_index: index,
             unlocks: &unlocks,
             prefix,
+            reasoning_prefix,
         }),
     )
     .await;
@@ -577,7 +706,7 @@ pub(crate) async fn continue_reply(
         .lock()
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .remove(&conversation_id);
-    let (_, interrupted) = completion?;
+    let (_, _, interrupted) = completion?;
     conversation.messages[index].provider = Some(provider_id);
     conversation.messages[index].model = Some(model);
     conversation.messages[index].thinking_mode = Some(conversation.meta.thinking_mode.clone());
@@ -670,7 +799,7 @@ pub(crate) async fn compact_range(
         .lock()
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .remove(&operation_id);
-    let (summary, interrupted) = completion?;
+    let (summary, _, interrupted) = completion?;
     if interrupted {
         return Err("Compact was stopped; the original messages were not changed.".into());
     }
@@ -706,6 +835,39 @@ pub(crate) fn stop_generation(
         stop.store(true, Ordering::SeqCst)
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separates_ollama_thinking_from_content() {
+        assert_eq!(
+            deltas(
+                &ProviderKind::Ollama,
+                r#"{"message":{"thinking":"checking","content":"answer"}}"#,
+            ),
+            vec![
+                StreamDelta::Reasoning("checking".into()),
+                StreamDelta::Content("answer".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn recognizes_gemini_thought_parts() {
+        assert_eq!(
+            deltas(
+                &ProviderKind::Gemini,
+                r#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"checking"},{"text":"answer"}]}}]}"#,
+            ),
+            vec![
+                StreamDelta::Reasoning("checking".into()),
+                StreamDelta::Content("answer".into()),
+            ]
+        );
+    }
 }
 
 #[tauri::command]

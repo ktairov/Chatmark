@@ -59,6 +59,8 @@ pub(crate) struct Message {
     pub id: String,
     pub role: MessageRole,
     pub content: String,
+    #[serde(default)]
+    pub reasoning: String,
     pub created_at: String,
     #[serde(default)]
     pub author: Option<String>,
@@ -234,6 +236,8 @@ struct StoredMessageMeta {
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thinking_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    reasoning: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<Attachment>,
     state: MessageState,
@@ -267,6 +271,7 @@ impl From<&Message> for StoredMessageMeta {
             provider: value.provider.clone(),
             model: value.model.clone(),
             thinking_mode: value.thinking_mode.clone(),
+            reasoning: value.reasoning.clone(),
             attachments: value.attachments.clone(),
             state: value.state.clone(),
             error: value.error.clone(),
@@ -288,6 +293,7 @@ impl StoredMessageMeta {
             id: self.id,
             role: self.role,
             content,
+            reasoning: self.reasoning,
             created_at: self.created_at,
             author: self.author,
             provider: self.provider,
@@ -575,6 +581,7 @@ pub(crate) fn append_to_root(
         id: Uuid::new_v4().to_string(),
         role: input.role,
         content: input.content,
+        reasoning: String::new(),
         created_at: now(),
         author: input.author,
         provider: input.provider,
@@ -802,6 +809,7 @@ pub(crate) fn append_with_unlock(
         id: Uuid::new_v4().to_string(),
         role: input.role,
         content: input.content,
+        reasoning: String::new(),
         created_at: now(),
         author: input.author,
         provider: input.provider,
@@ -998,6 +1006,7 @@ pub(crate) fn apply_compact(
         id: Uuid::new_v4().to_string(),
         role: MessageRole::Summary,
         content: summary,
+        reasoning: String::new(),
         created_at: now(),
         author: None,
         provider: conversation.meta.default_provider.clone(),
@@ -1212,6 +1221,7 @@ mod tests {
                 id: "msg-1".into(),
                 role: MessageRole::User,
                 content: "Hello **Markdown**.".into(),
+                reasoning: String::new(),
                 created_at: "2026-09-30T12:01:00Z".into(),
                 author: None,
                 provider: None,
@@ -1259,6 +1269,7 @@ mod tests {
             id: "msg-2".into(),
             role: MessageRole::Assistant,
             content: "World".into(),
+            reasoning: String::new(),
             created_at: now(),
             author: None,
             provider: None,

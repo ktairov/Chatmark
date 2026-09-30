@@ -429,6 +429,7 @@ mod tests {
                 id: "m1".into(),
                 role: MessageRole::User,
                 content: "secret message".into(),
+                reasoning: String::new(),
                 created_at: "2026-01-01T00:00:00Z".into(),
                 author: None,
                 provider: None,

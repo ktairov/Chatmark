@@ -50,5 +50,5 @@ export const events={
   menu:(handler:(action:MenuAction)=>void):Promise<UnlistenFn>=>listen<string>("app-menu",event=>handler(event.payload as MenuAction)),
   closeRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("window-close-requested",handler),
   exitRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("app-exit-requested",handler),
-  generationChunk:(handler:(event:{conversation_id:string;delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;delta:string})),
+  generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"reasoning";delta:string})),
 };
