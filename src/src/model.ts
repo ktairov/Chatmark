@@ -1,0 +1,80 @@
+export type MessageRole = "system" | "user" | "assistant" | "tool" | "summary" | "note";
+export type MessageState = "active" | "deleted" | "compacted" | "excluded";
+export type ThinkingMode = "off" | "low" | "medium" | "high" | "maximum";
+
+export type Attachment = { id:string; name:string; kind:string; path:string; copied:boolean };
+export type Message = {
+  id:string; role:MessageRole; content:string; created_at:string; author?:string|null;
+  provider?:string|null; model?:string|null; thinking_mode?:string|null;
+  attachments:Attachment[]; state:MessageState; error?:string|null; interrupted:boolean;
+  input_tokens?:number|null; output_tokens?:number|null; cost?:number|null;
+  source_message_ids:string[]; compact_prompt?:string|null;
+  summary_edits?:{content:string;edited_at:string}[];
+  inconsistent?:boolean;
+};
+export type ConversationMeta = {
+  chatmark_version:number; id:string; title:string; created_at:string; updated_at:string;
+  archived:boolean; encrypted:boolean; parent_conversation_id?:string|null;
+  forked_from_message_id?:string|null; default_provider?:string|null;
+  default_model?:string|null; thinking_mode:string; tags:string[]; pinned:boolean;
+  attachment_count:number;
+  crypto?:{kdf:string;cipher:string;salt:string;wrap_nonce:string;wrapped_content_key:string}|null;
+};
+export type Conversation = ConversationMeta & {
+  system_prompt:string; messages:Message[];
+  context:{include_system_prompt:boolean;include_summaries:boolean;excluded_message_ids:string[]};
+};
+export type ProviderKind = "ollama"|"openrouter"|"openai"|"anthropic"|"gemini"|"openai_compatible";
+export type Provider = {
+  id:string; name:string; kind:ProviderKind; base_url:string; has_api_key:boolean;
+  models:string[]; default_model?:string|null; headers:Record<string,string>;
+  timeout_seconds:number; thinking_modes:string[]; local:boolean;
+};
+export type ProviderInput = Omit<Provider,"id"|"has_api_key"> & {
+  id?:string|null; api_key?:string|null; remove_api_key:boolean;
+};
+export type AppSettings = { workspace_root:string; providers:Provider[]; compact_prompt:string };
+
+export type ConversationNode = ConversationMeta & { children:ConversationNode[] };
+
+export function buildConversationTree(items:ConversationMeta[]):ConversationNode[]{
+  const nodes=new Map(items.map(item=>[item.id,{...item,children:[]} as ConversationNode]));
+  const roots:ConversationNode[]=[];
+  for(const item of items){
+    const node=nodes.get(item.id)!;
+    const parent=item.parent_conversation_id&&nodes.get(item.parent_conversation_id);
+    if(parent)parent.children.push(node);else roots.push(node);
+  }
+  const sort=(values:ConversationNode[])=>{values.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated_at.localeCompare(a.updated_at));values.forEach(node=>sort(node.children))};
+  sort(roots);return roots;
+}
+
+export function visibleMessages(conversation:Conversation):Message[]{
+  const excluded=new Set(conversation.context.excluded_message_ids);
+  return conversation.messages.filter(message=>message.state==="active"&&!excluded.has(message.id));
+}
+
+export function estimatedTokens(conversation:Conversation):number{
+  const system=conversation.context.include_system_prompt?conversation.system_prompt.length:0;
+  const messages=visibleMessages(conversation).filter(message=>conversation.context.include_summaries||message.role!=="summary");
+  return Math.ceil((system+messages.reduce((sum,message)=>sum+message.content.length,0))/4);
+}
+
+export function estimatedContextWindow(model?:string|null):number{
+  const name=(model||"").toLowerCase();
+  if(name.includes("gemini"))return 1_000_000;
+  if(name.includes("claude"))return 200_000;
+  if(name.includes("gpt-4.1")||name.includes("gpt-5"))return 1_000_000;
+  if(name.includes("gpt-4")||name.includes("qwen")||name.includes("llama"))return 128_000;
+  return 128_000;
+}
+
+export function displayDate(value:string):string{
+  const date=new Date(value);return Number.isNaN(date.valueOf())?value:new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}).format(date);
+}
+
+export function errorMessage(error:unknown):string{
+  if(error instanceof Error)return error.message;
+  if(typeof error==="string")return error;
+  return "Unexpected error";
+}

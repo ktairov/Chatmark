@@ -1,0 +1,1310 @@
+use chrono::{DateTime, Local, Utc};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use tauri::State;
+use tempfile::NamedTempFile;
+use uuid::Uuid;
+
+use crate::crypto::UnlockedChats;
+use crate::state::WorkspaceState;
+
+const FORMAT_VERSION: u32 = 1;
+const MESSAGE_START: &str = "<!-- chatmark:message ";
+const MESSAGE_END: &str = "<!-- /chatmark:message -->";
+const SYSTEM_START: &str = "<!-- chatmark:system -->";
+const SYSTEM_END: &str = "<!-- /chatmark:system -->";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MessageRole {
+    System,
+    User,
+    Assistant,
+    Tool,
+    Summary,
+    Note,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MessageState {
+    Active,
+    Deleted,
+    Compacted,
+    Excluded,
+}
+
+fn active_state() -> MessageState {
+    MessageState::Active
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+    #[serde(default)]
+    pub copied: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Message {
+    pub id: String,
+    pub role: MessageRole,
+    pub content: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub thinking_mode: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default = "active_state")]
+    pub state: MessageState,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub interrupted: bool,
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
+    #[serde(default)]
+    pub cost: Option<f64>,
+    #[serde(default)]
+    pub source_message_ids: Vec<String>,
+    #[serde(default)]
+    pub compact_prompt: Option<String>,
+    #[serde(default)]
+    pub summary_edits: Vec<SummaryEdit>,
+    #[serde(default)]
+    pub inconsistent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct SummaryEdit {
+    pub content: String,
+    pub edited_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct ContextSettings {
+    #[serde(default = "default_true")]
+    pub include_system_prompt: bool,
+    #[serde(default = "default_true")]
+    pub include_summaries: bool,
+    #[serde(default)]
+    pub excluded_message_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct CryptoMetadata {
+    pub kdf: String,
+    pub cipher: String,
+    pub salt: String,
+    pub wrap_nonce: String,
+    pub wrapped_content_key: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ContextSettings {
+    fn default() -> Self {
+        Self {
+            include_system_prompt: true,
+            include_summaries: true,
+            excluded_message_ids: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ConversationMeta {
+    pub chatmark_version: u32,
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub encrypted: bool,
+    #[serde(default)]
+    pub parent_conversation_id: Option<String>,
+    #[serde(default)]
+    pub forked_from_message_id: Option<String>,
+    #[serde(default)]
+    pub default_provider: Option<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default = "default_thinking")]
+    pub thinking_mode: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub attachment_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crypto: Option<CryptoMetadata>,
+}
+
+fn default_thinking() -> String {
+    "off".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Conversation {
+    #[serde(flatten)]
+    pub meta: ConversationMeta,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub messages: Vec<Message>,
+    #[serde(default)]
+    pub context: ContextSettings,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct NewConversation {
+    pub title: Option<String>,
+    pub parent_conversation_id: Option<String>,
+    pub forked_from_message_id: Option<String>,
+    pub default_provider: Option<String>,
+    pub default_model: Option<String>,
+    pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct NewMessage {
+    pub role: MessageRole,
+    pub content: String,
+    pub author: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub thinking_mode: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub interrupted: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339()
+}
+
+fn role_heading(role: &MessageRole) -> &'static str {
+    match role {
+        MessageRole::System => "System",
+        MessageRole::User => "User",
+        MessageRole::Assistant => "Assistant",
+        MessageRole::Tool => "Tool",
+        MessageRole::Summary => "Summary",
+        MessageRole::Note => "Note",
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredMessageMeta {
+    id: String,
+    role: MessageRole,
+    created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thinking_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attachments: Vec<Attachment>,
+    state: MessageState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    interrupted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    source_message_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compact_prompt: Option<String>,
+    #[serde(default)]
+    summary_edits: Vec<SummaryEdit>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    inconsistent: bool,
+}
+
+impl From<&Message> for StoredMessageMeta {
+    fn from(value: &Message) -> Self {
+        Self {
+            id: value.id.clone(),
+            role: value.role.clone(),
+            created_at: value.created_at.clone(),
+            author: value.author.clone(),
+            provider: value.provider.clone(),
+            model: value.model.clone(),
+            thinking_mode: value.thinking_mode.clone(),
+            attachments: value.attachments.clone(),
+            state: value.state.clone(),
+            error: value.error.clone(),
+            interrupted: value.interrupted,
+            input_tokens: value.input_tokens,
+            output_tokens: value.output_tokens,
+            cost: value.cost,
+            source_message_ids: value.source_message_ids.clone(),
+            compact_prompt: value.compact_prompt.clone(),
+            summary_edits: value.summary_edits.clone(),
+            inconsistent: value.inconsistent,
+        }
+    }
+}
+
+impl StoredMessageMeta {
+    fn with_content(self, content: String) -> Message {
+        Message {
+            id: self.id,
+            role: self.role,
+            content,
+            created_at: self.created_at,
+            author: self.author,
+            provider: self.provider,
+            model: self.model,
+            thinking_mode: self.thinking_mode,
+            attachments: self.attachments,
+            state: self.state,
+            error: self.error,
+            interrupted: self.interrupted,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cost: self.cost,
+            source_message_ids: self.source_message_ids,
+            compact_prompt: self.compact_prompt,
+            summary_edits: self.summary_edits,
+            inconsistent: self.inconsistent,
+        }
+    }
+}
+
+pub(crate) fn ensure_layout(root: &Path) -> Result<(), String> {
+    for path in [
+        root.join("chats"),
+        root.join("archive"),
+        root.join("assets"),
+        root.join(".chatmark"),
+    ] {
+        fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn slug(title: &str) -> String {
+    let mut value = String::new();
+    let mut dash = false;
+    for ch in title.to_lowercase().chars() {
+        if ch.is_alphanumeric() {
+            value.push(ch);
+            dash = false;
+        } else if !dash && !value.is_empty() {
+            value.push('-');
+            dash = true;
+        }
+    }
+    value.trim_matches('-').chars().take(48).collect::<String>()
+}
+
+fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
+    let date = DateTime::parse_from_rfc3339(&conversation.meta.created_at)
+        .map(|date| date.with_timezone(&Local).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| Local::now().format("%Y-%m-%d").to_string());
+    let directory = if conversation.meta.archived {
+        "archive"
+    } else {
+        "chats"
+    };
+    let short_id: String = conversation.meta.id.chars().take(8).collect();
+    root.join(directory).join(format!(
+        "{}--{}--{}.md",
+        date,
+        if slug(&conversation.meta.title).is_empty() {
+            "untitled".into()
+        } else {
+            slug(&conversation.meta.title)
+        },
+        short_id
+    ))
+}
+
+pub(crate) fn render_frontmatter(meta: &ConversationMeta) -> Result<String, String> {
+    let mut output = String::from("---\n");
+    output.push_str(&serde_yaml::to_string(meta).map_err(|e| e.to_string())?);
+    output.push_str("---\n\n");
+    Ok(output)
+}
+
+pub(crate) fn render_body(conversation: &Conversation) -> Result<String, String> {
+    let mut output = String::new();
+    if !conversation.system_prompt.is_empty() {
+        output.push_str(SYSTEM_START);
+        output.push_str("\n## System\n\n");
+        output.push_str(conversation.system_prompt.trim_end());
+        output.push_str("\n\n");
+        output.push_str(SYSTEM_END);
+        output.push_str("\n\n");
+    }
+    output.push_str(&format!(
+        "<!-- chatmark:context {} -->\n\n",
+        serde_json::to_string(&conversation.context).map_err(|e| e.to_string())?
+    ));
+    for message in &conversation.messages {
+        let metadata =
+            serde_json::to_string(&StoredMessageMeta::from(message)).map_err(|e| e.to_string())?;
+        output.push_str(MESSAGE_START);
+        output.push_str(&metadata);
+        output.push_str(" -->\n## ");
+        output.push_str(role_heading(&message.role));
+        output.push_str("\n\n");
+        output.push_str(message.content.trim_end());
+        output.push_str("\n\n");
+        output.push_str(MESSAGE_END);
+        output.push_str("\n\n");
+    }
+    Ok(output)
+}
+
+pub(crate) fn render(conversation: &Conversation) -> Result<String, String> {
+    if conversation.meta.encrypted {
+        return Err("Encrypted conversations require an unlocked content key.".into());
+    }
+    let mut output = render_frontmatter(&conversation.meta)?;
+    output.push_str(&render_body(conversation)?);
+    Ok(output)
+}
+
+pub(crate) fn split_frontmatter(markdown: &str) -> Result<(&str, &str), String> {
+    let rest = markdown
+        .strip_prefix("---\n")
+        .ok_or("Conversation is missing YAML frontmatter.")?;
+    let boundary = rest
+        .find("\n---\n")
+        .ok_or("Conversation frontmatter is not closed.")?;
+    Ok((&rest[..boundary], &rest[boundary + 5..]))
+}
+
+pub(crate) fn parse_meta(markdown: &str) -> Result<ConversationMeta, String> {
+    let (yaml, _) = split_frontmatter(markdown)?;
+    let meta: ConversationMeta = serde_yaml::from_str(yaml).map_err(|e| e.to_string())?;
+    if meta.chatmark_version != FORMAT_VERSION {
+        return Err(format!(
+            "Unsupported Chatmark format version {}.",
+            meta.chatmark_version
+        ));
+    }
+    Ok(meta)
+}
+
+pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversation, String> {
+    let system_prompt = body
+        .find(SYSTEM_START)
+        .and_then(|start| {
+            body[start + SYSTEM_START.len()..]
+                .find(SYSTEM_END)
+                .map(|end| (start, end))
+        })
+        .map(|(start, end)| {
+            let block = &body[start + SYSTEM_START.len()..start + SYSTEM_START.len() + end];
+            block
+                .strip_prefix("\n## System\n\n")
+                .unwrap_or(block)
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default();
+    let context_re =
+        Regex::new(r"<!-- chatmark:context (\{.*\}) -->").map_err(|e| e.to_string())?;
+    let context = context_re
+        .captures(body)
+        .and_then(|capture| capture.get(1))
+        .and_then(|json| serde_json::from_str(json.as_str()).ok())
+        .unwrap_or_default();
+    let mut messages = vec![];
+    let mut remaining = body;
+    while let Some(start) = remaining.find(MESSAGE_START) {
+        remaining = &remaining[start + MESSAGE_START.len()..];
+        let marker_end = remaining
+            .find(" -->")
+            .ok_or("Invalid Chatmark message marker.")?;
+        let stored: StoredMessageMeta =
+            serde_json::from_str(&remaining[..marker_end]).map_err(|e| e.to_string())?;
+        remaining = &remaining[marker_end + 4..];
+        let end = remaining
+            .find(MESSAGE_END)
+            .ok_or("Unclosed Chatmark message block.")?;
+        let block = remaining[..end].trim();
+        let heading = format!("## {}", role_heading(&stored.role));
+        let content = block
+            .strip_prefix(&heading)
+            .unwrap_or(block)
+            .trim()
+            .to_string();
+        messages.push(stored.with_content(content));
+        remaining = &remaining[end + MESSAGE_END.len()..];
+    }
+    Ok(Conversation {
+        meta,
+        system_prompt,
+        messages,
+        context,
+    })
+}
+
+fn parse(markdown: &str) -> Result<Conversation, String> {
+    let meta = parse_meta(markdown)?;
+    if meta.encrypted {
+        return Err("This conversation is encrypted and must be unlocked first.".into());
+    }
+    let (_, body) = split_frontmatter(markdown)?;
+    parse_body(meta, body)
+}
+
+pub(crate) fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
+    if path.exists() {
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| format!("{value}.bak"))
+            .unwrap_or_else(|| "bak".into());
+        fs::copy(path, path.with_extension(extension)).map_err(|e| e.to_string())?;
+    }
+    atomic_write_bytes(path, contents.as_bytes())
+}
+
+pub(crate) fn atomic_write_bytes(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or("Conversation path has no parent.")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let mut temporary = NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    temporary.write_all(contents).map_err(|e| e.to_string())?;
+    temporary.flush().map_err(|e| e.to_string())?;
+    temporary.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut result = vec![];
+    for directory in [root.join("chats"), root.join("archive")] {
+        if !directory.exists() {
+            continue;
+        }
+        for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|v| v.to_str()) == Some("md") {
+                result.push(path);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn read_file(path: &Path) -> Result<Conversation, String> {
+    parse(&fs::read_to_string(path).map_err(|e| e.to_string())?)
+}
+
+pub(crate) fn raw_for_id(
+    root: &Path,
+    id: &str,
+) -> Result<(PathBuf, ConversationMeta, String), String> {
+    for path in files(root)? {
+        let markdown = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        if let Ok(meta) = parse_meta(&markdown) {
+            if meta.id == id {
+                let (_, body) = split_frontmatter(&markdown)?;
+                return Ok((path, meta, body.to_string()));
+            }
+        }
+    }
+    Err("Conversation not found.".into())
+}
+
+fn find(root: &Path, id: &str) -> Result<(PathBuf, Conversation), String> {
+    for path in files(root)? {
+        if let Ok(conversation) = read_file(&path) {
+            if conversation.meta.id == id {
+                return Ok((path, conversation));
+            }
+        }
+    }
+    Err("Conversation not found.".into())
+}
+
+pub(crate) fn load_from_root(root: &Path, id: &str) -> Result<Conversation, String> {
+    find(root, id).map(|(_, conversation)| conversation)
+}
+
+pub(crate) fn append_to_root(
+    root: &Path,
+    id: &str,
+    input: NewMessage,
+) -> Result<Conversation, String> {
+    if input.content.trim().is_empty() {
+        return Err("Message cannot be empty.".into());
+    }
+    let (path, mut conversation) = find(root, id)?;
+    conversation.messages.push(Message {
+        id: Uuid::new_v4().to_string(),
+        role: input.role,
+        content: input.content,
+        created_at: now(),
+        author: input.author,
+        provider: input.provider,
+        model: input.model,
+        thinking_mode: input.thinking_mode,
+        attachments: input.attachments,
+        state: MessageState::Active,
+        error: input.error,
+        interrupted: input.interrupted,
+        input_tokens: None,
+        output_tokens: None,
+        cost: None,
+        source_message_ids: vec![],
+        compact_prompt: None,
+        summary_edits: vec![],
+        inconsistent: false,
+    });
+    conversation.meta.attachment_count = conversation
+        .messages
+        .iter()
+        .map(|message| message.attachments.len())
+        .sum();
+    conversation.meta.updated_at = now();
+    write_existing(root, &path, &conversation)?;
+    Ok(conversation)
+}
+
+fn write_existing(root: &Path, old_path: &Path, conversation: &Conversation) -> Result<(), String> {
+    let new_path = conversation_path(root, conversation);
+    atomic_write(&new_path, &render(conversation)?)?;
+    if new_path != old_path && old_path.exists() {
+        fs::remove_file(old_path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn save_loaded(
+    root: &Path,
+    conversation: &Conversation,
+    unlocks: &UnlockedChats,
+) -> Result<(), String> {
+    let (path, _, _) = raw_for_id(root, &conversation.meta.id)?;
+    if conversation.meta.encrypted {
+        crate::crypto::save_unlocked(root, conversation, unlocks)
+    } else {
+        write_existing(root, &path, conversation)
+    }
+}
+
+#[tauri::command]
+pub(crate) fn list_conversations(
+    state: State<WorkspaceState>,
+) -> Result<Vec<ConversationMeta>, String> {
+    let root = state.root()?;
+    ensure_layout(&root)?;
+    let mut result: Vec<_> = files(&root)?
+        .into_iter()
+        .filter_map(|path| {
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|markdown| parse_meta(&markdown).ok())
+        })
+        .collect();
+    result.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) fn search_conversations(
+    query: String,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Vec<ConversationMeta>, String> {
+    let root = state.root()?;
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return list_conversations(state);
+    }
+    let mut result = vec![];
+    for path in files(&root)? {
+        let markdown = match fs::read_to_string(&path) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        let meta = match parse_meta(&markdown) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        let metadata_match = format!("{} {}", meta.title, meta.tags.join(" "))
+            .to_lowercase()
+            .contains(&needle);
+        let content_match = if meta.encrypted {
+            crate::crypto::load_unlocked(&root, &meta.id, &unlocks)
+                .ok()
+                .map(|conversation| {
+                    conversation.system_prompt.to_lowercase().contains(&needle)
+                        || conversation
+                            .messages
+                            .iter()
+                            .any(|message| message.content.to_lowercase().contains(&needle))
+                })
+                .unwrap_or(false)
+        } else {
+            markdown.to_lowercase().contains(&needle)
+        };
+        if metadata_match || content_match {
+            result.push(meta)
+        }
+    }
+    result.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) fn load_conversation(
+    id: String,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    let (_, meta, _) = raw_for_id(&root, &id)?;
+    if meta.encrypted {
+        crate::crypto::load_unlocked(&root, &id, &unlocks)
+    } else {
+        find(&root, &id).map(|(_, conversation)| conversation)
+    }
+}
+
+#[tauri::command]
+pub(crate) fn create_conversation(
+    input: NewConversation,
+    state: State<WorkspaceState>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    ensure_layout(&root)?;
+    let timestamp = now();
+    let conversation = Conversation {
+        meta: ConversationMeta {
+            chatmark_version: FORMAT_VERSION,
+            id: Uuid::new_v4().to_string(),
+            title: input
+                .title
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| "New conversation".into()),
+            created_at: timestamp.clone(),
+            updated_at: timestamp,
+            archived: false,
+            encrypted: false,
+            parent_conversation_id: input.parent_conversation_id,
+            forked_from_message_id: input.forked_from_message_id,
+            default_provider: input.default_provider,
+            default_model: input.default_model,
+            thinking_mode: "off".into(),
+            tags: input.tags,
+            pinned: false,
+            attachment_count: 0,
+            crypto: None,
+        },
+        system_prompt: input.system_prompt.unwrap_or_default(),
+        messages: vec![],
+        context: ContextSettings::default(),
+    };
+    let path = conversation_path(&root, &conversation);
+    atomic_write(&path, &render(&conversation)?)?;
+    Ok(conversation)
+}
+
+#[tauri::command]
+pub(crate) fn save_conversation(
+    mut conversation: Conversation,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    let (path, stored, _) = raw_for_id(&root, &conversation.meta.id)?;
+    conversation.meta.created_at = stored.created_at;
+    conversation.meta.updated_at = now();
+    conversation.meta.attachment_count = conversation
+        .messages
+        .iter()
+        .map(|message| message.attachments.len())
+        .sum();
+    let mut ids = HashSet::new();
+    if conversation
+        .messages
+        .iter()
+        .any(|message| message.id.is_empty() || !ids.insert(message.id.clone()))
+    {
+        return Err("Every message must have a unique stable ID.".into());
+    }
+    if conversation.meta.encrypted {
+        crate::crypto::save_unlocked(&root, &conversation, &unlocks)?
+    } else {
+        write_existing(&root, &path, &conversation)?;
+    }
+    Ok(conversation)
+}
+
+#[tauri::command]
+pub(crate) fn append_message(
+    id: String,
+    input: NewMessage,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    append_with_unlock(&root, &id, input, &unlocks)
+}
+
+pub(crate) fn append_with_unlock(
+    root: &Path,
+    id: &str,
+    input: NewMessage,
+    unlocks: &UnlockedChats,
+) -> Result<Conversation, String> {
+    let (_, meta, _) = raw_for_id(root, id)?;
+    if !meta.encrypted {
+        return append_to_root(root, id, input);
+    }
+    if input.content.trim().is_empty() {
+        return Err("Message cannot be empty.".into());
+    }
+    let mut conversation = crate::crypto::load_unlocked(root, id, unlocks)?;
+    conversation.messages.push(Message {
+        id: Uuid::new_v4().to_string(),
+        role: input.role,
+        content: input.content,
+        created_at: now(),
+        author: input.author,
+        provider: input.provider,
+        model: input.model,
+        thinking_mode: input.thinking_mode,
+        attachments: input.attachments,
+        state: MessageState::Active,
+        error: input.error,
+        interrupted: input.interrupted,
+        input_tokens: None,
+        output_tokens: None,
+        cost: None,
+        source_message_ids: vec![],
+        compact_prompt: None,
+        summary_edits: vec![],
+        inconsistent: false,
+    });
+    conversation.meta.attachment_count = conversation
+        .messages
+        .iter()
+        .map(|message| message.attachments.len())
+        .sum();
+    conversation.meta.updated_at = now();
+    crate::crypto::save_unlocked(root, &conversation, unlocks)?;
+    Ok(conversation)
+}
+
+#[tauri::command]
+pub(crate) fn set_conversation_archived(
+    id: String,
+    archived: bool,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<(), String> {
+    let root = state.root()?;
+    let (path, meta, _) = raw_for_id(&root, &id)?;
+    let mut conversation = if meta.encrypted {
+        crate::crypto::load_unlocked(&root, &id, &unlocks)?
+    } else {
+        find(&root, &id)?.1
+    };
+    conversation.meta.archived = archived;
+    conversation.meta.updated_at = now();
+    if conversation.meta.encrypted {
+        crate::crypto::save_unlocked(&root, &conversation, &unlocks)?;
+        let destination = conversation_path(&root, &conversation);
+        if destination != path {
+            fs::rename(path, destination).map_err(|e| e.to_string())?
+        }
+        Ok(())
+    } else {
+        write_existing(&root, &path, &conversation)
+    }
+}
+
+#[tauri::command]
+pub(crate) fn delete_conversation(id: String, state: State<WorkspaceState>) -> Result<(), String> {
+    let root = state.root()?;
+    let (path, _, _) = raw_for_id(&root, &id)?;
+    trash::delete(path).map_err(|e| e.to_string())?;
+    let assets = root.join("assets").join(id);
+    if assets.exists() {
+        trash::delete(assets).map_err(|e| e.to_string())?
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn fork_conversation(
+    id: String,
+    message_id: String,
+    password: Option<String>,
+    encrypted: Option<bool>,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    let (_, meta, _) = raw_for_id(&root, &id)?;
+    let parent = if meta.encrypted {
+        crate::crypto::load_unlocked(&root, &id, &unlocks)?
+    } else {
+        find(&root, &id)?.1
+    };
+    let end = parent
+        .messages
+        .iter()
+        .position(|message| message.id == message_id)
+        .ok_or("Fork message not found.")?;
+    let timestamp = now();
+    let mut fork = parent.clone();
+    fork.meta.id = Uuid::new_v4().to_string();
+    fork.meta.title = format!("{} — branch", parent.meta.title);
+    fork.meta.created_at = timestamp.clone();
+    fork.meta.updated_at = timestamp;
+    fork.meta.archived = false;
+    let parent_id = parent.meta.id.clone();
+    fork.meta.parent_conversation_id = Some(parent_id.clone());
+    fork.meta.forked_from_message_id = Some(message_id);
+    fork.meta.encrypted = false;
+    fork.meta.crypto = None;
+    fork.messages.truncate(end + 1);
+    let path = conversation_path(&root, &fork);
+    if meta.encrypted && encrypted.unwrap_or(true) {
+        let password = password
+            .filter(|value| !value.is_empty())
+            .ok_or("Encrypted branches require their own password.")?;
+        let mut encrypted_fork = crate::crypto::encrypt_new(&path, fork, &password, &unlocks)?;
+        crate::attachments::copy_assets_for_fork(
+            &root,
+            &parent_id,
+            &mut encrypted_fork,
+            true,
+            true,
+            &unlocks,
+        )?;
+        crate::crypto::save_unlocked(&root, &encrypted_fork, &unlocks)?;
+        Ok(encrypted_fork)
+    } else {
+        crate::attachments::copy_assets_for_fork(
+            &root,
+            &parent_id,
+            &mut fork,
+            meta.encrypted,
+            false,
+            &unlocks,
+        )?;
+        atomic_write(&path, &render(&fork)?)?;
+        Ok(fork)
+    }
+}
+
+#[tauri::command]
+pub(crate) fn compact_messages(
+    id: String,
+    message_ids: Vec<String>,
+    summary: String,
+    prompt: String,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    apply_compact(&state.root()?, &id, message_ids, summary, prompt, &unlocks)
+}
+
+pub(crate) fn apply_compact(
+    root: &Path,
+    id: &str,
+    message_ids: Vec<String>,
+    summary: String,
+    prompt: String,
+    unlocks: &UnlockedChats,
+) -> Result<Conversation, String> {
+    if message_ids.is_empty() || summary.trim().is_empty() {
+        return Err("Choose a non-empty message range and summary.".into());
+    }
+    let (path, meta, _) = raw_for_id(root, id)?;
+    let mut conversation = if meta.encrypted {
+        crate::crypto::load_unlocked(root, id, unlocks)?
+    } else {
+        find(root, id)?.1
+    };
+    let positions: Vec<usize> = message_ids
+        .iter()
+        .map(|id| {
+            conversation
+                .messages
+                .iter()
+                .position(|message| &message.id == id)
+                .ok_or_else(|| "Compact message not found.".to_string())
+        })
+        .collect::<Result<_, _>>()?;
+    if positions.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+        return Err("Compact requires one continuous message range.".into());
+    }
+    let start = positions[0];
+    for position in &positions {
+        if conversation.messages[*position].state != MessageState::Active {
+            return Err("Only active messages can be compacted.".into());
+        }
+        conversation.messages[*position].state = MessageState::Compacted;
+    }
+    let input_tokens = message_ids
+        .iter()
+        .filter_map(|id| {
+            conversation
+                .messages
+                .iter()
+                .find(|message| &message.id == id)
+        })
+        .map(|message| message.content.chars().count() as u64)
+        .sum::<u64>()
+        .div_ceil(4);
+    let output_tokens = (summary.chars().count() as u64).div_ceil(4);
+    let compact = Message {
+        id: Uuid::new_v4().to_string(),
+        role: MessageRole::Summary,
+        content: summary,
+        created_at: now(),
+        author: None,
+        provider: conversation.meta.default_provider.clone(),
+        model: conversation.meta.default_model.clone(),
+        thinking_mode: Some(conversation.meta.thinking_mode.clone()),
+        attachments: vec![],
+        state: MessageState::Active,
+        error: None,
+        interrupted: false,
+        input_tokens: Some(input_tokens),
+        output_tokens: Some(output_tokens),
+        cost: None,
+        source_message_ids: message_ids,
+        compact_prompt: Some(prompt),
+        summary_edits: vec![],
+        inconsistent: false,
+    };
+    conversation.messages.insert(start, compact);
+    conversation.meta.updated_at = now();
+    if conversation.meta.encrypted {
+        crate::crypto::save_unlocked(root, &conversation, unlocks)?
+    } else {
+        write_existing(root, &path, &conversation)?
+    }
+    Ok(conversation)
+}
+
+#[tauri::command]
+pub(crate) fn restore_compact(
+    id: String,
+    summary_id: String,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    let (path, meta, _) = raw_for_id(&root, &id)?;
+    let mut conversation = if meta.encrypted {
+        crate::crypto::load_unlocked(&root, &id, &unlocks)?
+    } else {
+        find(&root, &id)?.1
+    };
+    let summary = conversation
+        .messages
+        .iter()
+        .find(|message| message.id == summary_id && message.role == MessageRole::Summary)
+        .cloned()
+        .ok_or("Summary message not found.")?;
+    let sources: HashSet<_> = summary.source_message_ids.into_iter().collect();
+    for message in &mut conversation.messages {
+        if sources.contains(&message.id) && message.state == MessageState::Compacted {
+            message.state = MessageState::Active
+        }
+    }
+    conversation
+        .messages
+        .retain(|message| message.id != summary_id);
+    conversation.meta.updated_at = now();
+    if conversation.meta.encrypted {
+        crate::crypto::save_unlocked(&root, &conversation, &unlocks)?
+    } else {
+        write_existing(&root, &path, &conversation)?
+    }
+    Ok(conversation)
+}
+
+#[tauri::command]
+pub(crate) fn import_conversation(
+    source: String,
+    state: State<WorkspaceState>,
+) -> Result<ConversationMeta, String> {
+    let root = state.root()?;
+    ensure_layout(&root)?;
+    let markdown = fs::read_to_string(&source).map_err(|e| e.to_string())?;
+    let meta = parse_meta(&markdown)?;
+    if files(&root)?
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .filter_map(|value| parse_meta(&value).ok())
+        .any(|existing| existing.id == meta.id)
+    {
+        return Err("A conversation with this ID already exists in the workspace.".into());
+    }
+    let directory = if meta.archived { "archive" } else { "chats" };
+    let source_path = Path::new(&source);
+    let filename = source_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("imported-chatmark.md");
+    let target = unique_file(&root.join(directory), filename);
+    atomic_write(&target, &markdown)?;
+    if let Some(workspace) = source_path.parent().and_then(Path::parent) {
+        let assets = workspace.join("assets").join(&meta.id);
+        if assets.is_dir() {
+            copy_asset_directory(&assets, &root.join("assets").join(&meta.id), None)?
+        }
+    }
+    Ok(meta)
+}
+
+fn copy_asset_directory(
+    source: &Path,
+    destination: &Path,
+    decrypt: Option<(&str, &UnlockedChats)>,
+) -> Result<(), String> {
+    fs::create_dir_all(destination).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(source).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path.file_name().ok_or("Attachment has no filename.")?;
+        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+        let bytes = if let Some((id, unlocks)) = decrypt {
+            crate::crypto::decrypt_asset(id, &bytes, unlocks)?
+        } else {
+            bytes
+        };
+        atomic_write_bytes(&destination.join(name), &bytes)?
+    }
+    Ok(())
+}
+
+fn unique_file(directory: &Path, name: &str) -> PathBuf {
+    let initial = directory.join(name);
+    if !initial.exists() {
+        return initial;
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or("conversation");
+    let extension = path.extension().and_then(|v| v.to_str()).unwrap_or("md");
+    for index in 2..10000 {
+        let candidate = directory.join(format!("{stem}-{index}.{extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("{}-{name}", Uuid::new_v4()))
+}
+
+#[tauri::command]
+pub(crate) fn export_conversation(
+    id: String,
+    directory: String,
+    decrypted: bool,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<String, String> {
+    let root = state.root()?;
+    let (source, meta, _) = raw_for_id(&root, &id)?;
+    let destination_root = PathBuf::from(directory);
+    if !destination_root.is_dir() {
+        return Err("Choose an existing export folder.".into());
+    }
+    let filename = source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("chatmark-export.md");
+    let destination = unique_file(&destination_root, filename);
+    if meta.encrypted && decrypted {
+        let mut conversation = crate::crypto::load_unlocked(&root, &id, &unlocks)?;
+        conversation.meta.encrypted = false;
+        conversation.meta.crypto = None;
+        atomic_write(&destination, &render(&conversation)?)?
+    } else {
+        fs::copy(source, &destination).map_err(|e| e.to_string())?;
+    }
+    let assets = root.join("assets").join(&id);
+    if assets.is_dir() {
+        let export_assets = destination_root.join("assets").join(&id);
+        copy_asset_directory(
+            &assets,
+            &export_assets,
+            if meta.encrypted && decrypted {
+                Some((&id, &unlocks))
+            } else {
+                None
+            },
+        )?
+    }
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Conversation {
+        Conversation {
+            meta: ConversationMeta {
+                chatmark_version: 1,
+                id: "chat-1".into(),
+                title: "Project idea".into(),
+                created_at: "2026-09-30T12:00:00Z".into(),
+                updated_at: "2026-09-30T12:01:00Z".into(),
+                archived: false,
+                encrypted: false,
+                parent_conversation_id: None,
+                forked_from_message_id: None,
+                default_provider: Some("ollama".into()),
+                default_model: Some("local".into()),
+                thinking_mode: "low".into(),
+                tags: vec!["work".into()],
+                pinned: true,
+                attachment_count: 0,
+                crypto: None,
+            },
+            system_prompt: "Be concise.".into(),
+            messages: vec![Message {
+                id: "msg-1".into(),
+                role: MessageRole::User,
+                content: "Hello **Markdown**.".into(),
+                created_at: "2026-09-30T12:01:00Z".into(),
+                author: None,
+                provider: None,
+                model: None,
+                thinking_mode: None,
+                attachments: vec![],
+                state: MessageState::Active,
+                error: None,
+                interrupted: false,
+                input_tokens: None,
+                output_tokens: None,
+                cost: None,
+                source_message_ids: vec![],
+                compact_prompt: None,
+                summary_edits: vec![],
+                inconsistent: false,
+            }],
+            context: ContextSettings::default(),
+        }
+    }
+
+    #[test]
+    fn markdown_round_trip_is_readable_and_stable() {
+        let markdown = render(&sample()).unwrap();
+        assert!(markdown.contains("## User\n\nHello **Markdown**."));
+        assert!(markdown.contains("<!-- chatmark:message"));
+        assert_eq!(parse(&markdown).unwrap(), sample());
+    }
+
+    #[test]
+    fn layout_contains_portable_workspace_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        for folder in ["chats", "archive", "assets", ".chatmark"] {
+            assert!(temp.path().join(folder).is_dir());
+        }
+    }
+
+    #[test]
+    fn compact_is_reversible_in_the_markdown_model() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        let mut conversation = sample();
+        conversation.messages.push(Message {
+            id: "msg-2".into(),
+            role: MessageRole::Assistant,
+            content: "World".into(),
+            created_at: now(),
+            author: None,
+            provider: None,
+            model: None,
+            thinking_mode: None,
+            attachments: vec![],
+            state: MessageState::Active,
+            error: None,
+            interrupted: false,
+            input_tokens: None,
+            output_tokens: None,
+            cost: None,
+            source_message_ids: vec![],
+            compact_prompt: None,
+            summary_edits: vec![],
+            inconsistent: false,
+        });
+        let path = conversation_path(temp.path(), &conversation);
+        atomic_write(&path, &render(&conversation).unwrap()).unwrap();
+        let compacted = apply_compact(
+            temp.path(),
+            "chat-1",
+            vec!["msg-1".into(), "msg-2".into()],
+            "Greeting exchanged.".into(),
+            "Summarize".into(),
+            &UnlockedChats::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            compacted
+                .messages
+                .iter()
+                .filter(|message| message.role == MessageRole::Summary)
+                .count(),
+            1
+        );
+        assert_eq!(
+            compacted
+                .messages
+                .iter()
+                .filter(|message| message.state == MessageState::Compacted)
+                .count(),
+            2
+        );
+        let markdown = fs::read_to_string(path).unwrap();
+        assert!(markdown.contains("Greeting exchanged."));
+        assert!(markdown.contains("Hello **Markdown**."));
+    }
+}

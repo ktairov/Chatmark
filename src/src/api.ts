@@ -1,0 +1,54 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import type { AppSettings, Attachment, Conversation, ConversationMeta, MessageRole, ProviderInput } from "./model";
+
+export type MenuAction = "chatmark.new-conversation"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.quit";
+export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[] };
+export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[] };
+
+export const api={
+  settings:()=>invoke<AppSettings>("get_settings"),
+  saveSettings:(input:{workspace_root:string;providers:ProviderInput[];compact_prompt:string})=>invoke<AppSettings>("save_settings",{input}),
+  exportSettings:(directory:string)=>invoke<string>("export_settings",{directory}),
+  list:()=>invoke<ConversationMeta[]>("list_conversations"),
+  search:(query:string)=>invoke<ConversationMeta[]>("search_conversations",{query}),
+  load:(id:string)=>invoke<Conversation>("load_conversation",{id}),
+  create:(input:NewConversation)=>invoke<Conversation>("create_conversation",{input}),
+  save:(conversation:Conversation)=>invoke<Conversation>("save_conversation",{conversation}),
+  append:(id:string,input:NewMessage)=>invoke<Conversation>("append_message",{id,input}),
+  archive:(id:string,archived:boolean)=>invoke<void>("set_conversation_archived",{id,archived}),
+  delete:(id:string)=>invoke<void>("delete_conversation",{id}),
+  fork:(id:string,messageId:string,password?:string|null,encrypted?:boolean)=>invoke<Conversation>("fork_conversation",{id,messageId,password:password||null,encrypted:encrypted??null}),
+  generate:(conversationId:string)=>invoke<Conversation>("generate_reply",{conversationId}),
+  continueReply:(conversationId:string,messageId:string)=>invoke<Conversation>("continue_reply",{conversationId,messageId}),
+  stop:(conversationId:string)=>invoke<void>("stop_generation",{conversationId}),
+  compact:(conversationId:string,messageIds:string[])=>invoke<Conversation>("compact_range",{conversationId,messageIds}),
+  providerModels:(providerId:string)=>invoke<string[]>("list_provider_models",{providerId}),
+  restoreCompact:(id:string,summaryId:string)=>invoke<Conversation>("restore_compact",{id,summaryId}),
+  encrypt:(id:string,password:string)=>invoke<Conversation>("encrypt_conversation",{id,password}),
+  unlock:(id:string,password:string)=>invoke<Conversation>("unlock_conversation",{id,password}),
+  lock:(id:string)=>invoke<void>("lock_conversation",{id}),
+  lockAll:()=>invoke<void>("lock_all_conversations"),
+  changePassword:(id:string,password:string)=>invoke<void>("change_conversation_password",{id,password}),
+  removeEncryption:(id:string)=>invoke<Conversation>("remove_conversation_encryption",{id}),
+  attach:(conversationId:string,source:string,copy=true)=>invoke<Attachment>("attach_file",{conversationId,source,copy}),
+  chooseAttachment:async()=>{const selected=await open({directory:false,multiple:false,title:"Attach a file"});return typeof selected==="string"?selected:null},
+  importConversation:(source:string)=>invoke<ConversationMeta>("import_conversation",{source}),
+  exportConversation:(id:string,directory:string,decrypted:boolean)=>invoke<string>("export_conversation",{id,directory,decrypted}),
+  chooseConversationFile:async()=>{const selected=await open({directory:false,multiple:false,title:"Import Chatmark conversation",filters:[{name:"Markdown",extensions:["md"]}]});return typeof selected==="string"?selected:null},
+  chooseExportFolder:async()=>{const selected=await open({directory:true,multiple:false,title:"Export conversation"});return typeof selected==="string"?selected:null},
+  exit:()=>invoke<void>("exit_app"),
+  hide:()=>invoke<void>("hide_main_window"),
+  chooseWorkspace:async(current?:string)=>{
+    const selected=await open({directory:true,multiple:false,defaultPath:current,title:"Choose Chatmark workspace"});
+    return typeof selected==="string"?selected:null;
+  },
+};
+
+export const events={
+  menu:(handler:(action:MenuAction)=>void):Promise<UnlistenFn>=>listen<string>("app-menu",event=>handler(event.payload as MenuAction)),
+  closeRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("window-close-requested",handler),
+  exitRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("app-exit-requested",handler),
+  generationChunk:(handler:(event:{conversation_id:string;delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;delta:string})),
+};

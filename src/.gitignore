@@ -1,0 +1,8 @@
+dist/
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+*.log
+src-tauri/.build-number.lock
+src-tauri/.tauri-build-*.json
+src-tauri/build-number.json.*.tmp

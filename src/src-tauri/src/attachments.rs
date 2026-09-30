@@ -1,0 +1,152 @@
+use crate::{
+    conversations::{atomic_write_bytes, raw_for_id, Attachment, Conversation},
+    crypto::{decrypt_asset, encrypt_asset, UnlockedChats},
+    state::WorkspaceState,
+};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+use tauri::State;
+use uuid::Uuid;
+
+fn safe_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("attachment")
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+fn unique_target(directory: &Path, name: &str) -> PathBuf {
+    let first = directory.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or("attachment");
+    let ext = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .map(|v| format!(".{v}"))
+        .unwrap_or_default();
+    for index in 2..10000 {
+        let candidate = directory.join(format!("{stem}-{index}{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("{}-{name}", Uuid::new_v4()))
+}
+
+pub(crate) fn copy_assets_for_fork(
+    root: &Path,
+    parent_id: &str,
+    fork: &mut Conversation,
+    parent_encrypted: bool,
+    fork_encrypted: bool,
+    unlocks: &UnlockedChats,
+) -> Result<(), String> {
+    let directory = root.join("assets").join(&fork.meta.id);
+    let mut copied = HashMap::<String, String>::new();
+    for message in &mut fork.messages {
+        for attachment in &mut message.attachments {
+            if !attachment.copied {
+                continue;
+            }
+            if let Some(relative) = copied.get(&attachment.path) {
+                attachment.path = relative.clone();
+                continue;
+            }
+            let source = root.join(&attachment.path);
+            if !source.is_file() {
+                return Err(format!("Copied attachment is missing: {}", attachment.name));
+            }
+            fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+            let target = unique_target(&directory, &safe_name(Path::new(&attachment.name)));
+            let bytes = fs::read(&source).map_err(|e| e.to_string())?;
+            let plaintext = if parent_encrypted {
+                decrypt_asset(parent_id, &bytes, unlocks)?
+            } else {
+                bytes
+            };
+            let output = if fork_encrypted {
+                encrypt_asset(&fork.meta.id, &plaintext, unlocks)?
+            } else {
+                plaintext
+            };
+            atomic_write_bytes(&target, &output)?;
+            let relative = target
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            copied.insert(attachment.path.clone(), relative.clone());
+            attachment.path = relative;
+        }
+    }
+    fork.meta.attachment_count = fork
+        .messages
+        .iter()
+        .map(|message| message.attachments.len())
+        .sum();
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn attach_file(
+    conversation_id: String,
+    source: String,
+    copy: bool,
+    workspace: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Attachment, String> {
+    let source_path = PathBuf::from(&source);
+    if !source_path.is_file() {
+        return Err("Attachment source is not a file.".into());
+    }
+    let name = safe_name(&source_path);
+    let id = Uuid::new_v4().to_string();
+    if !copy {
+        return Ok(Attachment {
+            id,
+            name,
+            kind: "file".into(),
+            path: source,
+            copied: false,
+        });
+    }
+    let root = workspace.root()?;
+    let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
+    let directory = root.join("assets").join(&conversation_id);
+    fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let target = unique_target(&directory, &name);
+    let bytes = fs::read(&source_path).map_err(|e| e.to_string())?;
+    if meta.encrypted {
+        atomic_write_bytes(&target, &encrypt_asset(&conversation_id, &bytes, &unlocks)?)?
+    } else {
+        atomic_write_bytes(&target, &bytes)?
+    }
+    let relative = target
+        .strip_prefix(&root)
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok(Attachment {
+        id,
+        name,
+        kind: "file".into(),
+        path: relative,
+        copied: true,
+    })
+}

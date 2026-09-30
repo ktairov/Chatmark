@@ -1,0 +1,137 @@
+use std::sync::atomic::Ordering;
+use tauri::{Emitter, Manager, WindowEvent};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+
+mod attachments;
+mod conversations;
+mod crypto;
+mod menu;
+mod providers;
+mod settings;
+mod state;
+
+use attachments::attach_file;
+use conversations::{
+    append_message, compact_messages, create_conversation, delete_conversation,
+    export_conversation, fork_conversation, import_conversation, list_conversations,
+    load_conversation, restore_compact, save_conversation, search_conversations,
+    set_conversation_archived,
+};
+use crypto::{
+    change_conversation_password, encrypt_conversation, lock_all_conversations, lock_conversation,
+    remove_conversation_encryption, unlock_conversation, UnlockedChats,
+};
+use menu::build_app_menu;
+use providers::{
+    compact_range, continue_reply, generate_reply, list_provider_models, stop_generation,
+    GenerationState,
+};
+use settings::{export_settings, get_settings, save_settings};
+use state::{LifecycleState, WorkspaceState};
+
+#[cfg(target_os = "macos")]
+use tauri::RunEvent as MacRunEvent;
+
+#[tauri::command]
+fn hide_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    app.save_window_state(StateFlags::all())
+        .map_err(|e| e.to_string())?;
+    if let Some(window) = app.get_webview_window("main") {
+        window.hide().map_err(|e| e.to_string())?
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn exit_app(app: tauri::AppHandle, lifecycle: tauri::State<LifecycleState>) {
+    lifecycle.allow_exit.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+fn show(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(LifecycleState::default())
+        .manage(GenerationState::default())
+        .manage(UnlockedChats::default())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            export_settings,
+            list_conversations,
+            search_conversations,
+            load_conversation,
+            create_conversation,
+            save_conversation,
+            append_message,
+            set_conversation_archived,
+            delete_conversation,
+            fork_conversation,
+            compact_messages,
+            restore_compact,
+            attach_file,
+            import_conversation,
+            export_conversation,
+            generate_reply,
+            continue_reply,
+            stop_generation,
+            compact_range,
+            list_provider_models,
+            encrypt_conversation,
+            unlock_conversation,
+            lock_conversation,
+            lock_all_conversations,
+            change_conversation_password,
+            remove_conversation_encryption,
+            hide_main_window,
+            exit_app
+        ])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit("window-close-requested", ());
+            }
+        })
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if id.starts_with("chatmark.") {
+                let _ = app.emit("app-menu", id.to_string());
+            }
+        })
+        .setup(|app| {
+            app.set_menu(build_app_menu(app)?)?;
+            let root = settings::initialize(app.handle()).map_err(std::io::Error::other)?;
+            app.manage(WorkspaceState::new(root));
+            show(app.handle());
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("build failed")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                let lifecycle = app.state::<LifecycleState>();
+                if !lifecycle.allow_exit.load(Ordering::SeqCst) {
+                    api.prevent_exit();
+                    let _ = app.emit("app-exit-requested", ());
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if let MacRunEvent::Reopen { .. } = event {
+                show(app)
+            }
+            let _ = (&app, &event);
+        });
+}
