@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppSettings, Attachment, Conversation, ConversationMeta, MessageRole, ProviderInput } from "./model";
+import type { AppSettings, Attachment, Conversation, ConversationMeta, MessageRole, SettingsInput } from "./model";
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[] };
@@ -9,7 +9,7 @@ export type NewMessage = { role:MessageRole;content:string;author?:string|null;p
 
 export const api={
   settings:()=>invoke<AppSettings>("get_settings"),
-  saveSettings:(input:{workspace_root:string;providers:ProviderInput[];compact_prompt:string})=>invoke<AppSettings>("save_settings",{input}),
+  saveSettings:(input:SettingsInput)=>invoke<AppSettings>("save_settings",{input}),
   exportSettings:(directory:string)=>invoke<string>("export_settings",{directory}),
   list:()=>invoke<ConversationMeta[]>("list_conversations"),
   search:(query:string)=>invoke<ConversationMeta[]>("search_conversations",{query}),

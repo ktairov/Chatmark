@@ -57,10 +57,54 @@ struct StoredSettings {
     providers: Vec<ProviderConnection>,
     #[serde(default = "default_compact_prompt")]
     compact_prompt: String,
+    #[serde(default = "default_color_mode")]
+    color_mode: String,
+    #[serde(default = "default_day_theme")]
+    day_theme: String,
+    #[serde(default = "default_night_theme")]
+    night_theme: String,
+    #[serde(default = "default_font")]
+    ui_font: String,
+    #[serde(default = "default_font")]
+    reading_font: String,
+    #[serde(default = "default_sidebar_font_size")]
+    sidebar_font_size: u16,
+    #[serde(default = "default_content_font_size")]
+    content_font_size: u16,
+    #[serde(default = "default_content_width")]
+    content_width: u16,
 }
 
 fn default_compact_prompt() -> String {
     DEFAULT_COMPACT_PROMPT.into()
+}
+fn default_color_mode() -> String {
+    "system".into()
+}
+fn default_day_theme() -> String {
+    "ayu".into()
+}
+fn default_night_theme() -> String {
+    "mariana".into()
+}
+fn default_font() -> String {
+    "system".into()
+}
+fn default_sidebar_font_size() -> u16 {
+    13
+}
+fn default_content_font_size() -> u16 {
+    16
+}
+fn default_content_width() -> u16 {
+    860
+}
+fn allowed(value: String, values: &[&str], fallback: &str) -> String {
+    if values.contains(&value.as_str()) {
+        value
+    } else {
+        fallback.into()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,6 +145,14 @@ pub(crate) struct SettingsView {
     pub workspace_root: String,
     pub providers: Vec<ProviderView>,
     pub compact_prompt: String,
+    pub color_mode: String,
+    pub day_theme: String,
+    pub night_theme: String,
+    pub ui_font: String,
+    pub reading_font: String,
+    pub sidebar_font_size: u16,
+    pub content_font_size: u16,
+    pub content_width: u16,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +182,14 @@ pub(crate) struct SettingsInput {
     pub workspace_root: String,
     pub providers: Vec<ProviderInput>,
     pub compact_prompt: String,
+    pub color_mode: String,
+    pub day_theme: String,
+    pub night_theme: String,
+    pub ui_font: String,
+    pub reading_font: String,
+    pub sidebar_font_size: u16,
+    pub content_font_size: u16,
+    pub content_width: u16,
 }
 
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -172,6 +232,14 @@ fn defaults(app: &AppHandle) -> StoredSettings {
             local: true,
         }],
         compact_prompt: DEFAULT_COMPACT_PROMPT.into(),
+        color_mode: default_color_mode(),
+        day_theme: default_day_theme(),
+        night_theme: default_night_theme(),
+        ui_font: default_font(),
+        reading_font: default_font(),
+        sidebar_font_size: default_sidebar_font_size(),
+        content_font_size: default_content_font_size(),
+        content_width: default_content_width(),
     }
 }
 
@@ -208,6 +276,14 @@ fn view(settings: &StoredSettings) -> SettingsView {
         workspace_root: settings.workspace_root.clone(),
         providers: settings.providers.iter().map(ProviderView::from).collect(),
         compact_prompt: settings.compact_prompt.clone(),
+        color_mode: settings.color_mode.clone(),
+        day_theme: settings.day_theme.clone(),
+        night_theme: settings.night_theme.clone(),
+        ui_font: settings.ui_font.clone(),
+        reading_font: settings.reading_font.clone(),
+        sidebar_font_size: settings.sidebar_font_size,
+        content_font_size: settings.content_font_size,
+        content_width: settings.content_width,
     }
 }
 
@@ -308,8 +384,58 @@ pub(crate) fn save_settings(
         } else {
             input.compact_prompt
         },
+        color_mode: allowed(input.color_mode, &["system", "light", "dark"], "system"),
+        day_theme: allowed(
+            input.day_theme,
+            &[
+                "solarized",
+                "gruvbox",
+                "catppuccin",
+                "ayu",
+                "nord",
+                "mariana",
+            ],
+            "ayu",
+        ),
+        night_theme: allowed(
+            input.night_theme,
+            &[
+                "solarized",
+                "gruvbox",
+                "catppuccin",
+                "ayu",
+                "nord",
+                "mariana",
+            ],
+            "mariana",
+        ),
+        ui_font: allowed(
+            input.ui_font,
+            &["system", "humanist", "serif", "mono"],
+            "system",
+        ),
+        reading_font: allowed(
+            input.reading_font,
+            &["system", "humanist", "serif", "mono"],
+            "system",
+        ),
+        sidebar_font_size: input.sidebar_font_size.clamp(11, 21),
+        content_font_size: input.content_font_size.clamp(13, 26),
+        content_width: input.content_width.clamp(560, 1400),
     };
     write(&app, &settings)?;
     state.set_root(root)?;
     Ok(view(&settings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appearance_choices_reject_unknown_values() {
+        assert_eq!(allowed("nord".into(), &["ayu", "nord"], "ayu"), "nord");
+        assert_eq!(allowed("unknown".into(), &["ayu", "nord"], "ayu"), "ayu");
+        assert_eq!(42_u16.clamp(13, 26), 26);
+    }
 }

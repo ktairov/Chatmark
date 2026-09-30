@@ -33,7 +33,8 @@ export type Provider = {
 export type ProviderInput = Omit<Provider,"id"|"has_api_key"> & {
   id?:string|null; api_key?:string|null; remove_api_key:boolean;
 };
-export type AppSettings = { workspace_root:string; providers:Provider[]; compact_prompt:string };
+export type AppSettings = { workspace_root:string; providers:Provider[]; compact_prompt:string;color_mode:string;day_theme:string;night_theme:string;ui_font:string;reading_font:string;sidebar_font_size:number;content_font_size:number;content_width:number };
+export type SettingsInput = Omit<AppSettings,"providers"> & {providers:ProviderInput[]};
 
 export type ConversationNode = ConversationMeta & { children:ConversationNode[] };
 
