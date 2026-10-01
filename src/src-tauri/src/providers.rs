@@ -30,7 +30,7 @@ use crate::{
     crypto::UnlockedChats,
     settings::{
         cache_provider_models, compact_prompt, ollama_connections, provider, ProviderConnection,
-        ProviderKind,
+        ProviderInput, ProviderKind,
     },
     state::WorkspaceState,
 };
@@ -700,6 +700,44 @@ pub(crate) async fn list_provider_models(
 ) -> Result<Vec<String>, String> {
     let connection = provider(&app, &provider_id)?;
     fetch_provider_models(&connection, Duration::from_secs(connection.timeout_seconds)).await
+}
+
+#[tauri::command]
+pub(crate) async fn preview_provider_models(
+    input: ProviderInput,
+    app: AppHandle,
+) -> Result<Vec<String>, String> {
+    let saved_key = input
+        .id
+        .as_deref()
+        .and_then(|id| provider(&app, id).ok())
+        .map(|connection| connection.api_key)
+        .unwrap_or_default();
+    let connection = ProviderConnection {
+        id: input.id.unwrap_or_default(),
+        name: input.name,
+        kind: input.kind,
+        base_url: input.base_url,
+        api_key: if input.remove_api_key {
+            String::new()
+        } else {
+            input.api_key.filter(|key| !key.is_empty()).unwrap_or(saved_key)
+        },
+        models: input.models,
+        default_model: input.default_model,
+        headers: input.headers,
+        timeout_seconds: input.timeout_seconds,
+        thinking_modes: input.thinking_modes,
+        local: input.local,
+    };
+    if connection.base_url.trim().is_empty() {
+        return Err("Set the provider Base URL before loading models.".into());
+    }
+    fetch_provider_models(
+        &connection,
+        Duration::from_secs(connection.timeout_seconds.clamp(1, 30)),
+    )
+    .await
 }
 
 #[derive(Serialize)]

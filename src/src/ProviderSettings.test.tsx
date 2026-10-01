@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProviderSettings } from "./ProviderSettings";
+import { api } from "./api";
+import { settingsFixture } from "./test/fixtures";
+import type { SettingsInput } from "./model";
+
+vi.mock("./api", () => ({ api: { previewProviderModels: vi.fn() } }));
+
+let host: HTMLDivElement;
+let root: Root;
+let latest: SettingsInput;
+const initial = (): SettingsInput => ({ ...structuredClone(settingsFixture), providers: settingsFixture.providers.map(({ has_api_key: _hasKey, ...provider }) => ({ ...provider, api_key: "", remove_api_key: false })) });
+
+function Harness() {
+  const [draft, setDraft] = useState(initial);
+  latest = draft;
+  return <ProviderSettings draft={draft} saved={settingsFixture.providers} onChange={setDraft}/>;
+}
+
+async function click(selector: string) {
+  await act(async () => { host.querySelector<HTMLElement>(selector)!.click(); });
+}
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  host = document.createElement("div"); document.body.append(host);
+  root = createRoot(host);
+  await act(async () => { root.render(<Harness/>); });
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
+
+describe("provider model selection", () => {
+  it("loads a large catalog without selecting it, then preserves only chosen models", async () => {
+    const catalog = Array.from({ length: 500 }, (_, index) => `vendor/model-${String(index).padStart(3, "0")}`);
+    vi.mocked(api.previewProviderModels).mockResolvedValue(catalog);
+    await click('.provider-model-bar button[aria-label="Refresh models"]');
+    expect(api.previewProviderModels).toHaveBeenCalledWith(expect.objectContaining({ id: "ollama", models: ["old-model"] }));
+    expect(host.querySelectorAll('.provider-model-row input:checked')).toHaveLength(1);
+    expect(latest.providers[0].models).toEqual(["old-model"]);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "model-042");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelectorAll(".provider-model-row")).toHaveLength(1);
+    const target = [...host.querySelectorAll<HTMLLabelElement>(".provider-model-row")].find(row => row.textContent?.includes("vendor/model-042"))!;
+    await act(async () => { target.querySelector("input")!.click(); });
+    expect(latest.providers[0].models).toEqual(["old-model", "vendor/model-042"]);
+    expect(latest.default_model).toBe("old-model");
+    await click('.provider-model-bar button[aria-label="Refresh models"]');
+    expect(latest.providers[0].models).toEqual(["old-model", "vendor/model-042"]);
+  });
+
+  it("discovers models for a new connection before settings are saved", async () => {
+    vi.mocked(api.previewProviderModels).mockResolvedValue(["acme/first"]);
+    await click(".provider-heading button");
+    const type = host.querySelector<HTMLSelectElement>(".provider-editor-body select")!;
+    await act(async () => { type.value = "openrouter"; type.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(latest.providers.at(-1)).toMatchObject({ kind: "openrouter", base_url: "https://openrouter.ai/api/v1" });
+    await click(".provider-editor footer .primary");
+    await click(".provider-empty button");
+    expect(api.previewProviderModels).toHaveBeenCalledWith(expect.objectContaining({ kind: "openrouter" }));
+    expect(latest.providers.at(-1)?.models).toEqual([]);
+    await act(async () => { host.querySelector<HTMLInputElement>(".provider-model-row input")!.click(); });
+    expect(latest.providers.at(-1)?.models).toEqual(["acme/first"]);
+  });
+});

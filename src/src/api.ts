@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, SettingsInput } from "./model";
+import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, ProviderInput, SettingsInput } from "./model";
 
 export type ModelCatalog = {provider_id:string;models:string[]};
 
@@ -35,6 +35,7 @@ export const api={
   stop:(conversationId:string)=>invoke<void>("stop_generation",{conversationId}),
   compact:(conversationId:string,messageIds:string[])=>invoke<Conversation>("compact_range",{conversationId,messageIds}),
   providerModels:(providerId:string)=>invoke<string[]>("list_provider_models",{providerId}),
+  previewProviderModels:(input:ProviderInput)=>invoke<string[]>("preview_provider_models",{input}),
   refreshOllamaModels:()=>invoke<ModelCatalog[]>("refresh_ollama_models"),
   restoreCompact:(id:string,summaryId:string)=>invoke<Conversation>("restore_compact",{id,summaryId}),
   encrypt:(id:string,password:string)=>invoke<Conversation>("encrypt_conversation",{id,password}),

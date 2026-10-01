@@ -24,7 +24,7 @@ use crypto::{
 };
 use menu::build_app_menu;
 use providers::{
-    compact_range, continue_reply, generate_reply, list_provider_models, refresh_ollama_models,
+    compact_range, continue_reply, generate_reply, list_provider_models, preview_provider_models, refresh_ollama_models,
     stop_generation, GenerationState,
 };
 use settings::{
@@ -101,6 +101,7 @@ pub fn run() {
             stop_generation,
             compact_range,
             list_provider_models,
+            preview_provider_models,
             refresh_ollama_models,
             encrypt_conversation,
             unlock_conversation,

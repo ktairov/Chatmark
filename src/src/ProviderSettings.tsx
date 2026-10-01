@@ -1,0 +1,124 @@
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronRight, Plus, RefreshCw, Search, Settings2, Trash2, X } from "lucide-react";
+import { api } from "./api";
+import { errorMessage, type Provider, type ProviderInput, type ProviderKind, type SettingsInput } from "./model";
+import "./provider-settings.css";
+
+const labels: Record<ProviderKind, string> = {
+  ollama: "Ollama", openrouter: "OpenRouter", openai: "OpenAI",
+  anthropic: "Anthropic Claude", gemini: "Google Gemini", openai_compatible: "OpenAI-compatible",
+};
+const bases: Record<ProviderKind, string> = {
+  ollama: "http://127.0.0.1:11434/v1", openrouter: "https://openrouter.ai/api/v1",
+  openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta", openai_compatible: "",
+};
+const thinking: Record<ProviderKind, string[]> = {
+  ollama: ["off"], openrouter: ["off", "low", "medium", "high", "maximum"],
+  openai: ["off", "low", "medium", "high"], anthropic: ["off", "low", "medium", "high", "maximum"],
+  gemini: ["off", "low", "medium", "high", "maximum"], openai_compatible: ["off"],
+};
+
+export const newProvider = (): ProviderInput => ({
+  id: crypto.randomUUID(), name: "Ollama", kind: "ollama", base_url: bases.ollama,
+  api_key: "", remove_api_key: false, models: [], default_model: null,
+  headers: {}, timeout_seconds: 120, thinking_modes: thinking.ollama, local: true,
+});
+
+type Props = {
+  draft: SettingsInput;
+  saved: Provider[];
+  onChange: (next: SettingsInput) => void;
+};
+
+export function ProviderSettings({ draft, saved, onChange }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(draft.providers[0]?.id || null);
+  const [editing, setEditing] = useState(false);
+  const [query, setQuery] = useState("");
+  const [showSelected, setShowSelected] = useState(false);
+  const [catalogs, setCatalogs] = useState<Record<string, string[]>>({});
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [manualModel, setManualModel] = useState("");
+  const selected = draft.providers.find(provider => provider.id === selectedId) || null;
+  const selectedIndex = draft.providers.findIndex(provider => provider.id === selectedId);
+  const savedProvider = saved.find(provider => provider.id === selectedId);
+  const selectedModels = selected?.models || [];
+  const catalog = selected ? catalogs[selected.id || ""] : undefined;
+  const models = useMemo(() => [...new Set([...(catalog || []), ...selectedModels])].sort((a, b) => a.localeCompare(b)), [catalog, selectedModels]);
+  const filtered = models.filter(model => (!showSelected || selectedModels.includes(model)) && model.toLowerCase().includes(query.trim().toLowerCase()));
+
+  useEffect(() => { setQuery(""); setShowSelected(false); setLoadError(""); }, [selectedId]);
+
+  function replaceProvider(next: ProviderInput) {
+    if (selected && (next.kind !== selected.kind || next.base_url !== selected.base_url || next.api_key !== selected.api_key || next.remove_api_key !== selected.remove_api_key || JSON.stringify(next.headers) !== JSON.stringify(selected.headers))) {
+      setCatalogs(current => { const updated = { ...current }; delete updated[selected.id || ""]; return updated; });
+    }
+    const clearDefault = selected && next.models.length === 0 && draft.default_provider === selected.id;
+    onChange({ ...draft, providers: draft.providers.map((provider, index) => index === selectedIndex ? next : provider), default_provider: clearDefault ? null : draft.default_provider, default_model: clearDefault ? null : draft.default_model });
+  }
+
+  function addProvider() {
+    const provider = newProvider();
+    onChange({ ...draft, providers: [...draft.providers, provider] });
+    setSelectedId(provider.id || null);
+    setEditing(true);
+  }
+
+  function removeProvider() {
+    if (!selected || !window.confirm(`Remove ${selected.name}? Conversations will keep their text, but this connection will no longer be available.`)) return;
+    const remaining = draft.providers.filter(provider => provider.id !== selected.id);
+    const clearDefault = draft.default_provider === selected.id;
+    onChange({ ...draft, providers: remaining, default_provider: clearDefault ? null : draft.default_provider, default_model: clearDefault ? null : draft.default_model });
+    setSelectedId(remaining[0]?.id || null);
+  }
+
+  function toggleModel(model: string) {
+    if (!selected) return;
+    const enabled = selectedModels.includes(model);
+    const nextModels = enabled ? selectedModels.filter(item => item !== model) : [...selectedModels, model];
+    const nextProvider = { ...selected, models: nextModels, default_model: selected.default_model === model && enabled ? (nextModels[0] || null) : selected.default_model || (!enabled ? model : null) };
+    const clearDefault = enabled && draft.default_provider === selected.id && draft.default_model === model;
+    onChange({ ...draft, providers: draft.providers.map((provider, index) => index === selectedIndex ? nextProvider : provider), default_provider: clearDefault ? null : draft.default_provider, default_model: clearDefault ? null : draft.default_model });
+  }
+
+  async function loadModels() {
+    if (!selected) return;
+    setLoading(true); setLoadError("");
+    try {
+      const result = await api.previewProviderModels(selected);
+      setCatalogs(current => ({ ...current, [selected.id || ""]: result }));
+    } catch (error) { setLoadError(errorMessage(error)); }
+    finally { setLoading(false); }
+  }
+
+  const defaultValue = draft.default_provider && draft.default_model ? JSON.stringify([draft.default_provider, draft.default_model]) : "";
+  return <div className="provider-settings">
+    <div className="settings-title provider-heading"><div><h3>Providers</h3><p>Add a connection, then choose only the models you use.</p></div><button onClick={addProvider}><Plus/> Add provider</button></div>
+    <div className="provider-default"><label htmlFor="new-chat-model">Default model for new conversations</label><select id="new-chat-model" value={defaultValue} onChange={event => {
+      const [providerId, model] = event.target.value ? JSON.parse(event.target.value) as [string, string] : [null, null];
+      onChange({ ...draft, default_provider: providerId, default_model: model });
+    }}><option value="">Choose when starting a chat</option>{draft.providers.filter(provider => provider.id && provider.models.length).map(provider => <optgroup key={provider.id!} label={provider.name}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.id, model])}>{model}</option>)}</optgroup>)}</select></div>
+    <div className="provider-browser">
+      <nav className="provider-nav" aria-label="Connections">{draft.providers.map(provider => <button key={provider.id} className={selectedId === provider.id ? "selected" : ""} onClick={() => setSelectedId(provider.id || null)}><span className="provider-nav-name">{provider.name}<small>{labels[provider.kind]} · {provider.models.length} selected</small></span><ChevronRight/></button>)}{!draft.providers.length && <p>No providers yet. Add one to get started.</p>}</nav>
+      <div className="provider-details">{selected ? <>
+        <div className="provider-summary"><div><h4>{selected.name}</h4><p>{selected.base_url || "Set a Base URL to load models"}</p></div><button onClick={() => setEditing(true)}><Settings2/> Configure</button></div>
+        <div className="provider-model-bar"><div className="provider-search"><Search/><input aria-label="Search models" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search available models…"/></div><button title="Refresh model catalog" aria-label="Refresh models" onClick={() => void loadModels()} disabled={loading || !selected.base_url}><RefreshCw className={loading ? "spinning" : ""}/></button></div>
+        <div className="provider-model-meta"><span>{catalog ? `${catalog.length} available · ` : ""}{selectedModels.length} selected</span>{!catalog ? <button onClick={() => void loadModels()} disabled={loading || !selected.base_url}>{loading ? "Loading…" : "Load catalog"}</button> : <button onClick={() => setShowSelected(value => !value)} className={showSelected ? "active" : ""}>{showSelected ? "Show all" : "Selected only"}</button>}</div>
+        {loadError && <p className="provider-error" role="alert">{loadError}</p>}
+        {!catalog && !selectedModels.length && !loading && <div className="provider-empty"><p>Load the catalog to choose models from this provider.</p><button onClick={() => void loadModels()} disabled={!selected.base_url}>Load available models</button></div>}
+        <div className="provider-model-list">{filtered.map(model => <label key={model} className="provider-model-row"><input type="checkbox" checked={selectedModels.includes(model)} onChange={() => toggleModel(model)}/><span title={model}>{model}</span>{selectedModels.includes(model) && <Check/>}</label>)}{(catalog || selectedModels.length > 0) && !filtered.length && <p className="provider-no-results">No models match this search.</p>}</div>
+        <form className="provider-manual" onSubmit={event => { event.preventDefault(); const model = manualModel.trim(); if (model && !selectedModels.includes(model)) toggleModel(model); setManualModel(""); }}><input aria-label="Model ID" placeholder="Or enter a model ID manually" value={manualModel} onChange={event => setManualModel(event.target.value)}/><button disabled={!manualModel.trim()}>Add</button></form>
+        {!!selectedModels.length && <label className="provider-specific-default">Preferred model for this provider<select value={selected.default_model || ""} onChange={event => replaceProvider({ ...selected, default_model: event.target.value || null })}><option value="">No preference</option>{selectedModels.map(model => <option key={model} value={model}>{model}</option>)}</select></label>}
+      </> : <div className="provider-empty"><p>Select a provider or add a new one.</p></div>}</div>
+    </div>
+    {editing && selected && <div className="modal-backdrop provider-editor-backdrop" onMouseDown={event => event.target === event.currentTarget && setEditing(false)}><section className="provider-editor" role="dialog" aria-modal="true" aria-label="Configure provider"><header><h3>Configure provider</h3><button className="icon" aria-label="Close" onClick={() => setEditing(false)}><X/></button></header><div className="provider-editor-body">
+      <label>Provider type<select value={selected.kind} onChange={event => { const kind = event.target.value as ProviderKind; replaceProvider({ ...selected, kind, name: selected.name === labels[selected.kind] ? labels[kind] : selected.name, base_url: bases[kind], thinking_modes: thinking[kind], local: kind === "ollama", models: [], default_model: null }); }}>{Object.entries(labels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>Connection name<input value={selected.name} onChange={event => replaceProvider({ ...selected, name: event.target.value })}/></label>
+      <label>Base URL<input value={selected.base_url} onChange={event => replaceProvider({ ...selected, base_url: event.target.value })}/></label>
+      {selected.kind !== "ollama" && <label>API key<input type="password" autoComplete="off" placeholder={savedProvider?.has_api_key && !selected.remove_api_key ? "Saved — leave blank to keep" : "Enter API key"} value={selected.api_key || ""} onChange={event => replaceProvider({ ...selected, api_key: event.target.value, remove_api_key: false })}/></label>}
+      {savedProvider?.has_api_key && <label className="provider-checkbox"><input type="checkbox" checked={selected.remove_api_key} onChange={event => replaceProvider({ ...selected, remove_api_key: event.target.checked, api_key: "" })}/> Remove saved API key</label>}
+      <details className="provider-advanced"><summary>Advanced settings</summary><label>Timeout, seconds<input type="number" min="1" value={selected.timeout_seconds} onChange={event => replaceProvider({ ...selected, timeout_seconds: Number(event.target.value) || 120 })}/></label><label>Extra headers, one per line<textarea rows={3} value={Object.entries(selected.headers).map(([key, value]) => `${key}: ${value}`).join("\n")} onChange={event => replaceProvider({ ...selected, headers: Object.fromEntries(event.target.value.split("\n").map(line => { const separator = line.indexOf(":"); return separator > 0 ? [line.slice(0, separator).trim(), line.slice(separator + 1).trim()] : []; }).filter(parts => parts.length === 2)) })}/></label><label className="provider-checkbox"><input type="checkbox" checked={selected.local} onChange={event => replaceProvider({ ...selected, local: event.target.checked })}/> Local connection</label></details>
+    </div><footer><button className="danger-link" onClick={removeProvider}><Trash2/> Remove provider</button><span/><button className="primary" onClick={() => setEditing(false)}>Done</button></footer></section></div>}
+  </div>;
+}

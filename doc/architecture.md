@@ -24,6 +24,7 @@ Markdown workspace, settings.json, API провайдеров
 | [MarkdownContent.tsx](../src/src/MarkdownContent.tsx) | Общий Markdown-рендерер с GFM, remark-math и KaTeX |
 | [useConversationSearch.ts](../src/src/hooks/useConversationSearch.ts) | Debounce поиска и игнорирование результатов устаревшего запроса/workspace |
 | [providerModels.ts](../src/src/services/providerModels.ts) | Слияние фонового каталога моделей без замены остальных настроек |
+| [ProviderSettings.tsx](../src/src/ProviderSettings.tsx) | Отдельная конфигурация подключения и поиск/выбор моделей из временного каталога |
 | [appearance.ts](../src/src/appearance.ts), [themes.ts](../src/src/themes.ts) | Шрифты, темы и CSS-переменные |
 | [styles.css](../src/src/styles.css), [sidebar-menu.css](../src/src/sidebar-menu.css), [markdown.css](../src/src/markdown.css) | Основная раскладка, sidebar/контекстные меню и рендеринг содержимого |
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
@@ -52,7 +53,7 @@ App сейчас отдельно держит draft настроек, preview �
 
 При отправке интерфейс сохраняет конфигурацию разговора, добавляет пользовательское сообщение, затем вызывает `generate_reply`. Rust создаёт сообщение assistant с `interrupted: true` до запроса. `chat_request` собирает активные сообщения, исключает Note и явно исключённые ID, учитывает параметры system prompt и summary.
 
-`genai` получает ServiceTarget с адаптером, адресом и авторизацией. Ollama использует нативный адаптер: для генерации `/v1` удаляется из Base URL. Список моделей при стандартной конфигурации запрашивается через совместимый `/v1/models`.
+`genai` получает ServiceTarget с адаптером, адресом и авторизацией. Ollama использует нативный адаптер: для генерации `/v1` удаляется из Base URL. Список моделей при стандартной конфигурации запрашивается через совместимый `/v1/models`. Для экрана Providers команда `preview_provider_models` получает каталог из несохранённой конфигурации, при необходимости подставляя уже сохранённый ключ по ID; результат не записывается в настройки. Выбранные модели — отдельное поле `models`.
 
 Каждый content/reasoning chunk дописывается в ответ, сохраняется через `StreamCheckpoint` и передаётся в событии `generation-chunk`. Интерфейс накапливает эти строки в отдельной streaming-карточке. После завершения возвращается сохранённый Conversation со статистикой.
 
