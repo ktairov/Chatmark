@@ -6,6 +6,8 @@ import { api, events, type MenuAction } from "./api";
 import { appearanceDefaults, appearanceVariables, fontOptions, type ColorMode, type FontId } from "./appearance";
 import { buildConversationTree, displayDate, errorMessage, estimatedContextWindow, estimatedTokens, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type ConversationNode, type FolderEntry, type Message, type ProviderInput, type ProviderKind, type SettingsInput } from "./model";
 import { themeOptions } from "./themes";
+import { mergeModelCatalogs } from "./services/providerModels";
+import { useConversationSearch } from "./hooks/useConversationSearch";
 
 const providerLabels:Record<ProviderKind,string>={ollama:"Ollama",openrouter:"OpenRouter",openai:"OpenAI",anthropic:"Anthropic Claude",gemini:"Google Gemini",openai_compatible:"OpenAI-compatible"};
 const providerBase:Record<ProviderKind,string>={ollama:"http://127.0.0.1:11434/v1",openrouter:"https://openrouter.ai/api/v1",openai:"https://api.openai.com/v1",anthropic:"https://api.anthropic.com/v1",gemini:"https://generativelanguage.googleapis.com/v1beta",openai_compatible:""};
@@ -22,13 +24,6 @@ const connectionModels=(provider:ModelConnection)=>[...new Set([...provider.mode
 const modelChoiceValue=(providerId:string,model:string)=>JSON.stringify([providerId,model]);
 const parseModelChoice=(value:string):[string|null,string|null]=>{if(!value)return[null,null];try{const parsed=JSON.parse(value);return Array.isArray(parsed)&&typeof parsed[0]==="string"&&typeof parsed[1]==="string"?[parsed[0],parsed[1]]:[null,null]}catch{return[null,null]}};
 function ProviderModelOptions({providers}:{providers:ModelConnection[]}){return <>{providers.filter(provider=>provider.id&&connectionModels(provider).length).map(provider=><optgroup key={provider.id!} label={`${provider.local?"Local · ":""}${provider.name}`}>{connectionModels(provider).map(model=><option key={model} value={modelChoiceValue(provider.id!,model)}>{model}</option>)}</optgroup>)}</>}
-const providerInput=(provider:AppSettings["providers"][number]):ProviderInput=>({id:provider.id,name:provider.name,kind:provider.kind,base_url:provider.base_url,api_key:null,remove_api_key:false,models:provider.models,default_model:provider.default_model,headers:provider.headers,timeout_seconds:provider.timeout_seconds,thinking_modes:provider.thinking_modes,local:provider.local});
-async function refreshOllamaSettings(settings:AppSettings){
-  let changed=false;
-  const providers=await Promise.all(settings.providers.map(async provider=>{if(provider.kind!=="ollama")return provider;try{const models=await api.providerModels(provider.id);if(models.length===provider.models.length&&models.every((model,index)=>model===provider.models[index]))return provider;changed=true;return{...provider,models}}catch{return provider}}));
-  if(!changed)return settings;
-  try{return await api.saveSettings({...settings,providers:providers.map(providerInput)})}catch{return{...settings,providers}}
-}
 function Modal({title,children,close,wide=false}:{title:string;children:React.ReactNode;close:()=>void;wide?:boolean}){
   return <div className="modal-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><section className={`modal ${wide?"settings-modal":""}`}><header><h2>{title}</h2><button className="icon" onClick={close}><X/></button></header>{children}</section></div>;
 }
@@ -148,7 +143,6 @@ export function App(){
   const [conversation,setConversation]=useState<Conversation|null>(null);
   const [activeId,setActiveId]=useState(localStorage.getItem("chatmark-active-conversation")||"");
   const [search,setSearch]=useState(""); const searchRef=useRef<HTMLInputElement>(null);
-  const [searchMatches,setSearchMatches]=useState<ConversationMeta[]|null>(null);
   const [archiveView,setArchiveView]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
   const [folderDialogOpen,setFolderDialogOpen]=useState(false);const [folderBusy,setFolderBusy]=useState(false);
   const [sidebarMenu,setSidebarMenu]=useState<SidebarMenuTarget|null>(null);const [sidebarForm,setSidebarForm]=useState<SidebarForm|null>(null);const [trashTarget,setTrashTarget]=useState<TrashTarget|null>(null);
@@ -163,17 +157,63 @@ export function App(){
   const [activeDrag,setActiveDrag]=useState<ConversationDrag|null>(null);
   const externalConsent=useRef(new Set<string>());
   const refreshingModels=useRef(false);const lastModelRefresh=useRef(0);
+  const workspaceVersion=useRef(0);const loadSequence=useRef(0);const listSequence=useRef(0);
+  const activeIdRef=useRef(activeId);
+  const searchMatches=useConversationSearch(search,settings?.workspace_root,error=>setError(errorMessage(error)));
   const dragSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:6}}));
   const resetStreamMetrics=()=>{setStreamCharacters(0);streamStartedAt.current=null};
+  useEffect(()=>{activeIdRef.current=activeId},[activeId]);
 
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
   useEffect(()=>localStorage.setItem(sidebarVisibleKey,String(sidebarOpen)),[sidebarOpen]);
   useEffect(()=>localStorage.setItem(sidebarWidthKey,String(sidebarWidth)),[sidebarWidth]);
 
-  const refresh=useCallback(async(preferred?:string|null)=>{const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);setItems(list);setFolders(nextFolders);const requested=preferred===undefined?activeId:preferred||"";const target=list.some(item=>item.id===requested)?requested:list.find(item=>!item.archived)?.id;if(target){try{const loaded=await api.load(target);setConversation(loaded);setActiveId(target);localStorage.setItem("chatmark-active-conversation",target)}catch{setConversation(null)}}else{setConversation(null);setActiveId("");localStorage.removeItem("chatmark-active-conversation")}},[activeId]);
-  useEffect(()=>{void(async()=>{const [savedSettings,list,nextFolders]=await Promise.all([api.settings(),api.list(),api.folders()]);const storedSettings=await refreshOllamaSettings(savedSettings);lastModelRefresh.current=Date.now();setSettings(storedSettings);setItems(list);setFolders(nextFolders);const target=activeId||list.find(item=>!item.archived)?.id;if(target){setActiveId(target);if(!list.find(item=>item.id===target)?.encrypted)api.load(target).then(setConversation).catch(e=>setError(errorMessage(e)))}})().catch(e=>setError(errorMessage(e)))},[]);
-  const refreshModels=useCallback(async()=>{if(!settings||refreshingModels.current||Date.now()-lastModelRefresh.current<5_000)return;refreshingModels.current=true;try{const next=await refreshOllamaSettings(settings);setSettings(next);lastModelRefresh.current=Date.now()}finally{refreshingModels.current=false}},[settings]);
-  const select=async(id:string)=>{setBusy(true);try{if(conversation?.encrypted&&conversation.id!==id)await api.lock(conversation.id);let loaded:Conversation;try{loaded=await api.load(id)}catch(error){const meta=items.find(item=>item.id===id);if(!meta?.encrypted)throw error;const password=window.prompt(`Unlock “${meta.title}”`);if(!password)return;loaded=await api.unlock(id,password)}setConversation(loaded);setActiveId(id);localStorage.setItem("chatmark-active-conversation",id)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
+  const refresh=useCallback(async(preferred?:string|null)=>{
+    const workspace=workspaceVersion.current;const sequence=++listSequence.current;const selection=loadSequence.current;
+    const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);
+    if(workspace!==workspaceVersion.current||sequence!==listSequence.current)return;
+    setItems(list);setFolders(nextFolders);
+    if(selection!==loadSequence.current)return;
+    const requested=preferred===undefined?activeIdRef.current:preferred||"";
+    const target=list.some(item=>item.id===requested)?requested:list.find(item=>!item.archived)?.id;
+    const request=++loadSequence.current;
+    if(target){try{const loaded=await api.load(target);if(workspace!==workspaceVersion.current||request!==loadSequence.current)return;activeIdRef.current=target;setConversation(loaded);setActiveId(target);localStorage.setItem("chatmark-active-conversation",target)}catch{if(workspace===workspaceVersion.current&&request===loadSequence.current)setConversation(null)}}
+    else{activeIdRef.current="";setConversation(null);setActiveId("");localStorage.removeItem("chatmark-active-conversation")}
+  },[]);
+  const refreshModels=useCallback(async(source:AppSettings|null=settings)=>{
+    if(!source||refreshingModels.current||Date.now()-lastModelRefresh.current<5_000)return;
+    refreshingModels.current=true;
+    try{const catalogs=await api.refreshOllamaModels();setSettings(current=>current?mergeModelCatalogs(current,source,catalogs):current)}
+    catch{/* A discovery failure leaves the saved catalog usable. */}
+    finally{lastModelRefresh.current=Date.now();refreshingModels.current=false}
+  },[settings]);
+  useEffect(()=>{
+    let cancelled=false;const workspace=workspaceVersion.current;const request=++loadSequence.current;
+    void(async()=>{
+      const [storedSettings,list,nextFolders]=await Promise.all([api.settings(),api.list(),api.folders()]);
+      if(cancelled||workspace!==workspaceVersion.current)return;
+      setSettings(storedSettings);setItems(list);setFolders(nextFolders);
+      void refreshModels(storedSettings);
+      const target=list.find(item=>item.id===activeIdRef.current)||list.find(item=>!item.archived);
+      if(!target||request!==loadSequence.current)return;
+      activeIdRef.current=target.id;setActiveId(target.id);localStorage.setItem("chatmark-active-conversation",target.id);
+      if(!target.encrypted){const loaded=await api.load(target.id);if(!cancelled&&workspace===workspaceVersion.current&&request===loadSequence.current)setConversation(loaded)}
+    })().catch(e=>{if(!cancelled&&workspace===workspaceVersion.current)setError(errorMessage(e))});
+    return()=>{cancelled=true};
+  },[]);
+  const select=async(id:string)=>{
+    const workspace=workspaceVersion.current;const request=++loadSequence.current;
+    const current=()=>workspace===workspaceVersion.current&&request===loadSequence.current;
+    setBusy(true);
+    try{
+      if(conversation?.encrypted&&conversation.id!==id)await api.lock(conversation.id);
+      if(!current())return;
+      let loaded:Conversation;
+      try{loaded=await api.load(id)}catch(error){if(!current())return;const meta=items.find(item=>item.id===id);if(!meta?.encrypted)throw error;const password=window.prompt(`Unlock “${meta.title}”`);if(!password)return;loaded=await api.unlock(id,password)}
+      if(!current())return;
+      activeIdRef.current=id;setConversation(loaded);setActiveId(id);localStorage.setItem("chatmark-active-conversation",id);
+    }catch(e){if(current())setError(errorMessage(e))}finally{if(current())setBusy(false)}
+  };
   const toggleEncryption=async()=>{if(!conversation)return;if(conversation.encrypted){await api.lock(conversation.id);setConversation(null);setActiveId("");return}const password=window.prompt("Set a password for this conversation");if(!password)return;const confirmation=window.prompt("Confirm the conversation password");if(password!==confirmation){setError("Passwords do not match.");return}try{const secured=await api.encrypt(conversation.id,password);setConversation(secured);await refresh(secured.id)}catch(e){setError(errorMessage(e))}};
   const createAtFolder=useCallback(async(folder:string)=>{setBusy(true);try{const value=await api.create({title:"New conversation",default_provider:settings?.default_provider||null,default_model:settings?.default_model||null,tags:[],folder});setSelectedFolder(folder);setArchiveView(false);await refresh(value.id)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}},[settings,refresh]);
   const create=useCallback(async()=>createAtFolder(archiveView?"":selectedFolder),[createAtFolder,archiveView,selectedFolder]);
@@ -188,7 +228,7 @@ export function App(){
   const togglePinnedFromMenu=async(id:string)=>{const item=items.find(value=>value.id===id);if(!item)return;try{await api.pinConversation(id,!item.pinned);await refresh(activeId)}catch(e){setError(errorMessage(e))}finally{setSidebarMenu(null)}};
   const archiveFromMenu=async(id:string)=>{const item=items.find(value=>value.id===id);if(!item)return;try{await api.archive(id,!item.archived);const wasActive=conversation?.id===id;if(wasActive){if(conversation.encrypted)await api.lock(id);setConversation(null);setActiveId("")}await refresh(wasActive?null:activeId)}catch(e){setError(errorMessage(e))}finally{setSidebarMenu(null)}};
   const confirmTrash=async()=>{if(!trashTarget)return;setBusy(true);try{if(trashTarget.kind==="conversation"){await api.delete(trashTarget.path);if(conversation?.id===trashTarget.path){setConversation(null);setActiveId("")}}else{const removed=await api.deleteFolder(trashTarget.path);setSelectedFolder(current=>current===trashTarget.path||current.startsWith(`${trashTarget.path}/`)?"":current);if(conversation&&removed.includes(conversation.id)){setConversation(null);setActiveId("")}}setTrashTarget(null);await refresh()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
-  const switchWorkspace=async(path:string)=>{if(!path||path===settings?.workspace_root)return;setBusy(true);try{if(generatingId)await api.stop(generatingId);const next=await api.switchWorkspace(path);setSettings(next);setConversation(null);setActiveId("");setSelectedFolder("");setArchiveView(false);localStorage.removeItem("chatmark-active-conversation");await refresh()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
+  const switchWorkspace=async(path:string)=>{if(!path||path===settings?.workspace_root)return;workspaceVersion.current++;loadSequence.current++;listSequence.current++;activeIdRef.current="";setBusy(true);try{if(generatingId)await api.stop(generatingId);const next=await api.switchWorkspace(path);setSettings(next);setConversation(null);setActiveId("");setSelectedFolder("");setArchiveView(false);localStorage.removeItem("chatmark-active-conversation");await refresh()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const addWorkspace=async()=>{const path=await api.chooseWorkspace(settings?.workspace_root);if(path)await switchWorkspace(path)};
   const persist=async(next:Conversation)=>{setBusy(true);try{const saved=await api.save(next);setConversation(saved);await refresh(saved.id);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
   const allowExternal=()=>{if(!conversation||!conversation.encrypted||provider?.local||externalConsent.current.has(conversation.id))return true;const allowed=window.confirm(`This encrypted conversation will be decrypted in memory and its active context sent to ${provider?.name||"the external provider"}. Continue?`);if(allowed)externalConsent.current.add(conversation.id);return allowed};
@@ -223,7 +263,6 @@ export function App(){
   useEffect(()=>{const lockOnSleep=()=>{if(document.visibilityState==="hidden"&&conversation?.encrypted){if(generatingId)void api.stop(generatingId);void api.lockAll().finally(()=>{setConversation(null);setActiveId("")})}};document.addEventListener("visibilitychange",lockOnSleep);return()=>document.removeEventListener("visibilitychange",lockOnSleep)},[conversation,generatingId]);
   useEffect(()=>{const unlisten=events.generationChunk(event=>{if(event.conversation_id!==(localStorage.getItem("chatmark-active-conversation")||""))return;if(streamStartedAt.current===null)streamStartedAt.current=performance.now();setStreamCharacters(value=>value+[...event.delta].length);if(event.kind==="reasoning")setStreamReasoning(value=>value+event.delta);else setStreamText(value=>value+event.delta)});return()=>{void unlisten.then(fn=>fn())}},[]);
   useEffect(()=>{if(!generatingId)return;const messages=document.querySelector<HTMLElement>(".messages");if(messages)messages.scrollTop=messages.scrollHeight},[streamText,streamReasoning,generatingId]);
-  useEffect(()=>{if(!search.trim()){setSearchMatches(null);return}const timer=window.setTimeout(()=>api.search(search).then(setSearchMatches).catch(e=>setError(errorMessage(e))),180);return()=>window.clearTimeout(timer)},[search]);
 
   const filtered=useMemo(()=>[...(searchMatches||items).filter(item=>item.archived===archiveView)].sort((a,b)=>Number(b.pinned)-Number(a.pinned)||(sortMode==="title"?a.title.localeCompare(b.title):sortMode==="created"?b.created_at.localeCompare(a.created_at):b.updated_at.localeCompare(a.updated_at))),[items,searchMatches,archiveView,sortMode]);
   const tree=useMemo(()=>archiveView?filtered.map(item=>({...item,children:[]})):buildConversationTree(filtered.filter(item=>!item.folder)),[filtered,archiveView]);
@@ -266,7 +305,7 @@ export function App(){
     {detailsOpen&&conversation&&<Modal title="Conversation details" close={()=>setDetailsOpen(false)}><div className="settings-body"><section><h3>Organization</h3>{!conversation.archived&&<label className="detail-field">Folder<select value={conversation.folder} onChange={event=>void moveConversation(event.target.value)}><option value="">Chats</option>{folders.map(folder=><option key={folder.path} value={folder.path}>{folder.path}</option>)}</select></label>}<label className="detail-field">Tags<input value={conversation.tags.join(", ")} onChange={e=>setConversation({...conversation,tags:e.target.value.split(",").map(value=>value.trim()).filter(Boolean)})}/></label><label className="check-field"><input type="checkbox" checked={conversation.pinned} onChange={e=>setConversation({...conversation,pinned:e.target.checked})}/>Pin this conversation</label><p>Created {displayDate(conversation.created_at)} · Updated {displayDate(conversation.updated_at)}</p>{conversation.messages.some(message=>message.state==="deleted"||message.state==="excluded")&&<button onClick={restoreHidden}><RotateCcw/>Restore deleted or excluded messages</button>}</section><section><h3>Portability</h3><div className="detail-actions"><button onClick={exportChat}><Upload/>Export conversation</button></div></section><section><h3>Privacy</h3>{conversation.encrypted?<div className="detail-actions"><button onClick={changePassword}>Change password</button><button onClick={removeEncryption}>Remove encryption</button></div>:<button onClick={toggleEncryption}>Encrypt conversation</button>}</section>{conversation.archived&&<section><h3>Danger zone</h3><button className="danger-button" onClick={permanentlyDelete}><Trash2/>Move permanently to Trash</button></section>}</div><footer className="modal-footer"><button onClick={()=>setDetailsOpen(false)}>Cancel</button><button className="primary" onClick={async()=>{await persist(conversation);setDetailsOpen(false)}}>Save</button></footer></Modal>}
     {settingsOpen&&settings&&<SettingsDialog value={settings} preview={input=>setSettingsPreview({...settings,...input,providers:settings.providers})} close={()=>{setSettingsPreview(null);setSettingsOpen(false)}} save={async input=>{
       try{
-        const previousRoot=settings.workspace_root;const next=await api.saveSettings(input);setSettings(next);setSettingsPreview(null);setSettingsOpen(false);
+        const previousRoot=settings.workspace_root;if(input.workspace_root!==previousRoot){workspaceVersion.current++;loadSequence.current++;listSequence.current++;activeIdRef.current=""}const next=await api.saveSettings(input);setSettings(next);setSettingsPreview(null);setSettingsOpen(false);
         if(next.workspace_root!==previousRoot){setConversation(null);setActiveId("");setSelectedFolder("");setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")}
         await refresh();
       }catch(e){setError(errorMessage(e))}

@@ -28,7 +28,10 @@ use crate::{
         MessageState,
     },
     crypto::UnlockedChats,
-    settings::{compact_prompt, provider, ProviderConnection, ProviderKind},
+    settings::{
+        cache_provider_models, compact_prompt, ollama_connections, provider, ProviderConnection,
+        ProviderKind,
+    },
     state::WorkspaceState,
 };
 
@@ -696,7 +699,43 @@ pub(crate) async fn list_provider_models(
     app: AppHandle,
 ) -> Result<Vec<String>, String> {
     let connection = provider(&app, &provider_id)?;
-    let mut request_headers = headers(&connection)?;
+    fetch_provider_models(&connection, Duration::from_secs(connection.timeout_seconds)).await
+}
+
+#[derive(Serialize)]
+pub(crate) struct ModelCatalog {
+    provider_id: String,
+    models: Vec<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn refresh_ollama_models(app: AppHandle) -> Result<Vec<ModelCatalog>, String> {
+    let connections = ollama_connections(&app)?;
+    let results = futures_util::future::join_all(connections.iter().map(|connection| {
+        fetch_provider_models(
+            connection,
+            Duration::from_secs(connection.timeout_seconds.min(5)),
+        )
+    }))
+    .await;
+    let mut catalogs = Vec::new();
+    for (connection, result) in connections.iter().zip(results) {
+        let Ok(models) = result else { continue };
+        if cache_provider_models(&app, connection, models.clone())? {
+            catalogs.push(ModelCatalog {
+                provider_id: connection.id.clone(),
+                models,
+            });
+        }
+    }
+    Ok(catalogs)
+}
+
+async fn fetch_provider_models(
+    connection: &ProviderConnection,
+    timeout: Duration,
+) -> Result<Vec<String>, String> {
+    let mut request_headers = headers(connection)?;
     let url = match connection.kind {
         ProviderKind::Anthropic => {
             request_headers.insert(
@@ -725,7 +764,7 @@ pub(crate) async fn list_provider_models(
         }
     };
     let response = HttpClient::builder()
-        .timeout(Duration::from_secs(connection.timeout_seconds))
+        .timeout(timeout)
         .build()
         .map_err(|e| e.to_string())?
         .get(url)

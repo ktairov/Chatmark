@@ -4,6 +4,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use tauri::{AppHandle, Manager, State};
 use tempfile::NamedTempFile;
@@ -13,7 +14,10 @@ use crate::{conversations::ensure_layout, crypto::UnlockedChats, state::Workspac
 
 pub(crate) const DEFAULT_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default)]
+pub(crate) struct SettingsWriteState(Mutex<()>);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProviderKind {
     Ollama,
@@ -24,7 +28,7 @@ pub(crate) enum ProviderKind {
     OpenaiCompatible,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct ProviderConnection {
     pub id: String,
     pub name: String,
@@ -333,6 +337,54 @@ pub(crate) fn provider(app: &AppHandle, id: &str) -> Result<ProviderConnection, 
         .ok_or("Provider connection not found.".into())
 }
 
+pub(crate) fn ollama_connections(app: &AppHandle) -> Result<Vec<ProviderConnection>, String> {
+    Ok(read(app)?
+        .providers
+        .into_iter()
+        .filter(|connection| matches!(connection.kind, ProviderKind::Ollama))
+        .collect())
+}
+
+fn update_model_catalog(
+    providers: &mut [ProviderConnection],
+    expected: &ProviderConnection,
+    models: Vec<String>,
+) -> bool {
+    let Some(current) = providers
+        .iter_mut()
+        .find(|connection| connection.id == expected.id)
+    else {
+        return false;
+    };
+    // A response from an old endpoint/key must not replace a newer configuration.
+    if current != expected {
+        return false;
+    }
+    current.models = models;
+    true
+}
+
+pub(crate) fn cache_provider_models(
+    app: &AppHandle,
+    expected: &ProviderConnection,
+    models: Vec<String>,
+) -> Result<bool, String> {
+    let state = app.state::<SettingsWriteState>();
+    let _guard = state
+        .0
+        .lock()
+        .map_err(|_| "Settings lock is unavailable.")?;
+    let mut settings = read(app)?;
+    let changed = expected.models != models;
+    if !update_model_catalog(&mut settings.providers, expected, models) {
+        return Ok(false);
+    }
+    if changed {
+        write(app, &settings)?;
+    }
+    Ok(true)
+}
+
 pub(crate) fn compact_prompt(app: &AppHandle) -> Result<String, String> {
     Ok(read(app)?.compact_prompt)
 }
@@ -366,7 +418,12 @@ pub(crate) fn save_settings(
     app: AppHandle,
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
+    writes: State<SettingsWriteState>,
 ) -> Result<SettingsView, String> {
+    let _guard = writes
+        .0
+        .lock()
+        .map_err(|_| "Settings lock is unavailable.")?;
     let previous = read(&app)?;
     let root = Path::new(&input.workspace_root)
         .canonicalize()
@@ -494,7 +551,12 @@ pub(crate) fn switch_workspace(
     app: AppHandle,
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
+    writes: State<SettingsWriteState>,
 ) -> Result<SettingsView, String> {
+    let _guard = writes
+        .0
+        .lock()
+        .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
     let root = Path::new(&path)
         .canonicalize()
@@ -516,6 +578,65 @@ pub(crate) fn switch_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn connection() -> ProviderConnection {
+        ProviderConnection {
+            id: "ollama".into(),
+            name: "Local".into(),
+            kind: ProviderKind::Ollama,
+            base_url: "http://localhost:11434/v1".into(),
+            api_key: "original-key".into(),
+            models: vec!["old-model".into()],
+            default_model: Some("old-model".into()),
+            headers: BTreeMap::new(),
+            timeout_seconds: 120,
+            thinking_modes: vec!["off".into()],
+            local: true,
+        }
+    }
+
+    #[test]
+    fn discovery_updates_models_without_replacing_connection_settings() {
+        let expected = connection();
+        let mut providers = vec![expected.clone()];
+        assert!(update_model_catalog(
+            &mut providers,
+            &expected,
+            vec!["new-model".into()]
+        ));
+        let mut actual = providers.remove(0);
+        assert_eq!(actual.models, vec!["new-model"]);
+        actual.models = expected.models.clone();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn discovery_does_not_overwrite_changed_or_removed_connection() {
+        let expected = connection();
+        for changed in [
+            ProviderConnection {
+                api_key: "new-key".into(),
+                ..expected.clone()
+            },
+            ProviderConnection {
+                base_url: "http://other-host/v1".into(),
+                ..expected.clone()
+            },
+            ProviderConnection {
+                models: vec!["manually-added".into()],
+                ..expected.clone()
+            },
+        ] {
+            let mut providers = vec![changed.clone()];
+            assert!(!update_model_catalog(
+                &mut providers,
+                &expected,
+                vec!["outdated-model".into()]
+            ));
+            assert_eq!(providers[0], changed);
+        }
+        assert!(!update_model_catalog(&mut [], &expected, vec![]));
+    }
 
     #[test]
     fn appearance_choices_reject_unknown_values() {

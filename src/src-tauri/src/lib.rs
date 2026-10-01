@@ -24,10 +24,12 @@ use crypto::{
 };
 use menu::build_app_menu;
 use providers::{
-    compact_range, continue_reply, generate_reply, list_provider_models, stop_generation,
-    GenerationState,
+    compact_range, continue_reply, generate_reply, list_provider_models, refresh_ollama_models,
+    stop_generation, GenerationState,
 };
-use settings::{export_settings, get_settings, save_settings, switch_workspace};
+use settings::{
+    export_settings, get_settings, save_settings, switch_workspace, SettingsWriteState,
+};
 use state::{LifecycleState, WorkspaceState};
 
 #[cfg(target_os = "macos")]
@@ -65,6 +67,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(LifecycleState::default())
         .manage(GenerationState::default())
+        .manage(SettingsWriteState::default())
         .manage(UnlockedChats::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -98,6 +101,7 @@ pub fn run() {
             stop_generation,
             compact_range,
             list_provider_models,
+            refresh_ollama_models,
             encrypt_conversation,
             unlock_conversation,
             lock_conversation,
