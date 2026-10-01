@@ -13,9 +13,10 @@ mod state;
 use attachments::attach_file;
 use conversations::{
     append_message, compact_messages, create_conversation, create_conversation_folder,
-    delete_conversation, export_conversation, fork_conversation, import_conversation,
-    list_conversation_folders, list_conversations, load_conversation, move_conversation_to_folder,
-    restore_compact, save_conversation, search_conversations, set_conversation_archived,
+    delete_conversation, delete_conversation_folder, export_conversation, fork_conversation,
+    import_conversation, list_conversation_folders, list_conversations, load_conversation,
+    move_conversation_to_folder, rename_conversation, rename_conversation_folder, restore_compact,
+    save_conversation, search_conversations, set_conversation_archived, set_conversation_pinned,
 };
 use crypto::{
     change_conversation_password, encrypt_conversation, lock_all_conversations, lock_conversation,
@@ -74,7 +75,11 @@ pub fn run() {
             list_conversations,
             list_conversation_folders,
             create_conversation_folder,
+            rename_conversation_folder,
+            delete_conversation_folder,
             move_conversation_to_folder,
+            rename_conversation,
+            set_conversation_pinned,
             search_conversations,
             load_conversation,
             create_conversation,

@@ -368,31 +368,44 @@ fn validate_folder_path(folder: &str) -> Result<PathBuf, String> {
     Ok(result)
 }
 
-fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
-    let date = DateTime::parse_from_rfc3339(&conversation.meta.created_at)
+fn validate_folder_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty()
+        || !matches!(
+            Path::new(name).components().collect::<Vec<_>>().as_slice(),
+            [std::path::Component::Normal(_)]
+        )
+    {
+        return Err("Enter a folder name without slashes.".into());
+    }
+    Ok(name)
+}
+
+fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> PathBuf {
+    let date = DateTime::parse_from_rfc3339(&meta.created_at)
         .map(|date| date.with_timezone(&Local).format("%Y-%m-%d").to_string())
         .unwrap_or_else(|_| Local::now().format("%Y-%m-%d").to_string());
-    let directory = if conversation.meta.archived {
-        "archive"
-    } else {
-        "chats"
-    };
-    let short_id: String = conversation.meta.id.chars().take(8).collect();
-    let folder = if conversation.meta.archived {
+    let directory = if meta.archived { "archive" } else { "chats" };
+    let short_id: String = meta.id.chars().take(8).collect();
+    let folder = if meta.archived {
         PathBuf::new()
     } else {
-        validate_folder_path(&conversation.meta.folder).unwrap_or_default()
+        validate_folder_path(&meta.folder).unwrap_or_default()
     };
     root.join(directory).join(folder).join(format!(
         "{}--{}--{}.md",
         date,
-        if slug(&conversation.meta.title).is_empty() {
+        if slug(&meta.title).is_empty() {
             "untitled".into()
         } else {
-            slug(&conversation.meta.title)
+            slug(&meta.title)
         },
         short_id
     ))
+}
+
+fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
+    conversation_path_for_meta(root, &conversation.meta)
 }
 
 pub(crate) fn render_frontmatter(meta: &ConversationMeta) -> Result<String, String> {
@@ -609,6 +622,12 @@ pub(crate) fn raw_for_id(
     Err("Conversation not found.".into())
 }
 
+fn write_raw(path: &Path, meta: &ConversationMeta, body: &str) -> Result<(), String> {
+    let mut output = render_frontmatter(meta)?;
+    output.push_str(body.trim_start_matches('\n'));
+    atomic_write(path, &output)
+}
+
 fn find(root: &Path, id: &str) -> Result<(PathBuf, Conversation), String> {
     for path in files(root)? {
         if let Ok(mut conversation) = read_file(&path) {
@@ -769,15 +788,7 @@ pub(crate) fn create_conversation_folder(
     let root = state.root()?;
     ensure_layout(&root)?;
     let parent = validate_folder_path(&parent)?;
-    let name = name.trim();
-    if name.is_empty()
-        || !matches!(
-            Path::new(name).components().collect::<Vec<_>>().as_slice(),
-            [std::path::Component::Normal(_)]
-        )
-    {
-        return Err("Enter a folder name without slashes.".into());
-    }
+    let name = validate_folder_name(&name)?;
     let path = root.join("chats").join(parent).join(name);
     fs::create_dir(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -795,6 +806,163 @@ pub(crate) fn create_conversation_folder(
         path: relative,
         name: name.into(),
     })
+}
+
+fn remap_folder(folder: &str, from: &str, to: &str) -> Option<String> {
+    if folder == from {
+        Some(to.into())
+    } else {
+        folder.strip_prefix(&format!("{from}/")).map(|suffix| {
+            if to.is_empty() {
+                suffix.into()
+            } else {
+                format!("{to}/{suffix}")
+            }
+        })
+    }
+}
+
+#[tauri::command]
+pub(crate) fn rename_conversation_folder(
+    path: String,
+    name: String,
+    state: State<WorkspaceState>,
+) -> Result<FolderEntry, String> {
+    let root = state.root()?;
+    let relative = validate_folder_path(&path)?;
+    if relative.as_os_str().is_empty() {
+        return Err("The Chats root cannot be renamed.".into());
+    }
+    let name = validate_folder_name(&name)?;
+    let source = root.join("chats").join(&relative);
+    if !source.is_dir() {
+        return Err("Folder not found.".into());
+    }
+    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+    let destination_relative = parent.join(name);
+    let destination = root.join("chats").join(&destination_relative);
+    if destination == source {
+        return Ok(FolderEntry {
+            path: relative.to_string_lossy().replace('\\', "/"),
+            name: name.into(),
+        });
+    }
+    if destination.exists() {
+        return Err("A folder with this name already exists.".into());
+    }
+    fs::rename(&source, &destination).map_err(|error| error.to_string())?;
+    let from = relative.to_string_lossy().replace('\\', "/");
+    let to = destination_relative.to_string_lossy().replace('\\', "/");
+    for file in files(&root)? {
+        let markdown = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+        let Ok(mut meta) = parse_meta(&markdown) else {
+            continue;
+        };
+        let (_, body) = split_frontmatter(&markdown)?;
+        let next_folder = if meta.archived {
+            remap_folder(&meta.folder, &from, &to)
+        } else {
+            Some(folder_for_path(&root, &file))
+        };
+        if let Some(next_folder) = next_folder {
+            if meta.folder != next_folder {
+                meta.folder = next_folder;
+                meta.updated_at = now();
+                write_raw(&file, &meta, body)?;
+            }
+        }
+    }
+    Ok(FolderEntry {
+        path: to,
+        name: name.into(),
+    })
+}
+
+#[tauri::command]
+pub(crate) fn delete_conversation_folder(
+    path: String,
+    state: State<WorkspaceState>,
+) -> Result<Vec<String>, String> {
+    let root = state.root()?;
+    let relative = validate_folder_path(&path)?;
+    if relative.as_os_str().is_empty() {
+        return Err("The Chats root cannot be deleted.".into());
+    }
+    let source = root.join("chats").join(&relative);
+    if !source.is_dir() {
+        return Err("Folder not found.".into());
+    }
+    let mut folder_files = vec![];
+    collect_markdown_files(&source, &mut folder_files)?;
+    let removed_ids: Vec<String> = folder_files
+        .iter()
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .filter_map(|markdown| parse_meta(&markdown).ok().map(|meta| meta.id))
+        .collect();
+    trash::delete(&source).map_err(|error| error.to_string())?;
+    for id in &removed_ids {
+        let assets = root.join("assets").join(id);
+        if assets.exists() {
+            trash::delete(assets).map_err(|error| error.to_string())?;
+        }
+    }
+    let deleted = relative.to_string_lossy().replace('\\', "/");
+    let archive = root.join("archive");
+    if archive.exists() {
+        for entry in fs::read_dir(archive).map_err(|error| error.to_string())? {
+            let file = entry.map_err(|error| error.to_string())?.path();
+            if file.extension().and_then(|value| value.to_str()) != Some("md") {
+                continue;
+            }
+            let markdown = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+            let Ok(mut meta) = parse_meta(&markdown) else {
+                continue;
+            };
+            if remap_folder(&meta.folder, &deleted, "").is_some() {
+                let (_, body) = split_frontmatter(&markdown)?;
+                meta.folder.clear();
+                meta.updated_at = now();
+                write_raw(&file, &meta, body)?;
+            }
+        }
+    }
+    Ok(removed_ids)
+}
+
+#[tauri::command]
+pub(crate) fn rename_conversation(
+    id: String,
+    title: String,
+    state: State<WorkspaceState>,
+) -> Result<ConversationMeta, String> {
+    let root = state.root()?;
+    let title = title.trim();
+    if title.is_empty() {
+        return Err("Conversation title cannot be empty.".into());
+    }
+    let (path, mut meta, body) = raw_for_id(&root, &id)?;
+    meta.title = title.into();
+    meta.updated_at = now();
+    let destination = conversation_path_for_meta(&root, &meta);
+    write_raw(&destination, &meta, &body)?;
+    if destination != path && path.exists() {
+        fs::remove_file(path).map_err(|error| error.to_string())?;
+    }
+    Ok(meta)
+}
+
+#[tauri::command]
+pub(crate) fn set_conversation_pinned(
+    id: String,
+    pinned: bool,
+    state: State<WorkspaceState>,
+) -> Result<ConversationMeta, String> {
+    let root = state.root()?;
+    let (path, mut meta, body) = raw_for_id(&root, &id)?;
+    meta.pinned = pinned;
+    meta.updated_at = now();
+    write_raw(&path, &meta, &body)?;
+    Ok(meta)
 }
 
 #[tauri::command]
@@ -1470,6 +1638,19 @@ mod tests {
         let archive = temp.path().join("archive");
         assert_eq!(archived.parent(), Some(archive.as_path()));
         assert_eq!(conversation.meta.folder, "projects/research");
+    }
+
+    #[test]
+    fn folder_rename_remaps_itself_and_descendants_only() {
+        assert_eq!(
+            remap_folder("projects", "projects", "work"),
+            Some("work".into())
+        );
+        assert_eq!(
+            remap_folder("projects/research", "projects", "work"),
+            Some("work/research".into())
+        );
+        assert_eq!(remap_folder("personal", "projects", "work"), None);
     }
 
     #[test]
