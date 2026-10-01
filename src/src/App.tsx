@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Archive, ArchiveRestore, Bot, CheckSquare, Download, GitBranch, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, MoreHorizontal, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, RotateCcw, Search, Send, Settings, Sparkles, Square, Trash2, Type, Upload, User, X } from "lucide-react";
@@ -35,15 +36,17 @@ function NewFolderDialog({parent,busy,submit,close}:{parent:string;busy:boolean;
   </div>;
 }
 
-function TreeItem({node,active,select}:{node:ConversationNode;active:string;select:(id:string)=>void}){
+type ConversationDrag={id:string;title:string};
+function TreeItem({node,active,select,draggable=true}:{node:ConversationNode;active:string;select:(id:string)=>void;draggable?:boolean}){
   const [open,setOpen]=useState(true);
+  const drag=useDraggable({id:`conversation:${node.id}`,data:{id:node.id,title:node.title} satisfies ConversationDrag,disabled:!draggable});
   return <div className="tree-item">
-    <div className={`conversation-row ${active===node.id?"active":""}`} onClick={()=>select(node.id)}>
+    <div ref={drag.setNodeRef} className={`conversation-row ${active===node.id?"active":""} ${drag.isDragging?"dragging":""}`} onClick={()=>select(node.id)} {...drag.listeners} {...drag.attributes}>
       <button className="disclosure" onClick={event=>{event.stopPropagation();setOpen(value=>!value)}} disabled={!node.children.length}>{node.children.length?(open?<ChevronDown/>:<ChevronRight/>):<span/>}</button>
       <span className="conversation-title">{node.title}</span>
       {node.encrypted&&<LockKeyhole className="meta-icon"/>}{node.pinned&&<Pin className="meta-icon"/>}
     </div>
-    {open&&node.children.length>0&&<div className="tree-children">{node.children.map(child=><TreeItem key={child.id} node={child} active={active} select={select}/>)}</div>}
+    {open&&node.children.length>0&&<div className="tree-children">{node.children.map(child=><TreeItem key={child.id} node={child} active={active} select={select} draggable={draggable}/>)}</div>}
   </div>;
 }
 
@@ -56,9 +59,15 @@ function buildFolderTree(folders:FolderEntry[]):FolderNode[]{
 }
 function FolderTreeItem({node,items,active,selected,select,selectFolder}:{node:FolderNode;items:ConversationMeta[];active:string;selected:string;select:(id:string)=>void;selectFolder:(path:string)=>void}){
   const [open,setOpen]=useState(true);const conversations=buildConversationTree(items.filter(item=>item.folder===node.path));const hasChildren=!!node.children.length||!!conversations.length;
-  return <div className="tree-item"><div className={`folder-row ${selected===node.path?"selected":""}`} onClick={()=>selectFolder(node.path)}>
+  const drop=useDroppable({id:`folder:${node.path}`,data:{path:node.path}});
+  return <div className="tree-item"><div ref={drop.setNodeRef} className={`folder-row ${selected===node.path?"selected":""} ${drop.isOver?"drop-target":""}`} onClick={()=>selectFolder(node.path)}>
     <button className="disclosure" onClick={event=>{event.stopPropagation();setOpen(value=>!value)}} disabled={!hasChildren}>{hasChildren?(open?<ChevronDown/>:<ChevronRight/>):<span/>}</button><Folder/><span>{node.name}</span>
   </div>{open&&hasChildren&&<div className="tree-children">{conversations.map(conversation=><TreeItem key={conversation.id} node={conversation} active={active} select={select}/>)}{node.children.map(child=><FolderTreeItem key={child.path} node={child} items={items} active={active} selected={selected} select={select} selectFolder={selectFolder}/>)}</div>}</div>;
+}
+
+function ChatsRoot({selected,select}:{selected:boolean;select:()=>void}){
+  const drop=useDroppable({id:"folder:__chats_root__",data:{path:""}});
+  return <button ref={drop.setNodeRef} className={`folder-root ${selected?"selected":""} ${drop.isOver?"drop-target":""}`} onClick={select}><FolderOpen/>Chats</button>;
 }
 
 function MessageCard({message,selected,editing,editingBusy,streaming,onEditingChange,onEditingSave,onEditingCancel,onSelect,onEdit,onDelete,onFork,onRestore,onContinue,onRegenerate,onRegenerateOther,onAlternative}:{message:Message;selected?:boolean;editing?:string;editingBusy?:boolean;streaming?:boolean;onEditingChange?:(content:string)=>void;onEditingSave?:()=>void;onEditingCancel?:()=>void;onSelect?:()=>void;onEdit:()=>void;onDelete:()=>void;onFork:()=>void;onRestore?:()=>void;onContinue?:()=>void;onRegenerate?:()=>void;onRegenerateOther?:()=>void;onAlternative?:()=>void}){
@@ -126,7 +135,9 @@ export function App(){
   const [compactSelection,setCompactSelection]=useState<string[]>([]);const [compacting,setCompacting]=useState(false);
   const [undoSnapshot,setUndoSnapshot]=useState<Conversation|null>(null);const [sortMode,setSortMode]=useState<"updated"|"created"|"title">("updated");
   const [editingMessage,setEditingMessage]=useState<Pick<Message,"id"|"content"|"role">|null>(null);
+  const [activeDrag,setActiveDrag]=useState<ConversationDrag|null>(null);
   const externalConsent=useRef(new Set<string>());
+  const dragSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:6}}));
   const resetStreamMetrics=()=>{setStreamCharacters(0);streamStartedAt.current=null};
 
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
@@ -139,6 +150,9 @@ export function App(){
   const toggleEncryption=async()=>{if(!conversation)return;if(conversation.encrypted){await api.lock(conversation.id);setConversation(null);setActiveId("");return}const password=window.prompt("Set a password for this conversation");if(!password)return;const confirmation=window.prompt("Confirm the conversation password");if(password!==confirmation){setError("Passwords do not match.");return}try{const secured=await api.encrypt(conversation.id,password);setConversation(secured);await refresh(secured.id)}catch(e){setError(errorMessage(e))}};
   const create=useCallback(async()=>{setBusy(true);try{const provider=settings?.providers[0];const value=await api.create({title:"New conversation",default_provider:provider?.id,default_model:provider?.default_model,tags:[],folder:archiveView?"":selectedFolder});setArchiveView(false);await refresh(value.id)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}},[settings,refresh,archiveView,selectedFolder]);
   const createFolder=async(name:string)=>{setFolderBusy(true);try{const folder=await api.createFolder(selectedFolder,name);setSelectedFolder(folder.path);setArchiveView(false);setFolderDialogOpen(false);await refresh()}catch(e){setError(errorMessage(e))}finally{setFolderBusy(false)}};
+  const moveByDrop=async(id:string,folder:string)=>{const item=items.find(value=>value.id===id);if(!item||item.archived||item.folder===folder)return;setBusy(true);try{const moved=await api.moveToFolder(id,folder);if(conversation?.id===id)setConversation(moved);await refresh(id)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
+  const startConversationDrag=(event:DragStartEvent)=>setActiveDrag(event.active.data.current as ConversationDrag);
+  const endConversationDrag=(event:DragEndEvent)=>{const dragged=event.active.data.current as ConversationDrag|undefined;const folder=event.over?.data.current?.path;setActiveDrag(null);if(dragged&&typeof folder==="string")void moveByDrop(dragged.id,folder)};
   const switchWorkspace=async(path:string)=>{if(!path||path===settings?.workspace_root)return;setBusy(true);try{if(generatingId)await api.stop(generatingId);const next=await api.switchWorkspace(path);setSettings(next);setConversation(null);setActiveId("");setSelectedFolder("");setArchiveView(false);localStorage.removeItem("chatmark-active-conversation");await refresh()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const addWorkspace=async()=>{const path=await api.chooseWorkspace(settings?.workspace_root);if(path)await switchWorkspace(path)};
   const persist=async(next:Conversation)=>{setBusy(true);try{const saved=await api.save(next);setConversation(saved);await refresh(saved.id);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
@@ -192,7 +206,7 @@ export function App(){
     {sidebarOpen&&<aside className="sidebar"><header className="brand"><div><strong>Chatmark</strong><span>Local conversations</span></div><nav className="brand-actions" aria-label="Create and settings"><button className="sidebar-icon-button" title="New conversation" aria-label="New conversation" onClick={create}><MessageSquarePlus/></button><button className="sidebar-icon-button" title={selectedFolder?`New folder inside ${selectedFolder}`:"New folder"} aria-label="New folder" onClick={()=>setFolderDialogOpen(true)}><FolderPlus/></button><button className="sidebar-icon-button" title="Settings" aria-label="Settings" onClick={()=>setSettingsOpen(true)}><Settings/></button></nav></header>
       <label className="search"><Search/><input ref={searchRef} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search conversations"/><kbd>⌘K</kbd></label>
       <nav className="sidebar-tabs"><button className={!archiveView?"active":""} onClick={()=>setArchiveView(false)}>Conversations</button><button className={archiveView?"active":""} onClick={()=>setArchiveView(true)}>Archive</button><select title="Sort conversations" value={sortMode} onChange={e=>setSortMode(e.target.value as typeof sortMode)}><option value="updated">Updated</option><option value="created">Created</option><option value="title">Title</option></select></nav>
-      <div className="conversation-tree">{!archiveView&&<button className={`folder-root ${selectedFolder===""?"selected":""}`} onClick={()=>setSelectedFolder("")}><FolderOpen/>Chats</button>}{tree.map(node=><TreeItem key={node.id} node={node} active={activeId} select={select}/>)}{!archiveView&&folderTree.map(folder=><FolderTreeItem key={folder.path} node={folder} items={filtered} active={activeId} selected={selectedFolder} select={select} selectFolder={setSelectedFolder}/>)}{!tree.length&&(archiveView||!folderTree.length)&&<p className="empty-list">{search?"Nothing found":archiveView?"Archive is empty":"Create your first conversation"}</p>}</div>
+      <DndContext sensors={dragSensors} collisionDetection={pointerWithin} onDragStart={startConversationDrag} onDragCancel={()=>setActiveDrag(null)} onDragEnd={endConversationDrag}><div className="conversation-tree">{!archiveView&&<ChatsRoot selected={selectedFolder===""} select={()=>setSelectedFolder("")}/>} {tree.map(node=><TreeItem key={node.id} node={node} active={activeId} select={select} draggable={!archiveView}/>)}{!archiveView&&folderTree.map(folder=><FolderTreeItem key={folder.path} node={folder} items={filtered} active={activeId} selected={selectedFolder} select={select} selectFolder={setSelectedFolder}/>)}{!tree.length&&(archiveView||!folderTree.length)&&<p className="empty-list">{search?"Nothing found":archiveView?"Archive is empty":"Create your first conversation"}</p>}</div><DragOverlay dropAnimation={null}>{activeDrag&&<div className="conversation-drag-overlay"><MessageSquarePlus/><span>{activeDrag.title}</span></div>}</DragOverlay></DndContext>
       <footer className="workspace"><Square/><select aria-label="Workspace" title={settings?.workspace_root} value={settings?.workspace_root||""} onChange={event=>void switchWorkspace(event.target.value)}>{settings?.workspace_roots.map(path=><option key={path} value={path}>{path.split("/").pop()||path}</option>)}</select><button className="icon" title="Add workspace" onClick={addWorkspace}><FolderPlus/></button><button className="icon" title="Import conversation" onClick={importChat}><Download/></button></footer>
     </aside>}
     {sidebarOpen&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabIndex={0} onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))setSidebarWidth(clampSidebarWidth(event.clientX))}} onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId)}} onKeyDown={event=>{if(event.key==="ArrowLeft")setSidebarWidth(width=>clampSidebarWidth(width-20));if(event.key==="ArrowRight")setSidebarWidth(width=>clampSidebarWidth(width+20))}}/>}
