@@ -16,6 +16,9 @@ pub(crate) fn build_app_menu<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<M
     let archive = MenuItemBuilder::with_id("chatmark.archive", "Archive Conversation")
         .accelerator("CmdOrCtrl+Shift+A")
         .build(app)?;
+    let toggle_sidebar = MenuItemBuilder::with_id("chatmark.toggle-sidebar", "Toggle Sidebar")
+        .accelerator("CmdOrCtrl+B")
+        .build(app)?;
     let quit = MenuItemBuilder::with_id("chatmark.quit", "Quit Chatmark")
         .accelerator("CmdOrCtrl+Q")
         .build(app)?;
@@ -49,6 +52,7 @@ pub(crate) fn build_app_menu<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<M
         .build()?;
     let view_menu = SubmenuBuilder::new(app, "View")
         .item(&search)
+        .item(&toggle_sidebar)
         .separator()
         .fullscreen()
         .build()?;

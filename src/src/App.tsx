@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Archive, ArchiveRestore, Bot, CheckSquare, Download, GitBranch, ChevronDown, ChevronRight, Copy, FileText, FolderOpen, LockKeyhole, UnlockKeyhole, Menu, MessageSquarePlus, MoreHorizontal, Palette, Paperclip, Pencil, Pin, RotateCcw, Search, Send, Settings, Sparkles, Square, Trash2, Type, Upload, User, X } from "lucide-react";
+import { Archive, ArchiveRestore, Bot, CheckSquare, Download, GitBranch, ChevronDown, ChevronRight, Copy, FileText, FolderOpen, LockKeyhole, UnlockKeyhole, MessageSquarePlus, MoreHorizontal, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, RotateCcw, Search, Send, Settings, Sparkles, Square, Trash2, Type, Upload, User, X } from "lucide-react";
 import { api, events, type MenuAction } from "./api";
 import { appearanceDefaults, appearanceVariables, fontOptions, type ColorMode, type FontId } from "./appearance";
 import { buildConversationTree, displayDate, errorMessage, estimatedContextWindow, estimatedTokens, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type ConversationNode, type Message, type ProviderInput, type ProviderKind, type SettingsInput } from "./model";
@@ -11,6 +11,11 @@ const providerLabels:Record<ProviderKind,string>={ollama:"Ollama",openrouter:"Op
 const providerBase:Record<ProviderKind,string>={ollama:"http://127.0.0.1:11434/v1",openrouter:"https://openrouter.ai/api/v1",openai:"https://api.openai.com/v1",anthropic:"https://api.anthropic.com/v1",gemini:"https://generativelanguage.googleapis.com/v1beta",openai_compatible:""};
 const providerThinking:Record<ProviderKind,string[]>={ollama:["off"],openrouter:["off","low","medium","high","maximum"],openai:["off","low","medium","high"],anthropic:["off","low","medium","high","maximum"],gemini:["off","low","medium","high","maximum"],openai_compatible:["off"]};
 const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
+const sidebarWidthKey="chatmark-sidebar-width";
+const sidebarVisibleKey="chatmark-sidebar-visible";
+const defaultSidebarWidth=290;
+const loadSidebarWidth=()=>{const width=Number(localStorage.getItem(sidebarWidthKey));return Number.isFinite(width)&&width>=240?width:defaultSidebarWidth};
+const loadSidebarVisible=()=>localStorage.getItem(sidebarVisibleKey)!=="false";
 const emptyProvider=():ProviderInput=>({id:null,name:"New connection",kind:"openai_compatible",base_url:"",api_key:"",remove_api_key:false,models:[],default_model:null,headers:{},timeout_seconds:120,thinking_modes:["off"],local:false});
 function Modal({title,children,close,wide=false}:{title:string;children:React.ReactNode;close:()=>void;wide?:boolean}){
   return <div className="modal-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><section className={`modal ${wide?"settings-modal":""}`}><header><h2>{title}</h2><button className="icon" onClick={close}><X/></button></header>{children}</section></div>;
@@ -84,7 +89,7 @@ export function App(){
   const [composer,setComposer]=useState(""); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
   const [pendingAttachments,setPendingAttachments]=useState<Attachment[]>([]);
   const [streamText,setStreamText]=useState("");const [streamReasoning,setStreamReasoning]=useState(""); const [streamCharacters,setStreamCharacters]=useState(0);const streamStartedAt=useRef<number|null>(null);const [generatingId,setGeneratingId]=useState("");
-  const [contextOpen,setContextOpen]=useState(false); const [sidebarOpen,setSidebarOpen]=useState(true);
+  const [contextOpen,setContextOpen]=useState(false); const [sidebarOpen,setSidebarOpen]=useState(loadSidebarVisible);const [sidebarWidth,setSidebarWidth]=useState(loadSidebarWidth);
   const [systemOpen,setSystemOpen]=useState(false);const [detailsOpen,setDetailsOpen]=useState(false);
   const [compactSelection,setCompactSelection]=useState<string[]>([]);const [compacting,setCompacting]=useState(false);
   const [undoSnapshot,setUndoSnapshot]=useState<Conversation|null>(null);const [sortMode,setSortMode]=useState<"updated"|"created"|"title">("updated");
@@ -93,6 +98,8 @@ export function App(){
   const resetStreamMetrics=()=>{setStreamCharacters(0);streamStartedAt.current=null};
 
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
+  useEffect(()=>localStorage.setItem(sidebarVisibleKey,String(sidebarOpen)),[sidebarOpen]);
+  useEffect(()=>localStorage.setItem(sidebarWidthKey,String(sidebarWidth)),[sidebarWidth]);
 
   const refresh=useCallback(async(preferred?:string)=>{const list=await api.list();setItems(list);const target=preferred||activeId||list.find(item=>!item.archived)?.id;if(target){try{const loaded=await api.load(target);setConversation(loaded);setActiveId(target);localStorage.setItem("chatmark-active-conversation",target)}catch{setConversation(null)}}},[activeId]);
   useEffect(()=>{Promise.all([api.settings(),api.list()]).then(([storedSettings,list])=>{setSettings(storedSettings);setItems(list);const target=activeId||list.find(item=>!item.archived)?.id;if(target){setActiveId(target);if(!list.find(item=>item.id===target)?.encrypted)api.load(target).then(setConversation).catch(e=>setError(errorMessage(e)))}}).catch(e=>setError(errorMessage(e)))},[]);
@@ -125,7 +132,7 @@ export function App(){
   const importChat=async()=>{try{const source=await api.chooseConversationFile();if(!source)return;const imported=await api.importConversation(source);await refresh(imported.id)}catch(e){setError(errorMessage(e))}};
   const exportChat=async()=>{if(!conversation)return;try{const directory=await api.chooseExportFolder();if(!directory)return;let decrypted=false;if(conversation.encrypted){decrypted=window.confirm("Export a decrypted Markdown copy? Cancel exports the encrypted file unchanged.")}const destination=await api.exportConversation(conversation.id,directory,decrypted);setError(`Exported to ${destination}`)}catch(e){setError(errorMessage(e))}};
   const archive=useCallback(async()=>{if(!conversation)return;await api.archive(conversation.id,!conversation.archived);if(conversation.encrypted)await api.lock(conversation.id);setConversation(null);setActiveId("");await refresh()},[conversation,refresh]);
-  const menu=useCallback((action:MenuAction)=>{if(action==="chatmark.new-conversation")void create();if(action==="chatmark.settings")setSettingsOpen(true);if(action==="chatmark.search")searchRef.current?.focus();if(action==="chatmark.archive")void archive();if(action==="chatmark.quit")void api.exit()},[create,archive]);
+  const menu=useCallback((action:MenuAction)=>{if(action==="chatmark.new-conversation")void create();if(action==="chatmark.settings")setSettingsOpen(true);if(action==="chatmark.search")searchRef.current?.focus();if(action==="chatmark.archive")void archive();if(action==="chatmark.toggle-sidebar")setSidebarOpen(value=>!value);if(action==="chatmark.quit")void api.exit()},[create,archive]);
   useEffect(()=>{const unlisten=events.menu(menu);return()=>{void unlisten.then(fn=>fn())}},[menu]);
   useEffect(()=>{const close=events.closeRequested(async()=>{if(generatingId)await api.stop(generatingId);await api.lockAll();setConversation(null);await api.hide()});const exit=events.exitRequested(async()=>{if(generatingId)await api.stop(generatingId);await api.lockAll();await api.exit()});return()=>{void close.then(fn=>fn());void exit.then(fn=>fn())}},[generatingId]);
   useEffect(()=>{const lockOnSleep=()=>{if(document.visibilityState==="hidden"&&conversation?.encrypted){if(generatingId)void api.stop(generatingId);void api.lockAll().finally(()=>{setConversation(null);setActiveId("")})}};document.addEventListener("visibilitychange",lockOnSleep);return()=>document.removeEventListener("visibilitychange",lockOnSleep)},[conversation,generatingId]);
@@ -140,9 +147,11 @@ export function App(){
   const modelOptions=provider?.models||[];
   const visibleSettings=settingsPreview||settings;
   const appStyle=visibleSettings?appearanceVariables(visibleSettings,systemDark):undefined;
+  const shellStyle={...appStyle,"--sidebar-width":`${sidebarWidth}px`} as React.CSSProperties;
+  const clampSidebarWidth=(width:number)=>Math.min(Math.max(width,240),Math.min(640,Math.max(240,window.innerWidth-360)));
   const liveTokensPerSecond=streamStartedAt.current!==null&&streamCharacters>0?Math.ceil(streamCharacters/4)/Math.max((performance.now()-streamStartedAt.current)/1000,.001):null;
 
-  return <main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={appStyle}>
+  return <main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle}>
     {sidebarOpen&&<aside className="sidebar"><header className="brand"><div><strong>Chatmark</strong><span>Local conversations</span></div><button className="icon" onClick={()=>setSettingsOpen(true)}><Settings/></button></header>
       <button className="new-chat" onClick={create}><MessageSquarePlus/>New conversation</button>
       <label className="search"><Search/><input ref={searchRef} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search conversations"/><kbd>⌘K</kbd></label>
@@ -150,7 +159,8 @@ export function App(){
       <div className="conversation-tree">{tree.map(node=><TreeItem key={node.id} node={node} active={activeId} select={select}/>)}{!tree.length&&<p className="empty-list">{search?"Nothing found":archiveView?"Archive is empty":"Create your first conversation"}</p>}</div>
       <footer className="workspace"><Square/><span title={settings?.workspace_root}>{settings?.workspace_root.split("/").pop()||"Workspace"}</span><button className="icon" title="Import conversation" onClick={importChat}><Download/></button></footer>
     </aside>}
-    <section className="content"><header className="topbar"><button className="icon" onClick={()=>setSidebarOpen(value=>!value)}><Menu/></button>{conversation?<>
+    {sidebarOpen&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabIndex={0} onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))setSidebarWidth(clampSidebarWidth(event.clientX))}} onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId)}} onKeyDown={event=>{if(event.key==="ArrowLeft")setSidebarWidth(width=>clampSidebarWidth(width-20));if(event.key==="ArrowRight")setSidebarWidth(width=>clampSidebarWidth(width+20))}}/>}
+    <section className="content"><header className="topbar"><button className="icon sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose/>:<PanelLeftOpen/>}</button>{conversation?<>
       <input className="title-input" value={conversation.title} onChange={e=>setConversation({...conversation,title:e.target.value})} onBlur={()=>void persist(conversation)}/>
       <div className="top-actions">{undoSnapshot&&<button title="Undo the last edit or deletion in this app session" onClick={()=>void undoLastChange()}><RotateCcw/>Undo</button>}<button onClick={()=>setContextOpen(value=>!value)}><FileText/>Context <span>{estimatedTokens(conversation).toLocaleString()} est.</span></button><button className="icon" title={conversation.encrypted?"Lock now":"Encrypt conversation"} onClick={toggleEncryption}>{conversation.encrypted?<UnlockKeyhole/>:<LockKeyhole/>}</button><button className="icon" title={conversation.archived?"Restore":"Archive"} onClick={archive}>{conversation.archived?<ArchiveRestore/>:<Archive/>}</button><button className="icon" onClick={()=>setDetailsOpen(true)}><MoreHorizontal/></button></div>
     </>:<strong>Chatmark</strong>}</header>
