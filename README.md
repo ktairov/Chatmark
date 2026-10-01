@@ -1,39 +1,63 @@
 # Chatmark
 
-Chatmark is a local-first desktop client for long-running conversations with language models. Conversations are portable Markdown files; attachments live beside them, and individual chats can be encrypted with their own passwords.
+Локальное desktop-приложение для продолжительных разговоров с языковыми моделями. Разговоры хранятся в Markdown, поддерживают независимые ветки, редактирование, сжатие контекста и шифрование каждого чата собственным паролем.
 
-## Development
+Текущее состояние: ранняя версия для macOS. Документация сверена с кодом сборки **0.1.23**, коммит `a916894`, 1 октября 2026 года. Наличие функции в спецификации не означает, что она полностью реализована.
 
-The Tauri/React application lives in `src/`.
+## Возможности
+
+- Ollama, OpenRouter, OpenAI, Anthropic, Gemini и OpenAI-compatible подключения через Rust-библиотеку `genai`.
+- Потоковые ответы, отображение доступного reasoning в сворачиваемом Thinking, остановка и продолжение ответа.
+- Общий выбор провайдера и модели, модель по умолчанию для новых разговоров, автоматическое обновление моделей Ollama.
+- Папки внутри Chats, drag-and-drop, переименование, закрепление, архив и системная корзина.
+- Несколько рабочих пространств, изменяемая ширина sidebar и его скрытие через кнопку или меню.
+- Редактирование сообщений прямо в чате, ветки, Regenerate, Alternative и обратимый Compact.
+- Markdown с таблицами и LaTeX-формулами, настройки шрифтов, дневной и ночной темы.
+- Шифрование тела разговора и скопированных вложений; импорт и экспорт формата Chatmark.
+
+Вложения сейчас сохраняются, но **их содержимое не загружается модели**: запрос содержит текстовые описания и пути. MCP, tool calling, RAG, автоматический расчёт стоимости и точное определение контекстного окна ещё не реализованы.
+
+## Документация
+
+- [Руководство пользователя](doc/user-guide.md) — настройки, разговоры, папки, модели и ограничения.
+- [Архитектура и разработка](doc/architecture.md) — модули, команды, streaming и сборка.
+- [Хранение и шифрование](doc/storage.md) — действующий формат и перенос данных.
+- [Аудит и план рефакторинга](doc/refactoring-plan.md) — найденные проблемы, приоритеты и критерии завершения.
+- [Спецификация продукта](doc/chatmark_spec.md) — требования; незавершённые функции отмечены отдельно.
+
+## Разработка
+
+Нужны Node.js/npm, Rust/Cargo и системные зависимости Tauri 2. На macOS — Xcode Command Line Tools. Исходники приложения находятся в `src/`.
 
 ```sh
 cd src
-npm install
+npm ci
 npm run tauri:dev
 ```
 
-Run the complete local verification suite:
+`npm run dev` запускает только интерфейс в браузере. Файловые операции и LLM-команды требуют Tauri; браузерный запуск не заменяет desktop-проверку.
+
+Проверки:
 
 ```sh
 cd src
-npm test -- --run
+npm test
 npm run build
-cd src-tauri
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-Build the macOS application bundle:
+Сборка macOS:
 
 ```sh
 cd src
 npm run tauri:build:app
 ```
 
-The bundle is written to `src/src-tauri/target/release/bundle/macos/Chatmark.app`. The build script atomically advances the internal build counter only after a successful build.
+Результат: `src/src-tauri/target/release/bundle/macos/Chatmark.app`. Скрипт использует `build-number.json`, временный конфиг и блокировку параллельных сборок. Сейчас он увеличивает счётчик **перед сборкой** и возвращает прежнее значение при обычной ошибке. При принудительном завершении процесса откат не гарантирован. Базовая версия в package/Cargo/Tauri — `0.1.0`; версия пакета приложения формируется как `0.1.<номер сборки>`.
 
-## Local data and security
+## Данные
 
-The selected workspace contains `chats/`, `archive/`, and `assets/`; it can be synchronized using the user's own Git repository. Provider keys are stored separately in the platform configuration directory and are excluded from settings exports. Encrypted chats use Argon2id and XChaCha20-Poly1305. Passwords are never persisted.
+Workspace содержит `chats/`, `archive/`, `assets/` и служебный `.chatmark/`. SQLite пока не используется. Рабочую папку можно синхронизировать собственным Git-репозиторием; встроенной синхронизации нет.
 
-See [the project specification](doc/chatmark_spec.md) for the storage format and product behavior.
+API-ключи находятся в отдельном `settings.json` каталога конфигурации приложения и не включаются в экспорт настроек. Шифрование чатов использует Argon2id и XChaCha20-Poly1305. Метаданные, включая названия и теги, остаются открытыми. Подробности и ограничения описаны в [документе о хранении](doc/storage.md).
