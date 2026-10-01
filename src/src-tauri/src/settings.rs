@@ -56,6 +56,10 @@ struct StoredSettings {
     #[serde(default)]
     workspace_roots: Vec<String>,
     #[serde(default)]
+    default_provider: Option<String>,
+    #[serde(default)]
+    default_model: Option<String>,
+    #[serde(default)]
     providers: Vec<ProviderConnection>,
     #[serde(default = "default_compact_prompt")]
     compact_prompt: String,
@@ -146,6 +150,8 @@ impl From<&ProviderConnection> for ProviderView {
 pub(crate) struct SettingsView {
     pub workspace_root: String,
     pub workspace_roots: Vec<String>,
+    pub default_provider: Option<String>,
+    pub default_model: Option<String>,
     pub providers: Vec<ProviderView>,
     pub compact_prompt: String,
     pub color_mode: String,
@@ -185,6 +191,10 @@ pub(crate) struct SettingsInput {
     pub workspace_root: String,
     #[serde(default)]
     pub workspace_roots: Vec<String>,
+    #[serde(default)]
+    pub default_provider: Option<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
     pub providers: Vec<ProviderInput>,
     pub compact_prompt: String,
     pub color_mode: String,
@@ -225,6 +235,8 @@ fn defaults(app: &AppHandle) -> StoredSettings {
     StoredSettings {
         workspace_root: workspace_root.clone(),
         workspace_roots: vec![workspace_root],
+        default_provider: None,
+        default_model: None,
         providers: vec![ProviderConnection {
             id: Uuid::new_v4().to_string(),
             name: "Ollama".into(),
@@ -288,6 +300,8 @@ fn view(settings: &StoredSettings) -> SettingsView {
     SettingsView {
         workspace_root: settings.workspace_root.clone(),
         workspace_roots,
+        default_provider: settings.default_provider.clone(),
+        default_model: settings.default_model.clone(),
         providers: settings.providers.iter().map(ProviderView::from).collect(),
         compact_prompt: settings.compact_prompt.clone(),
         color_mode: settings.color_mode.clone(),
@@ -358,7 +372,7 @@ pub(crate) fn save_settings(
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(&input.workspace_root));
     ensure_layout(&root)?;
-    let providers = input
+    let providers: Vec<_> = input
         .providers
         .into_iter()
         .map(|value| {
@@ -391,6 +405,21 @@ pub(crate) fn save_settings(
             }
         })
         .collect();
+    let (default_provider, default_model) = match (
+        input.default_provider.filter(|value| !value.is_empty()),
+        input.default_model.filter(|value| !value.is_empty()),
+    ) {
+        (Some(provider), Some(model))
+            if providers.iter().any(|value| {
+                value.id == provider
+                    && (value.models.contains(&model)
+                        || value.default_model.as_deref() == Some(model.as_str()))
+            }) =>
+        {
+            (Some(provider), Some(model))
+        }
+        _ => (None, None),
+    };
     let settings = StoredSettings {
         workspace_root: root.to_string_lossy().into_owned(),
         workspace_roots: {
@@ -403,6 +432,8 @@ pub(crate) fn save_settings(
             roots.dedup();
             roots
         },
+        default_provider,
+        default_model,
         providers,
         compact_prompt: if input.compact_prompt.trim().is_empty() {
             DEFAULT_COMPACT_PROMPT.into()
