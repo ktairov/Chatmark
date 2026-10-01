@@ -1,10 +1,16 @@
 use futures_util::StreamExt;
+use genai::{
+    adapter::AdapterKind,
+    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ReasoningEffort},
+    resolver::{AuthData, Endpoint},
+    Client as GenAiClient, Headers as GenAiHeaders, ModelIden, ServiceTarget,
+};
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
-    Client,
+    Client as HttpClient,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     path::Path,
@@ -36,12 +42,6 @@ struct GenerationChunk {
     conversation_id: String,
     kind: String,
     delta: String,
-}
-
-#[derive(Debug, PartialEq)]
-enum StreamDelta {
-    Content(String),
-    Reasoning(String),
 }
 
 #[derive(Clone, Serialize)]
@@ -94,8 +94,8 @@ fn headers(connection: &ProviderConnection) -> Result<HeaderMap, String> {
     Ok(headers)
 }
 
-fn active_messages(conversation: &Conversation) -> Vec<(String, String)> {
-    conversation
+fn chat_request(conversation: &Conversation) -> ChatRequest {
+    let messages = conversation
         .messages
         .iter()
         .filter(|message| {
@@ -110,12 +110,6 @@ fn active_messages(conversation: &Conversation) -> Vec<(String, String)> {
             conversation.context.include_summaries || message.role != MessageRole::Summary
         })
         .map(|message| {
-            let role = match message.role {
-                MessageRole::User => "user",
-                MessageRole::System => "system",
-                MessageRole::Tool => "tool",
-                _ => "assistant",
-            };
             let mut content = message.content.clone();
             if !message.attachments.is_empty() {
                 content.push_str("\n\nAttachments:\n");
@@ -126,300 +120,90 @@ fn active_messages(conversation: &Conversation) -> Vec<(String, String)> {
                     ));
                 }
             }
-            (role.into(), content)
+            match message.role {
+                MessageRole::User => ChatMessage::user(content),
+                MessageRole::System => ChatMessage::system(content),
+                MessageRole::Tool => ChatMessage::tool(content),
+                _ => ChatMessage::assistant(content),
+            }
         })
-        .collect()
-}
-
-fn openai_request(
-    connection: &ProviderConnection,
-    conversation: &Conversation,
-    model: &str,
-) -> (String, Value) {
-    let mut messages: Vec<Value> = vec![];
-    if conversation.context.include_system_prompt && !conversation.system_prompt.is_empty() {
-        messages.push(json!({"role":"system","content":conversation.system_prompt}));
-    }
-    messages.extend(
-        active_messages(conversation)
-            .into_iter()
-            .map(|(role, content)| json!({"role":role,"content":content})),
-    );
-    let mut body = json!({"model":model,"messages":messages,"stream":true});
-    if conversation.meta.thinking_mode != "off" {
-        body["reasoning_effort"] = json!(if conversation.meta.thinking_mode == "maximum" {
-            "high"
-        } else {
-            &conversation.meta.thinking_mode
-        });
-    }
-    (endpoint(&connection.base_url, "chat/completions"), body)
-}
-
-fn ollama_request(
-    connection: &ProviderConnection,
-    conversation: &Conversation,
-    model: &str,
-) -> (String, Value) {
-    let messages: Vec<Value> = active_messages(conversation)
-        .into_iter()
-        .map(|(role, content)| json!({"role":role,"content":content}))
         .collect();
-    let mut body = json!({"model":model,"messages":messages,"stream":true});
-    body["think"] = json!(conversation.meta.thinking_mode != "off");
+    let request = ChatRequest::new(messages);
+    if conversation.context.include_system_prompt && !conversation.system_prompt.is_empty() {
+        request.with_system(conversation.system_prompt.clone())
+    } else {
+        request
+    }
+}
+
+fn adapter_kind(kind: &ProviderKind) -> AdapterKind {
+    match kind {
+        ProviderKind::Ollama => AdapterKind::Ollama,
+        ProviderKind::Openrouter => AdapterKind::OpenRouter,
+        ProviderKind::Anthropic => AdapterKind::Anthropic,
+        ProviderKind::Gemini => AdapterKind::Gemini,
+        ProviderKind::Openai | ProviderKind::OpenaiCompatible => AdapterKind::OpenAI,
+    }
+}
+
+fn normalized_base_url(connection: &ProviderConnection) -> String {
     let base = connection.base_url.trim_end_matches('/');
-    let base = base.strip_suffix("/v1").unwrap_or(base);
-    (endpoint(base, "api/chat"), body)
-}
-
-fn anthropic_request(
-    connection: &ProviderConnection,
-    conversation: &Conversation,
-    model: &str,
-) -> (String, Value) {
-    let messages:Vec<Value>=active_messages(conversation).into_iter().map(|(role,content)|json!({"role":if role=="user"{"user"}else{"assistant"},"content":content})).collect();
-    let mut body = json!({"model":model,"messages":messages,"max_tokens":8192,"stream":true});
-    if conversation.context.include_system_prompt && !conversation.system_prompt.is_empty() {
-        body["system"] = json!(conversation.system_prompt)
-    }
-    if conversation.meta.thinking_mode != "off" {
-        body["thinking"] = json!({"type":"enabled","budget_tokens":match conversation.meta.thinking_mode.as_str(){"low"=>1024,"medium"=>4096,"high"=>8192,_=>16000}})
-    }
-    (endpoint(&connection.base_url, "messages"), body)
-}
-
-fn gemini_request(
-    connection: &ProviderConnection,
-    conversation: &Conversation,
-    model: &str,
-) -> (String, Value) {
-    let contents:Vec<Value>=active_messages(conversation).into_iter().map(|(role,content)|json!({"role":if role=="user"{"user"}else{"model"},"parts":[{"text":content}]})).collect();
-    let mut body = json!({"contents":contents});
-    if conversation.context.include_system_prompt && !conversation.system_prompt.is_empty() {
-        body["systemInstruction"] = json!({"parts":[{"text":conversation.system_prompt}]})
-    }
-    if conversation.meta.thinking_mode != "off" {
-        body["generationConfig"] = json!({"thinkingConfig":{"thinkingBudget":match conversation.meta.thinking_mode.as_str(){"low"=>1024,"medium"=>4096,"high"=>8192,_=>16000},"includeThoughts":true}})
-    }
-    (
-        format!(
-            "{}/models/{}:streamGenerateContent?alt=sse",
-            connection.base_url.trim_end_matches('/'),
-            model
-        ),
-        body,
-    )
-}
-
-trait LlmProvider: Send + Sync {
-    fn request(
-        &self,
-        connection: &ProviderConnection,
-        conversation: &Conversation,
-        model: &str,
-    ) -> (String, Value);
-    fn authenticate(
-        &self,
-        connection: &ProviderConnection,
-        headers: &mut HeaderMap,
-    ) -> Result<(), String>;
-    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta>;
-}
-struct OllamaProvider;
-struct OpenAiCompatibleProvider;
-struct AnthropicProvider;
-struct GeminiProvider;
-impl LlmProvider for OpenAiCompatibleProvider {
-    fn request(
-        &self,
-        connection: &ProviderConnection,
-        conversation: &Conversation,
-        model: &str,
-    ) -> (String, Value) {
-        openai_request(connection, conversation, model)
-    }
-    fn authenticate(
-        &self,
-        connection: &ProviderConnection,
-        headers: &mut HeaderMap,
-    ) -> Result<(), String> {
-        if !connection.api_key.is_empty() {
-            headers.insert(
-                AUTHORIZATION,
-                HeaderValue::from_str(&format!("Bearer {}", connection.api_key))
-                    .map_err(|e| e.to_string())?,
-            );
-        }
-        Ok(())
-    }
-    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
-        deltas(&ProviderKind::OpenaiCompatible, data)
-    }
-}
-impl LlmProvider for OllamaProvider {
-    fn request(
-        &self,
-        connection: &ProviderConnection,
-        conversation: &Conversation,
-        model: &str,
-    ) -> (String, Value) {
-        ollama_request(connection, conversation, model)
-    }
-    fn authenticate(
-        &self,
-        _connection: &ProviderConnection,
-        _headers: &mut HeaderMap,
-    ) -> Result<(), String> {
-        Ok(())
-    }
-    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
-        deltas(&ProviderKind::Ollama, data)
-    }
-}
-impl LlmProvider for AnthropicProvider {
-    fn request(
-        &self,
-        connection: &ProviderConnection,
-        conversation: &Conversation,
-        model: &str,
-    ) -> (String, Value) {
-        anthropic_request(connection, conversation, model)
-    }
-    fn authenticate(
-        &self,
-        connection: &ProviderConnection,
-        headers: &mut HeaderMap,
-    ) -> Result<(), String> {
-        headers.insert(
-            "x-api-key",
-            HeaderValue::from_str(&connection.api_key).map_err(|e| e.to_string())?,
-        );
-        headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
-        Ok(())
-    }
-    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
-        deltas(&ProviderKind::Anthropic, data)
-    }
-}
-impl LlmProvider for GeminiProvider {
-    fn request(
-        &self,
-        connection: &ProviderConnection,
-        conversation: &Conversation,
-        model: &str,
-    ) -> (String, Value) {
-        gemini_request(connection, conversation, model)
-    }
-    fn authenticate(
-        &self,
-        connection: &ProviderConnection,
-        headers: &mut HeaderMap,
-    ) -> Result<(), String> {
-        headers.insert(
-            "x-goog-api-key",
-            HeaderValue::from_str(&connection.api_key).map_err(|e| e.to_string())?,
-        );
-        Ok(())
-    }
-    fn parse_deltas(&self, data: &str) -> Vec<StreamDelta> {
-        deltas(&ProviderKind::Gemini, data)
-    }
-}
-fn adapter(kind: &ProviderKind) -> Box<dyn LlmProvider> {
-    match kind {
-        ProviderKind::Ollama => Box::new(OllamaProvider),
-        ProviderKind::Anthropic => Box::new(AnthropicProvider),
-        ProviderKind::Gemini => Box::new(GeminiProvider),
-        _ => Box::new(OpenAiCompatibleProvider),
-    }
-}
-
-fn deltas(kind: &ProviderKind, data: &str) -> Vec<StreamDelta> {
-    if data == "[DONE]" {
-        return vec![];
-    }
-    let Ok(value) = serde_json::from_str::<Value>(data) else {
-        return vec![];
+    let base = if matches!(connection.kind, ProviderKind::Ollama) {
+        base.strip_suffix("/v1").unwrap_or(base)
+    } else {
+        base
     };
-    match kind {
-        ProviderKind::Ollama => [("/message/thinking", true), ("/message/content", false)]
-            .into_iter()
-            .filter_map(|(pointer, reasoning)| {
-                value
-                    .pointer(pointer)
-                    .and_then(Value::as_str)
-                    .and_then(|text| {
-                        (!text.is_empty()).then(|| {
-                            if reasoning {
-                                StreamDelta::Reasoning(text.into())
-                            } else {
-                                StreamDelta::Content(text.into())
-                            }
-                        })
-                    })
-            })
-            .collect(),
-        ProviderKind::Anthropic => {
-            let pointer =
-                if value.pointer("/delta/type").and_then(Value::as_str) == Some("thinking_delta") {
-                    "/delta/thinking"
-                } else {
-                    "/delta/text"
-                };
-            value
-                .pointer(pointer)
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .map(|text| {
-                    if pointer.ends_with("thinking") {
-                        StreamDelta::Reasoning(text.into())
-                    } else {
-                        StreamDelta::Content(text.into())
-                    }
-                })
-                .into_iter()
-                .collect()
-        }
-        ProviderKind::Gemini => value
-            .pointer("/candidates/0/content/parts")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|part| {
-                let text = part.get("text").and_then(Value::as_str)?;
-                (!text.is_empty()).then(|| {
-                    if part.get("thought").and_then(Value::as_bool) == Some(true) {
-                        StreamDelta::Reasoning(text.into())
-                    } else {
-                        StreamDelta::Content(text.into())
-                    }
-                })
-            })
-            .collect(),
-        _ => {
-            let delta = value.pointer("/choices/0/delta");
-            let reasoning = delta
-                .and_then(|item| {
-                    item.get("reasoning_content")
-                        .or_else(|| item.get("reasoning"))
-                        .or_else(|| item.get("thinking"))
-                })
-                .and_then(Value::as_str);
-            let content = delta
-                .and_then(|item| item.get("content"))
-                .and_then(Value::as_str);
-            reasoning
-                .filter(|text| !text.is_empty())
-                .map(|text| StreamDelta::Reasoning(text.into()))
-                .into_iter()
-                .chain(
-                    content
-                        .filter(|text| !text.is_empty())
-                        .map(|text| StreamDelta::Content(text.into())),
-                )
-                .collect()
-        }
+    format!("{base}/")
+}
+
+fn service_target(connection: &ProviderConnection, model: &str) -> ServiceTarget {
+    ServiceTarget {
+        endpoint: Endpoint::from_owned(normalized_base_url(connection)),
+        auth: if matches!(connection.kind, ProviderKind::Ollama) || connection.api_key.is_empty() {
+            AuthData::None
+        } else {
+            AuthData::from_single(connection.api_key.clone())
+        },
+        model: ModelIden::new(adapter_kind(&connection.kind), model.to_owned()),
     }
+}
+
+fn reasoning_effort(kind: &ProviderKind, mode: &str) -> ReasoningEffort {
+    if mode == "off" {
+        return ReasoningEffort::Zero;
+    }
+    if matches!(kind, ProviderKind::Ollama) {
+        // Ollama models commonly accept a boolean `think` value. A budget makes
+        // genai emit `think: true`, while named efforts emit string values.
+        return ReasoningEffort::Budget(1);
+    }
+    match mode {
+        "low" => ReasoningEffort::Low,
+        "medium" => ReasoningEffort::Medium,
+        "high" => ReasoningEffort::High,
+        "maximum" => ReasoningEffort::Max,
+        _ => ReasoningEffort::Medium,
+    }
+}
+
+fn chat_options(connection: &ProviderConnection, conversation: &Conversation) -> ChatOptions {
+    let mut options = ChatOptions::default()
+        .with_capture_reasoning_content(true)
+        .with_normalize_reasoning_content(true)
+        .with_reasoning_effort(reasoning_effort(
+            &connection.kind,
+            &conversation.meta.thinking_mode,
+        ));
+    if !connection.headers.is_empty() {
+        options = options.with_extra_headers(GenAiHeaders::from(
+            connection
+                .headers
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect::<Vec<_>>(),
+        ));
+    }
+    options
 }
 
 async fn stream_completion(
@@ -434,36 +218,36 @@ async fn stream_completion(
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
-    let adapter = adapter(&connection.kind);
-    let (url, body) = adapter.request(connection, conversation, model);
-    let mut request_headers = headers(connection)?;
-    adapter.authenticate(connection, &mut request_headers)?;
-    let response = Client::builder()
+    let http_client = HttpClient::builder()
         .timeout(Duration::from_secs(connection.timeout_seconds))
         .build()
-        .map_err(|e| e.to_string())?
-        .post(url)
-        .headers(request_headers)
-        .json(&body)
-        .send()
+        .map_err(|error| error.to_string())?;
+    let client = GenAiClient::builder()
+        .with_reqwest(http_client)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let request = chat_request(conversation);
+    let options = chat_options(connection, conversation);
+    let response = client
+        .exec_chat_stream(service_target(connection, model), request, Some(&options))
         .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let message = response.text().await.unwrap_or_default();
-        return Err(format!("Provider returned {status}: {message}"));
-    }
-    let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
+        .map_err(|error| error.to_string())?;
+    let mut stream = response.stream;
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut stream_failed = false;
-    while let Some(chunk) = stream.next().await {
+    while let Some(event) = stream.next().await {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let bytes = match chunk {
-            Ok(value) => value,
+        let delta = match event {
+            Ok(ChatStreamEvent::Chunk(chunk)) if !chunk.content.is_empty() => {
+                Some(("content", chunk.content))
+            }
+            Ok(ChatStreamEvent::ReasoningChunk(chunk)) if !chunk.content.is_empty() => {
+                Some(("reasoning", chunk.content))
+            }
+            Ok(_) => None,
             Err(error) => {
                 if content.is_empty() && reasoning.is_empty() {
                     return Err(error.to_string());
@@ -472,36 +256,25 @@ async fn stream_completion(
                 break;
             }
         };
-        buffer.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(newline) = buffer.find('\n') {
-            let line = buffer[..newline].trim().to_string();
-            buffer.drain(..=newline);
-            if let Some(data) = line.strip_prefix("data: ") {
-                for delta in adapter.parse_deltas(data) {
-                    let (kind, text) = match delta {
-                        StreamDelta::Content(text) => {
-                            content.push_str(&text);
-                            ("content", text)
-                        }
-                        StreamDelta::Reasoning(text) => {
-                            reasoning.push_str(&text);
-                            ("reasoning", text)
-                        }
-                    };
-                    if let Some(value) = checkpoint.as_mut() {
-                        value.save(&content, &reasoning, true)?
-                    }
-                    let _ = app.emit(
-                        "generation-chunk",
-                        GenerationChunk {
-                            conversation_id: event_id.into(),
-                            kind: kind.into(),
-                            delta: text,
-                        },
-                    );
-                }
-            }
+        let Some((kind, text)) = delta else {
+            continue;
+        };
+        if kind == "content" {
+            content.push_str(&text);
+        } else {
+            reasoning.push_str(&text);
         }
+        if let Some(value) = checkpoint.as_mut() {
+            value.save(&content, &reasoning, true)?
+        }
+        let _ = app.emit(
+            "generation-chunk",
+            GenerationChunk {
+                conversation_id: event_id.into(),
+                kind: kind.into(),
+                delta: text,
+            },
+        );
     }
     let interrupted = stop.load(Ordering::SeqCst) || stream_failed;
     if content.trim().is_empty() {
@@ -842,31 +615,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn separates_ollama_thinking_from_content() {
-        assert_eq!(
-            deltas(
-                &ProviderKind::Ollama,
-                r#"{"message":{"thinking":"checking","content":"answer"}}"#,
-            ),
-            vec![
-                StreamDelta::Reasoning("checking".into()),
-                StreamDelta::Content("answer".into()),
-            ]
-        );
+    fn normalizes_ollama_openai_compatible_base_url() {
+        let connection = ProviderConnection {
+            id: "ollama".into(),
+            name: "Ollama".into(),
+            kind: ProviderKind::Ollama,
+            base_url: "http://127.0.0.1:11434/v1/".into(),
+            api_key: String::new(),
+            models: vec![],
+            default_model: None,
+            headers: Default::default(),
+            timeout_seconds: 120,
+            thinking_modes: vec![],
+            local: true,
+        };
+        assert_eq!(normalized_base_url(&connection), "http://127.0.0.1:11434/");
     }
 
     #[test]
-    fn recognizes_gemini_thought_parts() {
-        assert_eq!(
-            deltas(
-                &ProviderKind::Gemini,
-                r#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"checking"},{"text":"answer"}]}}]}"#,
-            ),
-            vec![
-                StreamDelta::Reasoning("checking".into()),
-                StreamDelta::Content("answer".into()),
-            ]
-        );
+    fn uses_boolean_compatible_reasoning_for_ollama() {
+        assert!(matches!(
+            reasoning_effort(&ProviderKind::Ollama, "medium"),
+            ReasoningEffort::Budget(1)
+        ));
+        assert!(matches!(
+            reasoning_effort(&ProviderKind::Ollama, "off"),
+            ReasoningEffort::Zero
+        ));
     }
 }
 
@@ -904,7 +679,7 @@ pub(crate) async fn list_provider_models(
             endpoint(&connection.base_url, "models")
         }
     };
-    let response = Client::builder()
+    let response = HttpClient::builder()
         .timeout(Duration::from_secs(connection.timeout_seconds))
         .build()
         .map_err(|e| e.to_string())?
