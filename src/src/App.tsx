@@ -6,7 +6,6 @@ import { api, events, type MenuAction } from "./api";
 import { appearanceDefaults, appearanceVariables, fontOptions, type ColorMode, type FontId } from "./appearance";
 import { buildConversationTree, displayDate, errorMessage, estimatedContextWindow, estimatedTokens, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type ConversationNode, type Message, type ProviderInput, type ProviderKind, type SettingsInput } from "./model";
 import { themeOptions } from "./themes";
-import appIcon from "../src-tauri/icons/64x64.png";
 
 const providerLabels:Record<ProviderKind,string>={ollama:"Ollama",openrouter:"OpenRouter",openai:"OpenAI",anthropic:"Anthropic Claude",gemini:"Google Gemini",openai_compatible:"OpenAI-compatible"};
 const providerBase:Record<ProviderKind,string>={ollama:"http://127.0.0.1:11434/v1",openrouter:"https://openrouter.ai/api/v1",openai:"https://api.openai.com/v1",anthropic:"https://api.anthropic.com/v1",gemini:"https://generativelanguage.googleapis.com/v1beta",openai_compatible:""};
@@ -142,7 +141,7 @@ export function App(){
   const appStyle=visibleSettings?appearanceVariables(visibleSettings,systemDark):undefined;
 
   return <main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={appStyle}>
-    {sidebarOpen&&<aside className="sidebar"><header className="brand"><div className="brand-mark"><img src={appIcon}/></div><div><strong>Chatmark</strong><span>Local conversations</span></div><button className="icon" onClick={()=>setSettingsOpen(true)}><Settings/></button></header>
+    {sidebarOpen&&<aside className="sidebar"><header className="brand"><div><strong>Chatmark</strong><span>Local conversations</span></div><button className="icon" onClick={()=>setSettingsOpen(true)}><Settings/></button></header>
       <button className="new-chat" onClick={create}><MessageSquarePlus/>New conversation</button>
       <label className="search"><Search/><input ref={searchRef} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search conversations"/><kbd>⌘K</kbd></label>
       <nav className="sidebar-tabs"><button className={!archiveView?"active":""} onClick={()=>setArchiveView(false)}>Conversations</button><button className={archiveView?"active":""} onClick={()=>setArchiveView(true)}>Archive</button><select title="Sort conversations" value={sortMode} onChange={e=>setSortMode(e.target.value as typeof sortMode)}><option value="updated">Updated</option><option value="created">Created</option><option value="title">Title</option></select></nav>
