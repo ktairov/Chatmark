@@ -441,6 +441,7 @@ mod tests {
                 interrupted: false,
                 input_tokens: None,
                 output_tokens: None,
+                tokens_per_second: None,
                 cost: None,
                 source_message_ids: vec![],
                 compact_prompt: None,

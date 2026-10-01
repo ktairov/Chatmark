@@ -7,7 +7,7 @@ export type Message = {
   id:string; role:MessageRole; content:string; reasoning?:string; created_at:string; author?:string|null;
   provider?:string|null; model?:string|null; thinking_mode?:string|null;
   attachments:Attachment[]; state:MessageState; error?:string|null; interrupted:boolean;
-  input_tokens?:number|null; output_tokens?:number|null; cost?:number|null;
+  input_tokens?:number|null; output_tokens?:number|null; tokens_per_second?:number|null; cost?:number|null;
   source_message_ids:string[]; compact_prompt?:string|null;
   summary_edits?:{content:string;edited_at:string}[];
   inconsistent?:boolean;

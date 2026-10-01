@@ -83,6 +83,8 @@ pub(crate) struct Message {
     #[serde(default)]
     pub output_tokens: Option<u64>,
     #[serde(default)]
+    pub tokens_per_second: Option<f64>,
+    #[serde(default)]
     pub cost: Option<f64>,
     #[serde(default)]
     pub source_message_ids: Vec<String>,
@@ -250,6 +252,8 @@ struct StoredMessageMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    tokens_per_second: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     cost: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     source_message_ids: Vec<String>,
@@ -278,6 +282,7 @@ impl From<&Message> for StoredMessageMeta {
             interrupted: value.interrupted,
             input_tokens: value.input_tokens,
             output_tokens: value.output_tokens,
+            tokens_per_second: value.tokens_per_second,
             cost: value.cost,
             source_message_ids: value.source_message_ids.clone(),
             compact_prompt: value.compact_prompt.clone(),
@@ -305,6 +310,7 @@ impl StoredMessageMeta {
             interrupted: self.interrupted,
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
+            tokens_per_second: self.tokens_per_second,
             cost: self.cost,
             source_message_ids: self.source_message_ids,
             compact_prompt: self.compact_prompt,
@@ -593,6 +599,7 @@ pub(crate) fn append_to_root(
         interrupted: input.interrupted,
         input_tokens: None,
         output_tokens: None,
+        tokens_per_second: None,
         cost: None,
         source_message_ids: vec![],
         compact_prompt: None,
@@ -821,6 +828,7 @@ pub(crate) fn append_with_unlock(
         interrupted: input.interrupted,
         input_tokens: None,
         output_tokens: None,
+        tokens_per_second: None,
         cost: None,
         source_message_ids: vec![],
         compact_prompt: None,
@@ -1018,6 +1026,7 @@ pub(crate) fn apply_compact(
         interrupted: false,
         input_tokens: Some(input_tokens),
         output_tokens: Some(output_tokens),
+        tokens_per_second: None,
         cost: None,
         source_message_ids: message_ids,
         compact_prompt: Some(prompt),
@@ -1233,6 +1242,7 @@ mod tests {
                 interrupted: false,
                 input_tokens: None,
                 output_tokens: None,
+                tokens_per_second: None,
                 cost: None,
                 source_message_ids: vec![],
                 compact_prompt: None,
@@ -1281,6 +1291,7 @@ mod tests {
             interrupted: false,
             input_tokens: None,
             output_tokens: None,
+            tokens_per_second: None,
             cost: None,
             source_message_ids: vec![],
             compact_prompt: None,

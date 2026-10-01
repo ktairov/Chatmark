@@ -18,7 +18,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, State};
 
@@ -48,6 +48,14 @@ struct GenerationChunk {
 struct GenerationStatus {
     conversation_id: String,
     status: String,
+}
+
+struct CompletionResult {
+    content: String,
+    interrupted: bool,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    tokens_per_second: Option<f64>,
 }
 
 struct StreamCheckpoint<'a> {
@@ -188,6 +196,7 @@ fn reasoning_effort(kind: &ProviderKind, mode: &str) -> ReasoningEffort {
 
 fn chat_options(connection: &ProviderConnection, conversation: &Conversation) -> ChatOptions {
     let mut options = ChatOptions::default()
+        .with_capture_usage(true)
         .with_capture_reasoning_content(true)
         .with_normalize_reasoning_content(true)
         .with_reasoning_effort(reasoning_effort(
@@ -214,7 +223,7 @@ async fn stream_completion(
     event_id: &str,
     stop: &AtomicBool,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
-) -> Result<(String, String, bool), String> {
+) -> Result<CompletionResult, String> {
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
@@ -236,6 +245,9 @@ async fn stream_completion(
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut stream_failed = false;
+    let mut first_token_at = None;
+    let mut input_tokens = None;
+    let mut output_tokens = None;
     while let Some(event) = stream.next().await {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -246,6 +258,15 @@ async fn stream_completion(
             }
             Ok(ChatStreamEvent::ReasoningChunk(chunk)) if !chunk.content.is_empty() => {
                 Some(("reasoning", chunk.content))
+            }
+            Ok(ChatStreamEvent::End(end)) => {
+                if let Some(usage) = end.captured_usage {
+                    input_tokens = usage.prompt_tokens.and_then(|value| value.try_into().ok());
+                    output_tokens = usage
+                        .completion_tokens
+                        .and_then(|value| value.try_into().ok());
+                }
+                None
             }
             Ok(_) => None,
             Err(error) => {
@@ -259,6 +280,7 @@ async fn stream_completion(
         let Some((kind, text)) = delta else {
             continue;
         };
+        first_token_at.get_or_insert_with(Instant::now);
         if kind == "content" {
             content.push_str(&text);
         } else {
@@ -287,7 +309,20 @@ async fn stream_completion(
     if let Some(value) = checkpoint.as_mut() {
         value.save(&content, &reasoning, interrupted)?
     }
-    Ok((content, reasoning, interrupted))
+    let measured_output_tokens = output_tokens.unwrap_or_else(|| {
+        ((content.chars().count() + reasoning.chars().count()) as u64).div_ceil(4)
+    });
+    let tokens_per_second = first_token_at.and_then(|started| {
+        let seconds = started.elapsed().as_secs_f64();
+        (seconds > 0.0).then_some(measured_output_tokens as f64 / seconds)
+    });
+    Ok(CompletionResult {
+        content,
+        interrupted,
+        input_tokens,
+        output_tokens: Some(measured_output_tokens),
+        tokens_per_second,
+    })
 }
 
 #[tauri::command]
@@ -334,6 +369,7 @@ pub(crate) async fn generate_reply(
         interrupted: true,
         input_tokens: None,
         output_tokens: None,
+        tokens_per_second: None,
         cost: None,
         source_message_ids: vec![],
         compact_prompt: None,
@@ -379,7 +415,7 @@ pub(crate) async fn generate_reply(
         .lock()
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .remove(&conversation_id);
-    let (_, _, interrupted) = match completion {
+    let completion = match completion {
         Ok(value) => value,
         Err(error) => {
             conversation.messages[message_index].error = Some(error.clone());
@@ -388,6 +424,11 @@ pub(crate) async fn generate_reply(
             return Err(error);
         }
     };
+    let interrupted = completion.interrupted;
+    conversation.messages[message_index].input_tokens = completion.input_tokens;
+    conversation.messages[message_index].output_tokens = completion.output_tokens;
+    conversation.messages[message_index].tokens_per_second = completion.tokens_per_second;
+    save_loaded(&root, &conversation, &unlocks)?;
     let _ = app.emit(
         "generation-status",
         GenerationStatus {
@@ -440,7 +481,7 @@ pub(crate) async fn continue_reply(
         .ok_or("Choose a model first.")?;
     let mut request = conversation.clone();
     request.messages.truncate(index + 1);
-    request.messages.push(crate::conversations::Message{id:uuid::Uuid::new_v4().to_string(),role:MessageRole::User,content:"Continue the immediately preceding assistant response exactly where it stopped. Do not repeat existing text and do not add a preamble.".into(),reasoning:String::new(),created_at:chrono::Utc::now().to_rfc3339(),author:None,provider:None,model:None,thinking_mode:None,attachments:vec![],state:MessageState::Active,error:None,interrupted:false,input_tokens:None,output_tokens:None,cost:None,source_message_ids:vec![],compact_prompt:None,summary_edits:vec![],inconsistent:false});
+    request.messages.push(crate::conversations::Message{id:uuid::Uuid::new_v4().to_string(),role:MessageRole::User,content:"Continue the immediately preceding assistant response exactly where it stopped. Do not repeat existing text and do not add a preamble.".into(),reasoning:String::new(),created_at:chrono::Utc::now().to_rfc3339(),author:None,provider:None,model:None,thinking_mode:None,attachments:vec![],state:MessageState::Active,error:None,interrupted:false,input_tokens:None,output_tokens:None,tokens_per_second:None,cost:None,source_message_ids:vec![],compact_prompt:None,summary_edits:vec![],inconsistent:false});
     let stop = Arc::new(AtomicBool::new(false));
     generations
         .running
@@ -479,10 +520,14 @@ pub(crate) async fn continue_reply(
         .lock()
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .remove(&conversation_id);
-    let (_, _, interrupted) = completion?;
+    let completion = completion?;
+    let interrupted = completion.interrupted;
     conversation.messages[index].provider = Some(provider_id);
     conversation.messages[index].model = Some(model);
     conversation.messages[index].thinking_mode = Some(conversation.meta.thinking_mode.clone());
+    conversation.messages[index].input_tokens = completion.input_tokens;
+    conversation.messages[index].output_tokens = completion.output_tokens;
+    conversation.messages[index].tokens_per_second = completion.tokens_per_second;
     save_loaded(&root, &conversation, &unlocks)?;
     let _ = app.emit(
         "generation-status",
@@ -572,15 +617,15 @@ pub(crate) async fn compact_range(
         .lock()
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .remove(&operation_id);
-    let (summary, _, interrupted) = completion?;
-    if interrupted {
+    let completion = completion?;
+    if completion.interrupted {
         return Err("Compact was stopped; the original messages were not changed.".into());
     }
     let compacted = apply_compact(
         &root,
         &conversation_id,
         message_ids,
-        summary,
+        completion.content,
         prompt,
         &unlocks,
     )?;
