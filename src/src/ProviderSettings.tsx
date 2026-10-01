@@ -22,7 +22,7 @@ const thinking: Record<ProviderKind, string[]> = {
 export const newProvider = (): ProviderInput => ({
   id: crypto.randomUUID(), name: "Ollama", kind: "ollama", base_url: bases.ollama,
   api_key: "", remove_api_key: false, models: [], default_model: null,
-  headers: {}, timeout_seconds: 120, thinking_modes: thinking.ollama, local: true,
+  headers: {}, timeout_seconds: 120, thinking_modes: thinking.ollama, local: true, context_windows: {},
 });
 
 type Props = {
@@ -82,6 +82,15 @@ export function ProviderSettings({ draft, saved, onChange }: Props) {
     onChange({ ...draft, providers: draft.providers.map((provider, index) => index === selectedIndex ? nextProvider : provider), default_provider: clearDefault ? null : draft.default_provider, default_model: clearDefault ? null : draft.default_model });
   }
 
+  function setContextWindow(model: string, raw: string) {
+    if (!selected) return;
+    const context_windows = { ...selected.context_windows };
+    const limit = Number(raw);
+    if (Number.isSafeInteger(limit) && limit > 0) context_windows[model] = limit;
+    else delete context_windows[model];
+    replaceProvider({ ...selected, context_windows });
+  }
+
   async function loadModels() {
     if (!selected) return;
     setLoading(true); setLoadError("");
@@ -110,6 +119,7 @@ export function ProviderSettings({ draft, saved, onChange }: Props) {
         <div className="provider-model-list">{filtered.map(model => <label key={model} className="provider-model-row"><input type="checkbox" checked={selectedModels.includes(model)} onChange={() => toggleModel(model)}/><span title={model}>{model}</span>{selectedModels.includes(model) && <Check/>}</label>)}{(catalog || selectedModels.length > 0) && !filtered.length && <p className="provider-no-results">No models match this search.</p>}</div>
         <form className="provider-manual" onSubmit={event => { event.preventDefault(); const model = manualModel.trim(); if (model && !selectedModels.includes(model)) toggleModel(model); setManualModel(""); }}><input aria-label="Model ID" placeholder="Or enter a model ID manually" value={manualModel} onChange={event => setManualModel(event.target.value)}/><button disabled={!manualModel.trim()}>Add</button></form>
         {!!selectedModels.length && <label className="provider-specific-default">Preferred model for this provider<select value={selected.default_model || ""} onChange={event => replaceProvider({ ...selected, default_model: event.target.value || null })}><option value="">No preference</option>{selectedModels.map(model => <option key={model} value={model}>{model}</option>)}</select></label>}
+        {!!selectedModels.length && <details className="provider-context-overrides"><summary>Context window overrides</summary><p>Optional fallback when the provider does not report its allocated context. Tokens, not characters.</p>{selectedModels.map(model => <label key={model}><span title={model}>{model}</span><input type="number" min="1" step="1" placeholder="Unknown" aria-label={`Context window for ${model}`} value={selected.context_windows?.[model] || ""} onChange={event => setContextWindow(model, event.target.value)}/></label>)}</details>}
       </> : <div className="provider-empty"><p>Select a provider or add a new one.</p></div>}</div>
     </div>
     {editing && selected && <div className="modal-backdrop provider-editor-backdrop" onMouseDown={event => event.target === event.currentTarget && setEditing(false)}><section className="provider-editor" role="dialog" aria-modal="true" aria-label="Configure provider"><header><h3>Configure provider</h3><button className="icon" aria-label="Close" onClick={() => setEditing(false)}><X/></button></header><div className="provider-editor-body">

@@ -68,4 +68,13 @@ describe("provider model selection", () => {
     await act(async () => { host.querySelector<HTMLInputElement>(".provider-model-row input")!.click(); });
     expect(latest.providers.at(-1)?.models).toEqual(["acme/first"]);
   });
+
+  it("stores a manual context window for a selected model", async () => {
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Context window for old-model"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "32768");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(latest.providers[0].context_windows).toEqual({"old-model": 32768});
+  });
 });

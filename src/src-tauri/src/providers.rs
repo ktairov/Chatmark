@@ -671,6 +671,7 @@ mod tests {
             base_url: "http://127.0.0.1:11434/v1/".into(),
             api_key: String::new(),
             models: vec![],
+            context_windows: Default::default(),
             default_model: None,
             headers: Default::default(),
             timeout_seconds: 120,
@@ -690,6 +691,21 @@ mod tests {
             reasoning_effort(&ProviderKind::Ollama, "off"),
             ReasoningEffort::Zero
         ));
+    }
+
+    #[test]
+    fn separates_allocated_context_from_model_capability() {
+        let running = serde_json::json!({"models":[
+            {"name":"other", "context_length":4096},
+            {"name":"gemma4:26b", "context_length":32768}
+        ]});
+        let details = serde_json::json!({"model_info":{"gemma4.context_length":262144}});
+        let result = model_context_from_responses("gemma4:26b", &running, &details);
+        assert_eq!(result.allocated_context, Some(32768));
+        assert_eq!(result.model_limit, Some(262144));
+        let unloaded = model_context_from_responses("gemma4:26b", &Value::Null, &details);
+        assert_eq!(unloaded.allocated_context, None);
+        assert_eq!(unloaded.model_limit, Some(262144));
     }
 }
 
@@ -727,6 +743,7 @@ pub(crate) async fn preview_provider_models(
                 .unwrap_or(saved_key)
         },
         models: input.models,
+        context_windows: input.context_windows,
         default_model: input.default_model,
         headers: input.headers,
         timeout_seconds: input.timeout_seconds,
@@ -747,6 +764,87 @@ pub(crate) async fn preview_provider_models(
 pub(crate) struct ModelCatalog {
     provider_id: String,
     models: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ModelContext {
+    allocated_context: Option<u64>,
+    model_limit: Option<u64>,
+}
+
+fn model_context_from_responses(model: &str, running: &Value, details: &Value) -> ModelContext {
+    let allocated_context = running
+        .get("models")
+        .and_then(Value::as_array)
+        .and_then(|models| {
+            models.iter().find(|item| {
+                item.get("name")
+                    .or_else(|| item.get("model"))
+                    .and_then(Value::as_str)
+                    == Some(model)
+            })
+        })
+        .and_then(|item| item.get("context_length"))
+        .and_then(Value::as_u64)
+        .filter(|limit| *limit > 0);
+    let model_limit = details
+        .get("model_info")
+        .and_then(Value::as_object)
+        .and_then(|info| {
+            info.iter()
+                .filter(|(key, _)| key.ends_with(".context_length"))
+                .filter_map(|(_, value)| value.as_u64())
+                .filter(|limit| *limit > 0)
+                .max()
+        });
+    ModelContext {
+        allocated_context,
+        model_limit,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn get_model_context(
+    provider_id: String,
+    model: String,
+    app: AppHandle,
+) -> Result<ModelContext, String> {
+    let connection = provider(&app, &provider_id)?;
+    if !matches!(connection.kind, ProviderKind::Ollama) || model.is_empty() {
+        return Ok(ModelContext {
+            allocated_context: None,
+            model_limit: None,
+        });
+    }
+    let base = normalized_base_url(&connection);
+    let client = HttpClient::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let request_headers = headers(&connection)?;
+    let running = client
+        .get(endpoint(&base, "api/ps"))
+        .headers(request_headers.clone())
+        .send();
+    let details = client
+        .post(endpoint(&base, "api/show"))
+        .headers(request_headers)
+        .json(&serde_json::json!({"model": model}))
+        .send();
+    let (running, details) = futures_util::join!(running, details);
+    let running = match running {
+        Ok(response) if response.status().is_success() => {
+            response.json::<Value>().await.unwrap_or(Value::Null)
+        }
+        _ => Value::Null,
+    };
+    let details = match details {
+        Ok(response) if response.status().is_success() => {
+            response.json::<Value>().await.unwrap_or(Value::Null)
+        }
+        _ => Value::Null,
+    };
+    Ok(model_context_from_responses(&model, &running, &details))
 }
 
 #[tauri::command]

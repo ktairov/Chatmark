@@ -29,6 +29,7 @@ export type Provider = {
   id:string; name:string; kind:ProviderKind; base_url:string; has_api_key:boolean;
   models:string[]; default_model?:string|null; headers:Record<string,string>;
   timeout_seconds:number; thinking_modes:string[]; local:boolean;
+  context_windows?:Record<string,number>;
 };
 export type ProviderInput = Omit<Provider,"id"|"has_api_key"> & {
   id?:string|null; api_key?:string|null; remove_api_key:boolean;
@@ -69,15 +70,6 @@ export function estimatedTokens(conversation:Conversation):number{
   const system=conversation.context.include_system_prompt?conversation.system_prompt.length:0;
   const messages=visibleMessages(conversation).filter(message=>conversation.context.include_summaries||message.role!=="summary");
   return Math.ceil((system+messages.reduce((sum,message)=>sum+message.content.length,0))/4);
-}
-
-export function estimatedContextWindow(model?:string|null):number{
-  const name=(model||"").toLowerCase();
-  if(name.includes("gemini"))return 1_000_000;
-  if(name.includes("claude"))return 200_000;
-  if(name.includes("gpt-4.1")||name.includes("gpt-5"))return 1_000_000;
-  if(name.includes("gpt-4")||name.includes("qwen")||name.includes("llama"))return 128_000;
-  return 128_000;
 }
 
 export function displayDate(value:string):string{

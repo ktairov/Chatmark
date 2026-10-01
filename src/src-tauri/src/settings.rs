@@ -39,6 +39,8 @@ pub(crate) struct ProviderConnection {
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default)]
+    pub context_windows: BTreeMap<String, u64>,
+    #[serde(default)]
     pub default_model: Option<String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
@@ -125,6 +127,7 @@ pub(crate) struct ProviderView {
     pub base_url: String,
     pub has_api_key: bool,
     pub models: Vec<String>,
+    pub context_windows: BTreeMap<String, u64>,
     pub default_model: Option<String>,
     pub headers: BTreeMap<String, String>,
     pub timeout_seconds: u64,
@@ -141,6 +144,7 @@ impl From<&ProviderConnection> for ProviderView {
             base_url: value.base_url.clone(),
             has_api_key: !value.api_key.is_empty(),
             models: value.models.clone(),
+            context_windows: value.context_windows.clone(),
             default_model: value.default_model.clone(),
             headers: value.headers.clone(),
             timeout_seconds: value.timeout_seconds,
@@ -179,6 +183,8 @@ pub(crate) struct ProviderInput {
     pub remove_api_key: bool,
     #[serde(default)]
     pub models: Vec<String>,
+    #[serde(default)]
+    pub context_windows: BTreeMap<String, u64>,
     pub default_model: Option<String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
@@ -248,6 +254,7 @@ fn defaults(app: &AppHandle) -> StoredSettings {
             base_url: "http://127.0.0.1:11434/v1".into(),
             api_key: String::new(),
             models: vec![],
+            context_windows: BTreeMap::new(),
             default_model: None,
             headers: BTreeMap::new(),
             timeout_seconds: 120,
@@ -454,6 +461,11 @@ pub(crate) fn save_settings(
                         .unwrap_or(old_key)
                 },
                 models: value.models,
+                context_windows: value
+                    .context_windows
+                    .into_iter()
+                    .filter(|(_, limit)| *limit > 0)
+                    .collect(),
                 default_model: value.default_model,
                 headers: value.headers,
                 timeout_seconds: value.timeout_seconds.max(1),
@@ -587,6 +599,7 @@ mod tests {
             base_url: "http://localhost:11434/v1".into(),
             api_key: "original-key".into(),
             models: vec!["old-model".into()],
+            context_windows: BTreeMap::new(),
             default_model: Some("old-model".into()),
             headers: BTreeMap::new(),
             timeout_seconds: 120,

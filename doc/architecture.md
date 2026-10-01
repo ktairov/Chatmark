@@ -27,11 +27,12 @@ Markdown workspace, settings.json, API провайдеров
 | [ProviderSettings.tsx](../src/src/ProviderSettings.tsx) | Отдельная конфигурация подключения и поиск/выбор моделей из временного каталога |
 | [TagEditor.tsx](../src/src/TagEditor.tsx) | Назначение тегов, выбор существующих и построение списка тегов workspace из метаданных чатов |
 | [BranchSource.tsx](../src/src/BranchSource.tsx) | Строка происхождения ветки в sidebar и отложенная загрузка текста сообщения для подсказки |
+| [ContextPanel.tsx](../src/src/ContextPanel.tsx) | Оценка заполнения контекста и раздельный показ выделенного окна и паспортного предела модели |
 | [appearance.ts](../src/src/appearance.ts), [themes.ts](../src/src/themes.ts) | Шрифты, темы и CSS-переменные |
 | [styles.css](../src/src/styles.css), [sidebar-menu.css](../src/src/sidebar-menu.css), [markdown.css](../src/src/markdown.css) | Основная раскладка, sidebar/контекстные меню и рендеринг содержимого |
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
 | [conversations.rs](../src/src-tauri/src/conversations.rs) | Модель, Markdown-парсер, файловые операции, поиск, папки, ветки, Compact и перенос |
-| [providers.rs](../src/src-tauri/src/providers.rs) | Адаптеры genai, контекст запроса, streaming, продолжение, Compact и список моделей |
+| [providers.rs](../src/src-tauri/src/providers.rs) | Адаптеры genai, контекст запроса, streaming, продолжение, Compact, список моделей и сведения о контексте Ollama |
 | [settings.rs](../src/src-tauri/src/settings.rs) | Настройки, ключи, представление без секретов и переключение workspace |
 | [crypto.rs](../src/src-tauri/src/crypto.rs) | Пароли, ключи в памяти, шифрование тела и assets |
 | [attachments.rs](../src/src-tauri/src/attachments.rs) | Копирование вложений, внешние ссылки, перенос assets при ветвлении |
@@ -58,6 +59,8 @@ App сейчас отдельно держит draft настроек, preview �
 При отправке интерфейс сохраняет конфигурацию разговора, добавляет пользовательское сообщение, затем вызывает `generate_reply`. Rust создаёт сообщение assistant с `interrupted: true` до запроса. `chat_request` собирает активные сообщения, исключает Note и явно исключённые ID, учитывает параметры system prompt и summary.
 
 `genai` получает ServiceTarget с адаптером, адресом и авторизацией. Ollama использует нативный адаптер: для генерации `/v1` удаляется из Base URL. Список моделей при стандартной конфигурации запрашивается через совместимый `/v1/models`. Для экрана Providers команда `preview_provider_models` получает каталог из несохранённой конфигурации, при необходимости подставляя уже сохранённый ключ по ID; результат не записывается в настройки. Выбранные модели — отдельное поле `models`.
+
+Команда `get_model_context` для Ollama обращается к нативным `/api/ps` и `/api/show`. Первое значение — реально выделенное окно только для запущенной модели, второе — максимум по метаданным модели. Размер не угадывается по имени: когда выделенное окно недоступно, UI берёт необязательный ручной `context_windows[model]` из настроек провайдера или показывает Unknown. Запрос выполняется при открытии панели, смене модели, завершении генерации и ручном обновлении.
 
 Каждый content/reasoning chunk дописывается в ответ, сохраняется через `StreamCheckpoint` и передаётся в событии `generation-chunk`. Интерфейс накапливает эти строки в отдельной streaming-карточке. После завершения возвращается сохранённый Conversation со статистикой.
 

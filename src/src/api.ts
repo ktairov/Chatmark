@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, ProviderInput, SettingsInput } from "./model";
 
 export type ModelCatalog = {provider_id:string;models:string[]};
+export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
@@ -38,6 +39,7 @@ export const api={
   providerModels:(providerId:string)=>invoke<string[]>("list_provider_models",{providerId}),
   previewProviderModels:(input:ProviderInput)=>invoke<string[]>("preview_provider_models",{input}),
   refreshOllamaModels:()=>invoke<ModelCatalog[]>("refresh_ollama_models"),
+  modelContext:(providerId:string,model:string)=>invoke<ModelContext>("get_model_context",{providerId,model}),
   restoreCompact:(id:string,summaryId:string)=>invoke<Conversation>("restore_compact",{id,summaryId}),
   encrypt:(id:string,password:string)=>invoke<Conversation>("encrypt_conversation",{id,password}),
   unlock:(id:string,password:string)=>invoke<Conversation>("unlock_conversation",{id,password}),

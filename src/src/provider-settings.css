@@ -41,6 +41,12 @@
 .provider-manual { display: flex; gap: 6px; margin-top: 10px; }
 .provider-manual input { min-width: 0; }
 .provider-specific-default { display: grid; gap: 5px; margin-top: 12px; color: var(--muted); font-size: 11px; }
+.provider-context-overrides { margin-top: 13px; color: var(--muted); font-size: 11px; }
+.provider-context-overrides summary { cursor: pointer; }
+.provider-context-overrides p { line-height: 1.4; }
+.provider-context-overrides label { display: grid; grid-template-columns: minmax(0, 1fr) 105px; align-items: center; gap: 8px; margin-top: 8px; }
+.provider-context-overrides label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-context-overrides input { min-width: 0; }
 .provider-editor-backdrop { z-index: 25; }
 .provider-editor { width: min(500px, calc(100vw - 40px)); max-height: min(720px, calc(100vh - 40px)); display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--panel); box-shadow: 0 24px 80px #0005; overflow: hidden; }
 .settings-body .provider-editor { padding: 0; border: 1px solid var(--line-strong); }
