@@ -310,6 +310,10 @@ pub(crate) fn lock_conversation(id: String, unlocks: State<UnlockedChats>) -> Re
 
 #[tauri::command]
 pub(crate) fn lock_all_conversations(unlocks: State<UnlockedChats>) -> Result<(), String> {
+    lock_all(&unlocks)
+}
+
+pub(crate) fn lock_all(unlocks: &UnlockedChats) -> Result<(), String> {
     unlocks
         .keys
         .lock()
@@ -421,6 +425,7 @@ mod tests {
                 thinking_mode: "off".into(),
                 tags: vec![],
                 pinned: false,
+                folder: String::new(),
                 attachment_count: 0,
                 crypto: None,
             },

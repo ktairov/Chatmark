@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use crate::{conversations::ensure_layout, state::WorkspaceState};
+use crate::{conversations::ensure_layout, crypto::UnlockedChats, state::WorkspaceState};
 
 pub(crate) const DEFAULT_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
@@ -53,6 +53,8 @@ fn default_timeout() -> u64 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredSettings {
     workspace_root: String,
+    #[serde(default)]
+    workspace_roots: Vec<String>,
     #[serde(default)]
     providers: Vec<ProviderConnection>,
     #[serde(default = "default_compact_prompt")]
@@ -143,6 +145,7 @@ impl From<&ProviderConnection> for ProviderView {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct SettingsView {
     pub workspace_root: String,
+    pub workspace_roots: Vec<String>,
     pub providers: Vec<ProviderView>,
     pub compact_prompt: String,
     pub color_mode: String,
@@ -180,6 +183,8 @@ pub(crate) struct ProviderInput {
 #[derive(Debug, Deserialize)]
 pub(crate) struct SettingsInput {
     pub workspace_root: String,
+    #[serde(default)]
+    pub workspace_roots: Vec<String>,
     pub providers: Vec<ProviderInput>,
     pub compact_prompt: String,
     pub color_mode: String,
@@ -216,8 +221,10 @@ fn default_root(app: &AppHandle) -> PathBuf {
 }
 
 fn defaults(app: &AppHandle) -> StoredSettings {
+    let workspace_root = default_root(app).to_string_lossy().into_owned();
     StoredSettings {
-        workspace_root: default_root(app).to_string_lossy().into_owned(),
+        workspace_root: workspace_root.clone(),
+        workspace_roots: vec![workspace_root],
         providers: vec![ProviderConnection {
             id: Uuid::new_v4().to_string(),
             name: "Ollama".into(),
@@ -272,8 +279,15 @@ fn write(app: &AppHandle, settings: &StoredSettings) -> Result<(), String> {
 }
 
 fn view(settings: &StoredSettings) -> SettingsView {
+    let mut workspace_roots = settings.workspace_roots.clone();
+    if !workspace_roots.contains(&settings.workspace_root) {
+        workspace_roots.push(settings.workspace_root.clone());
+    }
+    workspace_roots.sort();
+    workspace_roots.dedup();
     SettingsView {
         workspace_root: settings.workspace_root.clone(),
+        workspace_roots,
         providers: settings.providers.iter().map(ProviderView::from).collect(),
         compact_prompt: settings.compact_prompt.clone(),
         color_mode: settings.color_mode.clone(),
@@ -337,6 +351,7 @@ pub(crate) fn save_settings(
     input: SettingsInput,
     app: AppHandle,
     state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
 ) -> Result<SettingsView, String> {
     let previous = read(&app)?;
     let root = Path::new(&input.workspace_root)
@@ -378,6 +393,16 @@ pub(crate) fn save_settings(
         .collect();
     let settings = StoredSettings {
         workspace_root: root.to_string_lossy().into_owned(),
+        workspace_roots: {
+            let mut roots = input.workspace_roots;
+            let active = root.to_string_lossy().into_owned();
+            if !roots.contains(&active) {
+                roots.push(active);
+            }
+            roots.sort();
+            roots.dedup();
+            roots
+        },
         providers,
         compact_prompt: if input.compact_prompt.trim().is_empty() {
             DEFAULT_COMPACT_PROMPT.into()
@@ -423,8 +448,37 @@ pub(crate) fn save_settings(
         content_font_size: input.content_font_size.clamp(13, 26),
         content_width: input.content_width.clamp(560, 1400),
     };
+    let workspace_changed = previous.workspace_root != settings.workspace_root;
     write(&app, &settings)?;
     state.set_root(root)?;
+    if workspace_changed {
+        crate::crypto::lock_all(&unlocks)?;
+    }
+    Ok(view(&settings))
+}
+
+#[tauri::command]
+pub(crate) fn switch_workspace(
+    path: String,
+    app: AppHandle,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<SettingsView, String> {
+    let mut settings = read(&app)?;
+    let root = Path::new(&path)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(&path));
+    ensure_layout(&root)?;
+    let root_string = root.to_string_lossy().into_owned();
+    settings.workspace_root = root_string.clone();
+    if !settings.workspace_roots.contains(&root_string) {
+        settings.workspace_roots.push(root_string);
+    }
+    settings.workspace_roots.sort();
+    settings.workspace_roots.dedup();
+    write(&app, &settings)?;
+    state.set_root(root)?;
+    crate::crypto::lock_all(&unlocks)?;
     Ok(view(&settings))
 }
 

@@ -12,10 +12,10 @@ mod state;
 
 use attachments::attach_file;
 use conversations::{
-    append_message, compact_messages, create_conversation, delete_conversation,
-    export_conversation, fork_conversation, import_conversation, list_conversations,
-    load_conversation, restore_compact, save_conversation, search_conversations,
-    set_conversation_archived,
+    append_message, compact_messages, create_conversation, create_conversation_folder,
+    delete_conversation, export_conversation, fork_conversation, import_conversation,
+    list_conversation_folders, list_conversations, load_conversation, move_conversation_to_folder,
+    restore_compact, save_conversation, search_conversations, set_conversation_archived,
 };
 use crypto::{
     change_conversation_password, encrypt_conversation, lock_all_conversations, lock_conversation,
@@ -26,7 +26,7 @@ use providers::{
     compact_range, continue_reply, generate_reply, list_provider_models, stop_generation,
     GenerationState,
 };
-use settings::{export_settings, get_settings, save_settings};
+use settings::{export_settings, get_settings, save_settings, switch_workspace};
 use state::{LifecycleState, WorkspaceState};
 
 #[cfg(target_os = "macos")]
@@ -72,6 +72,9 @@ pub fn run() {
             save_settings,
             export_settings,
             list_conversations,
+            list_conversation_folders,
+            create_conversation_folder,
+            move_conversation_to_folder,
             search_conversations,
             load_conversation,
             create_conversation,
@@ -96,6 +99,7 @@ pub fn run() {
             lock_all_conversations,
             change_conversation_password,
             remove_conversation_encryption,
+            switch_workspace,
             hide_main_window,
             exit_app
         ])

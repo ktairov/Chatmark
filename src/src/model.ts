@@ -17,7 +17,7 @@ export type ConversationMeta = {
   archived:boolean; encrypted:boolean; parent_conversation_id?:string|null;
   forked_from_message_id?:string|null; default_provider?:string|null;
   default_model?:string|null; thinking_mode:string; tags:string[]; pinned:boolean;
-  attachment_count:number;
+  folder:string; attachment_count:number;
   crypto?:{kdf:string;cipher:string;salt:string;wrap_nonce:string;wrapped_content_key:string}|null;
 };
 export type Conversation = ConversationMeta & {
@@ -33,7 +33,8 @@ export type Provider = {
 export type ProviderInput = Omit<Provider,"id"|"has_api_key"> & {
   id?:string|null; api_key?:string|null; remove_api_key:boolean;
 };
-export type AppSettings = { workspace_root:string; providers:Provider[]; compact_prompt:string;color_mode:string;day_theme:string;night_theme:string;ui_font:string;reading_font:string;sidebar_font_size:number;content_font_size:number;content_width:number };
+export type FolderEntry = { path:string; name:string };
+export type AppSettings = { workspace_root:string; workspace_roots:string[]; providers:Provider[]; compact_prompt:string;color_mode:string;day_theme:string;night_theme:string;ui_font:string;reading_font:string;sidebar_font_size:number;content_font_size:number;content_width:number };
 export type SettingsInput = Omit<AppSettings,"providers"> & {providers:ProviderInput[]};
 
 export type ConversationNode = ConversationMeta & { children:ConversationNode[] };

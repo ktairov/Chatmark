@@ -161,6 +161,8 @@ pub(crate) struct ConversationMeta {
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
     pub attachment_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crypto: Option<CryptoMetadata>,
@@ -191,7 +193,15 @@ pub(crate) struct NewConversation {
     pub default_model: Option<String>,
     pub system_prompt: Option<String>,
     #[serde(default)]
+    pub folder: String,
+    #[serde(default)]
     pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct FolderEntry {
+    pub path: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -347,6 +357,17 @@ fn slug(title: &str) -> String {
     value.trim_matches('-').chars().take(48).collect::<String>()
 }
 
+fn validate_folder_path(folder: &str) -> Result<PathBuf, String> {
+    let mut result = PathBuf::new();
+    for component in Path::new(folder).components() {
+        match component {
+            std::path::Component::Normal(value) => result.push(value),
+            _ => return Err("Folder path must be relative to the workspace.".into()),
+        }
+    }
+    Ok(result)
+}
+
 fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
     let date = DateTime::parse_from_rfc3339(&conversation.meta.created_at)
         .map(|date| date.with_timezone(&Local).format("%Y-%m-%d").to_string())
@@ -357,7 +378,12 @@ fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
         "chats"
     };
     let short_id: String = conversation.meta.id.chars().take(8).collect();
-    root.join(directory).join(format!(
+    let folder = if conversation.meta.archived {
+        PathBuf::new()
+    } else {
+        validate_folder_path(&conversation.meta.folder).unwrap_or_default()
+    };
+    root.join(directory).join(folder).join(format!(
         "{}--{}--{}.md",
         date,
         if slug(&conversation.meta.title).is_empty() {
@@ -523,15 +549,36 @@ pub(crate) fn atomic_write_bytes(path: &Path, contents: &[u8]) -> Result<(), Str
     Ok(())
 }
 
+fn collect_markdown_files(directory: &Path, result: &mut Vec<PathBuf>) -> Result<(), String> {
+    if !directory.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_dir() {
+            collect_markdown_files(&path, result)?;
+        } else if path.extension().and_then(|value| value.to_str()) == Some("md") {
+            result.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn folder_for_path(root: &Path, path: &Path) -> String {
+    path.parent()
+        .and_then(|parent| parent.strip_prefix(root.join("chats")).ok())
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
 fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut result = vec![];
-    for directory in [root.join("chats"), root.join("archive")] {
-        if !directory.exists() {
-            continue;
-        }
-        for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().and_then(|v| v.to_str()) == Some("md") {
+    collect_markdown_files(&root.join("chats"), &mut result)?;
+    let archive = root.join("archive");
+    if archive.exists() {
+        for entry in fs::read_dir(archive).map_err(|error| error.to_string())? {
+            let path = entry.map_err(|error| error.to_string())?.path();
+            if path.extension().and_then(|value| value.to_str()) == Some("md") {
                 result.push(path);
             }
         }
@@ -549,8 +596,11 @@ pub(crate) fn raw_for_id(
 ) -> Result<(PathBuf, ConversationMeta, String), String> {
     for path in files(root)? {
         let markdown = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        if let Ok(meta) = parse_meta(&markdown) {
+        if let Ok(mut meta) = parse_meta(&markdown) {
             if meta.id == id {
+                if !meta.archived {
+                    meta.folder = folder_for_path(root, &path);
+                }
                 let (_, body) = split_frontmatter(&markdown)?;
                 return Ok((path, meta, body.to_string()));
             }
@@ -561,8 +611,11 @@ pub(crate) fn raw_for_id(
 
 fn find(root: &Path, id: &str) -> Result<(PathBuf, Conversation), String> {
     for path in files(root)? {
-        if let Ok(conversation) = read_file(&path) {
+        if let Ok(mut conversation) = read_file(&path) {
             if conversation.meta.id == id {
+                if !conversation.meta.archived {
+                    conversation.meta.folder = folder_for_path(root, &path);
+                }
                 return Ok((path, conversation));
             }
         }
@@ -647,13 +700,141 @@ pub(crate) fn list_conversations(
     let mut result: Vec<_> = files(&root)?
         .into_iter()
         .filter_map(|path| {
-            fs::read_to_string(path)
+            fs::read_to_string(&path)
                 .ok()
                 .and_then(|markdown| parse_meta(&markdown).ok())
+                .map(|mut meta| {
+                    if !meta.archived {
+                        meta.folder = folder_for_path(&root, &path);
+                    }
+                    meta
+                })
         })
         .collect();
     result.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(result)
+}
+
+fn collect_folders(
+    base: &Path,
+    directory: &Path,
+    result: &mut Vec<FolderEntry>,
+) -> Result<(), String> {
+    if !directory.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(base)
+            .map_err(|error| error.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_string();
+        result.push(FolderEntry {
+            path: relative,
+            name,
+        });
+        collect_folders(base, &path, result)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn list_conversation_folders(
+    state: State<WorkspaceState>,
+) -> Result<Vec<FolderEntry>, String> {
+    let root = state.root()?;
+    ensure_layout(&root)?;
+    let base = root.join("chats");
+    let mut result = vec![];
+    collect_folders(&base, &base, &mut result)?;
+    result.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(result)
+}
+
+#[tauri::command]
+pub(crate) fn create_conversation_folder(
+    parent: String,
+    name: String,
+    state: State<WorkspaceState>,
+) -> Result<FolderEntry, String> {
+    let root = state.root()?;
+    ensure_layout(&root)?;
+    let parent = validate_folder_path(&parent)?;
+    let name = name.trim();
+    if name.is_empty()
+        || !matches!(
+            Path::new(name).components().collect::<Vec<_>>().as_slice(),
+            [std::path::Component::Normal(_)]
+        )
+    {
+        return Err("Enter a folder name without slashes.".into());
+    }
+    let path = root.join("chats").join(parent).join(name);
+    fs::create_dir(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A folder with this name already exists.".into()
+        } else {
+            error.to_string()
+        }
+    })?;
+    let relative = path
+        .strip_prefix(root.join("chats"))
+        .map_err(|error| error.to_string())?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok(FolderEntry {
+        path: relative,
+        name: name.into(),
+    })
+}
+
+#[tauri::command]
+pub(crate) fn move_conversation_to_folder(
+    id: String,
+    folder: String,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+) -> Result<Conversation, String> {
+    let root = state.root()?;
+    let folder = validate_folder_path(&folder)?
+        .to_string_lossy()
+        .replace('\\', "/");
+    if !root.join("chats").join(&folder).is_dir() && !folder.is_empty() {
+        return Err("Destination folder does not exist.".into());
+    }
+    let (old_path, meta, _) = raw_for_id(&root, &id)?;
+    if meta.archived {
+        return Err("Restore the conversation before moving it to a folder.".into());
+    }
+    let mut conversation = if meta.encrypted {
+        crate::crypto::load_unlocked(&root, &id, &unlocks)?
+    } else {
+        find(&root, &id)?.1
+    };
+    conversation.meta.folder = folder;
+    conversation.meta.updated_at = now();
+    let destination = conversation_path(&root, &conversation);
+    if conversation.meta.encrypted {
+        crate::crypto::save_unlocked(&root, &conversation, &unlocks)?;
+        if destination != old_path {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            fs::rename(&old_path, &destination).map_err(|error| error.to_string())?;
+        }
+    } else {
+        write_existing(&root, &old_path, &conversation)?;
+    }
+    Ok(conversation)
 }
 
 #[tauri::command]
@@ -744,6 +925,9 @@ pub(crate) fn create_conversation(
             thinking_mode: "off".into(),
             tags: input.tags,
             pinned: false,
+            folder: validate_folder_path(&input.folder)?
+                .to_string_lossy()
+                .replace('\\', "/"),
             attachment_count: 0,
             crypto: None,
         },
@@ -865,6 +1049,9 @@ pub(crate) fn set_conversation_archived(
         crate::crypto::save_unlocked(&root, &conversation, &unlocks)?;
         let destination = conversation_path(&root, &conversation);
         if destination != path {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
             fs::rename(path, destination).map_err(|e| e.to_string())?
         }
         Ok(())
@@ -1222,6 +1409,7 @@ mod tests {
                 thinking_mode: "low".into(),
                 tags: vec!["work".into()],
                 pinned: true,
+                folder: String::new(),
                 attachment_count: 0,
                 crypto: None,
             },
@@ -1268,6 +1456,20 @@ mod tests {
         for folder in ["chats", "archive", "assets", ".chatmark"] {
             assert!(temp.path().join(folder).is_dir());
         }
+    }
+
+    #[test]
+    fn active_folders_do_not_create_archive_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut conversation = sample();
+        conversation.meta.folder = "projects/research".into();
+        assert!(conversation_path(temp.path(), &conversation)
+            .starts_with(temp.path().join("chats/projects/research")));
+        conversation.meta.archived = true;
+        let archived = conversation_path(temp.path(), &conversation);
+        let archive = temp.path().join("archive");
+        assert_eq!(archived.parent(), Some(archive.as_path()));
+        assert_eq!(conversation.meta.folder, "projects/research");
     }
 
     #[test]

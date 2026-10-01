@@ -1,17 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppSettings, Attachment, Conversation, ConversationMeta, MessageRole, SettingsInput } from "./model";
+import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, SettingsInput } from "./model";
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.quit";
-export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[] };
+export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[] };
 
 export const api={
   settings:()=>invoke<AppSettings>("get_settings"),
   saveSettings:(input:SettingsInput)=>invoke<AppSettings>("save_settings",{input}),
+  switchWorkspace:(path:string)=>invoke<AppSettings>("switch_workspace",{path}),
   exportSettings:(directory:string)=>invoke<string>("export_settings",{directory}),
   list:()=>invoke<ConversationMeta[]>("list_conversations"),
+  folders:()=>invoke<FolderEntry[]>("list_conversation_folders"),
+  createFolder:(parent:string,name:string)=>invoke<FolderEntry>("create_conversation_folder",{parent,name}),
+  moveToFolder:(id:string,folder:string)=>invoke<Conversation>("move_conversation_to_folder",{id,folder}),
   search:(query:string)=>invoke<ConversationMeta[]>("search_conversations",{query}),
   load:(id:string)=>invoke<Conversation>("load_conversation",{id}),
   create:(input:NewConversation)=>invoke<Conversation>("create_conversation",{input}),

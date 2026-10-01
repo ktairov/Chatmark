@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildConversationTree, estimatedTokens, visibleMessages, withEditedMessage, type Conversation, type ConversationMeta } from "./model";
 
-const meta=(id:string,parent:string|null=null):ConversationMeta=>({chatmark_version:1,id,title:id,created_at:"2026-01-01",updated_at:"2026-01-01",archived:false,encrypted:false,parent_conversation_id:parent,forked_from_message_id:null,default_provider:null,default_model:null,thinking_mode:"off",tags:[],pinned:false,attachment_count:0});
+const meta=(id:string,parent:string|null=null):ConversationMeta=>({chatmark_version:1,id,title:id,created_at:"2026-01-01",updated_at:"2026-01-01",archived:false,encrypted:false,parent_conversation_id:parent,forked_from_message_id:null,default_provider:null,default_model:null,thinking_mode:"off",tags:[],pinned:false,folder:"",attachment_count:0});
 
 describe("conversation model",()=>{
   it("builds independent branch trees",()=>{
