@@ -1313,7 +1313,7 @@ pub(crate) fn fork_conversation(
     let timestamp = now();
     let mut fork = parent.clone();
     fork.meta.id = Uuid::new_v4().to_string();
-    fork.meta.title = format!("{} — branch", parent.meta.title);
+    fork.meta.title = parent.meta.title.clone();
     fork.meta.created_at = timestamp.clone();
     fork.meta.updated_at = timestamp;
     fork.meta.archived = false;

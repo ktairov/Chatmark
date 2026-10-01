@@ -242,4 +242,35 @@ describe("asynchronous application state", () => {
     await act(async () => open());
     expect(host.querySelector(".tag-pill")).toBeNull();
   });
+  it("shows the current parent title and opens an archived parent from a branch", async () => {
+    const parent = { ...first, archived: true, title: "Original conversation" };
+    const branch = {
+      ...second,
+      title: "A different branch title",
+      parent_conversation_id: parent.id,
+      forked_from_message_id: first.messages[0].id,
+      messages: structuredClone(first.messages),
+    };
+    localStorage.setItem("chatmark-active-conversation", branch.id);
+    vi.mocked(api.list).mockResolvedValue([branch, parent]);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id === branch.id ? branch : parent));
+    await mount();
+    const source = host.querySelector<HTMLButtonElement>('.branch-source[aria-label="Open parent conversation: Original conversation"]')!;
+    expect(source.textContent).toContain('от «Original conversation»');
+    await act(async () => source.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true })));
+    // React's mouse-enter synthetic event is driven by mouseover.
+    await act(async () => source.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    expect(source.title).toContain("Body of First conversation");
+    await act(async () => source.click());
+    expect(host.querySelector(".sidebar-tabs button.active")?.textContent).toBe("Archive");
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Original conversation");
+  });
+  it("labels a branch when its parent is unavailable", async () => {
+    const orphan = { ...second, parent_conversation_id: "missing-parent", forked_from_message_id: second.messages[0].id };
+    vi.mocked(api.list).mockResolvedValue([orphan]);
+    vi.mocked(api.load).mockResolvedValue(orphan);
+    await mount();
+    expect(host.querySelector(".branch-source.unavailable")?.textContent).toContain("исходный разговор недоступен");
+    expect(host.querySelector(".branch-source.unavailable button")).toBeNull();
+  });
 });

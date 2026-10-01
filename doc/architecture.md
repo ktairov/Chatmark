@@ -26,6 +26,7 @@ Markdown workspace, settings.json, API провайдеров
 | [providerModels.ts](../src/src/services/providerModels.ts) | Слияние фонового каталога моделей без замены остальных настроек |
 | [ProviderSettings.tsx](../src/src/ProviderSettings.tsx) | Отдельная конфигурация подключения и поиск/выбор моделей из временного каталога |
 | [TagEditor.tsx](../src/src/TagEditor.tsx) | Назначение тегов, выбор существующих и построение списка тегов workspace из метаданных чатов |
+| [BranchSource.tsx](../src/src/BranchSource.tsx) | Строка происхождения ветки в sidebar и отложенная загрузка текста сообщения для подсказки |
 | [appearance.ts](../src/src/appearance.ts), [themes.ts](../src/src/themes.ts) | Шрифты, темы и CSS-переменные |
 | [styles.css](../src/src/styles.css), [sidebar-menu.css](../src/src/sidebar-menu.css), [markdown.css](../src/src/markdown.css) | Основная раскладка, sidebar/контекстные меню и рендеринг содержимого |
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
