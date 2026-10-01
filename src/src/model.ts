@@ -52,6 +52,14 @@ export function buildConversationTree(items:ConversationMeta[]):ConversationNode
   sort(roots);return roots;
 }
 
+export function folderMoveDestination(path:string,parent:string):string|null{
+  if(!path||path===parent||parent.startsWith(`${path}/`))return null;
+  const currentParent=path.includes("/")?path.slice(0,path.lastIndexOf("/")):"";
+  if(parent===currentParent)return null;
+  const name=path.slice(currentParent.length?currentParent.length+1:0);
+  return parent?`${parent}/${name}`:name;
+}
+
 export function visibleMessages(conversation:Conversation):Message[]{
   const excluded=new Set(conversation.context.excluded_message_ids);
   return conversation.messages.filter(message=>message.state==="active"&&!excluded.has(message.id));

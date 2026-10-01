@@ -1,0 +1,16 @@
+.folder-row {
+  grid-template-columns: 22px 1em minmax(0, 1fr);
+  gap: 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.folder-row:active { cursor: grabbing; }
+.folder-row.dragging { opacity: .35; }
+.folder-row > svg,
+.folder-root > svg {
+  width: 1em;
+  height: 1em;
+  flex: 0 0 auto;
+}
+.folder-root { gap: 6px; }

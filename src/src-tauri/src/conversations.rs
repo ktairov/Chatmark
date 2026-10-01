@@ -828,30 +828,34 @@ fn remap_folder(folder: &str, from: &str, to: &str) -> Option<String> {
     }
 }
 
-#[tauri::command]
-pub(crate) fn rename_conversation_folder(
-    path: String,
-    name: String,
-    state: State<WorkspaceState>,
+fn relocate_conversation_folder(
+    root: &Path,
+    relative: &Path,
+    destination_relative: &Path,
 ) -> Result<FolderEntry, String> {
-    let root = state.root()?;
-    let relative = validate_folder_path(&path)?;
     if relative.as_os_str().is_empty() {
-        return Err("The Chats root cannot be renamed.".into());
+        return Err("The Chats root cannot be moved.".into());
     }
-    let name = validate_folder_name(&name)?;
-    let source = root.join("chats").join(&relative);
+    let source = root.join("chats").join(relative);
     if !source.is_dir() {
         return Err("Folder not found.".into());
     }
-    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
-    let destination_relative = parent.join(name);
-    let destination = root.join("chats").join(&destination_relative);
+    let name = destination_relative
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("Invalid folder name.")?;
+    let destination = root.join("chats").join(destination_relative);
     if destination == source {
         return Ok(FolderEntry {
             path: relative.to_string_lossy().replace('\\', "/"),
             name: name.into(),
         });
+    }
+    if destination.starts_with(&source) {
+        return Err("A folder cannot be moved into itself or its child.".into());
+    }
+    if !destination.parent().is_some_and(Path::is_dir) {
+        return Err("Destination folder does not exist.".into());
     }
     if destination.exists() {
         return Err("A folder with this name already exists.".into());
@@ -859,7 +863,7 @@ pub(crate) fn rename_conversation_folder(
     fs::rename(&source, &destination).map_err(|error| error.to_string())?;
     let from = relative.to_string_lossy().replace('\\', "/");
     let to = destination_relative.to_string_lossy().replace('\\', "/");
-    for file in files(&root)? {
+    for file in files(root)? {
         let markdown = fs::read_to_string(&file).map_err(|error| error.to_string())?;
         let Ok(mut meta) = parse_meta(&markdown) else {
             continue;
@@ -868,7 +872,7 @@ pub(crate) fn rename_conversation_folder(
         let next_folder = if meta.archived {
             remap_folder(&meta.folder, &from, &to)
         } else {
-            Some(folder_for_path(&root, &file))
+            Some(folder_for_path(root, &file))
         };
         if let Some(next_folder) = next_folder {
             if meta.folder != next_folder {
@@ -882,6 +886,35 @@ pub(crate) fn rename_conversation_folder(
         path: to,
         name: name.into(),
     })
+}
+
+#[tauri::command]
+pub(crate) fn rename_conversation_folder(
+    path: String,
+    name: String,
+    state: State<WorkspaceState>,
+) -> Result<FolderEntry, String> {
+    let root = state.root()?;
+    let relative = validate_folder_path(&path)?;
+    let name = validate_folder_name(&name)?;
+    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+    let destination = parent.join(name);
+    relocate_conversation_folder(&root, &relative, &destination)
+}
+
+#[tauri::command]
+pub(crate) fn move_conversation_folder(
+    path: String,
+    parent: String,
+    state: State<WorkspaceState>,
+) -> Result<FolderEntry, String> {
+    let root = state.root()?;
+    let relative = validate_folder_path(&path)?;
+    let parent = validate_folder_path(&parent)?;
+    let name = relative
+        .file_name()
+        .ok_or("The Chats root cannot be moved.")?;
+    relocate_conversation_folder(&root, &relative, &parent.join(name))
 }
 
 #[tauri::command]
@@ -1764,6 +1797,52 @@ mod tests {
             Some("work/research".into())
         );
         assert_eq!(remap_folder("personal", "projects", "work"), None);
+    }
+
+    #[test]
+    fn moving_folder_remaps_nested_and_archived_conversations() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        fs::create_dir_all(temp.path().join("chats/projects/notes")).unwrap();
+        fs::create_dir(temp.path().join("chats/work")).unwrap();
+        let mut active = sample();
+        active.meta.folder = "projects/notes".into();
+        let active_path = conversation_path(temp.path(), &active);
+        atomic_write(&active_path, &render(&active).unwrap()).unwrap();
+        let mut archived = sample();
+        archived.meta.id = "archived".into();
+        archived.meta.archived = true;
+        archived.meta.folder = "projects/notes".into();
+        let archived_path = conversation_path(temp.path(), &archived);
+        atomic_write(&archived_path, &render(&archived).unwrap()).unwrap();
+
+        assert!(relocate_conversation_folder(
+            temp.path(),
+            Path::new("projects"),
+            Path::new("projects/notes/projects"),
+        )
+        .is_err());
+        fs::create_dir(temp.path().join("chats/work/projects")).unwrap();
+        assert!(relocate_conversation_folder(
+            temp.path(),
+            Path::new("projects"),
+            Path::new("work/projects"),
+        )
+        .is_err());
+        fs::remove_dir(temp.path().join("chats/work/projects")).unwrap();
+        let moved = relocate_conversation_folder(
+            temp.path(),
+            Path::new("projects"),
+            Path::new("work/projects"),
+        )
+        .unwrap();
+        assert_eq!(moved.path, "work/projects");
+        assert!(temp.path().join("chats/work/projects/notes").is_dir());
+        assert!(!temp.path().join("chats/projects").exists());
+        let (_, active_meta, _) = raw_for_id(temp.path(), &active.meta.id).unwrap();
+        assert_eq!(active_meta.folder, "work/projects/notes");
+        let (_, archived_meta, _) = raw_for_id(temp.path(), "archived").unwrap();
+        assert_eq!(archived_meta.folder, "work/projects/notes");
     }
 
     #[test]

@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import "./theme.css";
 import "./styles.css";
 import "./sidebar-menu.css";
+import "./folder-drag.css";
 import "./markdown.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

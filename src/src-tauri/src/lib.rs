@@ -15,7 +15,7 @@ use conversations::{
     append_message, compact_messages, create_conversation, create_conversation_folder,
     delete_conversation, delete_conversation_folder, delete_conversation_tag, export_conversation,
     fork_conversation, import_conversation, list_conversation_folders, list_conversations,
-    load_conversation, move_conversation_to_folder, rename_conversation,
+    load_conversation, move_conversation_folder, move_conversation_to_folder, rename_conversation,
     rename_conversation_folder, restore_compact, save_conversation, search_conversations,
     set_conversation_archived, set_conversation_pinned,
 };
@@ -83,6 +83,7 @@ pub fn run() {
             delete_conversation_folder,
             delete_conversation_tag,
             move_conversation_to_folder,
+            move_conversation_folder,
             rename_conversation,
             set_conversation_pinned,
             search_conversations,
