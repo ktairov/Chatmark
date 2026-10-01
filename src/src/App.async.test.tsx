@@ -21,6 +21,7 @@ vi.mock("./api", () => ({
     search: vi.fn(),
     refreshOllamaModels: vi.fn(),
     providerModels: vi.fn(),
+    deleteTag: vi.fn(),
     saveSettings: vi.fn(),
     switchWorkspace: vi.fn(),
   },
@@ -206,5 +207,39 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".conversation-tree")?.textContent).not.toContain(
       "First conversation",
     );
+  });
+  it("filters chats by a selected tag and deletes that tag from the workspace", async () => {
+    vi.mocked(api.list).mockResolvedValue([
+      { ...first, tags: ["Research"] },
+      { ...second, tags: ["Work"] },
+    ]);
+    vi.mocked(api.deleteTag).mockResolvedValue([{ ...first, tags: [] }]);
+    vi.stubGlobal("confirm", () => true);
+    await mount();
+    const filter = [...host.querySelectorAll<HTMLButtonElement>(".tag-filter")].find(button => button.textContent?.includes("Research"))!;
+    await act(async () => filter.click());
+    expect(host.querySelector(".conversation-tree")?.textContent).toContain("First conversation");
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Second conversation");
+    await act(async () => host.querySelector<HTMLButtonElement>(".tag-section-header button")!.click());
+    const remove = [...host.querySelectorAll<HTMLButtonElement>(".tag-manager-row button")].find(button => button.parentElement?.textContent?.includes("Research"))!;
+    await act(async () => remove.click());
+    expect(api.deleteTag).toHaveBeenCalledWith("Research");
+    expect(host.querySelector(".tag-filter")?.textContent).toContain("Work");
+    expect(host.querySelector(".conversation-tree")?.textContent).toContain("Second conversation");
+  });
+  it("does not attach a draft tag when conversation details are cancelled", async () => {
+    await mount();
+    const open = () => host.querySelectorAll<HTMLButtonElement>(".top-actions .icon").item(2).click();
+    await act(async () => open());
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "draft-tag");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>(".tag-editor-add button")!.click());
+    expect(host.querySelector(".tag-pill")?.textContent).toContain("draft-tag");
+    await act(async () => host.querySelector<HTMLButtonElement>(".modal-footer button")!.click());
+    await act(async () => open());
+    expect(host.querySelector(".tag-pill")).toBeNull();
   });
 });

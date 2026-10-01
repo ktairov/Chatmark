@@ -628,6 +628,12 @@ fn write_raw(path: &Path, meta: &ConversationMeta, body: &str) -> Result<(), Str
     atomic_write(path, &output)
 }
 
+fn has_tag(meta: &ConversationMeta, tag: &str) -> bool {
+    meta.tags
+        .iter()
+        .any(|value| value.to_lowercase() == tag.to_lowercase())
+}
+
 fn find(root: &Path, id: &str) -> Result<(PathBuf, Conversation), String> {
     for path in files(root)? {
         if let Ok(mut conversation) = read_file(&path) {
@@ -1016,6 +1022,10 @@ pub(crate) fn search_conversations(
     if needle.is_empty() {
         return list_conversations(state);
     }
+    let exact_tag = needle.strip_prefix("tag:").map(str::trim);
+    if exact_tag == Some("") {
+        return Ok(vec![]);
+    }
     let mut result = vec![];
     for path in files(&root)? {
         let markdown = match fs::read_to_string(&path) {
@@ -1026,6 +1036,12 @@ pub(crate) fn search_conversations(
             Ok(value) => value,
             Err(_) => continue,
         };
+        if let Some(tag) = exact_tag {
+            if has_tag(&meta, tag) {
+                result.push(meta);
+            }
+            continue;
+        }
         let metadata_match = format!("{} {}", meta.title, meta.tags.join(" "))
             .to_lowercase()
             .contains(&needle);
@@ -1049,6 +1065,39 @@ pub(crate) fn search_conversations(
     }
     result.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(result)
+}
+
+fn delete_tag_from_root(root: &Path, tag: &str) -> Result<Vec<ConversationMeta>, String> {
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return Err("Tag cannot be empty.".into());
+    }
+    let key = tag.to_lowercase();
+    let mut changed = Vec::new();
+    for path in files(root)? {
+        let markdown = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let Ok(mut meta) = parse_meta(&markdown) else {
+            continue;
+        };
+        let previous = meta.tags.len();
+        meta.tags.retain(|value| value.to_lowercase() != key);
+        if meta.tags.len() == previous {
+            continue;
+        }
+        let (_, body) = split_frontmatter(&markdown)?;
+        meta.updated_at = now();
+        write_raw(&path, &meta, body)?;
+        changed.push(meta);
+    }
+    Ok(changed)
+}
+
+#[tauri::command]
+pub(crate) fn delete_conversation_tag(
+    tag: String,
+    state: State<WorkspaceState>,
+) -> Result<Vec<ConversationMeta>, String> {
+    delete_tag_from_root(&state.root()?, &tag)
 }
 
 #[tauri::command]
@@ -1559,6 +1608,70 @@ pub(crate) fn export_conversation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_matching_is_exact_and_case_insensitive() {
+        let mut meta = sample().meta;
+        meta.tags = vec!["Project Work".into()];
+        assert!(has_tag(&meta, "project work"));
+        assert!(!has_tag(&meta, "work"));
+        assert!(!has_tag(&meta, "project"));
+    }
+
+    #[test]
+    fn deleting_tag_preserves_open_and_encrypted_bodies() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        let mut open = sample();
+        open.meta.tags = vec!["Work".into(), "other".into()];
+        let open_path = conversation_path(temp.path(), &open);
+        atomic_write(&open_path, &render(&open).unwrap()).unwrap();
+        let mut encrypted_meta = open.meta.clone();
+        encrypted_meta.id = "encrypted-chat".into();
+        encrypted_meta.encrypted = true;
+        encrypted_meta.archived = true;
+        encrypted_meta.tags = vec!["work".into()];
+        let encrypted_path = temp.path().join("archive/encrypted-chat.md");
+        write_raw(
+            &encrypted_path,
+            &encrypted_meta,
+            "```chatmark-encrypted\nsecret-body\n```\n",
+        )
+        .unwrap();
+        let before_open_body = split_frontmatter(&fs::read_to_string(&open_path).unwrap())
+            .unwrap()
+            .1
+            .to_owned();
+        let before_encrypted_body =
+            split_frontmatter(&fs::read_to_string(&encrypted_path).unwrap())
+                .unwrap()
+                .1
+                .to_owned();
+        let changed = delete_tag_from_root(temp.path(), "WORK").unwrap();
+        assert_eq!(changed.len(), 2);
+        assert_eq!(
+            parse_meta(&fs::read_to_string(&open_path).unwrap())
+                .unwrap()
+                .tags,
+            vec!["other"]
+        );
+        assert!(parse_meta(&fs::read_to_string(&encrypted_path).unwrap())
+            .unwrap()
+            .tags
+            .is_empty());
+        assert_eq!(
+            split_frontmatter(&fs::read_to_string(&open_path).unwrap())
+                .unwrap()
+                .1,
+            before_open_body
+        );
+        assert_eq!(
+            split_frontmatter(&fs::read_to_string(&encrypted_path).unwrap())
+                .unwrap()
+                .1,
+            before_encrypted_body
+        );
+    }
 
     fn sample() -> Conversation {
         Conversation {

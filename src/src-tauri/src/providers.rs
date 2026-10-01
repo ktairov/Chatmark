@@ -721,7 +721,10 @@ pub(crate) async fn preview_provider_models(
         api_key: if input.remove_api_key {
             String::new()
         } else {
-            input.api_key.filter(|key| !key.is_empty()).unwrap_or(saved_key)
+            input
+                .api_key
+                .filter(|key| !key.is_empty())
+                .unwrap_or(saved_key)
         },
         models: input.models,
         default_model: input.default_model,

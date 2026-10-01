@@ -19,6 +19,7 @@ export const api={
   createFolder:(parent:string,name:string)=>invoke<FolderEntry>("create_conversation_folder",{parent,name}),
   renameFolder:(path:string,name:string)=>invoke<FolderEntry>("rename_conversation_folder",{path,name}),
   deleteFolder:(path:string)=>invoke<string[]>("delete_conversation_folder",{path}),
+  deleteTag:(tag:string)=>invoke<ConversationMeta[]>("delete_conversation_tag",{tag}),
   moveToFolder:(id:string,folder:string)=>invoke<Conversation>("move_conversation_to_folder",{id,folder}),
   renameConversation:(id:string,title:string)=>invoke<ConversationMeta>("rename_conversation",{id,title}),
   pinConversation:(id:string,pinned:boolean)=>invoke<ConversationMeta>("set_conversation_pinned",{id,pinned}),
