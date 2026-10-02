@@ -116,6 +116,22 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("uses the selected send mode for Command-Enter without running it on selection", async () => {
+    vi.mocked(api.append).mockResolvedValue(structuredClone(first));
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    expect(api.append).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.disabled).toBe(true);
+    await act(async () => {
+      const input = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Only save this");
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    await act(async () => host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", metaKey: true, bubbles: true})));
+    expect(api.append).toHaveBeenCalledWith("first", expect.objectContaining({content: "Only save this"}));
+    expect(api.generate).not.toHaveBeenCalled();
+  });
   it("shows pinned conversations above Chats without duplicating them in folders", async () => {
     const pinned = {...first, pinned: true, folder: "Some"};
     vi.mocked(api.list).mockResolvedValue([pinned, second]);
@@ -163,11 +179,20 @@ describe("asynchronous application state", () => {
     });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    const sendButton = host.querySelector<HTMLButtonElement>(".send-primary")!;
+    expect(sendButton.textContent).toBe("Send only");
+    expect(sendButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-send");
+    expect(api.append).not.toHaveBeenCalled();
+    await act(async () => sendButton.click());
     expect(api.append).toHaveBeenCalledOnce();
     expect(api.generate).not.toHaveBeenCalled();
     expect(host.querySelector(".messages")?.textContent).toContain("Saved for later");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Generate pending response"))!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Continue")!.click());
+    expect(sendButton.textContent).toBe("Continue");
+    expect(sendButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-rotate-ccw");
+    expect(api.generate).not.toHaveBeenCalled();
+    await act(async () => sendButton.click());
     expect(api.generate).toHaveBeenCalledWith("first");
     expect(api.append).toHaveBeenCalledOnce();
   });
@@ -178,7 +203,11 @@ describe("asynchronous application state", () => {
     vi.mocked(api.continueReply).mockResolvedValue(answered);
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Continue response"))!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Continue")!.click());
+    expect(api.continueReply).not.toHaveBeenCalled();
+    const sendButton = host.querySelector<HTMLButtonElement>(".send-primary")!;
+    expect(sendButton.textContent).toBe("Continue");
+    await act(async () => sendButton.click());
     expect(api.continueReply).toHaveBeenCalledWith("first", "answer");
     expect(api.append).not.toHaveBeenCalled();
   });
