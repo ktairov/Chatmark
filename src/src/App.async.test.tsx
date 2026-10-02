@@ -309,6 +309,16 @@ describe("asynchronous application state", () => {
     expect(api.create).not.toHaveBeenCalled();
     expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("First conversation");
   });
+  it("shows Reset appearance only in the Appearance section", async () => {
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
+    expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")).toBeNull();
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button => button.textContent === "Appearance")!.click());
+    expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")?.textContent).toBe("Reset appearance");
+    expect(host.querySelector(".modal-footer")?.textContent).not.toContain("Reset appearance");
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button => button.textContent === "Providers")!.click());
+    expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")).toBeNull();
+  });
   it("creates a virtual conversation only when the first message is sent", async () => {
     let saved: Conversation = {...conversationFixture("created", "New conversation"), messages: []};
     vi.mocked(api.create).mockImplementation(async input => {

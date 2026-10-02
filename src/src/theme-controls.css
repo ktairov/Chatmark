@@ -77,3 +77,24 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+.appearance-reset {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 16px;
+}
+
+.appearance-reset button {
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text-soft);
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.appearance-reset button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
