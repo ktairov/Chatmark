@@ -63,6 +63,37 @@
   font-size: 12px;
 }
 
+.branch-encryption-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+}
+
+.branch-encryption-choice input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.branch-dialog .branch-dialog-note,
+.branch-dialog .branch-dialog-warning {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.branch-dialog .branch-dialog-note { color: var(--muted); }
+
+.branch-dialog .branch-dialog-warning {
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+  color: var(--danger);
+  padding: 9px 10px;
+}
+
 .locked-conversation p {
   max-width: 400px;
   margin: 0 20px 20px;

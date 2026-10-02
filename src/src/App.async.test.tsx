@@ -26,6 +26,7 @@ vi.mock("./api", () => ({
     saveSettings: vi.fn(),
     setDefaultModel: vi.fn(),
     create: vi.fn(),
+    fork: vi.fn(),
     switchWorkspace: vi.fn(),
     save: vi.fn(),
     append: vi.fn(),
@@ -78,6 +79,16 @@ async function search(value: string) {
   await act(async () => {
     vi.advanceTimersByTime(180);
   });
+}
+async function unlockCurrentConversation(password = "source-password") {
+  await act(async()=>host.querySelector<HTMLButtonElement>(".locked-conversation button")!.click());
+  const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Unlock conversation"]')!;
+  const input=dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
+  await act(async()=>{
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,password);
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
 }
 
 beforeEach(() => {
@@ -395,6 +406,77 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
     expect(api.load).not.toHaveBeenCalledWith("second");
     expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Locked conversation"]')).toBeTruthy();
+  });
+  it("creates an encrypted branch through an in-app dialog", async () => {
+    const secured={...first,encrypted:true};
+    const branch={...secured,id:"branch",parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
+    vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="branch"?branch:secured));
+    vi.mocked(api.fork).mockResolvedValue(branch);
+    vi.mocked(api.unlock).mockResolvedValue(secured);
+    await mount();
+    await unlockCurrentConversation();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Branch")!.click());
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Create branch"]')!;
+    expect(dialog).toBeTruthy();
+    expect(api.fork).not.toHaveBeenCalled();
+    const [password,confirmation]=dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
+    const enter=async(input:HTMLInputElement,value:string)=>act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await enter(password,"secret");
+    await enter(confirmation,"different");
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Passwords do not match.");
+    expect(api.fork).not.toHaveBeenCalled();
+    await enter(confirmation,"secret");
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(api.fork).toHaveBeenCalledWith("first",first.messages[0].id,"secret",true);
+    expect(api.lock).toHaveBeenCalledWith("first");
+    expect(host.querySelector('[role="dialog"][aria-label="Create branch"]')).toBeNull();
+  });
+  it("requires an explicit choice before creating an unencrypted branch", async () => {
+    const secured={...first,encrypted:true};
+    const branch={...first,id:"plain-branch",parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
+    vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="plain-branch"?branch:secured));
+    vi.mocked(api.fork).mockResolvedValue(branch);
+    vi.mocked(api.unlock).mockResolvedValue(secured);
+    await mount();
+    await unlockCurrentConversation();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Branch")!.click());
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Create branch"]')!;
+    await act(async()=>dialog.querySelector<HTMLInputElement>('.branch-encryption-choice input')!.click());
+    expect(dialog.querySelector(".branch-dialog-warning")?.textContent).toContain("readable on disk");
+    expect(dialog.querySelectorAll('input[type="password"]')).toHaveLength(0);
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(api.fork).toHaveBeenCalledWith("first",first.messages[0].id,null,false);
+  });
+  it("uses the same in-app dialog for an encrypted Alternative branch", async () => {
+    const answer={...first.messages[0],id:"answer",role:"assistant" as const,content:"An answer"};
+    const secured={...first,encrypted:true,messages:[first.messages[0],answer]};
+    const branch={...secured,id:"alternative-branch",parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id,messages:[first.messages[0]]};
+    vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="alternative-branch"?branch:secured));
+    vi.mocked(api.unlock).mockResolvedValue(secured);
+    vi.mocked(api.fork).mockResolvedValue(branch);
+    vi.mocked(api.generate).mockResolvedValue(branch);
+    await mount();
+    await unlockCurrentConversation();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-assistant .message-actions button")].find(button=>button.textContent==="Alternative")!.click());
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Create alternative branch"]')!;
+    expect(dialog).toBeTruthy();
+    const [password,confirmation]=dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
+    await act(async()=>{
+      for(const input of [password,confirmation]){
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"new-secret");
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+    });
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(api.fork).toHaveBeenCalledWith("first",first.messages[0].id,"new-secret",true);
+    expect(api.generate).toHaveBeenCalledWith("alternative-branch");
   });
   it("creates a virtual conversation only when the first message is sent", async () => {
     let saved: Conversation = {...conversationFixture("created", "New conversation"), messages: []};
