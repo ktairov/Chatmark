@@ -154,6 +154,9 @@ describe("asynchronous application state", () => {
     vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? pinned : second));
     await mount();
     const section = host.querySelector(".pinned-section")!;
+    expect(section.querySelector<HTMLButtonElement>(".pinned-root")?.getAttribute("aria-expanded")).toBe("false");
+    expect(section.querySelector(".conversation-row")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".pinned-root")!.click());
     expect(section.querySelector(".conversation-row")?.textContent).toContain("First conversation");
     expect(host.querySelector(".conversation-tree")?.firstElementChild).toBe(section);
     expect(host.querySelectorAll(".conversation-row")).toHaveLength(2);
@@ -162,6 +165,24 @@ describe("asynchronous application state", () => {
     expect(section.querySelector(".conversation-row")).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
     expect(host.querySelector(".pinned-section")).toBeNull();
+  });
+  it("starts folders and conversation branches collapsed after each mount", async () => {
+    const branch = {...second, parent_conversation_id: first.id, forked_from_message_id: first.messages[0].id};
+    const folderConversation = {...conversationFixture("in-folder", "Folder conversation"), folder: "Some"};
+    vi.mocked(api.list).mockResolvedValue([first, branch, folderConversation]);
+    vi.mocked(api.folders).mockResolvedValue([{path: "Some", name: "Some"}]);
+    await mount();
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Second conversation");
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Folder conversation");
+    await act(async () => host.querySelector<HTMLButtonElement>(".conversation-tree > .tree-item .disclosure")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
+    expect(host.querySelector(".conversation-tree")?.textContent).toContain("Second conversation");
+    expect(host.querySelector(".conversation-tree")?.textContent).toContain("Folder conversation");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await mount();
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Second conversation");
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Folder conversation");
   });
   it("hides the pinned section after the last conversation is unpinned", async () => {
     let pinned = {...first, pinned: true};
@@ -172,6 +193,7 @@ describe("asynchronous application state", () => {
       return pinned;
     });
     await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>(".pinned-root")!.click());
     await act(async () => host.querySelector(".pinned-section .conversation-row")!.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true})));
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "Unpin")!.click());
     expect(api.pinConversation).toHaveBeenCalledWith("first", false);

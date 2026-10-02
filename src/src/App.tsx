@@ -90,7 +90,7 @@ type SidebarMenuTarget={kind:"root"|"folder"|"conversation";path:string;x:number
 type SidebarForm={operation:"rename-folder"|"rename-conversation"|"move-conversation";path:string;value:string};
 type TrashTarget={kind:"folder"|"conversation";path:string;name:string};
 function TreeItem({node,active,unlockedId,select,menu,parents,openParent,draggable=true}:{node:ConversationNode;active:string;unlockedId:string|null;select:(id:string)=>void;menu:(event:React.MouseEvent,id:string)=>void;parents:Map<string,ConversationMeta>;openParent:(parent:ConversationMeta)=>void;draggable?:boolean}){
-  const [open,setOpen]=useState(true);
+  const [open,setOpen]=useState(false);
   const drag=useDraggable({id:`conversation:${node.id}`,data:{kind:"conversation",id:node.id,title:node.title} satisfies ConversationDrag,disabled:!draggable});
   return <div className="tree-item">
     <div ref={drag.setNodeRef} className={`conversation-row ${node.parent_conversation_id?"branch-row":""} ${active===node.id?"active":""} ${drag.isDragging?"dragging":""}`} onClick={()=>select(node.id)} onContextMenu={event=>menu(event,node.id)} {...drag.listeners} {...drag.attributes}>
@@ -111,7 +111,7 @@ function buildFolderTree(folders:FolderEntry[]):FolderNode[]{
 }
 function remapFolderPath(path:string,from:string,to:string){return path===from?to:path.startsWith(`${from}/`)?`${to}${path.slice(from.length)}`:path}
 function FolderTreeItem({node,items,active,unlockedId,activeDrag,selected,select,selectFolder,menuConversation,menuFolder,parents,openParent}:{node:FolderNode;items:ConversationMeta[];active:string;unlockedId:string|null;activeDrag:SidebarDrag|null;selected:string;select:(id:string)=>void;selectFolder:(path:string)=>void;menuConversation:(event:React.MouseEvent,id:string)=>void;menuFolder:(event:React.MouseEvent,path:string)=>void;parents:Map<string,ConversationMeta>;openParent:(parent:ConversationMeta)=>void}){
-  const [open,setOpen]=useState(true);const conversations=buildConversationTree(items.filter(item=>item.folder===node.path));const hasChildren=!!node.children.length||!!conversations.length;
+  const [open,setOpen]=useState(false);const conversations=buildConversationTree(items.filter(item=>item.folder===node.path));const hasChildren=!!node.children.length||!!conversations.length;
   const drop=useDroppable({id:`folder:${node.path}`,data:{path:node.path}});
   const drag=useDraggable({id:`folder-drag:${node.path}`,data:{kind:"folder",path:node.path,title:node.name} satisfies FolderDrag});
   const canDrop=activeDrag?.kind!=="folder"||folderMoveDestination(activeDrag.path,node.path)!==null;
@@ -126,7 +126,7 @@ function ChatsRoot({selected,select,menu}:{selected:boolean;select:()=>void;menu
 }
 
 function PinnedSection({items,active,unlockedId,select,menu,parents,openParent}:{items:ConversationMeta[];active:string;unlockedId:string|null;select:(id:string)=>void;menu:(event:React.MouseEvent,id:string)=>void;parents:Map<string,ConversationMeta>;openParent:(parent:ConversationMeta)=>void}){
-  const [open,setOpen]=useState(true);
+  const [open,setOpen]=useState(false);
   return <section className="pinned-section" aria-label="Pinned conversations"><button className="folder-root pinned-root" aria-expanded={open} onClick={()=>setOpen(value=>!value)}><Pin/>Pinned{open?<ChevronDown className="pinned-chevron"/>:<ChevronRight className="pinned-chevron"/>}</button>{open&&<div className="pinned-items">{items.map(item=><TreeItem key={item.id} node={{...item,children:[]}} active={active} unlockedId={unlockedId} select={select} menu={menu} parents={parents} openParent={openParent}/>)}</div>}</section>;
 }
 
