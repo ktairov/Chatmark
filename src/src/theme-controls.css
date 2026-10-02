@@ -22,6 +22,14 @@
   color: var(--text);
 }
 
+.message-user .message-main > header > strong { color: var(--accent); }
+.message-assistant .message-main > header > strong { color: var(--heading); }
+.message-assistant .avatar {
+  background: color-mix(in srgb, var(--heading) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--heading) 35%, var(--line));
+  color: var(--heading);
+}
+
 /* Match Plainmark's compact header controls. */
 .topbar .header-icon-button {
   display: inline-flex;

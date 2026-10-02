@@ -20,7 +20,14 @@ describe("appearance settings",()=>{
     const variables=themeVariables("nord","dark") as Record<string,string>;
     expect(variables["--bg"]).toBe(themes.nord.dark.page);
     expect(variables["--accent"]).toBe(themes.nord.dark.accent);
+    expect(variables["--heading"]).toBe(themes.nord.dark.heading);
     expect(variables.colorScheme).toBe("dark");
+  });
+  it("passes each palette's heading color to Markdown and assistant labels",()=>{
+    for(const theme of Object.values(themes))for(const mode of ["light","dark"] as const){
+      const variables=themeVariables(theme.id,mode) as Record<string,string>;
+      expect(variables["--heading"]).toBe(theme[mode].heading);
+    }
   });
   it("keeps text on primary controls readable in every palette",()=>{
     for(const theme of Object.values(themes))for(const mode of ["light","dark"] as const){

@@ -1,6 +1,7 @@
 .messages{min-width:0;width:100%}
 .message,.message-main,.markdown,.reasoning-block{min-width:0;max-width:100%}
 .markdown{white-space:normal;overflow-wrap:anywhere;word-break:normal}
+.markdown h1,.markdown h2,.markdown h3{color:var(--heading);line-height:1.25}
 .markdown pre{max-width:100%;white-space:pre;overflow-x:auto;overflow-wrap:normal}
 .markdown table{width:max-content;max-width:100%}
 .markdown .katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:4px 0}
