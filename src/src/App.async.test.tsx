@@ -153,6 +153,26 @@ describe("asynchronous application state", () => {
     await act(async () => (actions.lastElementChild as HTMLButtonElement).click());
     expect(host.querySelector(".context-panel")).not.toBeNull();
   });
+  it("shows a saved model name while keeping its OpenRouter ID for selection", async () => {
+    const model = "openai/gpt-4";
+    const chat = {...first, default_provider: "router", default_model: model};
+    vi.mocked(api.settings).mockResolvedValue({
+      ...settingsFixture,
+      default_provider: "router",
+      default_model: model,
+      providers: [{...settingsFixture.providers[0], id: "router", name: "OpenRouter", kind: "openrouter", models: [model], model_names: {[model]: "GPT-4"}}],
+    });
+    vi.mocked(api.list).mockResolvedValue([chat]);
+    vi.mocked(api.load).mockResolvedValue(chat);
+    await mount();
+    const picker = host.querySelector<HTMLButtonElement>(".model-picker")!;
+    expect(picker.textContent).toContain("GPT-4");
+    expect(picker.title).toContain(model);
+    await act(async () => picker.click());
+    const option = host.querySelector<HTMLButtonElement>('.model-picker-option[role="option"]')!;
+    expect(option.textContent).toContain("GPT-4");
+    expect(option.textContent).toContain(model);
+  });
   it("scrolls to the latest message when opening another conversation", async () => {
     await mount();
     const messages = host.querySelector<HTMLElement>(".messages")!;

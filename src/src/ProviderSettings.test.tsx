@@ -14,8 +14,8 @@ let root: Root;
 let latest: SettingsInput;
 const initial = (): SettingsInput => ({ ...structuredClone(settingsFixture), providers: settingsFixture.providers.map(({ has_api_key: _hasKey, ...provider }) => ({ ...provider, api_key: "", remove_api_key: false })) });
 
-function Harness() {
-  const [draft, setDraft] = useState(initial);
+function Harness({value = initial()}: {value?: SettingsInput}) {
+  const [draft, setDraft] = useState(() => value);
   latest = draft;
   return <ProviderSettings draft={draft} saved={settingsFixture.providers} onChange={setDraft}/>;
 }
@@ -35,7 +35,10 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 
 describe("provider model selection", () => {
   it("loads a large catalog without selecting it, then preserves only chosen models", async () => {
-    const catalog = Array.from({ length: 500 }, (_, index) => `vendor/model-${String(index).padStart(3, "0")}`);
+    const catalog = Array.from({ length: 500 }, (_, index) => {
+      const id = `vendor/model-${String(index).padStart(3, "0")}`;
+      return {id, name: id};
+    });
     vi.mocked(api.previewProviderModels).mockResolvedValue(catalog);
     await click('.provider-model-bar button[aria-label="Refresh models"]');
     expect(api.previewProviderModels).toHaveBeenCalledWith(expect.objectContaining({ id: "ollama", models: ["old-model"] }));
@@ -56,7 +59,7 @@ describe("provider model selection", () => {
   });
 
   it("discovers models for a new connection before settings are saved", async () => {
-    vi.mocked(api.previewProviderModels).mockResolvedValue(["acme/first"]);
+    vi.mocked(api.previewProviderModels).mockResolvedValue([{id: "acme/first", name: "Acme First"}]);
     await click(".provider-heading button");
     const type = host.querySelector<HTMLSelectElement>(".provider-editor-body select")!;
     await act(async () => { type.value = "openrouter"; type.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -67,6 +70,30 @@ describe("provider model selection", () => {
     expect(latest.providers.at(-1)?.models).toEqual([]);
     await act(async () => { host.querySelector<HTMLInputElement>(".provider-model-row input")!.click(); });
     expect(latest.providers.at(-1)?.models).toEqual(["acme/first"]);
+    expect(latest.providers.at(-1)?.model_names).toEqual({"acme/first": "Acme First"});
+  });
+
+  it("shows OpenRouter names, searches the name and ID, and caches selected names", async () => {
+    const openrouter = {
+      ...initial().providers[0], id: "router", name: "OpenRouter", kind: "openrouter" as const,
+      base_url: "https://openrouter.ai/api/v1", models: ["openai/gpt-4"], default_model: "openai/gpt-4",
+    };
+    await act(async () => root.render(<Harness key="router" value={{...initial(), providers: [openrouter]}}/>));
+    vi.mocked(api.previewProviderModels).mockResolvedValue([
+      {id: "openai/gpt-4", name: "GPT-4"},
+      {id: "anthropic/claude-3", name: "Claude 3"},
+    ]);
+    await click('.provider-model-bar button[aria-label="Refresh models"]');
+    expect(host.querySelector(".provider-model-list")?.textContent).toContain("GPT-4");
+    expect(host.querySelector(".provider-model-list")?.textContent).toContain("openai/gpt-4");
+    expect(latest.providers[0].model_names).toEqual({"openai/gpt-4": "GPT-4"});
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "claude-3");
+      search.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    expect(host.querySelectorAll(".provider-model-row")).toHaveLength(1);
+    expect(host.querySelector(".provider-model-row")?.textContent).toContain("Claude 3");
   });
 
   it("stores a manual context window for a selected model", async () => {

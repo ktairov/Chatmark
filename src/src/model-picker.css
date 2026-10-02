@@ -35,6 +35,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.model-picker-name { display: grid; gap: 2px; text-align: left; }
+.model-picker-name small { color: var(--muted); font-size: 10px; }
 
 .model-picker svg {
   width: 13px;

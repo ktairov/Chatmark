@@ -800,6 +800,7 @@ mod tests {
             base_url: "http://127.0.0.1:11434/v1/".into(),
             api_key: String::new(),
             models: vec![],
+            model_names: Default::default(),
             context_windows: Default::default(),
             default_model: None,
             headers: Default::default(),
@@ -849,6 +850,19 @@ mod tests {
             "thinking": {"supported": [true, false], "default": false}
         })));
     }
+
+    #[test]
+    fn openrouter_model_catalog_keeps_name_and_request_id_separate() {
+        let response = serde_json::json!({"data": [
+            {"id": "openai/gpt-4", "name": "GPT-4"},
+            {"id": "vendor/unnamed", "name": " "}
+        ]});
+        let models = model_options_from_response(&ProviderKind::Openrouter, &response);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "openai/gpt-4");
+        assert_eq!(models[0].name, "GPT-4");
+        assert_eq!(models[1].name, "vendor/unnamed");
+    }
 }
 
 #[tauri::command]
@@ -857,14 +871,20 @@ pub(crate) async fn list_provider_models(
     app: AppHandle,
 ) -> Result<Vec<String>, String> {
     let connection = provider(&app, &provider_id)?;
-    fetch_provider_models(&connection, Duration::from_secs(connection.timeout_seconds)).await
+    Ok(
+        fetch_provider_models(&connection, Duration::from_secs(connection.timeout_seconds))
+            .await?
+            .into_iter()
+            .map(|model| model.id)
+            .collect(),
+    )
 }
 
 #[tauri::command]
 pub(crate) async fn preview_provider_models(
     input: ProviderInput,
     app: AppHandle,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<ModelOption>, String> {
     let saved_key = input
         .id
         .as_deref()
@@ -885,6 +905,7 @@ pub(crate) async fn preview_provider_models(
                 .unwrap_or(saved_key)
         },
         models: input.models,
+        model_names: input.model_names,
         context_windows: input.context_windows,
         default_model: input.default_model,
         headers: input.headers,
@@ -906,6 +927,12 @@ pub(crate) async fn preview_provider_models(
 pub(crate) struct ModelCatalog {
     provider_id: String,
     models: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct ModelOption {
+    id: String,
+    name: String,
 }
 
 #[derive(Serialize)]
@@ -1049,6 +1076,7 @@ pub(crate) async fn refresh_ollama_models(app: AppHandle) -> Result<Vec<ModelCat
     let mut catalogs = Vec::new();
     for (connection, result) in connections.iter().zip(results) {
         let Ok(models) = result else { continue };
+        let models: Vec<String> = models.into_iter().map(|model| model.id).collect();
         if cache_provider_models(&app, connection, models.clone())? {
             catalogs.push(ModelCatalog {
                 provider_id: connection.id.clone(),
@@ -1062,7 +1090,7 @@ pub(crate) async fn refresh_ollama_models(app: AppHandle) -> Result<Vec<ModelCat
 async fn fetch_provider_models(
     connection: &ProviderConnection,
     timeout: Duration,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<ModelOption>, String> {
     let mut request_headers = headers(connection)?;
     let url = match connection.kind {
         ProviderKind::Anthropic => {
@@ -1104,25 +1132,48 @@ async fn fetch_provider_models(
         return Err(format!("Could not list models: {}", response.status()));
     }
     let value: Value = response.json().await.map_err(|e| e.to_string())?;
-    let mut models: Vec<String> = match connection.kind {
+    Ok(model_options_from_response(&connection.kind, &value))
+}
+
+fn model_options_from_response(kind: &ProviderKind, value: &Value) -> Vec<ModelOption> {
+    let mut models: Vec<ModelOption> = match kind {
         ProviderKind::Gemini => value
             .get("models")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|model| model.get("name").and_then(Value::as_str))
-            .map(|name| name.trim_start_matches("models/").to_string())
+            .map(|name| {
+                let id = name.trim_start_matches("models/").to_string();
+                ModelOption {
+                    name: id.clone(),
+                    id,
+                }
+            })
             .collect(),
         _ => value
             .get("data")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|model| model.get("id").and_then(Value::as_str))
-            .map(str::to_string)
+            .filter_map(|model| {
+                let id = model.get("id")?.as_str()?.to_string();
+                let name = if matches!(kind, ProviderKind::Openrouter) {
+                    model
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(&id)
+                        .to_string()
+                } else {
+                    id.clone()
+                };
+                Some(ModelOption { id, name })
+            })
             .collect(),
     };
-    models.sort();
-    models.dedup();
-    Ok(models)
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
 }

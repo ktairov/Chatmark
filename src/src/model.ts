@@ -25,9 +25,10 @@ export type Conversation = ConversationMeta & {
   context:{include_system_prompt:boolean;include_summaries:boolean;excluded_message_ids:string[]};
 };
 export type ProviderKind = "ollama"|"openrouter"|"openai"|"anthropic"|"gemini"|"openai_compatible";
+export type ProviderModelOption = {id:string;name:string};
 export type Provider = {
   id:string; name:string; kind:ProviderKind; base_url:string; has_api_key:boolean;
-  models:string[]; default_model?:string|null; headers:Record<string,string>;
+  models:string[]; model_names?:Record<string,string>; default_model?:string|null; headers:Record<string,string>;
   timeout_seconds:number; thinking_modes:string[]; local:boolean;
   context_windows?:Record<string,number>;
 };

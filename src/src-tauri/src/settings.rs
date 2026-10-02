@@ -39,6 +39,8 @@ pub(crate) struct ProviderConnection {
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default)]
+    pub model_names: BTreeMap<String, String>,
+    #[serde(default)]
     pub context_windows: BTreeMap<String, u64>,
     #[serde(default)]
     pub default_model: Option<String>,
@@ -127,6 +129,7 @@ pub(crate) struct ProviderView {
     pub base_url: String,
     pub has_api_key: bool,
     pub models: Vec<String>,
+    pub model_names: BTreeMap<String, String>,
     pub context_windows: BTreeMap<String, u64>,
     pub default_model: Option<String>,
     pub headers: BTreeMap<String, String>,
@@ -144,6 +147,7 @@ impl From<&ProviderConnection> for ProviderView {
             base_url: value.base_url.clone(),
             has_api_key: !value.api_key.is_empty(),
             models: value.models.clone(),
+            model_names: value.model_names.clone(),
             context_windows: value.context_windows.clone(),
             default_model: value.default_model.clone(),
             headers: value.headers.clone(),
@@ -183,6 +187,8 @@ pub(crate) struct ProviderInput {
     pub remove_api_key: bool,
     #[serde(default)]
     pub models: Vec<String>,
+    #[serde(default)]
+    pub model_names: BTreeMap<String, String>,
     #[serde(default)]
     pub context_windows: BTreeMap<String, u64>,
     pub default_model: Option<String>,
@@ -254,6 +260,7 @@ fn defaults(app: &AppHandle) -> StoredSettings {
             base_url: "http://127.0.0.1:11434/v1".into(),
             api_key: String::new(),
             models: vec![],
+            model_names: BTreeMap::new(),
             context_windows: BTreeMap::new(),
             default_model: None,
             headers: BTreeMap::new(),
@@ -477,6 +484,12 @@ pub(crate) fn save_settings(
         .into_iter()
         .map(|value| {
             let id = value.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let selected_models = value.models;
+            let model_names = value
+                .model_names
+                .into_iter()
+                .filter(|(id, name)| selected_models.contains(id) && !name.trim().is_empty())
+                .collect();
             let old_key = previous
                 .providers
                 .iter()
@@ -496,7 +509,8 @@ pub(crate) fn save_settings(
                         .filter(|key| !key.is_empty())
                         .unwrap_or(old_key)
                 },
-                models: value.models,
+                models: selected_models,
+                model_names,
                 context_windows: value
                     .context_windows
                     .into_iter()
@@ -635,6 +649,7 @@ mod tests {
             base_url: "http://localhost:11434/v1".into(),
             api_key: "original-key".into(),
             models: vec!["old-model".into()],
+            model_names: BTreeMap::new(),
             context_windows: BTreeMap::new(),
             default_model: Some("old-model".into()),
             headers: BTreeMap::new(),
@@ -642,6 +657,14 @@ mod tests {
             thinking_modes: vec!["off".into()],
             local: true,
         }
+    }
+
+    #[test]
+    fn old_provider_settings_without_model_names_still_load() {
+        let mut value = serde_json::to_value(connection()).unwrap();
+        value.as_object_mut().unwrap().remove("model_names");
+        let restored: ProviderConnection = serde_json::from_value(value).unwrap();
+        assert!(restored.model_names.is_empty());
     }
 
     #[test]
