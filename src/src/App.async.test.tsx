@@ -358,6 +358,10 @@ describe("asynchronous application state", () => {
     vi.mocked(api.unlock).mockRejectedValueOnce(new Error("Incorrect password")).mockResolvedValue(secured);
     await mount();
     await clickConversation("Second conversation");
+    expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
+    expect(host.querySelector(".locked-conversation h1")?.textContent).toBe("Conversation is locked");
+    expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Locked conversation"]')).toBeTruthy();
+    await act(async()=>host.querySelector<HTMLButtonElement>(".locked-conversation button")!.click());
     const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Unlock conversation"]')!;
     expect(dialog).toBeTruthy();
     const input=dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
@@ -372,6 +376,20 @@ describe("asynchronous application state", () => {
     expect(api.unlock).toHaveBeenCalledWith("second","secret");
     expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
     expect(host.querySelector(".markdown")?.textContent).toContain("Body of Second conversation");
+    expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Unlocked conversation"]')).toBeTruthy();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Lock now"]')!.click());
+    expect(host.querySelector(".locked-conversation h1")?.textContent).toBe("Conversation is locked");
+    expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Locked conversation"]')).toBeTruthy();
+  });
+  it("shows the locked screen without a password prompt on startup", async () => {
+    const secured={...second,encrypted:true};
+    localStorage.setItem("chatmark-active-conversation","second");
+    vi.mocked(api.list).mockResolvedValue([first,secured]);
+    await mount();
+    expect(host.querySelector(".locked-conversation h1")?.textContent).toBe("Conversation is locked");
+    expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
+    expect(api.load).not.toHaveBeenCalledWith("second");
+    expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Locked conversation"]')).toBeTruthy();
   });
   it("creates a virtual conversation only when the first message is sent", async () => {
     let saved: Conversation = {...conversationFixture("created", "New conversation"), messages: []};

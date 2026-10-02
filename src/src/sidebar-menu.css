@@ -63,4 +63,21 @@
   font-size: 12px;
 }
 
+.locked-conversation p {
+  max-width: 400px;
+  margin: 0 20px 20px;
+  line-height: 1.5;
+}
+
+.locked-conversation .primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.locked-conversation .primary svg {
+  width: 15px;
+  height: 15px;
+}
+
 .composer .model-picker { max-width: 280px; }
