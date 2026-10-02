@@ -41,4 +41,26 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
+.encryption-dialog > p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.encryption-dialog form {
+  display: grid;
+  gap: 12px;
+}
+
+.encryption-dialog .modal-actions {
+  margin-top: 6px;
+}
+
+.encryption-dialog .encryption-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 .composer .model-picker { max-width: 280px; }

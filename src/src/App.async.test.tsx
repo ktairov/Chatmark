@@ -30,6 +30,9 @@ vi.mock("./api", () => ({
     save: vi.fn(),
     append: vi.fn(),
     generate: vi.fn(),
+    encrypt: vi.fn(),
+    unlock: vi.fn(),
+    lock: vi.fn(),
     continueReply: vi.fn(),
     stop: vi.fn(),
     pinConversation: vi.fn(),
@@ -318,6 +321,57 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".modal-footer")?.textContent).not.toContain("Reset appearance");
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button => button.textContent === "Providers")!.click());
     expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")).toBeNull();
+  });
+  it("opens an in-app password dialog and encrypts after matching confirmation", async () => {
+    const secured={...first,encrypted:true};
+    vi.mocked(api.encrypt).mockResolvedValue(secured);
+    vi.mocked(api.list).mockImplementation(async()=>[vi.mocked(api.encrypt).mock.calls.length?secured:first,second]);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="second"?second:vi.mocked(api.encrypt).mock.calls.length?secured:first));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Encrypt conversation"]')!.click());
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Encrypt conversation"]')!;
+    expect(dialog).toBeTruthy();
+    expect(api.encrypt).not.toHaveBeenCalled();
+    const [password,confirmation]=dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
+    const enter=async(input:HTMLInputElement,value:string)=>act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await enter(password,"secret");
+    await enter(confirmation,"different");
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Passwords do not match.");
+    expect(api.encrypt).not.toHaveBeenCalled();
+    await enter(confirmation,"secret");
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(api.encrypt).toHaveBeenCalledWith("first","secret");
+    expect(host.querySelector('[role="dialog"][aria-label="Encrypt conversation"]')).toBeNull();
+    expect(host.querySelector('button[title="Lock now"]')).toBeTruthy();
+  });
+  it("unlocks an encrypted conversation through the in-app password dialog", async () => {
+    const secured={...second,encrypted:true};
+    vi.mocked(api.list).mockResolvedValue([first,secured]);
+    vi.mocked(api.load).mockImplementation(async id=>{
+      if(id==="second")throw new Error("Unlock this conversation first.");
+      return structuredClone(first);
+    });
+    vi.mocked(api.unlock).mockRejectedValueOnce(new Error("Incorrect password")).mockResolvedValue(secured);
+    await mount();
+    await clickConversation("Second conversation");
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Unlock conversation"]')!;
+    expect(dialog).toBeTruthy();
+    const input=dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"secret");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Incorrect password");
+    expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeTruthy();
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(api.unlock).toHaveBeenCalledWith("second","secret");
+    expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
+    expect(host.querySelector(".markdown")?.textContent).toContain("Body of Second conversation");
   });
   it("creates a virtual conversation only when the first message is sent", async () => {
     let saved: Conversation = {...conversationFixture("created", "New conversation"), messages: []};

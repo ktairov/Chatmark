@@ -41,6 +41,23 @@ function NewFolderDialog({parent,busy,submit,close}:{parent:string;busy:boolean;
   </div>;
 }
 
+function ConversationPasswordDialog({mode,submit,close}:{mode:"encrypt"|"unlock";submit:(password:string)=>Promise<void>;close:()=>void}){
+  const [password,setPassword]=useState("");
+  const [confirmation,setConfirmation]=useState("");
+  const [submitting,setSubmitting]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{const keydown=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!submitting)close()};window.addEventListener("keydown",keydown);return()=>window.removeEventListener("keydown",keydown)},[submitting,close]);
+  const confirm=async()=>{
+    if(!password){setError("Enter a password.");return}
+    if(mode==="encrypt"&&password!==confirmation){setError("Passwords do not match.");return}
+    setError("");setSubmitting(true);
+    try{await submit(password)}catch(e){setError(errorMessage(e))}finally{setSubmitting(false)}
+  };
+  const encrypting=mode==="encrypt";
+  const title=encrypting?"Encrypt conversation":"Unlock conversation";
+  return <div className="modal-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&!submitting&&close()}><section className="path-modal encryption-dialog" role="dialog" aria-modal="true" aria-label={title}><h3>{title}</h3><p>{encrypting?"The conversation and its copied attachments will be encrypted on disk. Keep this password safe; Chatmark cannot recover it.":"Enter the conversation password to read its messages."}</p><form onSubmit={event=>{event.preventDefault();void confirm()}}><label className="dialog-field"><span>Password</span><input autoFocus type="password" autoComplete={encrypting?"new-password":"current-password"} value={password} onChange={event=>setPassword(event.target.value)} disabled={submitting}/></label>{encrypting&&<label className="dialog-field"><span>Confirm password</span><input type="password" autoComplete="new-password" value={confirmation} onChange={event=>setConfirmation(event.target.value)} disabled={submitting}/></label>}{error&&<p className="encryption-error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" onClick={close} disabled={submitting}>Cancel</button><button className="primary" type="submit" disabled={submitting||!password||(encrypting&&!confirmation)}>{submitting?(encrypting?"Encrypting…":"Unlocking…"):(encrypting?"Encrypt":"Unlock")}</button></div></form></section></div>;
+}
+
 function SidebarFormDialog({state,folders,busy,submit,close}:{state:SidebarForm;folders:FolderEntry[];busy:boolean;submit:(value:string)=>void;close:()=>void}){
   const [value,setValue]=useState(state.value);
   const moving=state.operation==="move-conversation";
@@ -151,6 +168,8 @@ export function App(){
   const [search,setSearch]=useState(""); const searchRef=useRef<HTMLInputElement>(null);
   const [selectedTag,setSelectedTag]=useState<string|null>(null);const [tagsOpen,setTagsOpen]=useState(false);
   const [archiveView,setArchiveView]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
+  const [encryptDialogOpen,setEncryptDialogOpen]=useState(false);
+  const [unlockTarget,setUnlockTarget]=useState<{id:string;title:string}|null>(null);
   const [folderDialogOpen,setFolderDialogOpen]=useState(false);const [folderBusy,setFolderBusy]=useState(false);
   const [sidebarMenu,setSidebarMenu]=useState<SidebarMenuTarget|null>(null);const [sidebarForm,setSidebarForm]=useState<SidebarForm|null>(null);const [trashTarget,setTrashTarget]=useState<TrashTarget|null>(null);
   const [composer,setComposer]=useState(""); const [sendAction,setSendAction]=useState<SendAction>("send"); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
@@ -217,10 +236,10 @@ export function App(){
     const current=()=>workspace===workspaceVersion.current&&request===loadSequence.current;
     setBusy(true);
     try{
-      if(conversation?.encrypted&&conversation.id!==id)await api.lock(conversation.id);
+      if(conversation?.encrypted&&conversation.id!==id){await api.lock(conversation.id);setConversation(null)}
       if(!current())return;
       let loaded:Conversation;
-      try{loaded=await api.load(id)}catch(error){if(!current())return;const meta=items.find(item=>item.id===id);if(!meta?.encrypted)throw error;const password=window.prompt(`Unlock “${meta.title}”`);if(!password)return;loaded=await api.unlock(id,password)}
+      try{loaded=await api.load(id)}catch(error){if(!current())return;const meta=items.find(item=>item.id===id);if(!meta?.encrypted)throw error;setUnlockTarget({id,title:meta.title});return}
       if(!current())return;
       draftIdRef.current=null;draftInitialRef.current=null;
       activeIdRef.current=id;setConversation(loaded);setActiveId(id);localStorage.setItem("chatmark-active-conversation",id);
@@ -239,7 +258,9 @@ export function App(){
     materializingDraftRef.current=operation;
     try{return await operation}finally{if(materializingDraftRef.current===operation)materializingDraftRef.current=null}
   };
-  const toggleEncryption=async()=>{if(!conversation)return;if(conversation.encrypted){await api.lock(conversation.id);setConversation(null);setActiveId("");return}const password=window.prompt("Set a password for this conversation");if(!password)return;const confirmation=window.prompt("Confirm the conversation password");if(password!==confirmation){setError("Passwords do not match.");return}try{const stored=await saveStored(conversation);const secured=await api.encrypt(stored.id,password);setConversation(secured);await refresh(secured.id)}catch(e){setError(errorMessage(e))}};
+  const toggleEncryption=async()=>{if(!conversation)return;if(conversation.encrypted){try{await api.lock(conversation.id);setConversation(null);setActiveId("")}catch(e){setError(errorMessage(e))}return}setEncryptDialogOpen(true)};
+  const encryptConversation=async(password:string)=>{if(!conversation)throw new Error("No conversation selected.");const stored=await saveStored(conversation);const secured=await api.encrypt(stored.id,password);setConversation(secured);setEncryptDialogOpen(false);await refresh(secured.id)};
+  const unlockConversation=async(password:string)=>{if(!unlockTarget)return;const target=unlockTarget;const loaded=await api.unlock(target.id,password);draftIdRef.current=null;draftInitialRef.current=null;activeIdRef.current=target.id;setActiveId(target.id);setConversation(loaded);localStorage.setItem("chatmark-active-conversation",target.id);setUnlockTarget(null)};
   const createAtFolder=useCallback(async(folder:string)=>{const draft=createConversationDraft(settings,folder,selectedTag?[selectedTag]:[]);draftIdRef.current=draft.id;draftInitialRef.current=draft;activeIdRef.current=draft.id;loadSequence.current++;setConversation(draft);setActiveId(draft.id);setComposer("");setPendingAttachments([]);setSelectedFolder(folder);setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")},[settings,selectedTag]);
   const create=useCallback(async()=>createAtFolder(archiveView?"":selectedFolder),[createAtFolder,archiveView,selectedFolder]);
   const pinModel=async(providerId:string,model:string,pinned:boolean)=>{if(modelPinning)return;setModelPinning(true);try{setSettings(await api.setDefaultModel(providerId,model,pinned))}catch(e){setError(errorMessage(e))}finally{setModelPinning(false)}};
@@ -356,6 +377,8 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
       </div><p className="composer-hint">⌘ Enter to run the selected action · {provider?.local?"Context stays on this computer":"External providers receive the active context"}</p></div>
     </div>{contextOpen&&<ContextPanel conversation={conversation} provider={provider} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
     {error&&<div className="toast"><span>{error}</span><button className="icon" onClick={()=>setError("")}><X/></button></div>}
+    {encryptDialogOpen&&<ConversationPasswordDialog mode="encrypt" submit={encryptConversation} close={()=>setEncryptDialogOpen(false)}/>}
+    {unlockTarget&&<ConversationPasswordDialog mode="unlock" submit={unlockConversation} close={()=>setUnlockTarget(null)}/>}
     {sidebarMenu&&<div className="context-menu" style={{left:sidebarMenu.x,top:sidebarMenu.y}} onClick={event=>event.stopPropagation()}>{sidebarMenu.kind!=="conversation"&&<><button onClick={()=>{const folder=sidebarMenu.path;setSidebarMenu(null);void createAtFolder(folder)}}><MessageSquarePlus/>New conversation</button><button onClick={()=>{setSelectedFolder(sidebarMenu.path);setSidebarMenu(null);setFolderDialogOpen(true)}}><FolderPlus/>New folder</button></>}{menuConversation&&<><button onClick={()=>{setSidebarForm({operation:"rename-conversation",path:menuConversation.id,value:menuConversation.title});setSidebarMenu(null)}}><Pencil/>Rename</button>{!menuConversation.archived&&<button onClick={()=>{setSidebarForm({operation:"move-conversation",path:menuConversation.id,value:menuConversation.folder});setSidebarMenu(null)}}><FolderOpen/>Move to folder</button>}<button onClick={()=>void togglePinnedFromMenu(menuConversation.id)}><Pin/>{menuConversation.pinned?"Unpin":"Pin"}</button><button onClick={()=>void archiveFromMenu(menuConversation.id)}>{menuConversation.archived?<ArchiveRestore/>:<Archive/>}{menuConversation.archived?"Restore":"Archive"}</button><button className="danger" onClick={()=>{setTrashTarget({kind:"conversation",path:menuConversation.id,name:menuConversation.title});setSidebarMenu(null)}}><Trash2/>Move to Trash</button></>}{menuFolder&&<><div className="context-separator"/><button onClick={()=>{setSidebarForm({operation:"rename-folder",path:menuFolder.path,value:menuFolder.name});setSidebarMenu(null)}}><Pencil/>Rename folder</button><button className="danger" onClick={()=>{setTrashTarget({kind:"folder",path:menuFolder.path,name:menuFolder.name});setSidebarMenu(null)}}><Trash2/>Move to Trash</button></>}</div>}
     {folderDialogOpen&&<NewFolderDialog parent={selectedFolder} busy={folderBusy} submit={name=>void createFolder(name)} close={()=>!folderBusy&&setFolderDialogOpen(false)}/>}
     {sidebarForm&&<SidebarFormDialog state={sidebarForm} folders={folders} busy={busy} submit={value=>void submitSidebarForm(value)} close={()=>!busy&&setSidebarForm(null)}/>}
