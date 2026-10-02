@@ -74,7 +74,6 @@
 .model-picker-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   width: 100%;
   border: 0;
@@ -143,6 +142,21 @@
   width: 13px;
   height: 13px;
   flex: 0 0 auto;
+}
+
+.model-picker-check {
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+
+.model-picker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-picker-empty {

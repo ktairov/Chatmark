@@ -276,6 +276,10 @@ describe("asynchronous application state", () => {
     });
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>(".model-picker")!.click());
+    const selectedOption = host.querySelector<HTMLButtonElement>('.model-picker-option[aria-selected="true"]')!;
+    expect(selectedOption.firstElementChild?.classList.contains("model-picker-check")).toBe(true);
+    expect(selectedOption.querySelector(".model-picker-check svg")).toBeTruthy();
+    expect(selectedOption.querySelector(".model-picker-name")?.textContent).toBe("old-model");
     const option = [...host.querySelectorAll<HTMLButtonElement>('.model-picker-option[role="option"]')]
       .find(item => item.textContent?.includes("new-model"))!;
     await act(async () => option.click());
