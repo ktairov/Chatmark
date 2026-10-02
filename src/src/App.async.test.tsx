@@ -21,6 +21,7 @@ vi.mock("./api", () => ({
     search: vi.fn(),
     refreshOllamaModels: vi.fn(),
     providerModels: vi.fn(),
+    modelContext: vi.fn(),
     modelThinkingSupport: vi.fn(),
     deleteTag: vi.fn(),
     saveSettings: vi.fn(),
@@ -108,6 +109,7 @@ beforeEach(() => {
     structuredClone(id === "second" ? second : first),
   );
   vi.mocked(api.refreshOllamaModels).mockResolvedValue([]);
+  vi.mocked(api.modelContext).mockResolvedValue({allocated_context: null, model_limit: null});
   vi.mocked(api.modelThinkingSupport).mockResolvedValue(true);
   vi.mocked(api.setDefaultModel).mockImplementation(async (providerId, model, pinned) => ({
     ...settingsFixture,
@@ -130,6 +132,13 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("keeps Context at the right edge of the conversation tools", async () => {
+    await mount();
+    const actions = host.querySelector(".top-actions")!;
+    expect(actions.lastElementChild?.textContent).toContain("Context");
+    await act(async () => (actions.lastElementChild as HTMLButtonElement).click());
+    expect(host.querySelector(".context-panel")).not.toBeNull();
+  });
   it("scrolls to the latest message when opening another conversation", async () => {
     await mount();
     const messages = host.querySelector<HTMLElement>(".messages")!;
