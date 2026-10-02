@@ -130,6 +130,14 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("scrolls to the latest message when opening another conversation", async () => {
+    await mount();
+    const messages = host.querySelector<HTMLElement>(".messages")!;
+    Object.defineProperty(messages, "scrollHeight", {value: 1200, configurable: true});
+    messages.scrollTop = 100;
+    await clickConversation("Second conversation");
+    expect(messages.scrollTop).toBe(1200);
+  });
   it("uses the selected send mode for Command-Enter without running it on selection", async () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
