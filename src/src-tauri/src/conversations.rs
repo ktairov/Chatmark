@@ -1322,6 +1322,19 @@ pub(crate) fn delete_conversation(id: String, state: State<WorkspaceState>) -> R
     Ok(())
 }
 
+fn branch_title(content: &str, message_number: usize) -> String {
+    let normalized = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        format!("Branch at message {message_number}")
+    } else if normalized.chars().count() <= 48 {
+        normalized
+    } else {
+        let prefix: String = normalized.chars().take(47).collect();
+        let end = prefix.rfind(' ').filter(|position| prefix[..*position].chars().count() >= 24);
+        format!("{}…", prefix[..end.unwrap_or(prefix.len())].trim_end())
+    }
+}
+
 #[tauri::command]
 pub(crate) fn fork_conversation(
     id: String,
@@ -1344,9 +1357,10 @@ pub(crate) fn fork_conversation(
         .position(|message| message.id == message_id)
         .ok_or("Fork message not found.")?;
     let timestamp = now();
+    let branch_encrypted = meta.encrypted && encrypted.unwrap_or(true);
     let mut fork = parent.clone();
     fork.meta.id = Uuid::new_v4().to_string();
-    fork.meta.title = parent.meta.title.clone();
+    fork.meta.title = branch_title(&parent.messages[end].content, end + 1);
     fork.meta.created_at = timestamp.clone();
     fork.meta.updated_at = timestamp;
     fork.meta.archived = false;
@@ -1357,7 +1371,7 @@ pub(crate) fn fork_conversation(
     fork.meta.crypto = None;
     fork.messages.truncate(end + 1);
     let path = conversation_path(&root, &fork);
-    if meta.encrypted && encrypted.unwrap_or(true) {
+    if branch_encrypted {
         let password = password
             .filter(|value| !value.is_empty())
             .ok_or("Encrypted branches require their own password.")?;
@@ -1753,6 +1767,15 @@ mod tests {
             }],
             context: ContextSettings::default(),
         }
+    }
+
+    #[test]
+    fn branch_title_comes_from_the_selected_message() {
+        assert_eq!(branch_title("четыре", 4), "четыре");
+        assert_eq!(branch_title("  First line\n  second line  ", 2), "First line second line");
+        assert_eq!(branch_title("   ", 5), "Branch at message 5");
+        assert_eq!(branch_title(&"я".repeat(80), 1).chars().count(), 48);
+        assert!(branch_title("This is a somewhat longer message whose ending should be shortened", 1).ends_with('…'));
     }
 
     #[test]

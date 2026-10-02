@@ -409,7 +409,7 @@ describe("asynchronous application state", () => {
   });
   it("creates an encrypted branch through an in-app dialog", async () => {
     const secured={...first,encrypted:true};
-    const branch={...secured,id:"branch",parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
+    const branch={...secured,id:"branch",title:first.messages[0].content,parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
     vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
     vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="branch"?branch:secured));
     vi.mocked(api.fork).mockResolvedValue(branch);
@@ -435,10 +435,11 @@ describe("asynchronous application state", () => {
     expect(api.fork).toHaveBeenCalledWith("first",first.messages[0].id,"secret",true);
     expect(api.lock).toHaveBeenCalledWith("first");
     expect(host.querySelector('[role="dialog"][aria-label="Create branch"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe(first.messages[0].content);
   });
   it("requires an explicit choice before creating an unencrypted branch", async () => {
     const secured={...first,encrypted:true};
-    const branch={...first,id:"plain-branch",parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
+    const branch={...first,id:"plain-branch",title:first.messages[0].content,parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
     vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
     vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="plain-branch"?branch:secured));
     vi.mocked(api.fork).mockResolvedValue(branch);
@@ -456,7 +457,7 @@ describe("asynchronous application state", () => {
   it("uses the same in-app dialog for an encrypted Alternative branch", async () => {
     const answer={...first.messages[0],id:"answer",role:"assistant" as const,content:"An answer"};
     const secured={...first,encrypted:true,messages:[first.messages[0],answer]};
-    const branch={...secured,id:"alternative-branch",parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id,messages:[first.messages[0]]};
+    const branch={...secured,id:"alternative-branch",title:first.messages[0].content,parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id,messages:[first.messages[0]]};
     vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
     vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="alternative-branch"?branch:secured));
     vi.mocked(api.unlock).mockResolvedValue(secured);
