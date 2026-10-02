@@ -998,6 +998,9 @@ pub(crate) fn set_conversation_pinned(
 ) -> Result<ConversationMeta, String> {
     let root = state.root()?;
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
+    if meta.archived && pinned {
+        return Err("Archived conversations cannot be pinned.".into());
+    }
     meta.pinned = pinned;
     meta.updated_at = now();
     write_raw(&path, &meta, &body)?;
@@ -1293,8 +1296,7 @@ pub(crate) fn set_conversation_archived(
     } else {
         find(&root, &id)?.1
     };
-    conversation.meta.archived = archived;
-    conversation.meta.updated_at = now();
+    apply_archive_status(&mut conversation.meta, archived);
     if conversation.meta.encrypted {
         crate::crypto::save_unlocked(&root, &conversation, &unlocks)?;
         let destination = conversation_path(&root, &conversation);
@@ -1308,6 +1310,12 @@ pub(crate) fn set_conversation_archived(
     } else {
         write_existing(&root, &path, &conversation)
     }
+}
+
+fn apply_archive_status(meta: &mut ConversationMeta, archived: bool) {
+    meta.archived = archived;
+    meta.pinned = false;
+    meta.updated_at = now();
 }
 
 #[tauri::command]
@@ -1655,6 +1663,19 @@ pub(crate) fn export_conversation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_and_restore_clear_pinned_state() {
+        let mut meta = sample().meta;
+        assert!(meta.pinned);
+        apply_archive_status(&mut meta, true);
+        assert!(meta.archived);
+        assert!(!meta.pinned);
+        meta.pinned = true; // Legacy archived metadata can still contain a pin.
+        apply_archive_status(&mut meta, false);
+        assert!(!meta.archived);
+        assert!(!meta.pinned);
+    }
 
     #[test]
     fn tag_matching_is_exact_and_case_insensitive() {

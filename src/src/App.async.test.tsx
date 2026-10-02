@@ -38,6 +38,7 @@ vi.mock("./api", () => ({
     continueReply: vi.fn(),
     stop: vi.fn(),
     pinConversation: vi.fn(),
+    archive: vi.fn(),
     chooseExportFolder: vi.fn(),
     exportConversation: vi.fn(),
   },
@@ -257,6 +258,24 @@ describe("asynchronous application state", () => {
     expect(api.pinConversation).toHaveBeenCalledWith("first", false);
     expect(host.querySelector(".pinned-section")).toBeNull();
     expect(host.querySelector(".conversation-tree > .tree-item")?.textContent).toContain("First conversation");
+  });
+  it("shows Restore but no Pin or Unpin action for archived conversations", async () => {
+    const archived = {...first, archived: true, pinned: true};
+    vi.mocked(api.list).mockResolvedValue([archived, second]);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? archived : second));
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
+    await clickConversation("First conversation");
+    const row = host.querySelector(".conversation-row")!;
+    expect(row.querySelector(".lucide-pin")).toBeNull();
+    await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true})));
+    const labels = [...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].map(button => button.textContent?.trim());
+    expect(labels).toContain("Restore");
+    expect(labels).not.toContain("Pin");
+    expect(labels).not.toContain("Unpin");
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    expect(host.querySelector(".conversation-toolbox-menu")?.textContent).not.toMatch(/\b(?:Unpin|Pin) conversation\b/);
+    expect(api.pinConversation).not.toHaveBeenCalled();
   });
   it("saves a message without generation, then generates its pending response", async () => {
     let saved = structuredClone(first);
