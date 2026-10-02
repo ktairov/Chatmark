@@ -353,6 +353,9 @@ pub(crate) async fn generate_reply(
 ) -> Result<Conversation, String> {
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
+    if meta.archived {
+        return Err("Restore the conversation before generating a reply.".into());
+    }
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?
     } else {
@@ -525,6 +528,9 @@ pub(crate) async fn continue_reply(
 ) -> Result<Conversation, String> {
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
+    if meta.archived {
+        return Err("Restore the conversation before continuing a reply.".into());
+    }
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?
     } else {
@@ -654,6 +660,9 @@ pub(crate) async fn compact_range(
     }
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
+    if meta.archived {
+        return Err("Restore the conversation before compacting it.".into());
+    }
     let source = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?
     } else {

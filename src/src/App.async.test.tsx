@@ -205,9 +205,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? pinned : second));
     await mount();
     const section = host.querySelector(".pinned-section")!;
-    expect(section.querySelector<HTMLButtonElement>(".pinned-root")?.getAttribute("aria-expanded")).toBe("false");
-    expect(section.querySelector(".conversation-row")).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>(".pinned-root")!.click());
+    expect(section.querySelector<HTMLButtonElement>(".pinned-root")?.getAttribute("aria-expanded")).toBe("true");
     expect(section.querySelector(".conversation-row")?.textContent).toContain("First conversation");
     expect(host.querySelector(".conversation-tree")?.firstElementChild).toBe(section);
     expect(host.querySelectorAll(".conversation-row")).toHaveLength(2);
@@ -272,7 +270,6 @@ describe("asynchronous application state", () => {
       return pinned;
     });
     await mount();
-    await act(async () => host.querySelector<HTMLButtonElement>(".pinned-root")!.click());
     await act(async () => host.querySelector(".pinned-section .conversation-row")!.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true})));
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "Unpin")!.click());
     expect(api.pinConversation).toHaveBeenCalledWith("first", false);
@@ -290,11 +287,13 @@ describe("asynchronous application state", () => {
     expect(row.querySelector(".lucide-pin")).toBeNull();
     await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true})));
     const labels = [...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].map(button => button.textContent?.trim());
-    expect(labels).toContain("Restore");
-    expect(labels).not.toContain("Pin");
-    expect(labels).not.toContain("Unpin");
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
-    expect(host.querySelector(".conversation-toolbox-menu")?.textContent).not.toMatch(/\b(?:Unpin|Pin) conversation\b/);
+    expect(labels).toEqual(["Restore", "Move to Trash"]);
+    expect(host.querySelector(".topbar .title-input")?.tagName).toBe("STRONG");
+    expect(host.querySelector(".composer")).toBeNull();
+    expect(host.querySelector('[aria-label="Conversation actions"]')).toBeNull();
+    expect(host.querySelector(".message-actions")?.textContent).toBe("Copy");
+    expect(host.querySelector('[aria-label="Restore conversation"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Move to Trash"]')).not.toBeNull();
     expect(api.pinConversation).not.toHaveBeenCalled();
   });
   it("saves a message without generation, then generates its pending response", async () => {

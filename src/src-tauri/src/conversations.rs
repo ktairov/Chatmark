@@ -661,6 +661,9 @@ pub(crate) fn append_to_root(
         return Err("Message cannot be empty.".into());
     }
     let (path, mut conversation) = find(root, id)?;
+    if conversation.meta.archived {
+        return Err("Restore the conversation before adding messages.".into());
+    }
     conversation.messages.push(Message {
         id: Uuid::new_v4().to_string(),
         role: input.role,
@@ -980,6 +983,9 @@ pub(crate) fn rename_conversation(
         return Err("Conversation title cannot be empty.".into());
     }
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
+    if meta.archived {
+        return Err("Restore the conversation before renaming it.".into());
+    }
     meta.title = title.into();
     meta.updated_at = now();
     let destination = conversation_path_for_meta(&root, &meta);
@@ -1201,6 +1207,9 @@ pub(crate) fn save_conversation(
 ) -> Result<Conversation, String> {
     let root = state.root()?;
     let (path, stored, _) = raw_for_id(&root, &conversation.meta.id)?;
+    if stored.archived {
+        return Err("Restore the conversation before editing it.".into());
+    }
     conversation.meta.created_at = stored.created_at;
     conversation.meta.updated_at = now();
     conversation.meta.attachment_count = conversation
@@ -1242,6 +1251,9 @@ pub(crate) fn append_with_unlock(
     unlocks: &UnlockedChats,
 ) -> Result<Conversation, String> {
     let (_, meta, _) = raw_for_id(root, id)?;
+    if meta.archived {
+        return Err("Restore the conversation before adding messages.".into());
+    }
     if !meta.encrypted {
         return append_to_root(root, id, input);
     }
@@ -1287,29 +1299,20 @@ pub(crate) fn set_conversation_archived(
     id: String,
     archived: bool,
     state: State<WorkspaceState>,
-    unlocks: State<UnlockedChats>,
 ) -> Result<(), String> {
     let root = state.root()?;
-    let (path, meta, _) = raw_for_id(&root, &id)?;
-    let mut conversation = if meta.encrypted {
-        crate::crypto::load_unlocked(&root, &id, &unlocks)?
-    } else {
-        find(&root, &id)?.1
-    };
-    apply_archive_status(&mut conversation.meta, archived);
-    if conversation.meta.encrypted {
-        crate::crypto::save_unlocked(&root, &conversation, &unlocks)?;
-        let destination = conversation_path(&root, &conversation);
-        if destination != path {
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-            }
-            fs::rename(path, destination).map_err(|e| e.to_string())?
-        }
-        Ok(())
-    } else {
-        write_existing(&root, &path, &conversation)
+    set_archive_status_in_root(&root, &id, archived)
+}
+
+fn set_archive_status_in_root(root: &Path, id: &str, archived: bool) -> Result<(), String> {
+    let (path, mut meta, body) = raw_for_id(root, id)?;
+    apply_archive_status(&mut meta, archived);
+    let destination = conversation_path_for_meta(root, &meta);
+    write_raw(&destination, &meta, &body)?;
+    if destination != path && path.exists() {
+        fs::remove_file(path).map_err(|error| error.to_string())?;
     }
+    Ok(())
 }
 
 fn apply_archive_status(meta: &mut ConversationMeta, archived: bool) {
@@ -1511,6 +1514,9 @@ pub(crate) fn restore_compact(
 ) -> Result<Conversation, String> {
     let root = state.root()?;
     let (path, meta, _) = raw_for_id(&root, &id)?;
+    if meta.archived {
+        return Err("Restore the conversation before editing its messages.".into());
+    }
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &id, &unlocks)?
     } else {
@@ -1675,6 +1681,50 @@ mod tests {
         apply_archive_status(&mut meta, false);
         assert!(!meta.archived);
         assert!(!meta.pinned);
+    }
+
+    #[test]
+    fn archived_conversation_rejects_new_messages() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        let mut conversation = sample();
+        conversation.meta.archived = true;
+        atomic_write(&conversation_path(temp.path(), &conversation), &render(&conversation).unwrap()).unwrap();
+        let result = append_to_root(temp.path(), &conversation.meta.id, NewMessage {
+            role: MessageRole::User,
+            content: "Should not be saved".into(),
+            author: None,
+            provider: None,
+            model: None,
+            thinking_mode: None,
+            attachments: vec![],
+            interrupted: false,
+            error: None,
+        });
+        assert!(result.unwrap_err().contains("Restore the conversation"));
+        assert_eq!(load_from_root(temp.path(), &conversation.meta.id).unwrap(), conversation);
+    }
+
+    #[test]
+    fn encrypted_conversation_can_be_restored_without_unlocking() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        let mut meta = sample().meta;
+        meta.encrypted = true;
+        let original_body = "```chatmark-encrypted\nopaque-ciphertext\n```\n";
+        write_raw(&conversation_path_for_meta(temp.path(), &meta), &meta, original_body).unwrap();
+
+        set_archive_status_in_root(temp.path(), &meta.id, true).unwrap();
+        let (archived_path, archived_meta, archived_body) = raw_for_id(temp.path(), &meta.id).unwrap();
+        assert!(archived_path.starts_with(temp.path().join("archive")));
+        assert!(archived_meta.archived);
+        assert_eq!(archived_body.trim_start_matches('\n'), original_body);
+
+        set_archive_status_in_root(temp.path(), &meta.id, false).unwrap();
+        let (restored_path, restored_meta, restored_body) = raw_for_id(temp.path(), &meta.id).unwrap();
+        assert!(restored_path.starts_with(temp.path().join("chats")));
+        assert!(!restored_meta.archived);
+        assert_eq!(restored_body.trim_start_matches('\n'), original_body);
     }
 
     #[test]
