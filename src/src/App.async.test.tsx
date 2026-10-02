@@ -182,7 +182,7 @@ describe("asynchronous application state", () => {
     await mount();
     expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Second conversation");
     expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Folder conversation");
-    await act(async () => host.querySelector<HTMLButtonElement>(".conversation-tree > .tree-item .disclosure")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".conversation-tree > .tree-item > .conversation-row .disclosure")!.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
     expect(host.querySelector(".conversation-tree")?.textContent).toContain("Second conversation");
     expect(host.querySelector(".conversation-tree")?.textContent).toContain("Folder conversation");
@@ -191,6 +191,34 @@ describe("asynchronous application state", () => {
     await mount();
     expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Second conversation");
     expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Folder conversation");
+  });
+  it("keeps folders above conversations at every level without changing their own sort order", async () => {
+    const newestRoot = {...first, title: "Zebra chat", updated_at: "2026-10-02T09:00:00Z"};
+    const olderRoot = {...second, title: "Apple chat"};
+    const newestNested = {...conversationFixture("folder-zebra", "Zebra nested"), folder: "Alpha", updated_at: "2026-10-02T09:00:00Z"};
+    const olderNested = {...conversationFixture("folder-apple", "Apple nested"), folder: "Alpha"};
+    vi.mocked(api.list).mockResolvedValue([olderRoot, newestNested, olderNested, newestRoot]);
+    vi.mocked(api.folders).mockResolvedValue([
+      {path: "Zoo", name: "Zoo"},
+      {path: "Alpha/Charlie", name: "Charlie"},
+      {path: "Alpha", name: "Alpha"},
+      {path: "Alpha/Beta", name: "Beta"},
+    ]);
+    await mount();
+    const labels = (container: Element, selector: string) => [...container.querySelectorAll<HTMLElement>(selector)]
+      .map(item => item.querySelector(":scope > .folder-row, :scope > .conversation-row")?.textContent?.trim());
+    const tree = host.querySelector(".conversation-tree")!;
+    expect(labels(tree, ":scope > .tree-item")).toEqual(["Alpha", "Zoo", "Zebra chat", "Apple chat"]);
+    const alpha = tree.querySelector<HTMLElement>(":scope > .tree-item")!;
+    await act(async () => alpha.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
+    expect(labels(alpha, ":scope > .tree-children > .tree-item")).toEqual(["Beta", "Charlie", "Zebra nested", "Apple nested"]);
+    await act(async () => {
+      const sort = host.querySelector<HTMLSelectElement>('[title="Sort conversations"]')!;
+      sort.value = "title";
+      sort.dispatchEvent(new Event("change", {bubbles: true}));
+    });
+    expect(labels(tree, ":scope > .tree-item")).toEqual(["Alpha", "Zoo", "Apple chat", "Zebra chat"]);
+    expect(labels(alpha, ":scope > .tree-children > .tree-item")).toEqual(["Beta", "Charlie", "Apple nested", "Zebra nested"]);
   });
   it("hides the pinned section after the last conversation is unpinned", async () => {
     let pinned = {...first, pinned: true};

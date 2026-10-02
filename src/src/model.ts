@@ -49,7 +49,7 @@ export function draftHasChanges(initial:Conversation,current:Conversation):boole
   return initial.title!==current.title||initial.system_prompt!==current.system_prompt||initial.pinned!==current.pinned||initial.folder!==current.folder||initial.default_provider!==current.default_provider||initial.default_model!==current.default_model||initial.thinking_mode!==current.thinking_mode||JSON.stringify(initial.tags)!==JSON.stringify(current.tags)||JSON.stringify(initial.context)!==JSON.stringify(current.context)||current.messages.length>0;
 }
 
-export function buildConversationTree(items:ConversationMeta[]):ConversationNode[]{
+export function buildConversationTree(items:ConversationMeta[],sortMode:"updated"|"created"|"title"="updated"):ConversationNode[]{
   const nodes=new Map(items.map(item=>[item.id,{...item,children:[]} as ConversationNode]));
   const roots:ConversationNode[]=[];
   for(const item of items){
@@ -57,7 +57,7 @@ export function buildConversationTree(items:ConversationMeta[]):ConversationNode
     const parent=item.parent_conversation_id&&nodes.get(item.parent_conversation_id);
     if(parent)parent.children.push(node);else roots.push(node);
   }
-  const sort=(values:ConversationNode[])=>{values.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated_at.localeCompare(a.updated_at));values.forEach(node=>sort(node.children))};
+  const sort=(values:ConversationNode[])=>{values.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||(sortMode==="title"?a.title.localeCompare(b.title):sortMode==="created"?b.created_at.localeCompare(a.created_at):b.updated_at.localeCompare(a.updated_at)));values.forEach(node=>sort(node.children))};
   sort(roots);return roots;
 }
 
