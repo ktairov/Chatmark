@@ -119,6 +119,7 @@ describe("asynchronous application state", () => {
   it("uses the selected send mode for Command-Enter without running it on selection", async () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
+    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Respond");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
     expect(api.append).not.toHaveBeenCalled();
