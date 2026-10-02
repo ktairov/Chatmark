@@ -22,6 +22,25 @@
   color: var(--text);
 }
 
+/* Match Plainmark's compact header controls. */
+.topbar .header-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 0;
+}
+
+.topbar .header-icon-button:hover { background: var(--hover); }
+.topbar .header-icon-button svg { width: 18px; height: 18px; }
+.topbar .theme-toggle { margin-left: auto; }
+.topbar .theme-toggle svg { width: 17px; height: 17px; }
+
 .modal-footer button:not(.primary):not(.danger-button),
 .path-modal .modal-actions button:not(.primary),
 .settings-body input,

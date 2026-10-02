@@ -132,6 +132,19 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("shows Plainmark-sized header controls and switches day and night without saving settings", async () => {
+    await mount();
+    const sidebar = host.querySelector<HTMLButtonElement>(".topbar .sidebar-toggle")!;
+    const theme = host.querySelector<HTMLButtonElement>(".topbar .theme-toggle")!;
+    expect(sidebar.querySelector("svg")?.getAttribute("width")).toBe("18");
+    expect(theme.querySelector("svg")?.getAttribute("width")).toBe("17");
+    expect(theme.getAttribute("aria-label")).toBe("Switch to night mode");
+    expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("light");
+    await act(async () => theme.click());
+    expect(theme.getAttribute("aria-label")).toBe("Switch to day mode");
+    expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("dark");
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
   it("keeps Context at the right edge of the conversation tools", async () => {
     await mount();
     const actions = host.querySelector(".top-actions")!;
