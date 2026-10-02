@@ -364,6 +364,7 @@ describe("asynchronous application state", () => {
     await clickConversation("Second conversation");
     expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
     expect(host.querySelector(".locked-conversation h1")?.textContent).toBe("Conversation is locked");
+    expect(host.querySelector(".locked-conversation p")?.textContent).toBe("Enter the password to view its messages.");
     expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Locked conversation"]')).toBeTruthy();
     await act(async()=>host.querySelector<HTMLButtonElement>(".locked-conversation button")!.click());
     const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Unlock conversation"]')!;
