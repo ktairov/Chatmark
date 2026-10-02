@@ -454,30 +454,15 @@ describe("asynchronous application state", () => {
     await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     expect(api.fork).toHaveBeenCalledWith("first",first.messages[0].id,null,false);
   });
-  it("uses the same in-app dialog for an encrypted Alternative branch", async () => {
-    const answer={...first.messages[0],id:"answer",role:"assistant" as const,content:"An answer"};
-    const secured={...first,encrypted:true,messages:[first.messages[0],answer]};
-    const branch={...secured,id:"alternative-branch",title:first.messages[0].content,parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id,messages:[first.messages[0]]};
-    vi.mocked(api.list).mockImplementation(async()=>vi.mocked(api.fork).mock.calls.length?[secured,branch]:[secured]);
-    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="alternative-branch"?branch:secured));
-    vi.mocked(api.unlock).mockResolvedValue(secured);
-    vi.mocked(api.fork).mockResolvedValue(branch);
-    vi.mocked(api.generate).mockResolvedValue(branch);
+  it("keeps Branch and Regenerate without Other model or Alternative actions", async () => {
+    const answered={...first,messages:[first.messages[0],{...first.messages[0],id:"answer",role:"assistant" as const,content:"An answer"}]};
+    vi.mocked(api.load).mockResolvedValue(answered);
     await mount();
-    await unlockCurrentConversation();
-    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-assistant .message-actions button")].find(button=>button.textContent==="Alternative")!.click());
-    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Create alternative branch"]')!;
-    expect(dialog).toBeTruthy();
-    const [password,confirmation]=dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
-    await act(async()=>{
-      for(const input of [password,confirmation]){
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"new-secret");
-        input.dispatchEvent(new Event("input",{bubbles:true}));
-      }
-    });
-    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    expect(api.fork).toHaveBeenCalledWith("first",first.messages[0].id,"new-secret",true);
-    expect(api.generate).toHaveBeenCalledWith("alternative-branch");
+    const actions=[...host.querySelectorAll<HTMLButtonElement>(".message-assistant .message-actions button")].map(button=>button.textContent);
+    expect(actions).toContain("Branch");
+    expect(actions).toContain("Regenerate");
+    expect(actions).not.toContain("Other model");
+    expect(actions).not.toContain("Alternative");
   });
   it("creates a virtual conversation only when the first message is sent", async () => {
     let saved: Conversation = {...conversationFixture("created", "New conversation"), messages: []};
