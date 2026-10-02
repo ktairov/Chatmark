@@ -292,9 +292,49 @@ describe("asynchronous application state", () => {
     expect(api.setDefaultModel).toHaveBeenCalledWith("ollama", "old-model", true);
     expect(host.querySelector('.model-picker-default[aria-pressed="true"]')).not.toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="New conversation"]')!.click());
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({default_provider: "ollama", default_model: "old-model"}));
+    expect(api.create).not.toHaveBeenCalled();
+    expect(host.querySelector(".model-picker")?.textContent).toContain("old-model");
     await act(async () => host.querySelector<HTMLButtonElement>('.model-picker-default[aria-pressed="true"]')!.click());
     expect(api.setDefaultModel).toHaveBeenLastCalledWith("ollama", "old-model", false);
+  });
+  it("keeps a new untouched conversation virtual and discards it when leaving", async () => {
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="New conversation"]')!.click());
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("New conversation");
+    expect(api.create).not.toHaveBeenCalled();
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("New conversation");
+    await act(async () => host.querySelector<HTMLInputElement>(".title-input")!.dispatchEvent(new FocusEvent("blur", {bubbles:true})));
+    expect(api.save).not.toHaveBeenCalled();
+    await clickConversation("First conversation");
+    expect(api.create).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("First conversation");
+  });
+  it("creates a virtual conversation only when the first message is sent", async () => {
+    let saved: Conversation = {...conversationFixture("created", "New conversation"), messages: []};
+    vi.mocked(api.create).mockImplementation(async input => {
+      saved = {...saved, title:input.title||"New conversation", default_provider:input.default_provider, default_model:input.default_model};
+      return structuredClone(saved);
+    });
+    vi.mocked(api.save).mockImplementation(async value => {saved=structuredClone(value);return structuredClone(saved)});
+    vi.mocked(api.append).mockImplementation(async (_id,message) => {
+      saved={...saved,messages:[{...first.messages[0],id:"first-message",content:message.content}]};
+      return structuredClone(saved);
+    });
+    vi.mocked(api.generate).mockImplementation(async () => structuredClone(saved));
+    vi.mocked(api.list).mockImplementation(async () => [first,second,...(saved.messages.length?[saved]:[])]);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id==="created"?saved:id==="second"?second:first));
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="New conversation"]')!.click());
+    expect(api.create).not.toHaveBeenCalled();
+    await act(async () => {
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"First question");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.append).toHaveBeenCalledWith("created",expect.objectContaining({content:"First question"}));
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("First question");
   });
   it("keeps the last selected chat when an older load finishes later", async () => {
     await mount();

@@ -40,6 +40,15 @@ export type SettingsInput = Omit<AppSettings,"providers"> & {providers:ProviderI
 
 export type ConversationNode = ConversationMeta & { children:ConversationNode[] };
 
+export function createConversationDraft(settings:AppSettings|null,folder:string,tags:string[]=[]):Conversation{
+  const timestamp=new Date().toISOString();
+  return {chatmark_version:1,id:`draft-${crypto.randomUUID()}`,title:"New conversation",created_at:timestamp,updated_at:timestamp,archived:false,encrypted:false,thinking_mode:"off",tags,pinned:false,folder,attachment_count:0,default_provider:settings?.default_provider||null,default_model:settings?.default_model||null,system_prompt:"",messages:[],context:{include_system_prompt:true,include_summaries:true,excluded_message_ids:[]}};
+}
+
+export function draftHasChanges(initial:Conversation,current:Conversation):boolean{
+  return initial.title!==current.title||initial.system_prompt!==current.system_prompt||initial.pinned!==current.pinned||initial.folder!==current.folder||initial.default_provider!==current.default_provider||initial.default_model!==current.default_model||initial.thinking_mode!==current.thinking_mode||JSON.stringify(initial.tags)!==JSON.stringify(current.tags)||JSON.stringify(initial.context)!==JSON.stringify(current.context)||current.messages.length>0;
+}
+
 export function buildConversationTree(items:ConversationMeta[]):ConversationNode[]{
   const nodes=new Map(items.map(item=>[item.id,{...item,children:[]} as ConversationNode]));
   const roots:ConversationNode[]=[];
