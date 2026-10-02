@@ -402,6 +402,42 @@ pub(crate) fn get_settings(app: AppHandle) -> Result<SettingsView, String> {
 }
 
 #[tauri::command]
+pub(crate) fn set_default_model(
+    provider_id: String,
+    model: String,
+    pinned: bool,
+    app: AppHandle,
+    writes: State<SettingsWriteState>,
+) -> Result<SettingsView, String> {
+    let _guard = writes
+        .0
+        .lock()
+        .map_err(|_| "Settings lock is unavailable.")?;
+    let mut settings = read(&app)?;
+    let provider = settings
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)
+        .ok_or("Provider connection not found.")?;
+    if !provider.models.contains(&model)
+        && provider.default_model.as_deref() != Some(model.as_str())
+    {
+        return Err("Model is not available in this provider connection.".into());
+    }
+    if pinned {
+        settings.default_provider = Some(provider_id);
+        settings.default_model = Some(model);
+    } else if settings.default_provider.as_deref() == Some(provider_id.as_str())
+        && settings.default_model.as_deref() == Some(model.as_str())
+    {
+        settings.default_provider = None;
+        settings.default_model = None;
+    }
+    write(&app, &settings)?;
+    Ok(view(&settings))
+}
+
+#[tauri::command]
 pub(crate) fn export_settings(directory: String, app: AppHandle) -> Result<String, String> {
     let directory = PathBuf::from(directory);
     if !directory.is_dir() {

@@ -7,6 +7,7 @@ import "./styles.css";
 import "./sidebar-menu.css";
 import "./folder-drag.css";
 import "./markdown.css";
+import "./theme-controls.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

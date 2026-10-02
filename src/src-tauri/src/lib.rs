@@ -25,11 +25,13 @@ use crypto::{
 };
 use menu::build_app_menu;
 use providers::{
-    compact_range, continue_reply, generate_reply, get_model_context, list_provider_models,
-    preview_provider_models, refresh_ollama_models, stop_generation, GenerationState,
+    compact_range, continue_reply, generate_reply, get_model_context, get_model_thinking_support,
+    list_provider_models, preview_provider_models, refresh_ollama_models, stop_generation,
+    GenerationState,
 };
 use settings::{
-    export_settings, get_settings, save_settings, switch_workspace, SettingsWriteState,
+    export_settings, get_settings, save_settings, set_default_model, switch_workspace,
+    SettingsWriteState,
 };
 use state::{LifecycleState, WorkspaceState};
 
@@ -75,6 +77,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            set_default_model,
             export_settings,
             list_conversations,
             list_conversation_folders,
@@ -105,6 +108,7 @@ pub fn run() {
             compact_range,
             list_provider_models,
             get_model_context,
+            get_model_thinking_support,
             preview_provider_models,
             refresh_ollama_models,
             encrypt_conversation,

@@ -24,4 +24,23 @@ describe("message Markdown",()=>{
     expect(html).toContain("Answer");
     expect(html).toContain("\\frac{1}{");
   });
+  it("renders LaTeX bracket formulas embedded in paragraphs",()=>{
+    const html=render(String.raw`A limit: \[ \int_a^b f(x)\,dx = F(b)-F(a) \] where x is real. Also \(\Delta x\).`);
+    expect(html.match(/class="katex"/g)).toHaveLength(2);
+    expect(html).not.toContain("\\[");
+    expect(html).not.toContain("katex-error");
+  });
+  it("renders standalone LaTeX display formulas but leaves code unchanged",()=>{
+    const html=render("Before\n\n\\[\\frac{d}{dx}F(x)=f(x)\\]\n\n`\\[not math\\]`\n\n```text\n\\[also not math\\]\n```");
+    expect(html).toContain('class="katex-display"');
+    expect(html).toContain("not math");
+  });
+  it("keeps display formulas inside Markdown list items",()=>{
+    const html=render("- **Substitution:**\n  \\[\n  \\int f(g(x))g'(x)\\,dx\n  \\]\n- **Integration by parts:**\n  \\[\n  \\int u\\,dv = uv - \\int v\\,du\n  \\]\n- **Partial fractions** (for rational functions)");
+    expect(html.match(/class="katex-display"/g)).toHaveLength(2);
+    expect(html.match(/<li>/g)).toHaveLength(3);
+    expect(html.match(/<annotation encoding="application\/x-tex">\s*\\int/g)).toHaveLength(2);
+    expect(html).toContain("Partial fractions");
+    expect(html).not.toContain("katex-error");
+  });
 });

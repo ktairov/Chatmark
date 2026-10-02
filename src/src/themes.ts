@@ -16,7 +16,21 @@ export const themes:Record<ThemeId,Theme>={
 
 export const themeOptions=Object.values(themes).map(theme=>({id:theme.id,label:theme.label,day:[theme.light.page,theme.light.control,theme.light.text,theme.light.accent],night:[theme.dark.page,theme.dark.control,theme.dark.text,theme.dark.accent]}));
 
+function relativeLuminance(hex:string):number{
+  const channels=hex.match(/[\da-f]{2}/gi)?.map(value=>parseInt(value,16)/255)||[];
+  const linear=channels.map(value=>value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4);
+  return 0.2126*linear[0]+0.7152*linear[1]+0.0722*linear[2];
+}
+
+export function accentTextColor(accent:string):string{
+  const luminance=relativeLuminance(accent);
+  const dark="#000000", light="#ffffff";
+  const darkContrast=(luminance+0.05)/(relativeLuminance(dark)+0.05);
+  const lightContrast=1.05/(luminance+0.05);
+  return darkContrast>=lightContrast?dark:light;
+}
+
 export function themeVariables(id:ThemeId,mode:ThemeMode):CSSProperties{
   const value=themes[id]?.[mode]||themes[mode==="dark"?"mariana":"ayu"][mode];
-  return {"colorScheme":mode,"--bg":value.page,"--sidebar":value.control,"--panel":value.control,"--field":value.code,"--hover":value.accentSoft,"--selected":value.selected,"--line":value.border,"--line-strong":value.border,"--text":value.text,"--text-soft":value.textSecondary,"--muted":value.muted,"--accent":value.accent,"--accent-soft":value.accentSoft,"--assistant":value.selected,"--assistant-text":value.text,"--gold":value.heading,"--gold-soft":value.accentSoft,"--danger":value.danger,"--code":value.code} as CSSProperties;
+  return {"colorScheme":mode,"--bg":value.page,"--sidebar":value.control,"--panel":value.control,"--field":value.code,"--hover":value.accentSoft,"--selected":value.selected,"--line":value.border,"--line-strong":value.border,"--text":value.text,"--text-soft":value.textSecondary,"--muted":value.muted,"--accent":value.accent,"--on-accent":accentTextColor(value.accent),"--accent-soft":value.accentSoft,"--assistant":value.selected,"--assistant-text":value.text,"--gold":value.heading,"--gold-soft":value.accentSoft,"--danger":value.danger,"--code":value.code} as CSSProperties;
 }

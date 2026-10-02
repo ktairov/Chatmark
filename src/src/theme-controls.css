@@ -1,0 +1,44 @@
+/* The palette lives on .shell, so inherited colors must be resolved there too. */
+.shell,
+.modal-backdrop {
+  color: var(--text);
+}
+
+.brand strong,
+.topbar,
+.topbar .title-input,
+.modal > header,
+.path-modal h3 {
+  color: var(--text);
+}
+
+.topbar .icon,
+.top-actions > button:not(.icon) {
+  color: var(--text-soft);
+}
+
+.topbar .icon:hover,
+.top-actions > button:not(.icon):hover {
+  color: var(--text);
+}
+
+.modal-footer button:not(.primary):not(.danger-button),
+.path-modal .modal-actions button:not(.primary),
+.settings-body input,
+.settings-body textarea,
+.settings-body select,
+.path-modal .dialog-field input,
+.path-modal .dialog-field select {
+  color: var(--text);
+}
+
+.shell input::placeholder,
+.shell textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.primary,
+.send {
+  color: var(--on-accent) !important;
+}

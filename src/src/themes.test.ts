@@ -1,6 +1,15 @@
 import { describe,expect,it } from "vitest";
 import { appearanceDefaults,fontOptions,resolvedMode } from "./appearance";
-import { themeOptions,themeVariables,themes } from "./themes";
+import { accentTextColor,themeOptions,themeVariables,themes } from "./themes";
+
+const luminance=(hex:string)=>{
+  const channels=hex.match(/[\da-f]{2}/gi)!.map(value=>parseInt(value,16)/255).map(value=>value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4);
+  return channels[0]*0.2126+channels[1]*0.7152+channels[2]*0.0722;
+};
+const contrast=(a:string,b:string)=>{
+  const values=[luminance(a),luminance(b)].sort((left,right)=>right-left);
+  return (values[0]+0.05)/(values[1]+0.05);
+};
 
 describe("appearance settings",()=>{
   it("keeps the six original Plainmark palettes",()=>{
@@ -12,6 +21,14 @@ describe("appearance settings",()=>{
     expect(variables["--bg"]).toBe(themes.nord.dark.page);
     expect(variables["--accent"]).toBe(themes.nord.dark.accent);
     expect(variables.colorScheme).toBe("dark");
+  });
+  it("keeps text on primary controls readable in every palette",()=>{
+    for(const theme of Object.values(themes))for(const mode of ["light","dark"] as const){
+      const accent=theme[mode].accent;
+      const variables=themeVariables(theme.id,mode) as Record<string,string>;
+      expect(variables["--on-accent"]).toBe(accentTextColor(accent));
+      expect(contrast(accent,variables["--on-accent"])).toBeGreaterThanOrEqual(4.5);
+    }
   });
   it("preserves Plainmark font choices and defaults",()=>{
     expect(fontOptions.map(font=>font.id)).toEqual(["system","humanist","serif","mono"]);

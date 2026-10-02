@@ -21,9 +21,20 @@ vi.mock("./api", () => ({
     search: vi.fn(),
     refreshOllamaModels: vi.fn(),
     providerModels: vi.fn(),
+    modelThinkingSupport: vi.fn(),
     deleteTag: vi.fn(),
     saveSettings: vi.fn(),
+    setDefaultModel: vi.fn(),
+    create: vi.fn(),
     switchWorkspace: vi.fn(),
+    save: vi.fn(),
+    append: vi.fn(),
+    generate: vi.fn(),
+    continueReply: vi.fn(),
+    stop: vi.fn(),
+    pinConversation: vi.fn(),
+    chooseExportFolder: vi.fn(),
+    exportConversation: vi.fn(),
   },
   events: {
     menu: async () => () => {},
@@ -83,6 +94,16 @@ beforeEach(() => {
     structuredClone(id === "second" ? second : first),
   );
   vi.mocked(api.refreshOllamaModels).mockResolvedValue([]);
+  vi.mocked(api.modelThinkingSupport).mockResolvedValue(true);
+  vi.mocked(api.setDefaultModel).mockImplementation(async (providerId, model, pinned) => ({
+    ...settingsFixture,
+    default_provider: pinned ? providerId : null,
+    default_model: pinned ? model : null,
+  }));
+  vi.mocked(api.create).mockResolvedValue(conversationFixture("created"));
+  vi.mocked(api.save).mockImplementation(async value => value);
+  vi.mocked(api.generate).mockResolvedValue(structuredClone(first));
+  vi.mocked(api.continueReply).mockResolvedValue(structuredClone(first));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -95,6 +116,97 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("shows pinned conversations above Chats without duplicating them in folders", async () => {
+    const pinned = {...first, pinned: true, folder: "Some"};
+    vi.mocked(api.list).mockResolvedValue([pinned, second]);
+    vi.mocked(api.folders).mockResolvedValue([{path: "Some", name: "Some"}]);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? pinned : second));
+    await mount();
+    const section = host.querySelector(".pinned-section")!;
+    expect(section.querySelector(".conversation-row")?.textContent).toContain("First conversation");
+    expect(host.querySelector(".conversation-tree")?.firstElementChild).toBe(section);
+    expect(host.querySelectorAll(".conversation-row")).toHaveLength(2);
+    expect(host.querySelector(".folder-row")?.textContent).toContain("Some");
+    await act(async () => host.querySelector<HTMLButtonElement>(".pinned-root")!.click());
+    expect(section.querySelector(".conversation-row")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
+    expect(host.querySelector(".pinned-section")).toBeNull();
+  });
+  it("hides the pinned section after the last conversation is unpinned", async () => {
+    let pinned = {...first, pinned: true};
+    vi.mocked(api.list).mockImplementation(async () => [pinned, second]);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? pinned : second));
+    vi.mocked(api.pinConversation).mockImplementation(async (_id, value) => {
+      pinned = {...pinned, pinned: value};
+      return pinned;
+    });
+    await mount();
+    await act(async () => host.querySelector(".pinned-section .conversation-row")!.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true})));
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "Unpin")!.click());
+    expect(api.pinConversation).toHaveBeenCalledWith("first", false);
+    expect(host.querySelector(".pinned-section")).toBeNull();
+    expect(host.querySelector(".conversation-tree > .tree-item")?.textContent).toContain("First conversation");
+  });
+  it("saves a message without generation, then generates its pending response", async () => {
+    let saved = structuredClone(first);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? saved : second));
+    vi.mocked(api.append).mockImplementation(async (_id, message) => {
+      saved = {...saved, messages: [...saved.messages, {...saved.messages[0], id: "new-user", content: message.content}]};
+      return structuredClone(saved);
+    });
+    vi.mocked(api.generate).mockImplementation(async () => structuredClone(saved));
+    await mount();
+    await act(async () => {
+      const input = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Saved for later");
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    expect(api.append).toHaveBeenCalledOnce();
+    expect(api.generate).not.toHaveBeenCalled();
+    expect(host.querySelector(".messages")?.textContent).toContain("Saved for later");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Generate pending response"))!.click());
+    expect(api.generate).toHaveBeenCalledWith("first");
+    expect(api.append).toHaveBeenCalledOnce();
+  });
+  it("continues the latest completed answer without sending the draft", async () => {
+    const answered = structuredClone(first);
+    answered.messages.push({...answered.messages[0], id: "answer", role: "assistant", content: "Initial answer"});
+    vi.mocked(api.load).mockResolvedValue(answered);
+    vi.mocked(api.continueReply).mockResolvedValue(answered);
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Continue response"))!.click());
+    expect(api.continueReply).toHaveBeenCalledWith("first", "answer");
+    expect(api.append).not.toHaveBeenCalled();
+  });
+  it("disables thinking for an Ollama model without the capability", async () => {
+    const withThinking = {...first, thinking_mode: "medium"};
+    vi.mocked(api.load).mockResolvedValue(withThinking);
+    vi.mocked(api.modelThinkingSupport).mockResolvedValue(false);
+    await mount();
+    const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
+    expect(picker.disabled).toBe(true);
+    expect(picker.textContent).toContain("off");
+    expect(host.querySelector(".thinking-picker-popover")).toBeNull();
+    expect(api.modelThinkingSupport).toHaveBeenCalledWith("ollama", "old-model");
+  });
+  it("opens Thinking above the composer and changes the mode", async () => {
+    await mount();
+    const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
+    await act(async () => picker.click());
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    const menu = host.querySelector(".thinking-picker-popover")!;
+    expect(menu.querySelectorAll('[role="option"]')).toHaveLength(5);
+    await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option => option.textContent === "medium")!.click());
+    expect(picker.textContent).toContain("medium");
+    expect(host.querySelector(".thinking-picker-popover")).toBeNull();
+    await act(async () => picker.click());
+    await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true})));
+    expect(host.querySelector(".thinking-picker-popover")).toBeNull();
+  });
   it("shows saved chats while Ollama discovery is still pending", async () => {
     const discovery = deferred<ModelCatalog[]>();
     vi.mocked(api.refreshOllamaModels).mockReturnValue(discovery.promise);
@@ -109,10 +221,50 @@ describe("asynchronous application state", () => {
     await act(async () =>
       discovery.resolve([{ provider_id: "ollama", models: ["new-model"] }]),
     );
-    expect(host.querySelector(".model-picker")?.textContent).toContain(
+    await act(async () => host.querySelector<HTMLButtonElement>(".model-picker")!.click());
+    expect(host.querySelector(".model-picker-popover")?.textContent).toContain(
       "new-model",
     );
     expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+  it("opens the model menu on the first click and closes it with Escape", async () => {
+    await mount();
+    const picker = host.querySelector<HTMLButtonElement>(".model-picker")!;
+    await act(async () => picker.click());
+    expect(picker.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".model-picker-popover")?.textContent).toContain("Ollama");
+    await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(host.querySelector(".model-picker-popover")).toBeNull();
+  });
+  it("selects a model from the provider group in the upward menu", async () => {
+    vi.mocked(api.settings).mockResolvedValue({
+      ...settingsFixture,
+      providers: [{...settingsFixture.providers[0], models: ["old-model", "new-model"]}],
+    });
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>(".model-picker")!.click());
+    const option = [...host.querySelectorAll<HTMLButtonElement>('.model-picker-option[role="option"]')]
+      .find(item => item.textContent?.includes("new-model"))!;
+    await act(async () => option.click());
+    expect(host.querySelector(".model-picker")?.textContent).toContain("new-model");
+    expect(host.querySelector(".model-picker-popover")).toBeNull();
+  });
+  it("pins a model as the default for new conversations and can unpin it", async () => {
+    vi.mocked(api.settings).mockResolvedValue({
+      ...settingsFixture,
+      default_provider: null,
+      default_model: null,
+    });
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>(".model-picker")!.click());
+    expect([...host.querySelectorAll('[role="option"]')].some(item => item.textContent === "Choose model")).toBe(false);
+    await act(async () => host.querySelector<HTMLButtonElement>('.model-picker-default[aria-pressed="false"]')!.click());
+    expect(api.setDefaultModel).toHaveBeenCalledWith("ollama", "old-model", true);
+    expect(host.querySelector('.model-picker-default[aria-pressed="true"]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="New conversation"]')!.click());
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({default_provider: "ollama", default_model: "old-model"}));
+    await act(async () => host.querySelector<HTMLButtonElement>('.model-picker-default[aria-pressed="true"]')!.click());
+    expect(api.setDefaultModel).toHaveBeenLastCalledWith("ollama", "old-model", false);
   });
   it("keeps the last selected chat when an older load finishes later", async () => {
     await mount();
@@ -227,10 +379,13 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".tag-filter")?.textContent).toContain("Work");
     expect(host.querySelector(".conversation-tree")?.textContent).toContain("Second conversation");
   });
-  it("does not attach a draft tag when conversation details are cancelled", async () => {
+  it("does not attach a draft tag when the tag editor is cancelled", async () => {
     await mount();
-    const open = () => host.querySelectorAll<HTMLButtonElement>(".top-actions .icon").item(2).click();
-    await act(async () => open());
+    const open = async () => {
+      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
+      await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit tags")!.click());
+    };
+    await open();
     const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "draft-tag");
@@ -239,8 +394,31 @@ describe("asynchronous application state", () => {
     await act(async () => host.querySelector<HTMLButtonElement>(".tag-editor-add button")!.click());
     expect(host.querySelector(".tag-pill")?.textContent).toContain("draft-tag");
     await act(async () => host.querySelector<HTMLButtonElement>(".modal-footer button")!.click());
-    await act(async () => open());
+    await open();
     expect(host.querySelector(".tag-pill")).toBeNull();
+  });
+  it("exports from the conversation toolbox without opening details", async () => {
+    vi.mocked(api.chooseExportFolder).mockResolvedValue("/export");
+    vi.mocked(api.exportConversation).mockResolvedValue("/export/chat.md");
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
+    expect(host.querySelector('[role="dialog"][aria-label="Conversation details"]')).toBeNull();
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Export conversation")!.click());
+    expect(api.exportConversation).toHaveBeenCalledWith("first", "/export", false);
+  });
+  it("saves tags from the dedicated editor opened through the toolbox", async () => {
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit tags")!.click());
+    await act(async () => {
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Research");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>(".tag-editor-add button")!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button => button.textContent === "Save")!.click());
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({id: "first", tags: ["Research"]}));
+    expect(host.querySelector(".tag-editor")).toBeNull();
   });
   it("shows the current parent title and opens an archived parent from a branch", async () => {
     const parent = { ...first, archived: true, title: "Original conversation" };

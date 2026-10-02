@@ -197,15 +197,21 @@ fn reasoning_effort(kind: &ProviderKind, mode: &str) -> ReasoningEffort {
     }
 }
 
-fn chat_options(connection: &ProviderConnection, conversation: &Conversation) -> ChatOptions {
+fn chat_options(
+    connection: &ProviderConnection,
+    conversation: &Conversation,
+    supports_thinking: bool,
+) -> ChatOptions {
     let mut options = ChatOptions::default()
         .with_capture_usage(true)
         .with_capture_reasoning_content(true)
-        .with_normalize_reasoning_content(true)
-        .with_reasoning_effort(reasoning_effort(
+        .with_normalize_reasoning_content(true);
+    if !matches!(connection.kind, ProviderKind::Ollama) || supports_thinking {
+        options = options.with_reasoning_effort(reasoning_effort(
             &connection.kind,
             &conversation.meta.thinking_mode,
         ));
+    }
     if !connection.headers.is_empty() {
         options = options.with_extra_headers(GenAiHeaders::from(
             connection
@@ -239,7 +245,16 @@ async fn stream_completion(
         .build()
         .map_err(|error| error.to_string())?;
     let request = chat_request(conversation);
-    let options = chat_options(connection, conversation);
+    // Ollama rejects `think: true` for models without thinking support. Check
+    // the selected model, not the provider-wide setting, before building options.
+    let supports_thinking = if matches!(connection.kind, ProviderKind::Ollama) {
+        ollama_supports_thinking(connection, model)
+            .await
+            .unwrap_or(false)
+    } else {
+        true
+    };
+    let options = chat_options(connection, conversation, supports_thinking);
     let response = client
         .exec_chat_stream(service_target(connection, model), request, Some(&options))
         .await
@@ -446,6 +461,59 @@ pub(crate) async fn generate_reply(
     Ok(conversation)
 }
 
+fn validate_continuation(conversation: &Conversation, index: usize) -> Result<(), String> {
+    let message = &conversation.messages[index];
+    if message.state != MessageState::Active
+        || conversation
+            .context
+            .excluded_message_ids
+            .contains(&message.id)
+    {
+        return Err("This response is not in the active conversation.".into());
+    }
+    if !message.interrupted {
+        let latest = conversation.messages.iter().rposition(|item| {
+            item.state == MessageState::Active
+                && !conversation.context.excluded_message_ids.contains(&item.id)
+                && matches!(item.role, MessageRole::User | MessageRole::Assistant)
+        });
+        if latest != Some(index) {
+            return Err("Only the latest assistant response can be continued.".into());
+        }
+    }
+    Ok(())
+}
+
+fn continuation_prefix(message: &crate::conversations::Message) -> String {
+    let mut prefix = message.content.clone();
+    if !message.interrupted && !prefix.is_empty() {
+        if prefix.ends_with("\n\n") {
+            // Already separated from the next paragraph.
+        } else if prefix.ends_with('\n') {
+            prefix.push('\n');
+        } else {
+            prefix.push_str("\n\n");
+        }
+    }
+    prefix
+}
+
+fn validate_continuation_model(
+    message: &crate::conversations::Message,
+    provider_id: &str,
+    model: &str,
+) -> Result<(), String> {
+    if message
+        .provider
+        .as_deref()
+        .is_some_and(|id| id != provider_id)
+        || message.model.as_deref().is_some_and(|name| name != model)
+    {
+        return Err("Select the original provider and model to continue this response. A different model cannot be merged into the same message.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn continue_reply(
     conversation_id: String,
@@ -466,10 +534,8 @@ pub(crate) async fn continue_reply(
         .messages
         .iter()
         .position(|message| message.id == message_id && message.role == MessageRole::Assistant)
-        .ok_or("Interrupted assistant response not found.")?;
-    if !conversation.messages[index].interrupted {
-        return Err("Only an interrupted response can be continued.".into());
-    }
+        .ok_or("Assistant response not found.")?;
+    validate_continuation(&conversation, index)?;
     let provider_id = conversation
         .meta
         .default_provider
@@ -482,9 +548,37 @@ pub(crate) async fn continue_reply(
         .clone()
         .or(connection.default_model.clone())
         .ok_or("Choose a model first.")?;
+    validate_continuation_model(&conversation.messages[index], &provider_id, &model)?;
     let mut request = conversation.clone();
     request.messages.truncate(index + 1);
-    request.messages.push(crate::conversations::Message{id:uuid::Uuid::new_v4().to_string(),role:MessageRole::User,content:"Continue the immediately preceding assistant response exactly where it stopped. Do not repeat existing text and do not add a preamble.".into(),reasoning:String::new(),created_at:chrono::Utc::now().to_rfc3339(),author:None,provider:None,model:None,thinking_mode:None,attachments:vec![],state:MessageState::Active,error:None,interrupted:false,input_tokens:None,output_tokens:None,tokens_per_second:None,cost:None,source_message_ids:vec![],compact_prompt:None,summary_edits:vec![],inconsistent:false});
+    let continuation_prompt = if conversation.messages[index].interrupted {
+        "Continue the immediately preceding assistant response exactly where it stopped. Do not repeat existing text and do not add a preamble."
+    } else {
+        "Continue the immediately preceding assistant response with additional useful detail. Do not repeat existing text and do not add a preamble."
+    };
+    request.messages.push(crate::conversations::Message {
+        id: uuid::Uuid::new_v4().to_string(),
+        role: MessageRole::User,
+        content: continuation_prompt.into(),
+        reasoning: String::new(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        author: None,
+        provider: None,
+        model: None,
+        thinking_mode: None,
+        attachments: vec![],
+        state: MessageState::Active,
+        error: None,
+        interrupted: false,
+        input_tokens: None,
+        output_tokens: None,
+        tokens_per_second: None,
+        cost: None,
+        source_message_ids: vec![],
+        compact_prompt: None,
+        summary_edits: vec![],
+        inconsistent: false,
+    });
     let stop = Arc::new(AtomicBool::new(false));
     generations
         .running
@@ -499,7 +593,7 @@ pub(crate) async fn continue_reply(
         },
     )
     .map_err(|e| e.to_string())?;
-    let prefix = conversation.messages[index].content.clone();
+    let prefix = continuation_prefix(&conversation.messages[index]);
     let reasoning_prefix = conversation.messages[index].reasoning.clone();
     let completion = stream_completion(
         &connection,
@@ -663,6 +757,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn complete_response_can_only_continue_when_it_is_latest() {
+        let mut conversation: Conversation = serde_json::from_value(serde_json::json!({
+            "chatmark_version": 1,
+            "id": "chat",
+            "title": "Chat",
+            "created_at": "2026-10-01T09:00:00Z",
+            "updated_at": "2026-10-01T09:00:00Z",
+            "messages": [
+                {"id": "question", "role": "user", "content": "Why?", "created_at": "2026-10-01T09:00:00Z"},
+                {"id": "answer", "role": "assistant", "content": "Because.", "created_at": "2026-10-01T09:00:01Z"}
+            ]
+        })).unwrap();
+        assert!(validate_continuation(&conversation, 1).is_ok());
+        conversation.messages.push(serde_json::from_value(serde_json::json!({
+            "id": "follow-up", "role": "user", "content": "And?", "created_at": "2026-10-01T09:00:02Z"
+        })).unwrap());
+        assert!(validate_continuation(&conversation, 1).is_err());
+    }
+
+    #[test]
+    fn continuing_a_complete_answer_separates_paragraphs_and_keeps_model_identity() {
+        let mut message: crate::conversations::Message =
+            serde_json::from_value(serde_json::json!({
+                "id": "answer", "role": "assistant", "content": "Original answer.",
+                "created_at": "2026-10-01T09:00:00Z", "provider": "openai", "model": "model-a"
+            }))
+            .unwrap();
+        assert_eq!(continuation_prefix(&message), "Original answer.\n\n");
+        assert!(validate_continuation_model(&message, "openai", "model-a").is_ok());
+        assert!(validate_continuation_model(&message, "openai", "model-b").is_err());
+        message.interrupted = true;
+        assert_eq!(continuation_prefix(&message), "Original answer.");
+    }
+
+    #[test]
     fn normalizes_ollama_openai_compatible_base_url() {
         let connection = ProviderConnection {
             id: "ollama".into(),
@@ -706,6 +835,19 @@ mod tests {
         let unloaded = model_context_from_responses("gemma4:26b", &Value::Null, &details);
         assert_eq!(unloaded.allocated_context, None);
         assert_eq!(unloaded.model_limit, Some(262144));
+    }
+
+    #[test]
+    fn detects_ollama_thinking_per_model() {
+        assert!(!model_supports_thinking(&serde_json::json!({
+            "capabilities": ["tools", "completion", "vision"], "thinking": null
+        })));
+        assert!(model_supports_thinking(&serde_json::json!({
+            "capabilities": ["completion", "thinking"]
+        })));
+        assert!(model_supports_thinking(&serde_json::json!({
+            "thinking": {"supported": [true, false], "default": false}
+        })));
     }
 }
 
@@ -801,6 +943,53 @@ fn model_context_from_responses(model: &str, running: &Value, details: &Value) -
         allocated_context,
         model_limit,
     }
+}
+
+fn model_supports_thinking(details: &Value) -> bool {
+    details
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("thinking")))
+        || details
+            .get("thinking")
+            .is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+}
+
+async fn ollama_supports_thinking(
+    connection: &ProviderConnection,
+    model: &str,
+) -> Result<bool, String> {
+    let client = HttpClient::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .post(endpoint(&normalized_base_url(connection), "api/show"))
+        .headers(headers(connection)?)
+        .json(&serde_json::json!({"model": model}))
+        .send()
+        .await
+        .map_err(|error| error.to_string())?
+        .error_for_status()
+        .map_err(|error| error.to_string())?;
+    let details = response
+        .json::<Value>()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(model_supports_thinking(&details))
+}
+
+#[tauri::command]
+pub(crate) async fn get_model_thinking_support(
+    provider_id: String,
+    model: String,
+    app: AppHandle,
+) -> Result<bool, String> {
+    let connection = provider(&app, &provider_id)?;
+    if !matches!(connection.kind, ProviderKind::Ollama) || model.is_empty() {
+        return Err("Thinking support can only be checked for an Ollama model.".into());
+    }
+    ollama_supports_thinking(&connection, &model).await
 }
 
 #[tauri::command]
