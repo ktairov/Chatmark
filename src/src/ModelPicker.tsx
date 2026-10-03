@@ -5,16 +5,18 @@ import "./model-picker.css";
 
 type Choice = { providerId: string; model: string };
 
-export function ModelPicker({ providers, providerId, model, defaultProviderId, defaultModel, pinning, onOpen, onSelect, onPin }: {
+export function ModelPicker({ providers, providerId, model, defaultProviderId, defaultModel, pinning = false, onOpen, onSelect, onPin, ariaLabel = "Provider and model", disabled = false }: {
   providers: Provider[];
   providerId: string | null | undefined;
   model: string | null | undefined;
   defaultProviderId: string | null | undefined;
   defaultModel: string | null | undefined;
-  pinning: boolean;
+  pinning?: boolean;
   onOpen: () => void;
   onSelect: (providerId: string, model: string) => void;
-  onPin: (providerId: string, model: string, pinned: boolean) => void;
+  onPin?: (providerId: string, model: string, pinned: boolean) => void;
+  ariaLabel?: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
@@ -37,6 +39,7 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
     document.addEventListener("pointerdown", closeOutside);
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, [open]);
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 
   function openMenu() {
     setHighlighted(Math.max(0, selectedIndex));
@@ -70,7 +73,7 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
 
   let optionIndex = 0;
   return <div className="model-picker-wrap" ref={root} onKeyDown={onKeyDown}>
-    <button ref={trigger} type="button" className="model-picker" aria-label="Provider and model" aria-haspopup="listbox" aria-expanded={open} onClick={() => open ? setOpen(false) : openMenu()} title={model ? `${selected?.name || "Unavailable provider"} · ${selectedName}${selectedName !== model ? ` (${model})` : ""}` : "Choose model"}>
+    <button ref={trigger} type="button" className="model-picker" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => open ? setOpen(false) : openMenu()} title={model ? `${selected?.name || "Unavailable provider"} · ${selectedName}${selectedName !== model ? ` (${model})` : ""}` : "Choose model"}>
       <span>{model ? `${selected?.name || "Unavailable provider"} · ${selectedName}` : "Choose model"}</span><ChevronUp aria-hidden="true"/>
     </button>
     {open && <div className="model-picker-popover" role="listbox" aria-label="Available provider models">
@@ -83,7 +86,7 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
           const name = group.provider.model_names?.[value] || value;
           return <div className="model-picker-row" key={value}>
             <button type="button" role="option" aria-selected={isSelected} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose({ providerId: group.provider.id, model: value })}><span className="model-picker-check" aria-hidden="true">{isSelected && <Check/>}</span><span className="model-picker-name"><span>{name}</span>{name !== value && <small>{value}</small>}</span></button>
-            <button type="button" className={`model-picker-default ${isDefault ? "selected" : ""}`} aria-label={isDefault ? `Remove ${value} as default model` : `Set ${value} as default model for new conversations`} aria-pressed={isDefault} title={isDefault ? "Remove default model" : "Make default for new conversations"} disabled={pinning} onClick={() => onPin(group.provider.id, value, !isDefault)}><Star aria-hidden="true" fill={isDefault ? "currentColor" : "none"}/></button>
+            {onPin && <button type="button" className={`model-picker-default ${isDefault ? "selected" : ""}`} aria-label={isDefault ? `Remove ${value} as default model` : `Set ${value} as default model for new conversations`} aria-pressed={isDefault} title={isDefault ? "Remove default model" : "Make default for new conversations"} disabled={pinning} onClick={() => onPin(group.provider.id, value, !isDefault)}><Star aria-hidden="true" fill={isDefault ? "currentColor" : "none"}/></button>}
           </div>;
         })}
       </div>)}

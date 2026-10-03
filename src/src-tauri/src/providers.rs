@@ -26,7 +26,7 @@ use tokio::sync::watch;
 
 use crate::{
     conversations::{
-        apply_compact, load_from_root, raw_for_id, require_editable, save_loaded, Conversation, Message, MessageRole,
+        apply_compact, compact_positions, load_from_root, raw_for_id, require_editable, save_loaded, Conversation, Message, MessageRole,
         MessageState,
     },
     crypto::UnlockedChats,
@@ -675,14 +675,13 @@ pub(crate) async fn continue_reply(
 pub(crate) async fn compact_range(
     conversation_id: String,
     message_ids: Vec<String>,
+    provider_id: String,
+    model: String,
     app: AppHandle,
     workspace: State<'_, WorkspaceState>,
     generations: State<'_, GenerationState>,
     unlocks: State<'_, UnlockedChats>,
 ) -> Result<Conversation, String> {
-    if message_ids.is_empty() {
-        return Err("Select a continuous message range first.".into());
-    }
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
@@ -691,6 +690,7 @@ pub(crate) async fn compact_range(
     } else {
         load_from_root(&root, &conversation_id)?
     };
+    compact_positions(&source, &message_ids)?;
     let selected: Vec<_> = source
         .messages
         .iter()
@@ -705,18 +705,13 @@ pub(crate) async fn compact_range(
     request.system_prompt = prompt.clone();
     request.context.include_system_prompt = true;
     request.messages = selected;
-    let provider_id = source
-        .meta
-        .default_provider
-        .clone()
-        .ok_or("Choose a provider connection first.")?;
+    if provider_id.trim().is_empty() {
+        return Err("Choose a provider connection first.".into());
+    }
     let connection = provider(&app, &provider_id)?;
-    let model = source
-        .meta
-        .default_model
-        .clone()
-        .or(connection.default_model.clone())
-        .ok_or("Choose a model first.")?;
+    if model.trim().is_empty() {
+        return Err("Choose a model first.".into());
+    }
     let operation_id = format!("compact:{conversation_id}");
     let (mut operation, stop) = GenerationOperation::start(&generations, &app, operation_id.clone())?;
     let stop_status = stop.clone();
@@ -746,6 +741,8 @@ pub(crate) async fn compact_range(
         message_ids,
         completion.content,
         prompt,
+        Some(provider_id),
+        Some(model),
         completion.reasoning,
         completion.output_tokens,
         completion.tokens_per_second,

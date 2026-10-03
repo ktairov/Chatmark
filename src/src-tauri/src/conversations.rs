@@ -1458,39 +1458,16 @@ pub(crate) fn compact_messages(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    apply_compact(&state.root()?, &id, message_ids, summary, prompt, String::new(), None, None, &unlocks)
+    apply_compact(&state.root()?, &id, message_ids, summary, prompt, None, None, String::new(), None, None, &unlocks)
 }
 
-pub(crate) fn apply_compact(
-    root: &Path,
-    id: &str,
-    message_ids: Vec<String>,
-    summary: String,
-    prompt: String,
-    reasoning: String,
-    generated_tokens: Option<u64>,
-    tokens_per_second: Option<f64>,
-    unlocks: &UnlockedChats,
-) -> Result<Conversation, String> {
-    if message_ids.is_empty() || summary.trim().is_empty() {
-        return Err("Choose a non-empty message range and summary.".into());
+pub(crate) fn compact_positions(conversation: &Conversation, message_ids: &[String]) -> Result<Vec<usize>, String> {
+    if message_ids.is_empty() {
+        return Err("Select a continuous message range first.".into());
     }
-    let (path, meta, _) = raw_for_id(root, id)?;
-    require_editable(&meta)?;
-    let mut conversation = if meta.encrypted {
-        crate::crypto::load_unlocked(root, id, unlocks)?
-    } else {
-        find(root, id)?.1
-    };
     let positions: Vec<usize> = message_ids
         .iter()
-        .map(|id| {
-            conversation
-                .messages
-                .iter()
-                .position(|message| &message.id == id)
-                .ok_or_else(|| "Compact message not found.".to_string())
-        })
+        .map(|id| conversation.messages.iter().position(|message| &message.id == id).ok_or_else(|| "Compact message not found.".to_string()))
         .collect::<Result<_, _>>()?;
     let visible_positions: Vec<_> = conversation
         .messages
@@ -1506,6 +1483,33 @@ pub(crate) fn apply_compact(
     {
         return Err("Compact requires one continuous message range.".into());
     }
+    Ok(positions)
+}
+
+pub(crate) fn apply_compact(
+    root: &Path,
+    id: &str,
+    message_ids: Vec<String>,
+    summary: String,
+    prompt: String,
+    provider_id: Option<String>,
+    model: Option<String>,
+    reasoning: String,
+    generated_tokens: Option<u64>,
+    tokens_per_second: Option<f64>,
+    unlocks: &UnlockedChats,
+) -> Result<Conversation, String> {
+    if message_ids.is_empty() || summary.trim().is_empty() {
+        return Err("Choose a non-empty message range and summary.".into());
+    }
+    let (path, meta, _) = raw_for_id(root, id)?;
+    require_editable(&meta)?;
+    let mut conversation = if meta.encrypted {
+        crate::crypto::load_unlocked(root, id, unlocks)?
+    } else {
+        find(root, id)?.1
+    };
+    let positions = compact_positions(&conversation, &message_ids)?;
     let start = positions[0];
     for position in &positions {
         if conversation.messages[*position].state != MessageState::Active {
@@ -1532,8 +1536,8 @@ pub(crate) fn apply_compact(
         reasoning,
         created_at: now(),
         author: None,
-        provider: conversation.meta.default_provider.clone(),
-        model: conversation.meta.default_model.clone(),
+        provider: provider_id.or_else(|| conversation.meta.default_provider.clone()),
+        model: model.or_else(|| conversation.meta.default_model.clone()),
         thinking_mode: Some(conversation.meta.thinking_mode.clone()),
         attachments: vec![],
         state: MessageState::Active,
@@ -2292,6 +2296,8 @@ mod tests {
             vec!["msg-1".into(), "msg-2".into()],
             "Greeting exchanged.".into(),
             "Summarize".into(),
+            Some("summary-provider".into()),
+            Some("summary-model".into()),
             "Reasoning while summarizing.".into(),
             Some(22),
             Some(7.5),
@@ -2302,6 +2308,8 @@ mod tests {
         assert_eq!(summary.reasoning, "Reasoning while summarizing.");
         assert_eq!(summary.output_tokens, Some(22));
         assert_eq!(summary.tokens_per_second, Some(7.5));
+        assert_eq!(summary.provider.as_deref(), Some("summary-provider"));
+        assert_eq!(summary.model.as_deref(), Some("summary-model"));
         assert_eq!(
             compacted
                 .messages
@@ -2344,10 +2352,10 @@ mod tests {
         atomic_write(&path, &render(&conversation).unwrap()).unwrap();
 
         let unlocks = UnlockedChats::default();
-        let noncontinuous = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-3".into()], "Invalid".into(), "Prompt".into(), String::new(), None, None, &unlocks);
+        let noncontinuous = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-3".into()], "Invalid".into(), "Prompt".into(), None, None, String::new(), None, None, &unlocks);
         assert!(noncontinuous.unwrap_err().contains("continuous message range"));
 
-        let compacted = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-2".into()], "Valid summary".into(), "Prompt".into(), String::new(), None, None, &unlocks).unwrap();
+        let compacted = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-2".into()], "Valid summary".into(), "Prompt".into(), None, None, String::new(), None, None, &unlocks).unwrap();
         let summary = compacted.messages.iter().find(|message| message.role == MessageRole::Summary).unwrap();
         assert_eq!(summary.source_message_ids, vec!["msg-1", "msg-2"]);
         assert_eq!(compacted.messages.iter().filter(|message| message.state == MessageState::Compacted).count(), 2);

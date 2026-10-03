@@ -469,8 +469,6 @@ describe("asynchronous application state", () => {
   it("asks before compacting an encrypted chat with its actual remote provider", async () => {
     const secured=structuredClone(first);
     secured.encrypted=true;
-    secured.default_provider="remote";
-    secured.default_model="remote-model";
     secured.messages.push({...secured.messages[0],id:"second-message",role:"assistant",content:"Response"});
     vi.mocked(api.settings).mockResolvedValue({...settingsFixture,providers:[...settingsFixture.providers,{
       ...settingsFixture.providers[0],id:"remote",name:"Remote service",kind:"openai",local:false,
@@ -488,12 +486,37 @@ describe("asynchronous application state", () => {
     expect(selectButtons).toHaveLength(2);
     await act(async()=>selectButtons[0].click());
     await act(async()=>selectButtons[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('.compact-bar button[aria-label="Compact model"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.compact-bar [role="option"]')].find(button=>button.textContent?.includes("remote-model"))!.click());
     const compact=host.querySelector<HTMLButtonElement>(".compact-bar .primary")!;
     await act(async()=>compact.click());
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Remote service"));
     expect(api.compact).not.toHaveBeenCalled();
     await act(async()=>compact.click());
-    expect(api.compact).toHaveBeenCalledWith("first",["first-message","second-message"]);
+    expect(api.compact).toHaveBeenCalledWith("first",["first-message","second-message"],"remote","remote-model");
+  });
+  it("uses the chosen Compact model without changing the conversation model", async () => {
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Response"});
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?source:second));
+    vi.mocked(api.settings).mockResolvedValue({...settingsFixture,providers:[...settingsFixture.providers,{
+      ...settingsFixture.providers[0],id:"other",name:"Other provider",kind:"openai",local:false,
+      models:["other-model"],model_names:{"other-model":"Human-readable name"},default_model:"other-model",
+    }]});
+    vi.mocked(api.compact).mockResolvedValue(source);
+    await mount();
+    const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>buttons[0].click());
+    await act(async()=>buttons[1].click());
+    const compactPicker=host.querySelector<HTMLButtonElement>('.compact-bar button[aria-label="Compact model"]')!;
+    expect(compactPicker.textContent).toContain("Ollama · old-model");
+    await act(async()=>compactPicker.click());
+    expect(host.querySelector('.compact-bar .model-picker-default')).toBeNull();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.compact-bar [role="option"]')].find(button=>button.textContent?.includes("Human-readable name"))!.click());
+    expect(compactPicker.textContent).toContain("Other provider · Human-readable name");
+    expect(host.querySelector<HTMLButtonElement>('.composer button[aria-label="Provider and model"]')?.textContent).toContain("Ollama · old-model");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    expect(api.compact).toHaveBeenCalledWith("first",["first-message","second-message"],"other","other-model");
   });
   it("disables thinking for an Ollama model without the capability", async () => {
     const withThinking = {...first, thinking_mode: "medium"};
@@ -876,7 +899,7 @@ describe("asynchronous application state", () => {
     await act(async()=>buttons[1].click());
     await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
     expect(host.querySelector('[data-message-id="first-message"]')).toBeNull();
-    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar button")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar > button:not(.primary)")!.click());
     expect(api.stop).toHaveBeenCalledWith("compact:first");
     await act(async()=>pending.reject(new Error("Generation stopped")));
     expect(host.querySelector('[data-message-id="compact-stream"]')).toBeNull();
