@@ -7,7 +7,7 @@ import "./branch-source.css";
 export function BranchSource({ branch, parent, openParent }: {
   branch: ConversationMeta;
   parent?: ConversationMeta;
-  openParent: (parent: ConversationMeta) => void;
+  openParent: (parent: ConversationMeta, messageId: string | null) => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [lookupAttempted, setLookupAttempted] = useState(false);
@@ -37,6 +37,6 @@ export function BranchSource({ branch, parent, openParent }: {
     ? <button className="branch-source" type="button" aria-label={`Open parent conversation: ${parent.title}`} title={tooltip}
         onMouseEnter={() => void loadForkMessage()} onFocus={() => void loadForkMessage()}
         onPointerDown={event => event.stopPropagation()}
-        onClick={event => { event.stopPropagation(); openParent(parent); }}>{contents}</button>
+        onClick={event => { event.stopPropagation(); openParent(parent, branch.forked_from_message_id ?? null); }}>{contents}</button>
     : <span className="branch-source unavailable" title={tooltip} onMouseEnter={() => void loadForkMessage()}>{contents}</span>;
 }

@@ -810,7 +810,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".tag-editor")).toBeNull();
   });
   it("shows the current parent title and opens an archived parent from a branch", async () => {
-    const parent = { ...first, archived: true, title: "Original conversation" };
+    const parent = { ...first, archived: true, title: "Original conversation", messages:[...first.messages,{...first.messages[0],id:"later",content:"Later message"}] };
     const branch = {
       ...second,
       title: "A different branch title",
@@ -822,6 +822,9 @@ describe("asynchronous application state", () => {
     vi.mocked(api.list).mockResolvedValue([branch, parent]);
     vi.mocked(api.load).mockImplementation(async id => structuredClone(id === branch.id ? branch : parent));
     await mount();
+    const messages=host.querySelector<HTMLElement>(".messages")!;
+    messages.scrollTop=250;
+    const rect=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){return {top:this.dataset.messageId===first.messages[0].id?160:this.classList.contains("messages")?40:0} as DOMRect});
     const source = host.querySelector<HTMLButtonElement>('.branch-source[aria-label="Open parent conversation: Original conversation"]')!;
     expect(source.textContent).toContain('от «Original conversation»');
     await act(async () => source.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true })));
@@ -829,8 +832,24 @@ describe("asynchronous application state", () => {
     await act(async () => source.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     expect(source.title).toContain("Body of First conversation");
     await act(async () => source.click());
+    expect(messages.scrollTop).toBe(354);
+    rect.mockRestore();
     expect(host.querySelector(".sidebar-tabs button.active")?.textContent).toBe("Archive");
     expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Original conversation");
+  });
+  it("jumps to the fork message from the branch header", async () => {
+    const parent={...first,messages:[...first.messages,{...first.messages[0],id:"later",content:"Later message"}]};
+    const branch={...second,parent_conversation_id:first.id,forked_from_message_id:first.messages[0].id};
+    localStorage.setItem("chatmark-active-conversation",branch.id);
+    vi.mocked(api.list).mockResolvedValue([parent,branch]);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id===branch.id?branch:parent));
+    await mount();
+    const messages=host.querySelector<HTMLElement>(".messages")!;
+    messages.scrollTop=150;
+    const rect=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){return {top:this.dataset.messageId===first.messages[0].id?120:this.classList.contains("messages")?40:0} as DOMRect});
+    await act(async()=>host.querySelector<HTMLButtonElement>(".conversation-meta button")!.click());
+    expect(messages.scrollTop).toBe(214);
+    rect.mockRestore();
   });
   it("labels a branch when its parent is unavailable", async () => {
     const orphan = { ...second, parent_conversation_id: "missing-parent", forked_from_message_id: second.messages[0].id };
