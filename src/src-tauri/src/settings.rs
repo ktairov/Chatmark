@@ -464,20 +464,29 @@ pub(crate) fn set_default_model(
 
 #[tauri::command]
 pub(crate) fn export_settings(directory: String, app: AppHandle) -> Result<String, String> {
-    let directory = PathBuf::from(directory);
+    let settings = read(&app)?;
+    write_settings_export(Path::new(&directory), &settings)
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+fn write_settings_export(directory: &Path, settings: &StoredSettings) -> Result<PathBuf, String> {
     if !directory.is_dir() {
         return Err("Choose an existing export folder.".into());
     }
     let path = directory.join("chatmark-settings.json");
-    let contents = serde_json::to_string_pretty(&view(&read(&app)?)).map_err(|e| e.to_string())?;
-    let mut temporary = NamedTempFile::new_in(&directory).map_err(|e| e.to_string())?;
+    let mut exported = view(settings);
+    for provider in &mut exported.providers {
+        provider.headers.clear();
+    }
+    let contents = serde_json::to_string_pretty(&exported).map_err(|e| e.to_string())?;
+    let mut temporary = NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
     temporary
         .write_all(contents.as_bytes())
         .map_err(|e| e.to_string())?;
     temporary.write_all(b"\n").map_err(|e| e.to_string())?;
     temporary.flush().map_err(|e| e.to_string())?;
     temporary.persist(&path).map_err(|e| e.error.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    Ok(path)
 }
 
 #[tauri::command]
@@ -723,6 +732,28 @@ mod tests {
             existing_workspace(unrelated.to_str().unwrap()).unwrap(),
             unrelated.canonicalize().unwrap()
         );
+    }
+
+    #[test]
+    fn exported_settings_file_omits_api_keys_and_all_custom_headers() {
+        let settings: StoredSettings = serde_json::from_value(serde_json::json!({
+            "workspace_root": "/test/workspace",
+            "providers": [{
+                "id": "provider-1", "name": "Test", "kind": "ollama",
+                "base_url": "http://localhost:11434/v1",
+                "api_key": "private-api-key",
+                "headers": {"Authorization": "Bearer private-header-token", "X-Custom": "private-custom-value"}
+            }]
+        })).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = write_settings_export(directory.path(), &settings).unwrap();
+        let contents = fs::read_to_string(path).unwrap();
+        assert!(!contents.contains("private-api-key"));
+        assert!(!contents.contains("private-header-token"));
+        assert!(!contents.contains("private-custom-value"));
+        let exported: serde_json::Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(exported["providers"][0]["headers"], serde_json::json!({}));
+        assert_eq!(exported["providers"][0]["has_api_key"], true);
     }
 
     fn connection() -> ProviderConnection {
