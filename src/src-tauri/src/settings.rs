@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use crate::{conversations::ensure_layout, crypto::UnlockedChats, state::WorkspaceState};
+use crate::{conversations::{archive_dir, ensure_layout, migrate_workspace_layout}, crypto::UnlockedChats, state::WorkspaceState};
 
 pub(crate) const DEFAULT_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
@@ -253,7 +253,7 @@ fn existing_workspace(path: &str) -> Result<PathBuf, String> {
     if !root.is_dir() {
         return Err("Workspace path is not a folder.".into());
     }
-    if !root.join("chats").is_dir() || !root.join("archive").is_dir() {
+    if !root.join("chats").is_dir() || !(archive_dir(&root).is_dir() || root.join("archive").is_dir()) {
         return Err(
             "This folder is not a Chatmark workspace. Use Create Workspace for a new folder."
                 .into(),
@@ -352,7 +352,9 @@ fn view(settings: &StoredSettings) -> SettingsView {
 pub(crate) fn initialize(app: &AppHandle) -> Result<PathBuf, String> {
     let settings = read(app)?;
     let root = PathBuf::from(&settings.workspace_root);
-    if !settings_path(app)?.exists() {
+    if root.join("chats").is_dir() {
+        migrate_workspace_layout(&root)?;
+    } else if !settings_path(app)?.exists() {
         ensure_layout(&root)?;
     }
     if !settings_path(app)?.exists() {
@@ -503,6 +505,7 @@ pub(crate) fn save_settings(
         .map_err(|_| "Settings lock is unavailable.")?;
     let previous = read(&app)?;
     let root = existing_workspace(&input.workspace_root)?;
+    migrate_workspace_layout(&root)?;
     let providers: Vec<_> = input
         .providers
         .into_iter()
@@ -645,6 +648,7 @@ pub(crate) fn switch_workspace(
         .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
     let root = existing_workspace(&path)?;
+    migrate_workspace_layout(&root)?;
     let root_string = root.to_string_lossy().into_owned();
     settings.workspace_root = root_string.clone();
     if !settings.workspace_roots.contains(&root_string) {

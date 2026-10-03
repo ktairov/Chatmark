@@ -15,7 +15,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::{
     collections::HashMap,
     fs,
-    path::{Path, Component},
+    path::Path,
     sync::{
         Mutex,
     },
@@ -177,12 +177,7 @@ fn chat_request(conversation: &Conversation, root: &Path, unlocks: &UnlockedChat
                 for attachment in &message.attachments {
                     if message.role == MessageRole::User && attachment.copied {
                         if let Some(mime) = image_mime(&attachment.name) {
-                            let relative = Path::new(&attachment.path);
-                            let expected = Path::new("assets").join(&conversation.meta.id);
-                            if !relative.starts_with(&expected) || relative.components().any(|part| matches!(part, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
-                                return Err("Invalid image attachment path.".into());
-                            }
-                            let path = root.join(relative);
+                            let path = crate::conversations::copied_asset_path(root, &conversation.meta.id, &attachment.path)?;
                             let bytes = fs::read(&path).map_err(|error| format!("Cannot read image {}: {error}", attachment.name))?;
                             let bytes = if conversation.meta.encrypted { crate::crypto::decrypt_asset(&conversation.meta.id, &bytes, unlocks)? } else { bytes };
                             if bytes.len() > 10_000_000 { return Err(format!("Image {} exceeds the 10 MB limit.", attachment.name)); }
@@ -843,7 +838,7 @@ mod tests {
     #[test]
     fn copied_image_is_sent_as_binary_content() {
         let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("assets/chat");
+        let directory = crate::conversations::assets_dir(root.path()).join("chat");
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("picture.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         let conversation: Conversation = serde_json::from_value(serde_json::json!({

@@ -225,7 +225,7 @@ describe("asynchronous application state", () => {
   });
   it("pastes an image and sends it without requiring message text", async () => {
     vi.useRealTimers();
-    vi.mocked(api.attachImage).mockResolvedValue({id:"image-1",name:"pasted.png",kind:"image",path:"assets/first/pasted.png",copied:true});
+    vi.mocked(api.attachImage).mockResolvedValue({id:"image-1",name:"pasted.png",kind:"image",path:".chatmark/assets/first/pasted.png",copied:true});
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
@@ -243,7 +243,7 @@ describe("asynchronous application state", () => {
     expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({content:"",attachments:[expect.objectContaining({kind:"image"})]}));
   });
   it("shows a saved image in the message", async () => {
-    const image={id:"image-1",name:"pasted.png",kind:"image",path:"assets/first/pasted.png",copied:true};
+    const image={id:"image-1",name:"pasted.png",kind:"image",path:".chatmark/assets/first/pasted.png",copied:true};
     const withImage={...first,messages:[{...first.messages[0],attachments:[image]}]};
     vi.mocked(api.load).mockResolvedValue(withImage);
     vi.mocked(api.readImageAttachment).mockResolvedValue("data:image/png;base64,iVBORw0KGgo=");

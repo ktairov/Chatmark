@@ -147,14 +147,13 @@ ChatmarkData/
 │   ├── Projects/
 │   │   └── 2026-09-30--another-chat--<id>.md
 │   └── ...
-├── archive/
-│   └── ...
-├── assets/
-│   └── <conversation-id>/
-│       ├── image.png
-│       └── document.pdf
 └── .chatmark/
-    └── <служебный каталог; индекс пока не создаётся>
+    ├── archive/
+    │   └── ...
+    └── assets/
+        └── <conversation-id>/
+            ├── image.png
+            └── document.pdf
 ```
 
 Принципы хранения:

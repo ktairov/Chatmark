@@ -189,7 +189,7 @@ fn transform_assets(
     encrypting: bool,
     unlocks: &UnlockedChats,
 ) -> Result<(), String> {
-    let directory = root.join("assets").join(id);
+    let directory = crate::conversations::assets_dir(root).join(id);
     if !directory.exists() {
         return Ok(());
     }
@@ -390,7 +390,7 @@ mod tests {
     fn encrypted_assets_round_trip() {
         let temp = tempfile::tempdir().unwrap();
         let id = "asset-chat";
-        let directory = temp.path().join("assets").join(id);
+        let directory = crate::conversations::assets_dir(temp.path()).join(id);
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("sample.txt");
         std::fs::write(&path, b"private attachment").unwrap();

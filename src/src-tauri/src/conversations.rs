@@ -333,17 +333,93 @@ impl StoredMessageMeta {
 pub(crate) fn ensure_layout(root: &Path) -> Result<(), String> {
     for path in [
         root.join("chats"),
-        root.join("archive"),
-        root.join("assets"),
-        root.join(".chatmark"),
+        archive_dir(root),
+        assets_dir(root),
     ] {
         fs::create_dir_all(path).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
+pub(crate) fn archive_dir(root: &Path) -> PathBuf { root.join(".chatmark/archive") }
+
+pub(crate) fn assets_dir(root: &Path) -> PathBuf { root.join(".chatmark/assets") }
+
+pub(crate) fn copied_asset_path(root: &Path, id: &str, stored: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(stored);
+    let suffix = relative.strip_prefix(Path::new(".chatmark/assets").join(id))
+        .or_else(|_| relative.strip_prefix(Path::new("assets").join(id)))
+        .map_err(|_| "Invalid copied attachment path.".to_string())?;
+    if suffix.as_os_str().is_empty() || !suffix.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+        return Err("Invalid copied attachment path.".into());
+    }
+    Ok(assets_dir(root).join(id).join(suffix))
+}
+
+fn merge_legacy_directory(source: &Path, destination: &Path) -> Result<(), String> {
+    if !source.exists() { return Ok(()); }
+    if !fs::symlink_metadata(source).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err(format!("Legacy workspace path is not a directory: {}", source.display()));
+    }
+    if fs::symlink_metadata(destination).is_err() {
+        fs::rename(source, destination).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if !fs::symlink_metadata(destination).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err(format!("Workspace migration destination is not a directory: {}", destination.display()));
+    }
+    for entry in fs::read_dir(source).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir()
+            && fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_dir()) {
+            merge_legacy_directory(&path, &target)?;
+        } else if fs::symlink_metadata(&target).is_ok() {
+            return Err(format!("Workspace migration found a conflicting path: {}", target.display()));
+        } else {
+            fs::rename(&path, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::remove_dir(source).map_err(|e| e.to_string())
+}
+
+fn move_legacy_backups(source: &Path, destination: &Path) -> Result<(), String> {
+    if !source.is_dir() { return Ok(()); }
+    for entry in fs::read_dir(source).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            move_legacy_backups(&path, &destination.join(entry.file_name()))?;
+        } else if path.extension().and_then(|value| value.to_str()) == Some("bak") {
+            fs::create_dir_all(destination).map_err(|e| e.to_string())?;
+            let target = unique_file(destination, &entry.file_name().to_string_lossy());
+            fs::rename(&path, &target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn migrate_workspace_layout(root: &Path) -> Result<(), String> {
+    if !root.join("chats").is_dir() {
+        return Err("Workspace has no chats directory.".into());
+    }
+    let service = root.join(".chatmark");
+    if service.exists() && !fs::symlink_metadata(&service).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err("The .chatmark path must be a regular directory.".into());
+    }
+    fs::create_dir_all(service).map_err(|e| e.to_string())?;
+    merge_legacy_directory(&root.join("archive"), &archive_dir(root))?;
+    merge_legacy_directory(&root.join("assets"), &assets_dir(root))?;
+    ensure_layout(root)?;
+    let backups = root.join(".chatmark/legacy-backups");
+    move_legacy_backups(&root.join("chats"), &backups.join("chats"))?;
+    move_legacy_backups(&archive_dir(root), &backups.join("archive"))?;
+    Ok(())
+}
+
 fn require_layout(root: &Path) -> Result<(), String> {
-    if root.is_dir() && root.join("chats").is_dir() && root.join("archive").is_dir() {
+    if root.is_dir() && root.join("chats").is_dir() && archive_dir(root).is_dir() {
         Ok(())
     } else {
         Err("Workspace folder is unavailable or incomplete. Choose another workspace or locate this one again.".into())
@@ -393,14 +469,14 @@ fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> PathBuf {
     let date = DateTime::parse_from_rfc3339(&meta.created_at)
         .map(|date| date.with_timezone(&Local).format("%Y-%m-%d").to_string())
         .unwrap_or_else(|_| Local::now().format("%Y-%m-%d").to_string());
-    let directory = if meta.archived { "archive" } else { "chats" };
+    let directory = if meta.archived { archive_dir(root) } else { root.join("chats") };
     let short_id: String = meta.id.chars().take(8).collect();
     let folder = if meta.archived {
         PathBuf::new()
     } else {
         validate_folder_path(&meta.folder).unwrap_or_default()
     };
-    root.join(directory).join(folder).join(format!(
+    directory.join(folder).join(format!(
         "{}--{}--{}.md",
         date,
         if slug(&meta.title).is_empty() {
@@ -554,14 +630,6 @@ fn parse(markdown: &str) -> Result<Conversation, String> {
 }
 
 pub(crate) fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
-    if path.exists() {
-        let extension = path
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(|value| format!("{value}.bak"))
-            .unwrap_or_else(|| "bak".into());
-        fs::copy(path, path.with_extension(extension)).map_err(|e| e.to_string())?;
-    }
     atomic_write_bytes(path, contents.as_bytes())
 }
 
@@ -600,7 +668,7 @@ fn folder_for_path(root: &Path, path: &Path) -> String {
 fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut result = vec![];
     collect_markdown_files(&root.join("chats"), &mut result)?;
-    let archive = root.join("archive");
+    let archive = archive_dir(root);
     if archive.exists() {
         for entry in fs::read_dir(archive).map_err(|error| error.to_string())? {
             let path = entry.map_err(|error| error.to_string())?.path();
@@ -955,13 +1023,13 @@ pub(crate) fn delete_conversation_folder(
         .collect();
     trash::delete(&source).map_err(|error| error.to_string())?;
     for id in &removed_ids {
-        let assets = root.join("assets").join(id);
+        let assets = assets_dir(&root).join(id);
         if assets.exists() {
             trash::delete(assets).map_err(|error| error.to_string())?;
         }
     }
     let deleted = relative.to_string_lossy().replace('\\', "/");
-    let archive = root.join("archive");
+    let archive = archive_dir(&root);
     if archive.exists() {
         for entry in fs::read_dir(archive).map_err(|error| error.to_string())? {
             let file = entry.map_err(|error| error.to_string())?.path();
@@ -1329,7 +1397,7 @@ pub(crate) fn delete_conversation(id: String, state: State<WorkspaceState>) -> R
     let root = state.root()?;
     let (path, _, _) = raw_for_id(&root, &id)?;
     trash::delete(path).map_err(|e| e.to_string())?;
-    let assets = root.join("assets").join(id);
+    let assets = assets_dir(&root).join(id);
     if assets.exists() {
         trash::delete(assets).map_err(|e| e.to_string())?
     }
@@ -1571,16 +1639,16 @@ pub(crate) fn import_conversation(
     {
         return Err("A conversation with this ID already exists in the workspace.".into());
     }
-    let directory = if meta.archived { "archive" } else { "chats" };
+    let directory = if meta.archived { archive_dir(&root) } else { root.join("chats") };
     let source_path = Path::new(&source);
     let filename = source_path
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("imported-chatmark.md");
-    let target = unique_file(&root.join(directory), filename);
+    let target = unique_file(&directory, filename);
     atomic_write(&target, &markdown)?;
     if let Some(assets) = import_asset_directory(source_path, &meta.id) {
-        copy_asset_directory(&assets, &root.join("assets").join(&meta.id), None)?
+        copy_asset_directory(&assets, &assets_dir(&root).join(&meta.id), None)?
     }
     Ok(meta)
 }
@@ -1592,8 +1660,16 @@ fn import_asset_directory(source: &Path, id: &str) -> Option<PathBuf> {
     let workspace_section = directory.ancestors().find(|path| {
         matches!(path.file_name().and_then(|name| name.to_str()), Some("chats" | "archive"))
     })?;
-    let assets = workspace_section.parent()?.join("assets").join(id);
-    assets.is_dir().then_some(assets)
+    let parent = workspace_section.parent()?;
+    let assets = if workspace_section.file_name()?.to_str()? == "archive" {
+        parent.join("assets").join(id)
+    } else {
+        parent.join(".chatmark/assets").join(id)
+    };
+    if assets.is_dir() { Some(assets) } else {
+        let legacy = parent.join("assets").join(id);
+        legacy.is_dir().then_some(legacy)
+    }
 }
 
 fn copy_asset_directory(
@@ -1666,7 +1742,7 @@ pub(crate) fn export_conversation(
     } else {
         fs::copy(source, &destination).map_err(|e| e.to_string())?;
     }
-    let assets = root.join("assets").join(&id);
+    let assets = assets_dir(&root).join(&id);
     if assets.is_dir() {
         let export_assets = destination_root.join("assets").join(&id);
         copy_asset_directory(
@@ -1726,7 +1802,7 @@ mod tests {
 
         set_conversation_archived(parent.meta.id.clone(), true, app.state()).unwrap();
         let (archived_path, archived_meta, _) = raw_for_id(&root, &parent.meta.id).unwrap();
-        assert!(archived_path.starts_with(root.join("archive")));
+        assert!(archived_path.starts_with(archive_dir(&root)));
         assert!(archived_meta.archived);
         assert!(raw_for_id(&root, &branch.meta.id).unwrap().0.starts_with(root.join("chats/Projects")));
 
@@ -1787,7 +1863,7 @@ mod tests {
         import_conversation(exported, app.state()).unwrap();
         let imported = load_conversation(chat.meta.id, app.state(), app.state()).unwrap();
         assert_eq!(imported.messages[0].content, "See attachment");
-        assert_eq!(fs::read(target_root.join(&imported.messages[0].attachments[0].path)).unwrap(), b"portable attachment");
+        assert_eq!(fs::read(copied_asset_path(&target_root, &imported.meta.id, &imported.messages[0].attachments[0].path).unwrap()).unwrap(), b"portable attachment");
     }
 
     #[test]
@@ -1811,7 +1887,29 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(WorkspaceState::new(target_root.clone()));
         import_conversation(source.to_string_lossy().into_owned(), app.state()).unwrap();
-        assert_eq!(fs::read(target_root.join("assets/chat-1/note.txt")).unwrap(), b"nested asset");
+        assert_eq!(fs::read(assets_dir(&target_root).join("chat-1/note.txt")).unwrap(), b"nested asset");
+    }
+
+    #[test]
+    fn import_from_new_workspace_finds_hidden_assets() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_root = directory.path().join("source");
+        let target_root = directory.path().join("target");
+        ensure_layout(&source_root).unwrap();
+        ensure_layout(&target_root).unwrap();
+        let mut chat = sample();
+        chat.messages[0].attachments = vec![Attachment {
+            id: "asset-1".into(), name: "note.txt".into(), kind: "file".into(),
+            path: ".chatmark/assets/chat-1/note.txt".into(), copied: true,
+        }];
+        let source = conversation_path(&source_root, &chat);
+        atomic_write(&source, &render(&chat).unwrap()).unwrap();
+        fs::create_dir_all(assets_dir(&source_root).join("chat-1")).unwrap();
+        fs::write(assets_dir(&source_root).join("chat-1/note.txt"), b"hidden asset").unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(target_root.clone()));
+        import_conversation(source.to_string_lossy().into_owned(), app.state()).unwrap();
+        assert_eq!(fs::read(assets_dir(&target_root).join("chat-1/note.txt")).unwrap(), b"hidden asset");
     }
 
     #[test]
@@ -1941,7 +2039,7 @@ mod tests {
         set_archive_status_in_root(temp.path(), &meta.id, true).unwrap();
         let (archived_path, archived_meta, archived_body) =
             raw_for_id(temp.path(), &meta.id).unwrap();
-        assert!(archived_path.starts_with(temp.path().join("archive")));
+        assert!(archived_path.starts_with(archive_dir(temp.path())));
         assert!(archived_meta.archived);
         assert_eq!(archived_body.trim_start_matches('\n'), original_body);
 
@@ -1975,7 +2073,7 @@ mod tests {
         encrypted_meta.encrypted = true;
         encrypted_meta.archived = true;
         encrypted_meta.tags = vec!["work".into()];
-        let encrypted_path = temp.path().join("archive/encrypted-chat.md");
+        let encrypted_path = archive_dir(temp.path()).join("encrypted-chat.md");
         write_raw(
             &encrypted_path,
             &encrypted_meta,
@@ -2094,9 +2192,76 @@ mod tests {
     fn layout_contains_portable_workspace_folders() {
         let temp = tempfile::tempdir().unwrap();
         ensure_layout(temp.path()).unwrap();
-        for folder in ["chats", "archive", "assets", ".chatmark"] {
+        for folder in ["chats", ".chatmark/archive", ".chatmark/assets"] {
             assert!(temp.path().join(folder).is_dir());
         }
+        assert!(!temp.path().join("archive").exists());
+        assert!(!temp.path().join("assets").exists());
+    }
+
+    #[test]
+    fn legacy_workspace_migrates_without_rewriting_conversations_or_losing_backups() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("chats/Projects")).unwrap();
+        fs::create_dir_all(root.join("archive")).unwrap();
+        fs::create_dir_all(root.join("assets/chat-1")).unwrap();
+        let mut chat = sample();
+        chat.meta.folder = "Projects".into();
+        chat.messages[0].attachments.push(Attachment {
+            id: "asset-1".into(), name: "note.txt".into(), kind: "file".into(),
+            path: "assets/chat-1/note.txt".into(), copied: true,
+        });
+        let chat_path = conversation_path(root, &chat);
+        let markdown = render(&chat).unwrap();
+        atomic_write(&chat_path, &markdown).unwrap();
+        fs::write(chat_path.with_extension("md.bak"), b"old backup").unwrap();
+        fs::write(root.join("assets/chat-1/note.txt"), b"attachment").unwrap();
+        let archived = root.join("archive/encrypted.md");
+        let mut encrypted_meta = sample().meta;
+        encrypted_meta.id = "secret".into();
+        encrypted_meta.archived = true;
+        encrypted_meta.encrypted = true;
+        write_raw(&archived, &encrypted_meta, "```chatmark-encrypted\nopaque-body\n```\n").unwrap();
+        let archived_bytes = fs::read(&archived).unwrap();
+
+        migrate_workspace_layout(root).unwrap();
+        migrate_workspace_layout(root).unwrap();
+        assert!(!root.join("assets").exists());
+        assert!(!root.join("archive").exists());
+        assert_eq!(fs::read(&chat_path).unwrap(), markdown.as_bytes());
+        assert_eq!(fs::read(archive_dir(root).join("encrypted.md")).unwrap(), archived_bytes);
+        assert!(raw_for_id(root, "secret").unwrap().1.encrypted);
+        assert_eq!(fs::read(copied_asset_path(root, "chat-1", "assets/chat-1/note.txt").unwrap()).unwrap(), b"attachment");
+        assert_eq!(fs::read(root.join(".chatmark/legacy-backups/chats/Projects").join(chat_path.file_name().unwrap()).with_extension("md.bak")).unwrap(), b"old backup");
+        assert!(!chat_path.with_extension("md.bak").exists());
+        assert_eq!(load_from_root(root, "chat-1").unwrap().messages[0].attachments[0].path, "assets/chat-1/note.txt");
+        atomic_write(&chat_path, &markdown).unwrap();
+        assert!(!chat_path.with_extension("md.bak").exists());
+    }
+
+    #[test]
+    fn migration_refuses_to_overwrite_conflicting_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("chats")).unwrap();
+        fs::create_dir(root.join("archive")).unwrap();
+        fs::create_dir_all(archive_dir(root)).unwrap();
+        fs::write(root.join("archive/chat.md"), b"legacy").unwrap();
+        fs::write(archive_dir(root).join("chat.md"), b"new").unwrap();
+        assert!(migrate_workspace_layout(root).is_err());
+        assert_eq!(fs::read(root.join("archive/chat.md")).unwrap(), b"legacy");
+        assert_eq!(fs::read(archive_dir(root).join("chat.md")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn copied_asset_paths_accept_both_layouts_but_reject_escaping_paths() {
+        let root = Path::new("/workspace");
+        let target = assets_dir(root).join("chat/file.png");
+        assert_eq!(copied_asset_path(root, "chat", "assets/chat/file.png").unwrap(), target);
+        assert_eq!(copied_asset_path(root, "chat", ".chatmark/assets/chat/file.png").unwrap(), target);
+        assert!(copied_asset_path(root, "chat", "assets/chat/../other/file.png").is_err());
+        assert!(copied_asset_path(root, "chat", "assets/other/file.png").is_err());
     }
 
     #[test]
@@ -2108,7 +2273,7 @@ mod tests {
             .starts_with(temp.path().join("chats/projects/research")));
         conversation.meta.archived = true;
         let archived = conversation_path(temp.path(), &conversation);
-        let archive = temp.path().join("archive");
+        let archive = archive_dir(temp.path());
         assert_eq!(archived.parent(), Some(archive.as_path()));
         assert_eq!(conversation.meta.folder, "projects/research");
     }

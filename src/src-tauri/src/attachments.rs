@@ -1,5 +1,5 @@
 use crate::{
-    conversations::{atomic_write_bytes, load_from_root, raw_for_id, require_editable, Attachment, Conversation},
+    conversations::{assets_dir, atomic_write_bytes, copied_asset_path, load_from_root, raw_for_id, require_editable, Attachment, Conversation},
     crypto::{decrypt_asset, encrypt_asset, UnlockedChats},
     state::WorkspaceState,
 };
@@ -58,7 +58,7 @@ pub(crate) fn copy_assets_for_fork(
     fork_encrypted: bool,
     unlocks: &UnlockedChats,
 ) -> Result<(), String> {
-    let directory = root.join("assets").join(&fork.meta.id);
+    let directory = assets_dir(root).join(&fork.meta.id);
     let mut copied = HashMap::<String, String>::new();
     for message in &mut fork.messages {
         for attachment in &mut message.attachments {
@@ -69,7 +69,7 @@ pub(crate) fn copy_assets_for_fork(
                 attachment.path = relative.clone();
                 continue;
             }
-            let source = root.join(&attachment.path);
+            let source = copied_asset_path(root, parent_id, &attachment.path)?;
             if !source.is_file() {
                 return Err(format!("Copied attachment is missing: {}", attachment.name));
             }
@@ -130,7 +130,7 @@ pub(crate) fn attach_file(
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
-    let directory = root.join("assets").join(&conversation_id);
+    let directory = assets_dir(&root).join(&conversation_id);
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let target = unique_target(&directory, &name);
     let bytes = fs::read(&source_path).map_err(|e| e.to_string())?;
@@ -186,7 +186,7 @@ pub(crate) fn attach_image(
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
-    let directory = root.join("assets").join(&conversation_id);
+    let directory = assets_dir(&root).join(&conversation_id);
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let name = format!("pasted-{}.{}", Uuid::new_v4(), extension);
     let target = directory.join(&name);
@@ -217,12 +217,8 @@ pub(crate) fn read_image_attachment(
         "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif",
         _ => return Err("Attachment is not a supported image.".into()),
     };
-    let relative = Path::new(&attachment.path);
-    let expected = Path::new("assets").join(&conversation_id);
-    if !relative.starts_with(&expected) || relative.components().any(|part| matches!(part, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) {
-        return Err("Invalid image attachment path.".into());
-    }
-    let bytes = fs::read(root.join(relative)).map_err(|error| error.to_string())?;
+    let path = copied_asset_path(&root, &conversation_id, &attachment.path)?;
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
     let bytes = if meta.encrypted { decrypt_asset(&conversation_id, &bytes, &unlocks)? } else { bytes };
     if bytes.len() > 10_000_000 { return Err("Image is too large to preview.".into()); }
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
