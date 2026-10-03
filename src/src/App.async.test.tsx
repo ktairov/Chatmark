@@ -493,9 +493,9 @@ describe("asynchronous application state", () => {
     expect(selectButtons).toHaveLength(2);
     await act(async()=>selectButtons[0].click());
     await act(async()=>selectButtons[1].click());
-    await act(async()=>host.querySelector<HTMLButtonElement>('.compact-bar button[aria-label="Compact model"]')!.click());
-    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.compact-bar [role="option"]')].find(button=>button.textContent?.includes("remote-model"))!.click());
-    const compact=host.querySelector<HTMLButtonElement>(".compact-bar .primary")!;
+    await act(async()=>host.querySelector<HTMLButtonElement>('.composer button[aria-label="Compact model"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.composer [role="option"]')].find(button=>button.textContent?.includes("remote-model"))!.click());
+    const compact=host.querySelector<HTMLButtonElement>(".composer-compact-submit")!;
     await act(async()=>compact.click());
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Remote service"));
     expect(api.compact).not.toHaveBeenCalled();
@@ -515,15 +515,39 @@ describe("asynchronous application state", () => {
     const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
     await act(async()=>buttons[0].click());
     await act(async()=>buttons[1].click());
-    const compactPicker=host.querySelector<HTMLButtonElement>('.compact-bar button[aria-label="Compact model"]')!;
+    const compactPicker=host.querySelector<HTMLButtonElement>('.composer button[aria-label="Compact model"]')!;
     expect(compactPicker.textContent).toContain("Ollama · old-model");
     await act(async()=>compactPicker.click());
-    expect(host.querySelector('.compact-bar .model-picker-default')).toBeNull();
-    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.compact-bar [role="option"]')].find(button=>button.textContent?.includes("Human-readable name"))!.click());
+    expect(host.querySelector('.composer .model-picker-default')).toBeNull();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.composer [role="option"]')].find(button=>button.textContent?.includes("Human-readable name"))!.click());
     expect(compactPicker.textContent).toContain("Other provider · Human-readable name");
-    expect(host.querySelector<HTMLButtonElement>('.composer button[aria-label="Provider and model"]')?.textContent).toContain("Ollama · old-model");
-    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    expect(host.querySelector<HTMLButtonElement>('.composer button[aria-label="Provider and model"]')).toBeNull();
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
     expect(api.compact).toHaveBeenCalledWith("first",["first-message","second-message"],"other","other-model");
+  });
+  it("uses the composer for Compact without losing a message draft", async () => {
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"A longer response"});
+    vi.mocked(api.load).mockResolvedValue(source);
+    await mount();
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Unsent question");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    const selectButtons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>selectButtons[0].click());
+    expect(host.querySelector(".compact-bar")).toBeNull();
+    expect(host.querySelector(".composer textarea")).toBeNull();
+    expect(host.querySelector(".composer-compact-summary")?.textContent).toContain("Choose the other end");
+    expect(host.querySelector<HTMLButtonElement>(".composer-compact-submit")?.disabled).toBe(true);
+    await act(async()=>selectButtons[1].click());
+    expect(host.querySelector(".composer-compact-summary")?.textContent).toContain("2 messages · ~");
+    expect(host.querySelector(".composer-compact-summary")?.textContent).toContain("tokens");
+    expect(host.querySelector<HTMLButtonElement>(".composer-compact-submit")?.disabled).toBe(false);
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-cancel")!.click());
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("Unsent question");
+    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Send");
   });
   it("disables thinking for an Ollama model without the capability", async () => {
     const withThinking = {...first, thinking_mode: "medium"};
@@ -855,7 +879,7 @@ describe("asynchronous application state", () => {
     const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
     await act(async()=>buttons[0].click());
     await act(async()=>buttons[1].click());
-    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
     expect(api.compact).toHaveBeenCalledOnce();
     await clickConversation("Second conversation");
     expect(api.stop).toHaveBeenCalledWith("compact:first");
@@ -880,7 +904,7 @@ describe("asynchronous application state", () => {
     await act(async()=>buttons[1].click());
     expect(host.querySelector('[data-message-id="first-message"]')).not.toBeNull();
     expect(host.querySelector('[data-message-id="second-message"]')).not.toBeNull();
-    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
     expect(host.querySelector('[data-message-id="compact-stream"]')?.textContent).toContain("Summary");
     expect(host.querySelector('[data-message-id="first-message"]')).toBeNull();
     expect(host.querySelector('[data-message-id="second-message"]')).toBeNull();
@@ -904,9 +928,9 @@ describe("asynchronous application state", () => {
     const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
     await act(async()=>buttons[0].click());
     await act(async()=>buttons[1].click());
-    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
     expect(host.querySelector('[data-message-id="first-message"]')).toBeNull();
-    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar > button:not(.primary)")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
     expect(api.stop).toHaveBeenCalledWith("compact:first");
     await act(async()=>pending.reject(new Error("Generation stopped")));
     expect(host.querySelector('[data-message-id="compact-stream"]')).toBeNull();
