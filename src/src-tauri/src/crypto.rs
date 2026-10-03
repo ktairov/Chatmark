@@ -411,7 +411,7 @@ mod tests {
     fn encrypted_file_contains_no_plaintext_and_unlocks_in_memory() {
         let temp = tempfile::tempdir().unwrap();
         crate::conversations::ensure_layout(temp.path()).unwrap();
-        let path = temp.path().join("chats/private.md");
+        let path = temp.path().join("private.md");
         let conversation = Conversation {
             meta: ConversationMeta {
                 chatmark_version: 1,

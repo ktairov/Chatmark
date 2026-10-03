@@ -332,7 +332,6 @@ impl StoredMessageMeta {
 
 pub(crate) fn ensure_layout(root: &Path) -> Result<(), String> {
     for path in [
-        root.join("chats"),
         archive_dir(root),
         assets_dir(root),
     ] {
@@ -344,6 +343,21 @@ pub(crate) fn ensure_layout(root: &Path) -> Result<(), String> {
 pub(crate) fn archive_dir(root: &Path) -> PathBuf { root.join(".chatmark/archive") }
 
 pub(crate) fn assets_dir(root: &Path) -> PathBuf { root.join(".chatmark/assets") }
+
+fn is_workspace_service(name: &str) -> bool { name == "chats" || name.starts_with('.') }
+
+fn user_folder_roots(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut folders = Vec::new();
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        if !is_workspace_service(&name.to_string_lossy())
+            && entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            folders.push(entry.path());
+        }
+    }
+    Ok(folders)
+}
 
 pub(crate) fn copied_asset_path(root: &Path, id: &str, stored: &str) -> Result<PathBuf, String> {
     let relative = Path::new(stored);
@@ -401,25 +415,55 @@ fn move_legacy_backups(source: &Path, destination: &Path) -> Result<(), String> 
 }
 
 pub(crate) fn migrate_workspace_layout(root: &Path) -> Result<(), String> {
-    if !root.join("chats").is_dir() {
-        return Err("Workspace has no chats directory.".into());
-    }
+    if !root.is_dir() { return Err("Workspace folder is unavailable.".into()); }
     let service = root.join(".chatmark");
     if service.exists() && !fs::symlink_metadata(&service).map_err(|e| e.to_string())?.file_type().is_dir() {
         return Err("The .chatmark path must be a regular directory.".into());
     }
-    fs::create_dir_all(service).map_err(|e| e.to_string())?;
-    merge_legacy_directory(&root.join("archive"), &archive_dir(root))?;
-    merge_legacy_directory(&root.join("assets"), &assets_dir(root))?;
+    fs::create_dir_all(&service).map_err(|e| e.to_string())?;
+    let marker = service.join("layout-version");
+    let phase = if marker.exists() { fs::read_to_string(&marker).map_err(|e| e.to_string())? } else { String::new() };
+    if phase.trim().is_empty() {
+        merge_legacy_directory(&root.join("archive"), &archive_dir(root))?;
+        merge_legacy_directory(&root.join("assets"), &assets_dir(root))?;
+        atomic_write_bytes(&marker, b"1\n")?;
+    } else if !matches!(phase.trim(), "1" | "2") {
+        return Err("Unsupported workspace layout version.".into());
+    }
     ensure_layout(root)?;
     let backups = root.join(".chatmark/legacy-backups");
-    move_legacy_backups(&root.join("chats"), &backups.join("chats"))?;
+    if root.join("chats").is_dir() {
+        move_legacy_backups(&root.join("chats"), &backups.join("chats"))?;
+        for entry in fs::read_dir(root.join("chats")).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let target = root.join(entry.file_name());
+            if fs::symlink_metadata(&target).is_ok() {
+                return Err(format!("Workspace migration found a conflicting path: {}", target.display()));
+            }
+            fs::rename(entry.path(), target).map_err(|e| e.to_string())?;
+        }
+        fs::remove_dir(root.join("chats")).map_err(|e| e.to_string())?;
+    }
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_file()
+            && entry.path().extension().and_then(|value| value.to_str()) == Some("bak") {
+            fs::create_dir_all(backups.join("root")).map_err(|e| e.to_string())?;
+            let target = unique_file(&backups.join("root"), &entry.file_name().to_string_lossy());
+            fs::rename(entry.path(), target).map_err(|e| e.to_string())?;
+        }
+    }
+    for folder in user_folder_roots(root)? {
+        let name = folder.file_name().ok_or("Conversation folder has no name.")?;
+        move_legacy_backups(&folder, &backups.join(name))?;
+    }
     move_legacy_backups(&archive_dir(root), &backups.join("archive"))?;
+    atomic_write_bytes(&marker, b"2\n")?;
     Ok(())
 }
 
 fn require_layout(root: &Path) -> Result<(), String> {
-    if root.is_dir() && root.join("chats").is_dir() && archive_dir(root).is_dir() {
+    if root.is_dir() && archive_dir(root).is_dir() {
         Ok(())
     } else {
         Err("Workspace folder is unavailable or incomplete. Choose another workspace or locate this one again.".into())
@@ -449,6 +493,12 @@ fn validate_folder_path(folder: &str) -> Result<PathBuf, String> {
             _ => return Err("Folder path must be relative to the workspace.".into()),
         }
     }
+    if result.components().next().is_some_and(|part| match part {
+        std::path::Component::Normal(name) => is_workspace_service(&name.to_string_lossy()),
+        _ => true,
+    }) {
+        return Err("Conversation folder uses a reserved workspace name.".into());
+    }
     Ok(result)
 }
 
@@ -469,7 +519,7 @@ fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> PathBuf {
     let date = DateTime::parse_from_rfc3339(&meta.created_at)
         .map(|date| date.with_timezone(&Local).format("%Y-%m-%d").to_string())
         .unwrap_or_else(|_| Local::now().format("%Y-%m-%d").to_string());
-    let directory = if meta.archived { archive_dir(root) } else { root.join("chats") };
+    let directory = if meta.archived { archive_dir(root) } else { root.to_path_buf() };
     let short_id: String = meta.id.chars().take(8).collect();
     let folder = if meta.archived {
         PathBuf::new()
@@ -659,15 +709,20 @@ fn collect_markdown_files(directory: &Path, result: &mut Vec<PathBuf>) -> Result
 }
 
 fn folder_for_path(root: &Path, path: &Path) -> String {
-    path.parent()
-        .and_then(|parent| parent.strip_prefix(root.join("chats")).ok())
-        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default()
+    let parent = match path.parent() { Some(parent) => parent, None => return String::new() };
+    parent.strip_prefix(root).map(|relative| relative.to_string_lossy().replace('\\', "/")).unwrap_or_default()
 }
 
 fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut result = vec![];
-    collect_markdown_files(&root.join("chats"), &mut result)?;
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_file()
+            && entry.path().extension().and_then(|value| value.to_str()) == Some("md") {
+            result.push(entry.path());
+        }
+    }
+    for folder in user_folder_roots(root)? { collect_markdown_files(&folder, &mut result)?; }
     let archive = archive_dir(root);
     if archive.exists() {
         for entry in fs::read_dir(archive).map_err(|error| error.to_string())? {
@@ -861,9 +916,12 @@ pub(crate) fn list_conversation_folders(
 ) -> Result<Vec<FolderEntry>, String> {
     let root = state.root()?;
     require_layout(&root)?;
-    let base = root.join("chats");
     let mut result = vec![];
-    collect_folders(&base, &base, &mut result)?;
+    for folder in user_folder_roots(&root)? {
+        let name = folder.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        result.push(FolderEntry { path: name.into(), name: name.into() });
+        collect_folders(&root, &folder, &mut result)?;
+    }
     result.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(result)
 }
@@ -878,7 +936,9 @@ pub(crate) fn create_conversation_folder(
     require_layout(&root)?;
     let parent = validate_folder_path(&parent)?;
     let name = validate_folder_name(&name)?;
-    let path = root.join("chats").join(parent).join(name);
+    let relative = parent.join(name);
+    validate_folder_path(&relative.to_string_lossy())?;
+    let path = root.join(&relative);
     fs::create_dir(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "A folder with this name already exists.".into()
@@ -886,11 +946,7 @@ pub(crate) fn create_conversation_folder(
             error.to_string()
         }
     })?;
-    let relative = path
-        .strip_prefix(root.join("chats"))
-        .map_err(|error| error.to_string())?
-        .to_string_lossy()
-        .replace('\\', "/");
+    let relative = relative.to_string_lossy().replace('\\', "/");
     Ok(FolderEntry {
         path: relative,
         name: name.into(),
@@ -917,9 +973,10 @@ fn relocate_conversation_folder(
     destination_relative: &Path,
 ) -> Result<FolderEntry, String> {
     if relative.as_os_str().is_empty() {
-        return Err("The Chats root cannot be moved.".into());
+        return Err("The workspace root cannot be moved.".into());
     }
-    let source = root.join("chats").join(relative);
+    validate_folder_path(&destination_relative.to_string_lossy())?;
+    let source = root.join(relative);
     if !source.is_dir() {
         return Err("Folder not found.".into());
     }
@@ -927,7 +984,7 @@ fn relocate_conversation_folder(
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or("Invalid folder name.")?;
-    let destination = root.join("chats").join(destination_relative);
+    let destination = root.join(destination_relative);
     if destination == source {
         return Ok(FolderEntry {
             path: relative.to_string_lossy().replace('\\', "/"),
@@ -996,7 +1053,7 @@ pub(crate) fn move_conversation_folder(
     let parent = validate_folder_path(&parent)?;
     let name = relative
         .file_name()
-        .ok_or("The Chats root cannot be moved.")?;
+        .ok_or("The workspace root cannot be moved.")?;
     relocate_conversation_folder(&root, &relative, &parent.join(name))
 }
 
@@ -1008,9 +1065,9 @@ pub(crate) fn delete_conversation_folder(
     let root = state.root()?;
     let relative = validate_folder_path(&path)?;
     if relative.as_os_str().is_empty() {
-        return Err("The Chats root cannot be deleted.".into());
+        return Err("The workspace root cannot be deleted.".into());
     }
-    let source = root.join("chats").join(&relative);
+    let source = root.join(&relative);
     if !source.is_dir() {
         return Err("Folder not found.".into());
     }
@@ -1100,7 +1157,7 @@ pub(crate) fn move_conversation_to_folder(
     let folder = validate_folder_path(&folder)?
         .to_string_lossy()
         .replace('\\', "/");
-    if !root.join("chats").join(&folder).is_dir() && !folder.is_empty() {
+    if !root.join(&folder).is_dir() && !folder.is_empty() {
         return Err("Destination folder does not exist.".into());
     }
     let (old_path, meta, _) = raw_for_id(&root, &id)?;
@@ -1639,7 +1696,7 @@ pub(crate) fn import_conversation(
     {
         return Err("A conversation with this ID already exists in the workspace.".into());
     }
-    let directory = if meta.archived { archive_dir(&root) } else { root.join("chats") };
+    let directory = if meta.archived { archive_dir(&root) } else { root.clone() };
     let source_path = Path::new(&source);
     let filename = source_path
         .file_name()
@@ -1657,19 +1714,12 @@ fn import_asset_directory(source: &Path, id: &str) -> Option<PathBuf> {
     let directory = source.parent()?;
     let packaged = directory.join("assets").join(id);
     if packaged.is_dir() { return Some(packaged); }
-    let workspace_section = directory.ancestors().find(|path| {
-        matches!(path.file_name().and_then(|name| name.to_str()), Some("chats" | "archive"))
-    })?;
-    let parent = workspace_section.parent()?;
-    let assets = if workspace_section.file_name()?.to_str()? == "archive" {
-        parent.join("assets").join(id)
-    } else {
-        parent.join(".chatmark/assets").join(id)
-    };
-    if assets.is_dir() { Some(assets) } else {
-        let legacy = parent.join("assets").join(id);
-        legacy.is_dir().then_some(legacy)
+    for ancestor in directory.ancestors() {
+        for candidate in [ancestor.join(".chatmark/assets").join(id), ancestor.join("assets").join(id)] {
+            if candidate.is_dir() { return Some(candidate); }
+        }
     }
+    None
 }
 
 fn copy_asset_directory(
@@ -1804,7 +1854,7 @@ mod tests {
         let (archived_path, archived_meta, _) = raw_for_id(&root, &parent.meta.id).unwrap();
         assert!(archived_path.starts_with(archive_dir(&root)));
         assert!(archived_meta.archived);
-        assert!(raw_for_id(&root, &branch.meta.id).unwrap().0.starts_with(root.join("chats/Projects")));
+        assert!(raw_for_id(&root, &branch.meta.id).unwrap().0.starts_with(root.join("Projects")));
 
         let secret = create_conversation(NewConversation {
             title: Some("Private".into()), parent_conversation_id: None,
@@ -1880,7 +1930,7 @@ mod tests {
             id: "attachment-1".into(), name: "note.txt".into(), kind: "file".into(),
             path: "assets/chat-1/note.txt".into(), copied: true,
         }];
-        let source = conversation_path(&source_root, &chat);
+        let source = source_root.join("chats/Projects/Research/legacy.md");
         atomic_write(&source, &render(&chat).unwrap()).unwrap();
         fs::create_dir_all(source_root.join("assets/chat-1")).unwrap();
         fs::write(source_root.join("assets/chat-1/note.txt"), b"nested asset").unwrap();
@@ -1897,7 +1947,9 @@ mod tests {
         let target_root = directory.path().join("target");
         ensure_layout(&source_root).unwrap();
         ensure_layout(&target_root).unwrap();
+        fs::create_dir_all(source_root.join("Projects/Research")).unwrap();
         let mut chat = sample();
+        chat.meta.folder = "Projects/Research".into();
         chat.messages[0].attachments = vec![Attachment {
             id: "asset-1".into(), name: "note.txt".into(), kind: "file".into(),
             path: ".chatmark/assets/chat-1/note.txt".into(), copied: true,
@@ -2046,7 +2098,8 @@ mod tests {
         set_archive_status_in_root(temp.path(), &meta.id, false).unwrap();
         let (restored_path, restored_meta, restored_body) =
             raw_for_id(temp.path(), &meta.id).unwrap();
-        assert!(restored_path.starts_with(temp.path().join("chats")));
+        assert!(restored_path.starts_with(temp.path()));
+        assert!(!restored_path.starts_with(archive_dir(temp.path())));
         assert!(!restored_meta.archived);
         assert_eq!(restored_body.trim_start_matches('\n'), original_body);
     }
@@ -2192,11 +2245,37 @@ mod tests {
     fn layout_contains_portable_workspace_folders() {
         let temp = tempfile::tempdir().unwrap();
         ensure_layout(temp.path()).unwrap();
-        for folder in ["chats", ".chatmark/archive", ".chatmark/assets"] {
+        for folder in [".chatmark/archive", ".chatmark/assets"] {
             assert!(temp.path().join(folder).is_dir());
         }
+        assert!(!temp.path().join("chats").exists());
         assert!(!temp.path().join("archive").exists());
         assert!(!temp.path().join("assets").exists());
+    }
+
+    #[test]
+    fn root_conversations_and_folders_are_separate_from_service_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        migrate_workspace_layout(&root).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(root.clone()));
+
+        let unfiled = create_conversation(NewConversation {
+            title: Some("Unfiled".into()), parent_conversation_id: None,
+            forked_from_message_id: None, default_provider: None, default_model: None,
+            system_prompt: None, folder: "".into(), tags: vec![],
+        }, app.state()).unwrap();
+        let folder = create_conversation_folder("".into(), "Projects".into(), app.state()).unwrap();
+        assert_eq!(folder.path, "Projects");
+        let nested = create_conversation_folder("Projects".into(), "Research".into(), app.state()).unwrap();
+        assert_eq!(nested.path, "Projects/Research");
+        let folders = list_conversation_folders(app.state()).unwrap();
+        assert_eq!(folders.iter().map(|folder| folder.path.as_str()).collect::<Vec<_>>(), vec!["Projects", "Projects/Research"]);
+        assert_eq!(raw_for_id(&root, &unfiled.meta.id).unwrap().0.parent(), Some(root.as_path()));
+        assert!(create_conversation_folder("".into(), ".chatmark".into(), app.state()).is_err());
+        assert!(create_conversation_folder("".into(), "chats".into(), app.state()).is_err());
+        assert!(!root.join("chats").exists());
     }
 
     #[test]
@@ -2212,9 +2291,15 @@ mod tests {
             id: "asset-1".into(), name: "note.txt".into(), kind: "file".into(),
             path: "assets/chat-1/note.txt".into(), copied: true,
         });
-        let chat_path = conversation_path(root, &chat);
+        let chat_path = root.join("chats/Projects/legacy.md");
         let markdown = render(&chat).unwrap();
         atomic_write(&chat_path, &markdown).unwrap();
+        let unfiled_path = root.join("chats/unfiled.md");
+        let mut unfiled = sample();
+        unfiled.meta.id = "unfiled".into();
+        unfiled.meta.folder.clear();
+        let unfiled_markdown = render(&unfiled).unwrap();
+        atomic_write(&unfiled_path, &unfiled_markdown).unwrap();
         fs::write(chat_path.with_extension("md.bak"), b"old backup").unwrap();
         fs::write(root.join("assets/chat-1/note.txt"), b"attachment").unwrap();
         let archived = root.join("archive/encrypted.md");
@@ -2227,17 +2312,20 @@ mod tests {
 
         migrate_workspace_layout(root).unwrap();
         migrate_workspace_layout(root).unwrap();
+        let migrated_chat_path = root.join("Projects/legacy.md");
+        assert!(!root.join("chats").exists());
         assert!(!root.join("assets").exists());
         assert!(!root.join("archive").exists());
-        assert_eq!(fs::read(&chat_path).unwrap(), markdown.as_bytes());
+        assert_eq!(fs::read(&migrated_chat_path).unwrap(), markdown.as_bytes());
+        assert_eq!(fs::read(root.join("unfiled.md")).unwrap(), unfiled_markdown.as_bytes());
         assert_eq!(fs::read(archive_dir(root).join("encrypted.md")).unwrap(), archived_bytes);
         assert!(raw_for_id(root, "secret").unwrap().1.encrypted);
         assert_eq!(fs::read(copied_asset_path(root, "chat-1", "assets/chat-1/note.txt").unwrap()).unwrap(), b"attachment");
         assert_eq!(fs::read(root.join(".chatmark/legacy-backups/chats/Projects").join(chat_path.file_name().unwrap()).with_extension("md.bak")).unwrap(), b"old backup");
         assert!(!chat_path.with_extension("md.bak").exists());
         assert_eq!(load_from_root(root, "chat-1").unwrap().messages[0].attachments[0].path, "assets/chat-1/note.txt");
-        atomic_write(&chat_path, &markdown).unwrap();
-        assert!(!chat_path.with_extension("md.bak").exists());
+        atomic_write(&migrated_chat_path, &markdown).unwrap();
+        assert!(!migrated_chat_path.with_extension("md.bak").exists());
     }
 
     #[test]
@@ -2252,6 +2340,20 @@ mod tests {
         assert!(migrate_workspace_layout(root).is_err());
         assert_eq!(fs::read(root.join("archive/chat.md")).unwrap(), b"legacy");
         assert_eq!(fs::read(archive_dir(root).join("chat.md")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn migration_refuses_to_merge_a_legacy_folder_into_an_existing_root_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("chats/Projects")).unwrap();
+        fs::create_dir(root.join("Projects")).unwrap();
+        fs::write(root.join("chats/Projects/old.md"), b"legacy conversation").unwrap();
+        fs::write(root.join("Projects/new.md"), b"current conversation").unwrap();
+
+        assert!(migrate_workspace_layout(root).is_err());
+        assert_eq!(fs::read(root.join("chats/Projects/old.md")).unwrap(), b"legacy conversation");
+        assert_eq!(fs::read(root.join("Projects/new.md")).unwrap(), b"current conversation");
     }
 
     #[test]
@@ -2270,7 +2372,7 @@ mod tests {
         let mut conversation = sample();
         conversation.meta.folder = "projects/research".into();
         assert!(conversation_path(temp.path(), &conversation)
-            .starts_with(temp.path().join("chats/projects/research")));
+            .starts_with(temp.path().join("projects/research")));
         conversation.meta.archived = true;
         let archived = conversation_path(temp.path(), &conversation);
         let archive = archive_dir(temp.path());
@@ -2295,8 +2397,8 @@ mod tests {
     fn moving_folder_remaps_nested_and_archived_conversations() {
         let temp = tempfile::tempdir().unwrap();
         ensure_layout(temp.path()).unwrap();
-        fs::create_dir_all(temp.path().join("chats/projects/notes")).unwrap();
-        fs::create_dir(temp.path().join("chats/work")).unwrap();
+        fs::create_dir_all(temp.path().join("projects/notes")).unwrap();
+        fs::create_dir(temp.path().join("work")).unwrap();
         let mut active = sample();
         active.meta.folder = "projects/notes".into();
         let active_path = conversation_path(temp.path(), &active);
@@ -2314,14 +2416,14 @@ mod tests {
             Path::new("projects/notes/projects"),
         )
         .is_err());
-        fs::create_dir(temp.path().join("chats/work/projects")).unwrap();
+        fs::create_dir(temp.path().join("work/projects")).unwrap();
         assert!(relocate_conversation_folder(
             temp.path(),
             Path::new("projects"),
             Path::new("work/projects"),
         )
         .is_err());
-        fs::remove_dir(temp.path().join("chats/work/projects")).unwrap();
+        fs::remove_dir(temp.path().join("work/projects")).unwrap();
         let moved = relocate_conversation_folder(
             temp.path(),
             Path::new("projects"),
@@ -2329,8 +2431,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(moved.path, "work/projects");
-        assert!(temp.path().join("chats/work/projects/notes").is_dir());
-        assert!(!temp.path().join("chats/projects").exists());
+        assert!(temp.path().join("work/projects/notes").is_dir());
+        assert!(!temp.path().join("projects").exists());
         let (_, active_meta, _) = raw_for_id(temp.path(), &active.meta.id).unwrap();
         assert_eq!(active_meta.folder, "work/projects/notes");
         let (_, archived_meta, _) = raw_for_id(temp.path(), "archived").unwrap();
