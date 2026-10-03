@@ -32,7 +32,7 @@ use crate::{
     crypto::UnlockedChats,
     openai_thinking_registry,
     settings::{
-        cache_provider_models, compact_prompt, ollama_connections, provider, ProviderConnection,
+        compact_prompt, ollama_connections, provider, ProviderConnection,
         ProviderInput, ProviderKind,
     },
     state::WorkspaceState,
@@ -1288,12 +1288,10 @@ pub(crate) async fn refresh_ollama_models(app: AppHandle) -> Result<Vec<ModelCat
     for (connection, result) in connections.iter().zip(results) {
         let Ok(models) = result else { continue };
         let models: Vec<String> = models.into_iter().map(|model| model.id).collect();
-        if cache_provider_models(&app, connection, models.clone())? {
-            catalogs.push(ModelCatalog {
-                provider_id: connection.id.clone(),
-                models,
-            });
-        }
+        catalogs.push(ModelCatalog {
+            provider_id: connection.id.clone(),
+            models,
+        });
     }
     Ok(catalogs)
 }

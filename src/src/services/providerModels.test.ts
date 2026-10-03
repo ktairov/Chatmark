@@ -13,10 +13,8 @@ describe("background model discovery", () => {
     const next = mergeModelCatalogs(current, settingsFixture, [
       { provider_id: "ollama", models: ["new-model"] },
     ]);
-    expect(next.workspace_root).toBe(current.workspace_root);
-    expect(next.day_theme).toBe("nord");
-    expect(next.default_model).toBe("new-default");
-    expect(next.providers[0].models).toEqual(["new-model"]);
+    expect(next).toEqual({ollama:["new-model"]});
+    expect(current.providers[0].models).toEqual(["old-model"]);
   });
   it("ignores a catalog after the provider was edited or removed", () => {
     const changed = {
@@ -29,12 +27,12 @@ describe("background model discovery", () => {
       mergeModelCatalogs(changed, settingsFixture, [
         { provider_id: "ollama", models: ["outdated"] },
       ]),
-    ).toEqual(changed);
+    ).toEqual({});
     const removed = { ...settingsFixture, providers: [] };
     expect(
       mergeModelCatalogs(removed, settingsFixture, [
         { provider_id: "ollama", models: ["outdated"] },
       ]),
-    ).toEqual(removed);
+    ).toEqual({});
   });
 });

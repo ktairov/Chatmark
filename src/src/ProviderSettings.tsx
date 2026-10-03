@@ -28,10 +28,11 @@ export const newProvider = (): ProviderInput => ({
 type Props = {
   draft: SettingsInput;
   saved: Provider[];
+  availableModels?: Record<string, string[]>;
   onChange: (next: SettingsInput) => void;
 };
 
-export function ProviderSettings({ draft, saved, onChange }: Props) {
+export function ProviderSettings({ draft, saved, availableModels = {}, onChange }: Props) {
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [selectedId, setSelectedId] = useState<string | null>(draft.providers[0]?.id || null);
@@ -46,7 +47,9 @@ export function ProviderSettings({ draft, saved, onChange }: Props) {
   const selectedIndex = draft.providers.findIndex(provider => provider.id === selectedId);
   const savedProvider = saved.find(provider => provider.id === selectedId);
   const selectedModels = selected?.models || [];
-  const catalog = selected ? catalogs[selected.id || ""] : undefined;
+  const backgroundCatalog = selected && savedProvider && selected.kind === savedProvider.kind && selected.base_url === savedProvider.base_url && !selected.api_key && !selected.remove_api_key && JSON.stringify(selected.headers) === JSON.stringify(savedProvider.headers)
+    ? availableModels[selected.id || ""]?.map(id => ({id, name:id})) : undefined;
+  const catalog = selected ? catalogs[selected.id || ""] || backgroundCatalog : undefined;
   const models = useMemo(() => {
     const byId = new Map((catalog || []).map(model => [model.id, model]));
     selectedModels.forEach(id => { if (!byId.has(id)) byId.set(id, {id, name: selected?.model_names?.[id] || id}); });

@@ -170,7 +170,7 @@ function MessageCard({message,conversationId,selected,editing,editingBusy,stream
   </article>;
 }
 
-function SettingsDialog({value,preview,save,close,manageWorkspaces}:{value:AppSettings;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void}){
+function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void}){
   const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact">("general");
   const [draft,setDraft]=useState<SettingsInput>({...value,providers:value.providers.map(provider=>({...provider,api_key:"",remove_api_key:false}))});
   const change=<Key extends keyof SettingsInput>(key:Key,value:SettingsInput[Key])=>{const next={...draft,[key]:value};setDraft(next);preview(next)};
@@ -192,13 +192,15 @@ function SettingsDialog({value,preview,save,close,manageWorkspaces}:{value:AppSe
       <div className="appearance-reset"><button onClick={resetAppearance}>Reset appearance</button></div>
     </>}
     {section==="themes"&&<><div className="settings-title"><h3>Themes</h3><p>Original Plainmark palettes for Day and Night modes.</p></div>{([['day_theme','Day theme','light'],['night_theme','Night theme','dark']] as const).map(([key,label,mode])=><section className="theme-section" key={key}><div className="theme-section-heading"><h4>{label}</h4></div><div className="theme-grid">{themeOptions.map(option=><button key={option.id} className={`theme-card ${draft[key]===option.id?"selected":""}`} onClick={()=>{const next={...draft,[key]:option.id};setDraft(next);preview({...next,color_mode:mode})}}><span className="theme-swatches">{option[mode==="light"?"day":"night"].map(color=><i key={color} style={{background:color}}/>)}</span><strong>{option.label}</strong>{draft[key]===option.id&&<span>✓</span>}</button>)}</div></section>)}</>}
-    {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} onChange={setDraft}/>}
+    {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
     {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
   </div></div><footer className="modal-footer"><button onClick={close}>Cancel</button><button className="primary" onClick={()=>save(draft)}>Save settings</button></footer></Modal>;
 }
 
 export function App(){
   const [settings,setSettings]=useState<AppSettings|null>(null);
+  const settingsRef=useRef<AppSettings|null>(null);settingsRef.current=settings;
+  const [availableModels,setAvailableModels]=useState<Record<string,string[]>>({});
   const [settingsPreview,setSettingsPreview]=useState<AppSettings|null>(null);const [systemDark,setSystemDark]=useState(()=>window.matchMedia("(prefers-color-scheme: dark)").matches);
   const [colorModeOverride,setColorModeOverride]=useState<"light"|"dark"|null>(null);
   const [items,setItems]=useState<ConversationMeta[]>([]);
@@ -271,8 +273,8 @@ export function App(){
   const refreshModels=useCallback(async(source:AppSettings|null=settings)=>{
     if(!source||refreshingModels.current||Date.now()-lastModelRefresh.current<5_000)return;
     refreshingModels.current=true;
-    try{const catalogs=await api.refreshOllamaModels();setSettings(current=>current?mergeModelCatalogs(current,source,catalogs):current)}
-    catch{/* A discovery failure leaves the saved catalog usable. */}
+    try{const catalogs=await api.refreshOllamaModels();if(settingsRef.current)setAvailableModels(mergeModelCatalogs(settingsRef.current,source,catalogs))}
+    catch{/* A discovery failure leaves the saved selection intact. */}
     finally{lastModelRefresh.current=Date.now();refreshingModels.current=false}
   },[settings]);
   useEffect(()=>{
@@ -353,7 +355,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
     invalidateOperation();workspaceVersion.current++;loadSequence.current++;listSequence.current++;
     activeIdRef.current=target?.id||"";
     draftIdRef.current=null;draftInitialRef.current=null;
-    setSettings(next);setItems(list);setFolders(nextFolders);setConversation(loaded);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget(target?.encrypted?{id:target.id,title:target.title}:null);setActiveId(target?.id||"");setSelectedFolder(nextFolders.some(folder=>folder.path===saved.folder)?saved.folder:"");setSelectedTag(null);setArchiveView(saved.archive);setSearch("");setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);externalConsent.current.clear();
+    setSettings(next);setAvailableModels({});setItems(list);setFolders(nextFolders);setConversation(loaded);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget(target?.encrypted?{id:target.id,title:target.title}:null);setActiveId(target?.id||"");setSelectedFolder(nextFolders.some(folder=>folder.path===saved.folder)?saved.folder:"");setSelectedTag(null);setArchiveView(saved.archive);setSearch("");setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);externalConsent.current.clear();
     if(target)localStorage.setItem("chatmark-active-conversation",target.id);else localStorage.removeItem("chatmark-active-conversation");
     setWorkspaceDialogOpen(false);
   };
@@ -512,7 +514,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
     {tagsOpen&&<Modal title="Manage tags" close={()=>!busy&&setTagsOpen(false)}><div className="settings-body"><p>Tags are stored with conversations in this workspace. Deleting a tag removes it from every conversation, including archived and encrypted ones.</p><div className="tag-manager-list">{allTags.map(item=><div className="tag-manager-row" key={tagKey(item.name)}><Tag/><span>{item.name}</span><small>{item.count} {item.count===1?"conversation":"conversations"}</small><button className="danger-link" disabled={busy} onClick={()=>void deleteTag(item.name)}><Trash2/>Delete</button></div>)}{!allTags.length&&<p>No tags yet. Open a conversation to add one.</p>}</div></div><footer className="modal-footer"><button onClick={()=>{setTagsOpen(false);openTagDialog()}} disabled={!conversation||conversation.archived}>Add to current conversation</button><button onClick={()=>setTagsOpen(false)}>Done</button></footer></Modal>}
     {tagsDialogOpen&&tagsDialogTarget&&<Modal title="Tags" close={()=>!busy&&setTagsDialogOpen(false)}><div className="settings-body"><section><TagEditor tags={detailTags} catalog={allTags.map(item=>item.name)} onChange={setDetailTags}/></section></div><footer className="modal-footer"><button onClick={()=>setTagsDialogOpen(false)} disabled={busy}>Cancel</button><button className="primary" disabled={busy} onClick={async()=>{if(tagsDialogTarget.id===conversation?.id){if(await persist({...conversation,tags:detailTags}))setTagsDialogOpen(false)}else{setBusy(true);try{await api.save({...tagsDialogTarget,tags:detailTags});await refresh(activeId);setTagsDialogOpen(false)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}}}}>Save</button></footer></Modal>}
     {workspaceDialogOpen&&settings&&<WorkspaceDialog settings={settings} busy={busy} create={createWorkspace} openWorkspace={openWorkspace} forget={forgetWorkspace} show={showWorkspace} close={()=>setWorkspaceDialogOpen(false)}/>}
-    {settingsOpen&&settings&&<SettingsDialog value={settings} manageWorkspaces={()=>{setSettingsOpen(false);setWorkspaceDialogOpen(true)}} preview={input=>setSettingsPreview({...settings,...input,providers:settings.providers})} close={()=>{setSettingsPreview(null);setSettingsOpen(false)}} save={async input=>{
+    {settingsOpen&&settings&&<SettingsDialog value={settings} availableModels={availableModels} manageWorkspaces={()=>{setSettingsOpen(false);setWorkspaceDialogOpen(true)}} preview={input=>setSettingsPreview({...settings,...input,providers:settings.providers})} close={()=>{setSettingsPreview(null);setSettingsOpen(false)}} save={async input=>{
       try{
         const previousRoot=settings.workspace_root;if(input.workspace_root!==previousRoot){workspaceVersion.current++;loadSequence.current++;listSequence.current++;activeIdRef.current=""}const next=await api.saveSettings(input);setSettings(next);setSettingsPreview(null);setColorModeOverride(null);setSettingsOpen(false);
         if(next.workspace_root!==previousRoot){setConversation(null);setActiveId("");setSelectedFolder("");setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")}

@@ -1,13 +1,14 @@
 import type { ModelCatalog } from "../api";
 import type { AppSettings } from "../model";
 
-// Merge only catalogs. Other settings may have changed while discovery ran.
+// A discovered catalog is ephemeral. `provider.models` is the user's selection.
 export function mergeModelCatalogs(
   current: AppSettings,
   source: AppSettings,
   catalogs: ModelCatalog[],
-): AppSettings {
-  const providers = current.providers.map((provider) => {
+): Record<string, string[]> {
+  const available: Record<string, string[]> = {};
+  current.providers.forEach((provider) => {
     const expected = source.providers.find((value) => value.id === provider.id);
     const catalog = catalogs.find((value) => value.provider_id === provider.id);
     if (
@@ -15,8 +16,8 @@ export function mergeModelCatalogs(
       !expected ||
       JSON.stringify(provider) !== JSON.stringify(expected)
     )
-      return provider;
-    return { ...provider, models: catalog.models };
+      return;
+    available[provider.id] = catalog.models;
   });
-  return { ...current, providers };
+  return available;
 }

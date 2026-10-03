@@ -613,9 +613,10 @@ describe("asynchronous application state", () => {
       discovery.resolve([{ provider_id: "ollama", models: ["new-model"] }]),
     );
     await act(async () => host.querySelector<HTMLButtonElement>(".model-picker")!.click());
-    expect(host.querySelector(".model-picker-popover")?.textContent).toContain(
-      "new-model",
-    );
+    expect(host.querySelector(".model-picker-popover")?.textContent).not.toContain("new-model");
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button => button.textContent === "Providers")!.click());
+    expect(host.querySelector(".provider-model-list")?.textContent).toContain("new-model");
     expect(api.saveSettings).not.toHaveBeenCalled();
   });
   it("opens the model menu on the first click and closes it with Escape", async () => {

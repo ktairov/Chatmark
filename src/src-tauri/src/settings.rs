@@ -378,46 +378,6 @@ pub(crate) fn ollama_connections(app: &AppHandle) -> Result<Vec<ProviderConnecti
         .collect())
 }
 
-fn update_model_catalog(
-    providers: &mut [ProviderConnection],
-    expected: &ProviderConnection,
-    models: Vec<String>,
-) -> bool {
-    let Some(current) = providers
-        .iter_mut()
-        .find(|connection| connection.id == expected.id)
-    else {
-        return false;
-    };
-    // A response from an old endpoint/key must not replace a newer configuration.
-    if current != expected {
-        return false;
-    }
-    current.models = models;
-    true
-}
-
-pub(crate) fn cache_provider_models(
-    app: &AppHandle,
-    expected: &ProviderConnection,
-    models: Vec<String>,
-) -> Result<bool, String> {
-    let state = app.state::<SettingsWriteState>();
-    let _guard = state
-        .0
-        .lock()
-        .map_err(|_| "Settings lock is unavailable.")?;
-    let mut settings = read(app)?;
-    let changed = expected.models != models;
-    if !update_model_catalog(&mut settings.providers, expected, models) {
-        return Ok(false);
-    }
-    if changed {
-        write(app, &settings)?;
-    }
-    Ok(true)
-}
-
 pub(crate) fn compact_prompt(app: &AppHandle) -> Result<String, String> {
     Ok(read(app)?.compact_prompt)
 }
@@ -786,49 +746,6 @@ mod tests {
         value.as_object_mut().unwrap().remove("model_names");
         let restored: ProviderConnection = serde_json::from_value(value).unwrap();
         assert!(restored.model_names.is_empty());
-    }
-
-    #[test]
-    fn discovery_updates_models_without_replacing_connection_settings() {
-        let expected = connection();
-        let mut providers = vec![expected.clone()];
-        assert!(update_model_catalog(
-            &mut providers,
-            &expected,
-            vec!["new-model".into()]
-        ));
-        let mut actual = providers.remove(0);
-        assert_eq!(actual.models, vec!["new-model"]);
-        actual.models = expected.models.clone();
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn discovery_does_not_overwrite_changed_or_removed_connection() {
-        let expected = connection();
-        for changed in [
-            ProviderConnection {
-                api_key: "new-key".into(),
-                ..expected.clone()
-            },
-            ProviderConnection {
-                base_url: "http://other-host/v1".into(),
-                ..expected.clone()
-            },
-            ProviderConnection {
-                models: vec!["manually-added".into()],
-                ..expected.clone()
-            },
-        ] {
-            let mut providers = vec![changed.clone()];
-            assert!(!update_model_catalog(
-                &mut providers,
-                &expected,
-                vec!["outdated-model".into()]
-            ));
-            assert_eq!(providers[0], changed);
-        }
-        assert!(!update_model_catalog(&mut [], &expected, vec![]));
     }
 
     #[test]
