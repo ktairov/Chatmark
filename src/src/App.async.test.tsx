@@ -848,8 +848,12 @@ describe("asynchronous application state", () => {
     const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
     await act(async()=>buttons[0].click());
     await act(async()=>buttons[1].click());
+    expect(host.querySelector('[data-message-id="first-message"]')).not.toBeNull();
+    expect(host.querySelector('[data-message-id="second-message"]')).not.toBeNull();
     await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
     expect(host.querySelector('[data-message-id="compact-stream"]')?.textContent).toContain("Summary");
+    expect(host.querySelector('[data-message-id="first-message"]')).toBeNull();
+    expect(host.querySelector('[data-message-id="second-message"]')).toBeNull();
     await act(async()=>{generationHarness.handler?.({conversation_id:"compact:first",kind:"reasoning",delta:"Short reasoning"});generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"Compact "})});
     await act(async()=>{vi.advanceTimersByTime(1000);generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"summary."})});
     const preview=host.querySelector('[data-message-id="compact-stream"]');
@@ -859,6 +863,25 @@ describe("asynchronous application state", () => {
     await act(async()=>pending.resolve(completed));
     expect(host.querySelector('[data-message-id="compact-stream"]')).toBeNull();
     expect(host.querySelector('[data-message-id="summary-message"]')?.textContent).toContain("7.5 tok/s");
+  });
+  it("restores the selected messages when Compact is stopped", async () => {
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Response"});
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?source:second));
+    const pending=deferred<Conversation>();
+    vi.mocked(api.compact).mockReturnValue(pending.promise);
+    await mount();
+    const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>buttons[0].click());
+    await act(async()=>buttons[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    expect(host.querySelector('[data-message-id="first-message"]')).toBeNull();
+    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar button")!.click());
+    expect(api.stop).toHaveBeenCalledWith("compact:first");
+    await act(async()=>pending.reject(new Error("Generation stopped")));
+    expect(host.querySelector('[data-message-id="compact-stream"]')).toBeNull();
+    expect(host.querySelector('[data-message-id="first-message"]')).not.toBeNull();
+    expect(host.querySelector('[data-message-id="second-message"]')).not.toBeNull();
   });
   it("ignores late search results and late errors after a query changed", async () => {
     await mount();
