@@ -1679,6 +1679,69 @@ pub(crate) fn export_conversation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::Manager;
+
+    #[test]
+    fn workspace_actions_persist_folders_branches_archive_encryption_and_assets() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("workspace");
+        ensure_layout(&root).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(root.clone()));
+        app.manage(UnlockedChats::default());
+
+        create_conversation_folder("".into(), "Projects".into(), app.state()).unwrap();
+        let parent = create_conversation(NewConversation {
+            title: Some("Parent".into()), parent_conversation_id: None,
+            forked_from_message_id: None, default_provider: None, default_model: None,
+            system_prompt: None, folder: "Projects".into(), tags: vec!["research".into()],
+        }, app.state()).unwrap();
+        let source = directory.path().join("reference.txt");
+        fs::write(&source, b"attachment payload").unwrap();
+        let attachment = crate::attachments::attach_file(
+            parent.meta.id.clone(), source.to_string_lossy().into_owned(), true,
+            app.state(), app.state(),
+        ).unwrap();
+        let parent = append_message(parent.meta.id.clone(), NewMessage {
+            role: MessageRole::User, content: "Branch from here".into(), author: None,
+            provider: None, model: None, thinking_mode: None,
+            attachments: vec![attachment], interrupted: false, error: None,
+        }, app.state(), app.state()).unwrap();
+        let branch = fork_conversation(
+            parent.meta.id.clone(), parent.messages[0].id.clone(), None, None,
+            app.state(), app.state(),
+        ).unwrap();
+        assert_eq!(branch.meta.parent_conversation_id.as_deref(), Some(parent.meta.id.as_str()));
+        assert_eq!(branch.meta.folder, "Projects");
+        let branch_asset = root.join(&branch.messages[0].attachments[0].path);
+        assert_eq!(fs::read(branch_asset).unwrap(), b"attachment payload");
+        let (_, branch_on_disk) = find(&root, &branch.meta.id).unwrap();
+        assert_eq!(branch_on_disk.meta.forked_from_message_id, Some(parent.messages[0].id.clone()));
+
+        set_conversation_archived(parent.meta.id.clone(), true, app.state()).unwrap();
+        let (archived_path, archived_meta, _) = raw_for_id(&root, &parent.meta.id).unwrap();
+        assert!(archived_path.starts_with(root.join("archive")));
+        assert!(archived_meta.archived);
+        assert!(raw_for_id(&root, &branch.meta.id).unwrap().0.starts_with(root.join("chats/Projects")));
+
+        let secret = create_conversation(NewConversation {
+            title: Some("Private".into()), parent_conversation_id: None,
+            forked_from_message_id: None, default_provider: None, default_model: None,
+            system_prompt: None, folder: "Projects".into(), tags: vec![],
+        }, app.state()).unwrap();
+        append_message(secret.meta.id.clone(), NewMessage {
+            role: MessageRole::User, content: "private text".into(), author: None,
+            provider: None, model: None, thinking_mode: None, attachments: vec![],
+            interrupted: false, error: None,
+        }, app.state(), app.state()).unwrap();
+        crate::crypto::encrypt_conversation(
+            secret.meta.id.clone(), "test password".into(), app.state(), app.state(),
+        ).unwrap();
+        let (path, meta, _) = raw_for_id(&root, &secret.meta.id).unwrap();
+        assert!(meta.encrypted);
+        assert!(!fs::read_to_string(path).unwrap().contains("private text"));
+        assert_eq!(load_conversation(secret.meta.id, app.state(), app.state()).unwrap().messages[0].content, "private text");
+    }
 
     #[test]
     fn archive_and_restore_clear_pinned_state() {
