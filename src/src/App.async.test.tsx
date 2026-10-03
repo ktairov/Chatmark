@@ -136,6 +136,7 @@ beforeEach(() => {
   vi.mocked(api.save).mockImplementation(async value => value);
   vi.mocked(api.generate).mockResolvedValue(structuredClone(first));
   vi.mocked(api.continueReply).mockResolvedValue(structuredClone(first));
+  vi.mocked(api.stop).mockResolvedValue();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -772,6 +773,62 @@ describe("asynchronous application state", () => {
       "Body of Second conversation",
     );
     expect(localStorage.getItem("chatmark-active-conversation")).toBe("second");
+  });
+  it("does not apply a late generation result after selecting another chat", async () => {
+    const pending=deferred<Conversation>();
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.generate).toHaveBeenCalledWith("first");
+    await clickConversation("Second conversation");
+    expect(api.stop).toHaveBeenCalledWith("first");
+    await act(async()=>pending.resolve({...first,title:"Stale generated title"}));
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("Second conversation");
+    expect(host.querySelector(".messages")?.textContent).toContain("Body of Second conversation");
+    expect(host.querySelector(".messages")?.textContent).not.toContain("Body of First conversation");
+  });
+  it("does not start generation when Stop is pressed during preparation", async () => {
+    const pending=deferred<Conversation>();
+    vi.mocked(api.save).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    await act(async()=>pending.resolve(first));
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+  it("shows a saved partial answer after generation fails", async () => {
+    const partial=structuredClone(first);
+    partial.messages.push({...partial.messages[0],id:"partial",role:"assistant",content:"Partial answer",interrupted:true,error:"Connection lost"});
+    let generationStarted=false;
+    vi.mocked(api.generate).mockImplementation(async()=>{generationStarted=true;throw new Error("Connection lost")});
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"&&generationStarted?partial:id==="second"?second:first));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(host.querySelector(".messages")?.textContent).toContain("Partial answer");
+    expect(api.load).toHaveBeenCalledWith("first");
+  });
+  it("stops Compact on chat change and ignores its late result", async () => {
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Response"});
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?source:second));
+    const pending=deferred<Conversation>();
+    vi.mocked(api.compact).mockReturnValue(pending.promise);
+    await mount();
+    const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>buttons[0].click());
+    await act(async()=>buttons[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    expect(api.compact).toHaveBeenCalledOnce();
+    await clickConversation("Second conversation");
+    expect(api.stop).toHaveBeenCalledWith("compact:first");
+    await act(async()=>pending.resolve({...source,title:"Stale compact title"}));
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("Second conversation");
   });
   it("ignores late search results and late errors after a query changed", async () => {
     await mount();

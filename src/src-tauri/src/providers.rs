@@ -17,12 +17,12 @@ use std::{
     fs,
     path::{Path, Component},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Mutex,
     },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, State};
+use tokio::sync::watch;
 
 use crate::{
     conversations::{
@@ -39,7 +39,43 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct GenerationState {
-    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    running: Mutex<HashMap<String, watch::Sender<bool>>>,
+}
+
+struct GenerationOperation<'a, R: tauri::Runtime> {
+    state: &'a GenerationState,
+    app: &'a tauri::AppHandle<R>,
+    id: String,
+    finished: bool,
+}
+
+impl<'a, R: tauri::Runtime> GenerationOperation<'a, R> {
+    fn start(state: &'a GenerationState, app: &'a tauri::AppHandle<R>, id: String) -> Result<(Self, watch::Receiver<bool>), String> {
+        let (sender, receiver) = watch::channel(false);
+        let mut running = state.running.lock().map_err(|_| "Generation lock is unavailable.")?;
+        let conversation_id = id.strip_prefix("compact:").unwrap_or(&id);
+        if running.contains_key(conversation_id) || running.contains_key(&format!("compact:{conversation_id}")) {
+            return Err("A generation is already running for this conversation.".into());
+        }
+        running.insert(id.clone(), sender);
+        drop(running);
+        let _ = app.emit("generation-status", GenerationStatus { conversation_id: id.clone(), status: "running".into() });
+        Ok((Self { state, app, id, finished: false }, receiver))
+    }
+
+    fn finish(&mut self, status: &str) {
+        let _ = self.app.emit("generation-status", GenerationStatus { conversation_id: self.id.clone(), status: status.into() });
+        self.finished = true;
+    }
+}
+
+impl<R: tauri::Runtime> Drop for GenerationOperation<'_, R> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.state.running.lock() { running.remove(&self.id); }
+        if !self.finished {
+            let _ = self.app.emit("generation-status", GenerationStatus { conversation_id: self.id.clone(), status: "failed".into() });
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -58,6 +94,7 @@ struct GenerationStatus {
 struct CompletionResult {
     content: String,
     interrupted: bool,
+    failure: Option<String>,
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     tokens_per_second: Option<f64>,
@@ -255,7 +292,7 @@ fn chat_options(
 struct StreamEnvironment<'a> {
     app: &'a AppHandle,
     event_id: &'a str,
-    stop: &'a AtomicBool,
+    stop: watch::Receiver<bool>,
     root: &'a Path,
     unlocks: &'a UnlockedChats,
 }
@@ -267,7 +304,7 @@ async fn stream_completion(
     environment: StreamEnvironment<'_>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
-    let StreamEnvironment { app, event_id, stop, root, unlocks } = environment;
+    let StreamEnvironment { app, event_id, mut stop, root, unlocks } = environment;
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
@@ -283,28 +320,31 @@ async fn stream_completion(
     // Ollama rejects `think: true` for models without thinking support. Check
     // the selected model, not the provider-wide setting, before building options.
     let supports_thinking = if matches!(connection.kind, ProviderKind::Ollama) {
-        ollama_supports_thinking(connection, model)
-            .await
-            .unwrap_or(false)
+        tokio::select! {
+            result = ollama_supports_thinking(connection, model) => result.unwrap_or(false),
+            _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
+        }
     } else {
         true
     };
     let options = chat_options(connection, conversation, supports_thinking);
-    let response = client
-        .exec_chat_stream(service_target(connection, model), request, Some(&options))
-        .await
-        .map_err(|error| error.to_string())?;
+    let response = tokio::select! {
+        response = client.exec_chat_stream(service_target(connection, model), request, Some(&options)) => response.map_err(|error| error.to_string())?,
+        _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
+    };
     let mut stream = response.stream;
     let mut content = String::new();
     let mut reasoning = String::new();
-    let mut stream_failed = false;
+    let mut stream_failure = None;
     let mut first_token_at = None;
     let mut input_tokens = None;
     let mut output_tokens = None;
-    while let Some(event) = stream.next().await {
-        if stop.load(Ordering::SeqCst) {
-            break;
-        }
+    loop {
+        let event = tokio::select! {
+            event = stream.next() => event,
+            _ = stop.changed() => break,
+        };
+        let Some(event) = event else { break };
         let delta = match event {
             Ok(ChatStreamEvent::Chunk(chunk)) if !chunk.content.is_empty() => {
                 Some(("content", chunk.content))
@@ -326,7 +366,7 @@ async fn stream_completion(
                 if content.is_empty() && reasoning.is_empty() {
                     return Err(error.to_string());
                 }
-                stream_failed = true;
+                stream_failure = Some(error.to_string());
                 break;
             }
         };
@@ -351,9 +391,11 @@ async fn stream_completion(
             },
         );
     }
-    let interrupted = stop.load(Ordering::SeqCst) || stream_failed;
+    let interrupted = *stop.borrow() || stream_failure.is_some();
     if content.trim().is_empty() {
-        return Err(if interrupted {
+        return Err(if let Some(error) = stream_failure {
+            error
+        } else if interrupted {
             "Generation stopped before any response was received.".into()
         } else {
             "Provider returned an empty response.".into()
@@ -372,6 +414,7 @@ async fn stream_completion(
     Ok(CompletionResult {
         content,
         interrupted,
+        failure: stream_failure,
         input_tokens,
         output_tokens: Some(measured_output_tokens),
         tokens_per_second,
@@ -406,6 +449,8 @@ pub(crate) async fn generate_reply(
         .clone()
         .or(connection.default_model.clone())
         .ok_or("Choose a model first.")?;
+    let (mut operation, stop) = GenerationOperation::start(&generations, &app, conversation_id.clone())?;
+    let stop_status = stop.clone();
     let request = conversation.clone();
     let response = Message {
         id: uuid::Uuid::new_v4().to_string(),
@@ -433,25 +478,11 @@ pub(crate) async fn generate_reply(
     conversation.messages.push(response);
     let message_index = conversation.messages.len() - 1;
     save_loaded(&root, &conversation, &unlocks)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    generations
-        .running
-        .lock()
-        .map_err(|_| "Generation lock is unavailable.".to_string())?
-        .insert(conversation_id.clone(), stop.clone());
-    app.emit(
-        "generation-status",
-        GenerationStatus {
-            conversation_id: conversation_id.clone(),
-            status: "started".into(),
-        },
-    )
-    .map_err(|e| e.to_string())?;
     let completion = stream_completion(
         &connection,
         &request,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, stop: &stop, root: &root, unlocks: &unlocks },
+        StreamEnvironment { app: &app, event_id: &conversation_id, stop, root: &root, unlocks: &unlocks },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -462,17 +493,13 @@ pub(crate) async fn generate_reply(
         }),
     )
     .await;
-    generations
-        .running
-        .lock()
-        .map_err(|_| "Generation lock is unavailable.".to_string())?
-        .remove(&conversation_id);
     let completion = match completion {
         Ok(value) => value,
         Err(error) => {
             conversation.messages[message_index].error = Some(error.clone());
             conversation.messages[message_index].interrupted = true;
             save_loaded(&root, &conversation, &unlocks)?;
+            operation.finish(if *stop_status.borrow() { "stopped" } else { "failed" });
             return Err(error);
         }
     };
@@ -480,18 +507,9 @@ pub(crate) async fn generate_reply(
     conversation.messages[message_index].input_tokens = completion.input_tokens;
     conversation.messages[message_index].output_tokens = completion.output_tokens;
     conversation.messages[message_index].tokens_per_second = completion.tokens_per_second;
+    conversation.messages[message_index].error = completion.failure.clone();
     save_loaded(&root, &conversation, &unlocks)?;
-    let _ = app.emit(
-        "generation-status",
-        GenerationStatus {
-            conversation_id,
-            status: if interrupted {
-                "stopped".into()
-            } else {
-                "complete".into()
-            },
-        },
-    );
+    operation.finish(if completion.failure.is_some() { "failed" } else if interrupted { "stopped" } else { "completed" });
     Ok(conversation)
 }
 
@@ -584,6 +602,8 @@ pub(crate) async fn continue_reply(
         .or(connection.default_model.clone())
         .ok_or("Choose a model first.")?;
     validate_continuation_model(&conversation.messages[index], &provider_id, &model)?;
+    let (mut operation, stop) = GenerationOperation::start(&generations, &app, conversation_id.clone())?;
+    let stop_status = stop.clone();
     let mut request = conversation.clone();
     request.messages.truncate(index + 1);
     let continuation_prompt = if conversation.messages[index].interrupted {
@@ -614,27 +634,13 @@ pub(crate) async fn continue_reply(
         summary_edits: vec![],
         inconsistent: false,
     });
-    let stop = Arc::new(AtomicBool::new(false));
-    generations
-        .running
-        .lock()
-        .map_err(|_| "Generation lock is unavailable.".to_string())?
-        .insert(conversation_id.clone(), stop.clone());
-    app.emit(
-        "generation-status",
-        GenerationStatus {
-            conversation_id: conversation_id.clone(),
-            status: "started".into(),
-        },
-    )
-    .map_err(|e| e.to_string())?;
     let prefix = continuation_prefix(&conversation.messages[index]);
     let reasoning_prefix = conversation.messages[index].reasoning.clone();
     let completion = stream_completion(
         &connection,
         &request,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, stop: &stop, root: &root, unlocks: &unlocks },
+        StreamEnvironment { app: &app, event_id: &conversation_id, stop, root: &root, unlocks: &unlocks },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -645,12 +651,16 @@ pub(crate) async fn continue_reply(
         }),
     )
     .await;
-    generations
-        .running
-        .lock()
-        .map_err(|_| "Generation lock is unavailable.".to_string())?
-        .remove(&conversation_id);
-    let completion = completion?;
+    let completion = match completion {
+        Ok(value) => value,
+        Err(error) => {
+            conversation.messages[index].interrupted = true;
+            conversation.messages[index].error = Some(error.clone());
+            save_loaded(&root, &conversation, &unlocks)?;
+            operation.finish(if *stop_status.borrow() { "stopped" } else { "failed" });
+            return Err(error);
+        }
+    };
     let interrupted = completion.interrupted;
     conversation.messages[index].provider = Some(provider_id);
     conversation.messages[index].model = Some(model);
@@ -658,18 +668,9 @@ pub(crate) async fn continue_reply(
     conversation.messages[index].input_tokens = completion.input_tokens;
     conversation.messages[index].output_tokens = completion.output_tokens;
     conversation.messages[index].tokens_per_second = completion.tokens_per_second;
+    conversation.messages[index].error = completion.failure.clone();
     save_loaded(&root, &conversation, &unlocks)?;
-    let _ = app.emit(
-        "generation-status",
-        GenerationStatus {
-            conversation_id,
-            status: if interrupted {
-                "stopped".into()
-            } else {
-                "complete".into()
-            },
-        },
-    );
+    operation.finish(if completion.failure.is_some() { "failed" } else if interrupted { "stopped" } else { "completed" });
     Ok(conversation)
 }
 
@@ -720,34 +721,26 @@ pub(crate) async fn compact_range(
         .or(connection.default_model.clone())
         .ok_or("Choose a model first.")?;
     let operation_id = format!("compact:{conversation_id}");
-    let stop = Arc::new(AtomicBool::new(false));
-    generations
-        .running
-        .lock()
-        .map_err(|_| "Generation lock is unavailable.".to_string())?
-        .insert(operation_id.clone(), stop.clone());
-    let _ = app.emit(
-        "generation-status",
-        GenerationStatus {
-            conversation_id: operation_id.clone(),
-            status: "started".into(),
-        },
-    );
+    let (mut operation, stop) = GenerationOperation::start(&generations, &app, operation_id.clone())?;
+    let stop_status = stop.clone();
     let completion = stream_completion(
         &connection,
         &request,
         &model,
-        StreamEnvironment { app: &app, event_id: &operation_id, stop: &stop, root: &root, unlocks: &unlocks },
+        StreamEnvironment { app: &app, event_id: &operation_id, stop, root: &root, unlocks: &unlocks },
         None,
     )
     .await;
-    generations
-        .running
-        .lock()
-        .map_err(|_| "Generation lock is unavailable.".to_string())?
-        .remove(&operation_id);
-    let completion = completion?;
+    let completion = match completion {
+        Ok(value) => value,
+        Err(error) => { operation.finish(if *stop_status.borrow() { "stopped" } else { "failed" }); return Err(error) }
+    };
+    if let Some(error) = completion.failure {
+        operation.finish("failed");
+        return Err(error);
+    }
     if completion.interrupted {
+        operation.finish("stopped");
         return Err("Compact was stopped; the original messages were not changed.".into());
     }
     let compacted = apply_compact(
@@ -758,13 +751,7 @@ pub(crate) async fn compact_range(
         prompt,
         &unlocks,
     )?;
-    let _ = app.emit(
-        "generation-status",
-        GenerationStatus {
-            conversation_id: operation_id,
-            status: "complete".into(),
-        },
-    );
+    operation.finish("completed");
     Ok(compacted)
 }
 
@@ -779,7 +766,7 @@ pub(crate) fn stop_generation(
         .map_err(|_| "Generation lock is unavailable.".to_string())?
         .get(&conversation_id)
     {
-        stop.store(true, Ordering::SeqCst)
+        let _ = stop.send(true);
     }
     Ok(())
 }
@@ -787,6 +774,71 @@ pub(crate) fn stop_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generation_registry_rejects_duplicates_and_releases_finished_operations() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+        let state = GenerationState::default();
+        let (mut operation, receiver) = GenerationOperation::start(&state, handle, "chat".into()).unwrap();
+        assert!(!*receiver.borrow());
+        assert!(GenerationOperation::start(&state, handle, "chat".into()).is_err());
+        assert!(GenerationOperation::start(&state, handle, "compact:chat".into()).is_err());
+        let sender = state.running.lock().unwrap().get("chat").unwrap().clone();
+        sender.send(true).unwrap();
+        assert!(*receiver.borrow());
+        operation.finish("stopped");
+        drop(operation);
+        assert!(state.running.lock().unwrap().is_empty());
+        assert!(GenerationOperation::start(&state, handle, "chat".into()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancellation_wakes_a_pending_stream_wait() {
+        let (sender, mut receiver) = watch::channel(false);
+        let wait = async {
+            tokio::select! {
+                _ = std::future::pending::<()>() => false,
+                _ = receiver.changed() => *receiver.borrow(),
+            }
+        };
+        sender.send(true).unwrap();
+        assert!(wait.await);
+    }
+
+    #[test]
+    fn streaming_checkpoint_persists_partial_and_final_answer() {
+        use tauri::Manager;
+        let directory = tempfile::tempdir().unwrap();
+        crate::conversations::ensure_layout(directory.path()).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+        let unlocks = UnlockedChats::default();
+        let mut conversation = crate::conversations::create_conversation(
+            crate::conversations::NewConversation {
+                title: Some("Checkpoint".into()), parent_conversation_id: None,
+                forked_from_message_id: None, default_provider: None, default_model: None,
+                system_prompt: None, folder: String::new(), tags: vec![],
+            }, app.state(),
+        ).unwrap();
+        conversation.messages.push(serde_json::from_value(serde_json::json!({
+            "id":"answer", "role":"assistant", "content":"", "created_at":"2026-10-03T00:00:00Z"
+        })).unwrap());
+        save_loaded(directory.path(), &conversation, &unlocks).unwrap();
+        let id = conversation.meta.id.clone();
+        let mut checkpoint = StreamCheckpoint {
+            root: directory.path(), conversation: &mut conversation, message_index: 0,
+            unlocks: &unlocks, prefix: String::new(), reasoning_prefix: String::new(),
+        };
+        checkpoint.save("partial", "reasoning", true).unwrap();
+        let partial = load_from_root(directory.path(), &id).unwrap();
+        assert_eq!(partial.messages[0].content, "partial");
+        assert!(partial.messages[0].interrupted);
+        checkpoint.save("partial answer", "reasoning", false).unwrap();
+        let complete = load_from_root(directory.path(), &id).unwrap();
+        assert_eq!(complete.messages[0].content, "partial answer");
+        assert!(!complete.messages[0].interrupted);
+    }
 
     #[test]
     fn copied_image_is_sent_as_binary_content() {
