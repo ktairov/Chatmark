@@ -845,7 +845,7 @@ mod tests {
             "chatmark_version": 1, "id": "chat", "title": "Chat",
             "created_at": "2026-10-01T09:00:00Z", "updated_at": "2026-10-01T09:00:00Z",
             "messages": [{"id": "question", "role": "user", "content": "What is this?", "created_at": "2026-10-01T09:00:00Z",
-                "attachments": [{"id": "image", "name": "picture.png", "kind": "image", "path": "assets/chat/picture.png", "copied": true}]}]
+                "attachments": [{"id": "image", "name": "picture.png", "kind": "image", "path": ".chatmark/assets/chat/picture.png", "copied": true}]}]
         })).unwrap();
         let request = chat_request(&conversation, root.path(), &UnlockedChats::default()).unwrap();
         let json = serde_json::to_string(&request).unwrap();

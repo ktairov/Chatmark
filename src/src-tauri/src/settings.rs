@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use crate::{conversations::{archive_dir, migrate_workspace_layout}, crypto::UnlockedChats, state::WorkspaceState};
+use crate::{conversations::{archive_dir, assets_dir, ensure_layout}, crypto::UnlockedChats, state::WorkspaceState};
 
 pub(crate) const DEFAULT_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
@@ -253,7 +253,7 @@ fn existing_workspace(path: &str) -> Result<PathBuf, String> {
     if !root.is_dir() {
         return Err("Workspace path is not a folder.".into());
     }
-    if !archive_dir(&root).is_dir() && !(root.join("chats").is_dir() && root.join("archive").is_dir()) {
+    if !archive_dir(&root).is_dir() || !assets_dir(&root).is_dir() {
         return Err(
             "This folder is not a Chatmark workspace. Use Create Workspace for a new folder."
                 .into(),
@@ -352,13 +352,11 @@ fn view(settings: &StoredSettings) -> SettingsView {
 pub(crate) fn initialize(app: &AppHandle) -> Result<PathBuf, String> {
     let settings = read(app)?;
     let root = PathBuf::from(&settings.workspace_root);
-    if archive_dir(&root).is_dir() || root.join("chats").is_dir() {
-        migrate_workspace_layout(&root)?;
-    } else if !settings_path(app)?.exists() {
+    if settings_path(app)?.exists() {
+        existing_workspace(&settings.workspace_root)?;
+    } else {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        migrate_workspace_layout(&root)?;
-    }
-    if !settings_path(app)?.exists() {
+        ensure_layout(&root)?;
         write(app, &settings)?;
     }
     Ok(root)
@@ -506,7 +504,6 @@ pub(crate) fn save_settings(
         .map_err(|_| "Settings lock is unavailable.")?;
     let previous = read(&app)?;
     let root = existing_workspace(&input.workspace_root)?;
-    migrate_workspace_layout(&root)?;
     let providers: Vec<_> = input
         .providers
         .into_iter()
@@ -649,7 +646,6 @@ pub(crate) fn switch_workspace(
         .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
     let root = existing_workspace(&path)?;
-    migrate_workspace_layout(&root)?;
     let root_string = root.to_string_lossy().into_owned();
     settings.workspace_root = root_string.clone();
     if !settings.workspace_roots.contains(&root_string) {
@@ -684,7 +680,7 @@ pub(crate) fn create_workspace(
     }
     let root = parent.join(name);
     fs::create_dir(&root).map_err(|e| format!("Could not create workspace folder: {e}"))?;
-    migrate_workspace_layout(&root)?;
+    ensure_layout(&root)?;
     switch_workspace(
         root.to_string_lossy().into_owned(),
         app,
@@ -731,12 +727,17 @@ mod tests {
         let unrelated = parent.path().join("unrelated");
         fs::create_dir(&unrelated).unwrap();
         assert!(existing_workspace(unrelated.to_str().unwrap()).is_err());
-        assert!(!unrelated.join("chats").exists());
         crate::conversations::ensure_layout(&unrelated).unwrap();
         assert_eq!(
             existing_workspace(unrelated.to_str().unwrap()).unwrap(),
             unrelated.canonicalize().unwrap()
         );
+
+        let legacy = parent.path().join("legacy");
+        fs::create_dir_all(legacy.join("chats")).unwrap();
+        fs::create_dir(legacy.join("archive")).unwrap();
+        assert!(existing_workspace(legacy.to_str().unwrap()).is_err());
+        assert!(!legacy.join(".chatmark").exists());
     }
 
     #[test]
