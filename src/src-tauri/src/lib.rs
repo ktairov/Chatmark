@@ -10,7 +10,7 @@ mod providers;
 mod settings;
 mod state;
 
-use attachments::attach_file;
+use attachments::{attach_file, attach_image, read_image_attachment};
 use conversations::{
     append_message, compact_messages, create_conversation, create_conversation_folder,
     delete_conversation, delete_conversation_folder, delete_conversation_tag, export_conversation,
@@ -100,6 +100,8 @@ pub fn run() {
             compact_messages,
             restore_compact,
             attach_file,
+            attach_image,
+            read_image_attachment,
             import_conversation,
             export_conversation,
             generate_reply,

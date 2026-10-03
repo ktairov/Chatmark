@@ -31,6 +31,10 @@ vi.mock("./api", () => ({
     switchWorkspace: vi.fn(),
     save: vi.fn(),
     append: vi.fn(),
+    attach: vi.fn(),
+    attachImage: vi.fn(),
+    readImageAttachment: vi.fn(),
+    chooseAttachment: vi.fn(),
     generate: vi.fn(),
     encrypt: vi.fn(),
     unlock: vi.fn(),
@@ -133,6 +137,48 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("adds a reference through the in-app plus dialog", async () => {
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Add reference"]')!.click());
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Add reference"]')!;
+    expect(dialog).not.toBeNull();
+    await act(async()=>{
+      const input=dialog.querySelector<HTMLInputElement>('input[placeholder="https://…"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"https://example.com");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(host.querySelector(".pending-attachments")?.textContent).toContain("https://example.com");
+    expect(host.querySelector('[role="dialog"][aria-label="Add reference"]')).toBeNull();
+  });
+  it("pastes an image and sends it without requiring message text", async () => {
+    vi.useRealTimers();
+    vi.mocked(api.attachImage).mockResolvedValue({id:"image-1",name:"pasted.png",kind:"image",path:"assets/first/pasted.png",copied:true});
+    vi.mocked(api.append).mockResolvedValue(structuredClone(first));
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    const file=new File([new Uint8Array([137,80,78,71,13,10,26,10])],"screenshot.png",{type:"image/png"});
+    const paste=new Event("paste",{bubbles:true,cancelable:true});
+    Object.defineProperty(paste,"clipboardData",{value:{items:[{kind:"file",type:"image/png",getAsFile:()=>file}],getData:()=>""}});
+    await act(async()=>{host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(paste);await new Promise(resolve=>setTimeout(resolve,0))});
+    expect(paste.defaultPrevented).toBe(true);
+    expect(host.querySelector(".pending-image-preview")).not.toBeNull();
+    const send=host.querySelector<HTMLButtonElement>(".send-primary")!;
+    expect(send.disabled).toBe(false);
+    await act(async()=>send.click());
+    expect(api.attachImage).toHaveBeenCalledWith("first",expect.any(String),"image/png");
+    expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({content:"",attachments:[expect.objectContaining({kind:"image"})]}));
+  });
+  it("shows a saved image in the message", async () => {
+    const image={id:"image-1",name:"pasted.png",kind:"image",path:"assets/first/pasted.png",copied:true};
+    const withImage={...first,messages:[{...first.messages[0],attachments:[image]}]};
+    vi.mocked(api.load).mockResolvedValue(withImage);
+    vi.mocked(api.readImageAttachment).mockResolvedValue("data:image/png;base64,iVBORw0KGgo=");
+    await mount();
+    expect(api.readImageAttachment).toHaveBeenCalledWith("first","image-1");
+    expect(host.querySelector<HTMLImageElement>(".message-image")?.src).toContain("data:image/png;base64,");
+  });
   it("shows Plainmark-sized header controls and switches day and night without saving settings", async () => {
     await mount();
     const sidebar = host.querySelector<HTMLButtonElement>(".topbar .sidebar-toggle")!;

@@ -51,6 +51,8 @@ export const api={
   changePassword:(id:string,password:string)=>invoke<void>("change_conversation_password",{id,password}),
   removeEncryption:(id:string)=>invoke<Conversation>("remove_conversation_encryption",{id}),
   attach:(conversationId:string,source:string,copy=true)=>invoke<Attachment>("attach_file",{conversationId,source,copy}),
+  attachImage:(conversationId:string,imageData:string,mimeType:string)=>invoke<Attachment>("attach_image",{conversationId,imageData,mimeType}),
+  readImageAttachment:(conversationId:string,attachmentId:string)=>invoke<string>("read_image_attachment",{conversationId,attachmentId}),
   chooseAttachment:async()=>{const selected=await open({directory:false,multiple:false,title:"Attach a file"});return typeof selected==="string"?selected:null},
   importConversation:(source:string)=>invoke<ConversationMeta>("import_conversation",{source}),
   exportConversation:(id:string,directory:string,decrypted:boolean)=>invoke<string>("export_conversation",{id,directory,decrypted}),

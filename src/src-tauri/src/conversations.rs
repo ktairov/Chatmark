@@ -657,7 +657,7 @@ pub(crate) fn append_to_root(
     id: &str,
     input: NewMessage,
 ) -> Result<Conversation, String> {
-    if input.content.trim().is_empty() {
+    if input.content.trim().is_empty() && input.attachments.is_empty() {
         return Err("Message cannot be empty.".into());
     }
     let (path, mut conversation) = find(root, id)?;
@@ -1257,7 +1257,7 @@ pub(crate) fn append_with_unlock(
     if !meta.encrypted {
         return append_to_root(root, id, input);
     }
-    if input.content.trim().is_empty() {
+    if input.content.trim().is_empty() && input.attachments.is_empty() {
         return Err("Message cannot be empty.".into());
     }
     let mut conversation = crate::crypto::load_unlocked(root, id, unlocks)?;

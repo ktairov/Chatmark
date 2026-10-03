@@ -1,7 +1,7 @@
 use futures_util::StreamExt;
 use genai::{
     adapter::AdapterKind,
-    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ReasoningEffort},
+    chat::{ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, ReasoningEffort},
     resolver::{AuthData, Endpoint},
     Client as GenAiClient, Headers as GenAiHeaders, ModelIden, ServiceTarget,
 };
@@ -11,9 +11,11 @@ use reqwest::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::{
     collections::HashMap,
-    path::Path,
+    fs,
+    path::{Path, Component},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -105,7 +107,17 @@ fn headers(connection: &ProviderConnection) -> Result<HeaderMap, String> {
     Ok(headers)
 }
 
-fn chat_request(conversation: &Conversation) -> ChatRequest {
+fn image_mime(name: &str) -> Option<&'static str> {
+    match Path::new(name).extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn chat_request(conversation: &Conversation, root: &Path, unlocks: &UnlockedChats) -> Result<ChatRequest, String> {
     let messages = conversation
         .messages
         .iter()
@@ -120,30 +132,46 @@ fn chat_request(conversation: &Conversation) -> ChatRequest {
         .filter(|message| {
             conversation.context.include_summaries || message.role != MessageRole::Summary
         })
-        .map(|message| {
+        .map(|message| -> Result<ChatMessage, String> {
             let mut content = message.content.clone();
+            let mut images = Vec::new();
             if !message.attachments.is_empty() {
                 content.push_str("\n\nAttachments:\n");
                 for attachment in &message.attachments {
+                    if message.role == MessageRole::User && attachment.copied {
+                        if let Some(mime) = image_mime(&attachment.name) {
+                            let relative = Path::new(&attachment.path);
+                            let expected = Path::new("assets").join(&conversation.meta.id);
+                            if !relative.starts_with(&expected) || relative.components().any(|part| matches!(part, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
+                                return Err("Invalid image attachment path.".into());
+                            }
+                            let path = root.join(relative);
+                            let bytes = fs::read(&path).map_err(|error| format!("Cannot read image {}: {error}", attachment.name))?;
+                            let bytes = if conversation.meta.encrypted { crate::crypto::decrypt_asset(&conversation.meta.id, &bytes, unlocks)? } else { bytes };
+                            if bytes.len() > 10_000_000 { return Err(format!("Image {} exceeds the 10 MB limit.", attachment.name)); }
+                            images.push(ContentPart::from_binary_base64(mime, STANDARD.encode(bytes), Some(attachment.name.clone())));
+                        }
+                    }
                     content.push_str(&format!(
                         "- {} ({}, {})\n",
                         attachment.name, attachment.kind, attachment.path
                     ));
                 }
             }
-            match message.role {
+            Ok(match message.role {
+                MessageRole::User if !images.is_empty() => { let mut parts = vec![ContentPart::from_text(content)]; parts.extend(images); ChatMessage::user(parts) },
                 MessageRole::User => ChatMessage::user(content),
                 MessageRole::System => ChatMessage::system(content),
                 MessageRole::Tool => ChatMessage::tool(content),
                 _ => ChatMessage::assistant(content),
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     let request = ChatRequest::new(messages);
     if conversation.context.include_system_prompt && !conversation.system_prompt.is_empty() {
-        request.with_system(conversation.system_prompt.clone())
+        Ok(request.with_system(conversation.system_prompt.clone()))
     } else {
-        request
+        Ok(request)
     }
 }
 
@@ -224,15 +252,22 @@ fn chat_options(
     options
 }
 
+struct StreamEnvironment<'a> {
+    app: &'a AppHandle,
+    event_id: &'a str,
+    stop: &'a AtomicBool,
+    root: &'a Path,
+    unlocks: &'a UnlockedChats,
+}
+
 async fn stream_completion(
     connection: &ProviderConnection,
     conversation: &Conversation,
     model: &str,
-    app: &AppHandle,
-    event_id: &str,
-    stop: &AtomicBool,
+    environment: StreamEnvironment<'_>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
+    let StreamEnvironment { app, event_id, stop, root, unlocks } = environment;
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
@@ -244,7 +279,7 @@ async fn stream_completion(
         .with_reqwest(http_client)
         .build()
         .map_err(|error| error.to_string())?;
-    let request = chat_request(conversation);
+    let request = chat_request(conversation, root, unlocks)?;
     // Ollama rejects `think: true` for models without thinking support. Check
     // the selected model, not the provider-wide setting, before building options.
     let supports_thinking = if matches!(connection.kind, ProviderKind::Ollama) {
@@ -418,9 +453,7 @@ pub(crate) async fn generate_reply(
         &connection,
         &request,
         &model,
-        &app,
-        &conversation_id,
-        &stop,
+        StreamEnvironment { app: &app, event_id: &conversation_id, stop: &stop, root: &root, unlocks: &unlocks },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -605,9 +638,7 @@ pub(crate) async fn continue_reply(
         &connection,
         &request,
         &model,
-        &app,
-        &conversation_id,
-        &stop,
+        StreamEnvironment { app: &app, event_id: &conversation_id, stop: &stop, root: &root, unlocks: &unlocks },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -712,9 +743,7 @@ pub(crate) async fn compact_range(
         &connection,
         &request,
         &model,
-        &app,
-        &operation_id,
-        &stop,
+        StreamEnvironment { app: &app, event_id: &operation_id, stop: &stop, root: &root, unlocks: &unlocks },
         None,
     )
     .await;
@@ -764,6 +793,24 @@ pub(crate) fn stop_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_image_is_sent_as_binary_content() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("assets/chat");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("picture.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let conversation: Conversation = serde_json::from_value(serde_json::json!({
+            "chatmark_version": 1, "id": "chat", "title": "Chat",
+            "created_at": "2026-10-01T09:00:00Z", "updated_at": "2026-10-01T09:00:00Z",
+            "messages": [{"id": "question", "role": "user", "content": "What is this?", "created_at": "2026-10-01T09:00:00Z",
+                "attachments": [{"id": "image", "name": "picture.png", "kind": "image", "path": "assets/chat/picture.png", "copied": true}]}]
+        })).unwrap();
+        let request = chat_request(&conversation, root.path(), &UnlockedChats::default()).unwrap();
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("image/png"));
+        assert!(json.contains("iVBORw0KGgo="));
+    }
 
     #[test]
     fn complete_response_can_only_continue_when_it_is_latest() {
