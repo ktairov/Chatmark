@@ -281,7 +281,7 @@ fn defaults(app: &AppHandle) -> StoredSettings {
             default_model: None,
             headers: BTreeMap::new(),
             timeout_seconds: 120,
-            thinking_modes: vec!["off".into(), "low".into(), "medium".into(), "high".into()],
+            thinking_modes: vec!["auto".into()],
             local: true,
         }],
         compact_prompt: DEFAULT_COMPACT_PROMPT.into(),

@@ -34,6 +34,7 @@ Markdown workspace, settings.json, API провайдеров
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
 | [conversations.rs](../src/src-tauri/src/conversations.rs) | Модель, Markdown-парсер, файловые операции, поиск, папки, ветки, Compact и перенос |
 | [providers.rs](../src/src-tauri/src/providers.rs) | Адаптеры genai, контекст запроса, streaming, продолжение, Compact, список моделей и сведения о контексте Ollama |
+| [openai_thinking_registry.rs](../src/src-tauri/src/openai_thinking_registry.rs) | Локальные проверенные режимы reasoning для точных ID моделей OpenAI |
 | [settings.rs](../src/src-tauri/src/settings.rs) | Настройки, ключи, представление без секретов и переключение workspace |
 | [crypto.rs](../src/src-tauri/src/crypto.rs) | Пароли, ключи в памяти, шифрование тела и assets |
 | [attachments.rs](../src/src-tauri/src/attachments.rs) | Копирование вложений, внешние ссылки, перенос assets при ветвлении |
@@ -56,6 +57,8 @@ App сейчас отдельно держит draft настроек, preview �
 `SettingsWriteState` сериализует Save settings, переключение workspace и сохранение каталога. Frontend проверяет актуальность подключения при слиянии моделей. `select`/`refresh` используют поколения запросов и workspace, поиск игнорирует результат после cleanup эффекта. Это ещё не универсальный механизм защиты всех мутаций и завершения генерации.
 
 ## Генерация
+
+Перед генерацией `get_model_thinking_options` определяет доступные режимы для выбранной модели: Ollama `/api/show` (`thinking.values`), OpenRouter `/api/v1/model/:author/:slug` (`reasoning`), прямой OpenAI — локальный реестр точных ID. OpenAI Models API не сообщает допустимые уровни reasoning, поэтому неизвестные ID не угадываются и получают только Auto. Для остальных подключений режимы из настроек считаются непроверенными. Auto не передаёт `reasoning_effort`; Off задаёт нулевое усилие только когда режим известен. Backend повторяет проверку перед отправкой, так что устаревший UI или сохранённый режим не могут тихо отправить неподдерживаемый уровень. При ошибке метаданных безопасный fallback — Auto. Реестр OpenAI обновляется вручную по официальной документации модели; его тесты намеренно запрещают распространять запись на похожие ID и snapshots.
 
 При отправке интерфейс сохраняет конфигурацию разговора, добавляет пользовательское сообщение, затем вызывает `generate_reply`. Rust создаёт сообщение assistant с `interrupted: true` до запроса. `chat_request` собирает активные сообщения, исключает Note и явно исключённые ID, учитывает параметры system prompt и summary.
 

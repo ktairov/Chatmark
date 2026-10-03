@@ -14,9 +14,9 @@ const bases: Record<ProviderKind, string> = {
   gemini: "https://generativelanguage.googleapis.com/v1beta", openai_compatible: "",
 };
 const thinking: Record<ProviderKind, string[]> = {
-  ollama: ["off"], openrouter: ["off", "low", "medium", "high", "maximum"],
-  openai: ["off", "low", "medium", "high"], anthropic: ["off", "low", "medium", "high", "maximum"],
-  gemini: ["off", "low", "medium", "high", "maximum"], openai_compatible: ["off"],
+  ollama: ["auto"], openrouter: ["auto"], openai: ["auto"],
+  anthropic: ["auto", "off", "low", "medium", "high", "max"],
+  gemini: ["auto", "off", "low", "medium", "high", "max"], openai_compatible: ["auto"],
 };
 
 export const newProvider = (): ProviderInput => ({

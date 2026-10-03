@@ -1,6 +1,6 @@
 export type MessageRole = "system" | "user" | "assistant" | "tool" | "summary" | "note";
 export type MessageState = "active" | "deleted" | "compacted" | "excluded";
-export type ThinkingMode = "off" | "low" | "medium" | "high" | "maximum";
+export type ThinkingMode = "auto" | "off" | "on" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export type Attachment = { id:string; name:string; kind:string; path:string; copied:boolean };
 export type Message = {
@@ -43,7 +43,7 @@ export type ConversationNode = ConversationMeta & { children:ConversationNode[] 
 
 export function createConversationDraft(settings:AppSettings|null,folder:string,tags:string[]=[]):Conversation{
   const timestamp=new Date().toISOString();
-  return {chatmark_version:1,id:`draft-${crypto.randomUUID()}`,title:"New conversation",created_at:timestamp,updated_at:timestamp,archived:false,encrypted:false,thinking_mode:"off",tags,pinned:false,folder,attachment_count:0,default_provider:settings?.default_provider||null,default_model:settings?.default_model||null,system_prompt:"",messages:[],context:{include_system_prompt:true,include_summaries:true,excluded_message_ids:[]}};
+  return {chatmark_version:1,id:`draft-${crypto.randomUUID()}`,title:"New conversation",created_at:timestamp,updated_at:timestamp,archived:false,encrypted:false,thinking_mode:"auto",tags,pinned:false,folder,attachment_count:0,default_provider:settings?.default_provider||null,default_model:settings?.default_model||null,system_prompt:"",messages:[],context:{include_system_prompt:true,include_summaries:true,excluded_message_ids:[]}};
 }
 
 export function draftHasChanges(initial:Conversation,current:Conversation):boolean{

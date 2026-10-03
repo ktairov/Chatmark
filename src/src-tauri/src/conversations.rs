@@ -169,7 +169,7 @@ pub(crate) struct ConversationMeta {
 }
 
 fn default_thinking() -> String {
-    "off".into()
+    "auto".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1219,7 +1219,7 @@ pub(crate) fn create_conversation(
             forked_from_message_id: input.forked_from_message_id,
             default_provider: input.default_provider,
             default_model: input.default_model,
-            thinking_mode: "off".into(),
+            thinking_mode: "auto".into(),
             tags: input.tags,
             pinned: false,
             folder: validate_folder_path(&input.folder)?

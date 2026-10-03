@@ -30,6 +30,7 @@ use crate::{
         MessageState,
     },
     crypto::UnlockedChats,
+    openai_thinking_registry,
     settings::{
         cache_provider_models, compact_prompt, ollama_connections, provider, ProviderConnection,
         ProviderInput, ProviderKind,
@@ -240,38 +241,31 @@ fn service_target(connection: &ProviderConnection, model: &str) -> ServiceTarget
     }
 }
 
-fn reasoning_effort(kind: &ProviderKind, mode: &str) -> ReasoningEffort {
-    if mode == "off" {
-        return ReasoningEffort::Zero;
-    }
-    if matches!(kind, ProviderKind::Ollama) {
-        // Ollama models commonly accept a boolean `think` value. A budget makes
-        // genai emit `think: true`, while named efforts emit string values.
-        return ReasoningEffort::Budget(1);
-    }
+fn reasoning_effort(mode: &str) -> Option<ReasoningEffort> {
     match mode {
-        "low" => ReasoningEffort::Low,
-        "medium" => ReasoningEffort::Medium,
-        "high" => ReasoningEffort::High,
-        "maximum" => ReasoningEffort::Max,
-        _ => ReasoningEffort::Medium,
+        "auto" => None,
+        "off" => Some(ReasoningEffort::Zero),
+        "on" => Some(ReasoningEffort::Budget(1)),
+        "minimal" => Some(ReasoningEffort::Minimal),
+        "low" => Some(ReasoningEffort::Low),
+        "medium" => Some(ReasoningEffort::Medium),
+        "high" => Some(ReasoningEffort::High),
+        "xhigh" => Some(ReasoningEffort::XHigh),
+        "max" | "maximum" => Some(ReasoningEffort::Max),
+        _ => None,
     }
 }
 
 fn chat_options(
     connection: &ProviderConnection,
     conversation: &Conversation,
-    supports_thinking: bool,
 ) -> ChatOptions {
     let mut options = ChatOptions::default()
         .with_capture_usage(true)
         .with_capture_reasoning_content(true)
         .with_normalize_reasoning_content(true);
-    if !matches!(connection.kind, ProviderKind::Ollama) || supports_thinking {
-        options = options.with_reasoning_effort(reasoning_effort(
-            &connection.kind,
-            &conversation.meta.thinking_mode,
-        ));
+    if let Some(effort) = reasoning_effort(&conversation.meta.thinking_mode) {
+        options = options.with_reasoning_effort(effort);
     }
     if !connection.headers.is_empty() {
         options = options.with_extra_headers(GenAiHeaders::from(
@@ -313,17 +307,18 @@ async fn stream_completion(
         .build()
         .map_err(|error| error.to_string())?;
     let request = chat_request(conversation, root, unlocks)?;
-    // Ollama rejects `think: true` for models without thinking support. Check
-    // the selected model, not the provider-wide setting, before building options.
-    let supports_thinking = if matches!(connection.kind, ProviderKind::Ollama) {
-        tokio::select! {
-            result = ollama_supports_thinking(connection, model) => result.unwrap_or(false),
-            _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
-        }
-    } else {
-        true
+    let capabilities = tokio::select! {
+        result = fetch_thinking_capabilities(connection, model) => result.unwrap_or_else(|_| ThinkingCapabilities::unknown()),
+        _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
     };
-    let options = chat_options(connection, conversation, supports_thinking);
+    let mode = &conversation.meta.thinking_mode;
+    if !capabilities.modes.iter().any(|available| available == mode)
+        && !(matches!(connection.kind, ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::OpenaiCompatible)
+            && connection.thinking_modes.iter().any(|available| available == mode))
+    {
+        return Err(format!("Thinking mode '{mode}' is not supported by this model. Select Auto or another available mode."));
+    }
+    let options = chat_options(connection, conversation);
     let response = tokio::select! {
         response = client.exec_chat_stream(service_target(connection, model), request, Some(&options)) => response.map_err(|error| error.to_string())?,
         _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
@@ -705,6 +700,12 @@ pub(crate) async fn compact_range(
     request.system_prompt = prompt.clone();
     request.context.include_system_prompt = true;
     request.messages = selected;
+    // The conversation's thinking choice belongs to its selected model. A
+    // one-off Compact model must not inherit an incompatible explicit effort.
+    if source.meta.default_provider.as_deref() != Some(provider_id.as_str())
+        || source.meta.default_model.as_deref() != Some(model.as_str()) {
+        request.meta.thinking_mode = "auto".into();
+    }
     if provider_id.trim().is_empty() {
         return Err("Choose a provider connection first.".into());
     }
@@ -911,15 +912,16 @@ mod tests {
     }
 
     #[test]
-    fn uses_boolean_compatible_reasoning_for_ollama() {
+    fn preserves_ollama_thinking_levels() {
         assert!(matches!(
-            reasoning_effort(&ProviderKind::Ollama, "medium"),
-            ReasoningEffort::Budget(1)
+            reasoning_effort("medium"),
+            Some(ReasoningEffort::Medium)
         ));
         assert!(matches!(
-            reasoning_effort(&ProviderKind::Ollama, "off"),
-            ReasoningEffort::Zero
+            reasoning_effort("on"),
+            Some(ReasoningEffort::Budget(1))
         ));
+        assert!(reasoning_effort("auto").is_none());
     }
 
     #[test]
@@ -938,16 +940,30 @@ mod tests {
     }
 
     #[test]
-    fn detects_ollama_thinking_per_model() {
-        assert!(!model_supports_thinking(&serde_json::json!({
+    fn reads_ollama_thinking_values_without_inventing_off() {
+        assert_eq!(ollama_thinking_capabilities(&serde_json::json!({
             "capabilities": ["tools", "completion", "vision"], "thinking": null
-        })));
-        assert!(model_supports_thinking(&serde_json::json!({
-            "capabilities": ["completion", "thinking"]
-        })));
-        assert!(model_supports_thinking(&serde_json::json!({
-            "thinking": {"supported": [true, false], "default": false}
-        })));
+        })).modes, ["auto"]);
+        assert_eq!(ollama_thinking_capabilities(&serde_json::json!({
+            "capabilities": ["completion", "thinking"],
+            "thinking": {"values": ["low", "medium", "high"], "default": "medium"}
+        })).modes, ["auto", "low", "medium", "high"]);
+        assert_eq!(ollama_thinking_capabilities(&serde_json::json!({
+            "thinking": {"values": [false, true], "default": true}
+        })).modes, ["auto", "off", "on"]);
+    }
+
+    #[test]
+    fn reads_openrouter_reasoning_capabilities() {
+        assert_eq!(openrouter_thinking_capabilities(&serde_json::json!({
+            "reasoning": {"supported_efforts": ["high", "medium", "low"], "mandatory": true}
+        })).modes, ["auto", "high", "medium", "low"]);
+        assert_eq!(openrouter_thinking_capabilities(&serde_json::json!({
+            "reasoning": {"supported_efforts": ["medium", "none"], "mandatory": false}
+        })).modes, ["auto", "off", "medium"]);
+        assert_eq!(openrouter_thinking_capabilities(&serde_json::json!({
+            "reasoning": {"mandatory": false}
+        })).modes, ["auto"]);
     }
 
     #[test]
@@ -1071,20 +1087,77 @@ fn model_context_from_responses(model: &str, running: &Value, details: &Value) -
     }
 }
 
-fn model_supports_thinking(details: &Value) -> bool {
-    details
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("thinking")))
-        || details
-            .get("thinking")
-            .is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub(crate) struct ThinkingCapabilities {
+    modes: Vec<String>,
+    known: bool,
 }
 
-async fn ollama_supports_thinking(
+impl ThinkingCapabilities {
+    fn unknown() -> Self {
+        Self { modes: vec!["auto".into()], known: false }
+    }
+
+    fn known(modes: impl IntoIterator<Item = String>) -> Self {
+        let mut values = vec!["auto".into()];
+        for mode in modes {
+            if mode != "auto" && !values.contains(&mode) {
+                values.push(mode);
+            }
+        }
+        Self { modes: values, known: true }
+    }
+}
+
+fn ollama_thinking_capabilities(details: &Value) -> ThinkingCapabilities {
+    if let Some(values) = details.pointer("/thinking/values").and_then(Value::as_array) {
+        return ThinkingCapabilities::known(values.iter().filter_map(|value| match value {
+            Value::Bool(false) => Some("off".into()),
+            Value::Bool(true) => Some("on".into()),
+            Value::String(level) if matches!(level.as_str(), "low" | "medium" | "high" | "max") => Some(level.clone()),
+            _ => None,
+        }));
+    }
+    if details.get("capabilities").and_then(Value::as_array)
+        .is_some_and(|items| !items.iter().any(|item| item.as_str() == Some("thinking"))) {
+        return ThinkingCapabilities::known([]);
+    }
+    ThinkingCapabilities::unknown()
+}
+
+fn openrouter_thinking_capabilities(details: &Value) -> ThinkingCapabilities {
+    let Some(reasoning) = details.get("reasoning").filter(|value| value.is_object()) else {
+        return ThinkingCapabilities::known([]);
+    };
+    // An omitted field means the model does not expose effort selection.
+    if reasoning.get("supported_efforts").is_none() {
+        return ThinkingCapabilities::known([]);
+    }
+    let mandatory = reasoning.get("mandatory").and_then(Value::as_bool).unwrap_or(false);
+    let efforts = reasoning.get("supported_efforts");
+    let mut modes = Vec::new();
+    if !mandatory {
+        modes.push("off".into());
+    }
+    if let Some(values) = efforts.and_then(Value::as_array) {
+        for value in values {
+            if let Some(level) = value.as_str() {
+                let mode = if level == "none" { "off" } else { level };
+                if matches!(mode, "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") && (mode != "off" || !mandatory) {
+                    modes.push(mode.into());
+                }
+            }
+        }
+    } else if efforts.is_some_and(Value::is_null) {
+        modes.extend(["minimal", "low", "medium", "high", "xhigh", "max"].map(String::from));
+    }
+    ThinkingCapabilities::known(modes)
+}
+
+async fn ollama_thinking_capabilities_for(
     connection: &ProviderConnection,
     model: &str,
-) -> Result<bool, String> {
+) -> Result<ThinkingCapabilities, String> {
     let client = HttpClient::builder()
         .timeout(Duration::from_secs(4))
         .build()
@@ -1102,20 +1175,59 @@ async fn ollama_supports_thinking(
         .json::<Value>()
         .await
         .map_err(|error| error.to_string())?;
-    Ok(model_supports_thinking(&details))
+    Ok(ollama_thinking_capabilities(&details))
 }
 
 #[tauri::command]
-pub(crate) async fn get_model_thinking_support(
+pub(crate) async fn get_model_thinking_options(
     provider_id: String,
     model: String,
     app: AppHandle,
-) -> Result<bool, String> {
+) -> Result<ThinkingCapabilities, String> {
     let connection = provider(&app, &provider_id)?;
-    if !matches!(connection.kind, ProviderKind::Ollama) || model.is_empty() {
-        return Err("Thinking support can only be checked for an Ollama model.".into());
+    if model.is_empty() {
+        return Ok(ThinkingCapabilities::unknown());
     }
-    ollama_supports_thinking(&connection, &model).await
+    fetch_thinking_capabilities(&connection, &model).await
+}
+
+async fn fetch_thinking_capabilities(connection: &ProviderConnection, model: &str) -> Result<ThinkingCapabilities, String> {
+    match connection.kind {
+        ProviderKind::Ollama => ollama_thinking_capabilities_for(connection, model).await,
+        ProviderKind::Openrouter => {
+            if matches!(model, "openrouter/auto" | "openrouter/free") {
+                return Ok(ThinkingCapabilities::unknown());
+            }
+            // GET /model/:author/:slug returns one model's metadata, avoiding a
+            // download of OpenRouter's complete catalog on every selection.
+            let mut url = reqwest::Url::parse(&endpoint(&connection.base_url, "model"))
+                .map_err(|error| error.to_string())?;
+            {
+                let mut segments = url.path_segments_mut().map_err(|_| "Invalid OpenRouter URL.")?;
+                for segment in model.split('/') {
+                    segments.push(segment);
+                }
+            }
+            let response = HttpClient::builder()
+                .timeout(Duration::from_secs(connection.timeout_seconds.clamp(1, 8)))
+                .build().map_err(|error| error.to_string())?
+                .get(url)
+                .bearer_auth(&connection.api_key)
+                .headers(headers(connection)?)
+                .send().await.map_err(|error| error.to_string())?
+                .error_for_status().map_err(|error| error.to_string())?;
+            let details: Value = response.json().await.map_err(|error| error.to_string())?;
+            Ok(openrouter_thinking_capabilities(details.get("data").unwrap_or(&details)))
+        }
+        ProviderKind::Openai => Ok(match openai_thinking_registry::modes(model) {
+            Some(modes) => ThinkingCapabilities::known(modes.iter().map(|mode| (*mode).into())),
+            None => ThinkingCapabilities::unknown(),
+        }),
+        _ => Ok(ThinkingCapabilities {
+            modes: std::iter::once("auto".into()).chain(connection.thinking_modes.iter().cloned()).collect(),
+            known: false,
+        }),
+    }
 }
 
 #[tauri::command]

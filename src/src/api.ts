@@ -6,6 +6,7 @@ import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEnt
 
 export type ModelCatalog = {provider_id:string;models:string[]};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
+export type ThinkingOptions = {modes:string[];known:boolean};
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.new-folder"|"chatmark.import"|"chatmark.export"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.toggle-context"|"chatmark.theme.day"|"chatmark.theme.night"|"chatmark.theme.settings"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
@@ -47,7 +48,7 @@ export const api={
   previewProviderModels:(input:ProviderInput)=>invoke<ProviderModelOption[]>("preview_provider_models",{input}),
   refreshOllamaModels:()=>invoke<ModelCatalog[]>("refresh_ollama_models"),
   modelContext:(providerId:string,model:string)=>invoke<ModelContext>("get_model_context",{providerId,model}),
-  modelThinkingSupport:(providerId:string,model:string)=>invoke<boolean>("get_model_thinking_support",{providerId,model}),
+  modelThinkingOptions:(providerId:string,model:string)=>invoke<ThinkingOptions>("get_model_thinking_options",{providerId,model}),
   restoreCompact:(id:string,summaryId:string)=>invoke<Conversation>("restore_compact",{id,summaryId}),
   encrypt:(id:string,password:string)=>invoke<Conversation>("encrypt_conversation",{id,password}),
   unlock:(id:string,password:string)=>invoke<Conversation>("unlock_conversation",{id,password}),

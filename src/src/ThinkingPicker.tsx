@@ -2,11 +2,10 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronUp } from "lucide-react";
 import "./thinking-picker.css";
 
-const modes = ["off", "low", "medium", "high", "maximum"] as const;
-
-export function ThinkingPicker({ mode, available, unavailableReason, onChange }: {
+export function ThinkingPicker({ mode, modes, disabled = false, unavailableReason, onChange }: {
   mode: string;
-  available: boolean;
+  modes: string[];
+  disabled?: boolean;
   unavailableReason?: string;
   onChange: (mode: string) => void;
 }) {
@@ -14,11 +13,11 @@ export function ThinkingPicker({ mode, available, unavailableReason, onChange }:
   const [highlighted, setHighlighted] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const visibleMode = available ? mode : "off";
+  const visibleMode = modes.includes(mode) ? mode : "auto";
 
   useEffect(() => {
-    if (!available) setOpen(false);
-  }, [available]);
+    if (disabled || modes.length < 2) setOpen(false);
+  }, [disabled, modes.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -30,7 +29,7 @@ export function ThinkingPicker({ mode, available, unavailableReason, onChange }:
   }, [open]);
 
   function openMenu() {
-    setHighlighted(Math.max(0, modes.indexOf(visibleMode as typeof modes[number])));
+    setHighlighted(Math.max(0, modes.indexOf(visibleMode)));
     setOpen(true);
   }
 
@@ -45,7 +44,7 @@ export function ThinkingPicker({ mode, available, unavailableReason, onChange }:
       event.preventDefault();
       setOpen(false);
       trigger.current?.focus();
-    } else if (event.target !== trigger.current || !available) {
+    } else if (event.target !== trigger.current || disabled || modes.length < 2) {
       return;
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
@@ -58,11 +57,11 @@ export function ThinkingPicker({ mode, available, unavailableReason, onChange }:
   }
 
   return <div className="thinking-picker-wrap" ref={root} onKeyDown={onKeyDown}>
-    <button ref={trigger} type="button" className="thinking-picker" aria-label="Thinking mode" aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={!available} onClick={() => open ? setOpen(false) : openMenu()}>
-      <span>Thinking: {visibleMode}</span><ChevronUp aria-hidden="true"/>
+    <button ref={trigger} type="button" className="thinking-picker" aria-label="Thinking mode" aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={disabled || modes.length < 2} onClick={() => open ? setOpen(false) : openMenu()}>
+      <span>Thinking: {visibleMode === "auto" ? "Auto" : visibleMode}</span><ChevronUp aria-hidden="true"/>
     </button>
     {open && <div className="model-picker-popover thinking-picker-popover" role="listbox" aria-label="Thinking modes">
-      {modes.map((option, index) => <button key={option} type="button" role="option" aria-selected={option === visibleMode} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(option)}><span>{option}</span>{option === visibleMode && <Check/>}</button>)}
+      {modes.map((option, index) => <button key={option} type="button" role="option" aria-selected={option === visibleMode} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(option)}><span>{option === "auto" ? "Auto" : option}</span>{option === visibleMode && <Check/>}</button>)}
     </div>}
   </div>;
 }

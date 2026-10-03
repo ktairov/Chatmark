@@ -25,7 +25,7 @@ vi.mock("./api", () => ({
     refreshOllamaModels: vi.fn(),
     providerModels: vi.fn(),
     modelContext: vi.fn(),
-    modelThinkingSupport: vi.fn(),
+    modelThinkingOptions: vi.fn(),
     deleteTag: vi.fn(),
     saveSettings: vi.fn(),
     setDefaultModel: vi.fn(),
@@ -128,7 +128,7 @@ beforeEach(() => {
   vi.mocked(api.refreshOllamaModels).mockResolvedValue([]);
   vi.mocked(api.workspaceStatus).mockResolvedValue(true);
   vi.mocked(api.modelContext).mockResolvedValue({allocated_context: null, model_limit: null});
-  vi.mocked(api.modelThinkingSupport).mockResolvedValue(true);
+  vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","off","low","medium","high"],known:true});
   vi.mocked(api.setDefaultModel).mockImplementation(async (providerId, model, pinned) => ({
     ...settingsFixture,
     default_provider: pinned ? providerId : null,
@@ -552,13 +552,37 @@ describe("asynchronous application state", () => {
   it("disables thinking for an Ollama model without the capability", async () => {
     const withThinking = {...first, thinking_mode: "medium"};
     vi.mocked(api.load).mockResolvedValue(withThinking);
-    vi.mocked(api.modelThinkingSupport).mockResolvedValue(false);
+    vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto"],known:true});
     await mount();
     const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
     expect(picker.disabled).toBe(true);
-    expect(picker.textContent).toContain("off");
+    expect(picker.textContent).toContain("Auto");
     expect(host.querySelector(".thinking-picker-popover")).toBeNull();
-    expect(api.modelThinkingSupport).toHaveBeenCalledWith("ollama", "old-model");
+    expect(api.modelThinkingOptions).toHaveBeenCalledWith("ollama", "old-model");
+  });
+  it("does not offer Off when a model requires thinking", async () => {
+    vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","low","medium","high"],known:true});
+    await mount();
+    const picker=host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
+    expect(picker.textContent).toContain("Auto");
+    await act(async()=>picker.click());
+    const modes=[...host.querySelectorAll<HTMLElement>('.thinking-picker-popover [role="option"]')].map(item=>item.textContent);
+    expect(modes).toEqual(["Auto","low","medium","high"]);
+    expect(modes).not.toContain("off");
+  });
+  it("falls back to Auto when an OpenAI model is absent from the local registry", async () => {
+    const unknown={...first,default_provider:"openai",default_model:"new-openai-model",thinking_mode:"off"};
+    vi.mocked(api.settings).mockResolvedValue({...settingsFixture,providers:[...settingsFixture.providers,{
+      ...settingsFixture.providers[0],id:"openai",name:"OpenAI",kind:"openai",local:false,models:["new-openai-model"],default_model:"new-openai-model",
+    }]});
+    vi.mocked(api.load).mockResolvedValue(unknown);
+    vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto"],known:false});
+    await mount();
+    expect(api.modelThinkingOptions).toHaveBeenCalledWith("openai","new-openai-model");
+    const picker=host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
+    expect(picker.disabled).toBe(true);
+    expect(picker.textContent).toContain("Auto");
+    expect(picker.title).toContain("unknown");
   });
   it("opens Thinking above the composer and changes the mode", async () => {
     await mount();
