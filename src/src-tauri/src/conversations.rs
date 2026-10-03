@@ -1565,6 +1565,9 @@ pub(crate) fn import_conversation(
     require_layout(&root)?;
     let markdown = fs::read_to_string(&source).map_err(|e| e.to_string())?;
     let meta = parse_meta(&markdown)?;
+    if meta.id.trim().is_empty() || meta.id == "." || meta.id == ".." || meta.id.contains(['/', '\\']) {
+        return Err("Imported conversation has an invalid ID.".into());
+    }
     if files(&root)?
         .iter()
         .filter_map(|path| fs::read_to_string(path).ok())
@@ -1581,13 +1584,21 @@ pub(crate) fn import_conversation(
         .unwrap_or("imported-chatmark.md");
     let target = unique_file(&root.join(directory), filename);
     atomic_write(&target, &markdown)?;
-    if let Some(workspace) = source_path.parent().and_then(Path::parent) {
-        let assets = workspace.join("assets").join(&meta.id);
-        if assets.is_dir() {
-            copy_asset_directory(&assets, &root.join("assets").join(&meta.id), None)?
-        }
+    if let Some(assets) = import_asset_directory(source_path, &meta.id) {
+        copy_asset_directory(&assets, &root.join("assets").join(&meta.id), None)?
     }
     Ok(meta)
+}
+
+fn import_asset_directory(source: &Path, id: &str) -> Option<PathBuf> {
+    let directory = source.parent()?;
+    let packaged = directory.join("assets").join(id);
+    if packaged.is_dir() { return Some(packaged); }
+    let workspace_section = directory.ancestors().find(|path| {
+        matches!(path.file_name().and_then(|name| name.to_str()), Some("chats" | "archive"))
+    })?;
+    let assets = workspace_section.parent()?.join("assets").join(id);
+    assets.is_dir().then_some(assets)
 }
 
 fn copy_asset_directory(
@@ -1741,6 +1752,86 @@ mod tests {
         assert!(meta.encrypted);
         assert!(!fs::read_to_string(path).unwrap().contains("private text"));
         assert_eq!(load_conversation(secret.meta.id, app.state(), app.state()).unwrap().messages[0].content, "private text");
+    }
+
+    #[test]
+    fn exported_conversation_with_attachment_imports_into_another_workspace() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_root = directory.path().join("source");
+        let target_root = directory.path().join("target");
+        let export_root = directory.path().join("export");
+        ensure_layout(&source_root).unwrap();
+        ensure_layout(&target_root).unwrap();
+        fs::create_dir(&export_root).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(source_root));
+        app.manage(UnlockedChats::default());
+        let chat = create_conversation(NewConversation {
+            title: Some("With attachment".into()), parent_conversation_id: None,
+            forked_from_message_id: None, default_provider: None, default_model: None,
+            system_prompt: None, folder: "".into(), tags: vec![],
+        }, app.state()).unwrap();
+        let source = directory.path().join("diagram.txt");
+        fs::write(&source, b"portable attachment").unwrap();
+        let attachment = crate::attachments::attach_file(
+            chat.meta.id.clone(), source.to_string_lossy().into_owned(), true,
+            app.state(), app.state(),
+        ).unwrap();
+        append_message(chat.meta.id.clone(), NewMessage {
+            role: MessageRole::User, content: "See attachment".into(), author: None,
+            provider: None, model: None, thinking_mode: None,
+            attachments: vec![attachment], interrupted: false, error: None,
+        }, app.state(), app.state()).unwrap();
+        let exported = export_conversation(
+            chat.meta.id.clone(), export_root.to_string_lossy().into_owned(), false,
+            app.state(), app.state(),
+        ).unwrap();
+        assert!(export_root.join("assets").join(&chat.meta.id).join("diagram.txt").exists());
+
+        app.state::<WorkspaceState>().set_root(target_root.clone()).unwrap();
+        import_conversation(exported, app.state()).unwrap();
+        let imported = load_conversation(chat.meta.id, app.state(), app.state()).unwrap();
+        assert_eq!(imported.messages[0].content, "See attachment");
+        assert_eq!(fs::read(target_root.join(&imported.messages[0].attachments[0].path)).unwrap(), b"portable attachment");
+    }
+
+    #[test]
+    fn import_from_nested_chats_folder_finds_workspace_assets() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_root = directory.path().join("source");
+        let target_root = directory.path().join("target");
+        ensure_layout(&source_root).unwrap();
+        ensure_layout(&target_root).unwrap();
+        fs::create_dir_all(source_root.join("chats/Projects/Research")).unwrap();
+        let mut chat = sample();
+        chat.meta.folder = "Projects/Research".into();
+        chat.messages[0].attachments = vec![Attachment {
+            id: "attachment-1".into(), name: "note.txt".into(), kind: "file".into(),
+            path: "assets/chat-1/note.txt".into(), copied: true,
+        }];
+        let source = conversation_path(&source_root, &chat);
+        atomic_write(&source, &render(&chat).unwrap()).unwrap();
+        fs::create_dir_all(source_root.join("assets/chat-1")).unwrap();
+        fs::write(source_root.join("assets/chat-1/note.txt"), b"nested asset").unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(target_root.clone()));
+        import_conversation(source.to_string_lossy().into_owned(), app.state()).unwrap();
+        assert_eq!(fs::read(target_root.join("assets/chat-1/note.txt")).unwrap(), b"nested asset");
+    }
+
+    #[test]
+    fn import_rejects_id_that_could_escape_assets_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("workspace");
+        ensure_layout(&root).unwrap();
+        let source = directory.path().join("malicious.md");
+        let mut chat = sample();
+        chat.meta.id = "../../outside".into();
+        atomic_write(&source, &render(&chat).unwrap()).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(root.clone()));
+        assert!(import_conversation(source.to_string_lossy().into_owned(), app.state()).is_err());
+        assert!(files(&root).unwrap().is_empty());
     }
 
     #[test]
