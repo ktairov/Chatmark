@@ -39,7 +39,7 @@ export function ContextPanel({ conversation, provider, generationActive, close, 
 
   return <aside className="context-panel">
     <header><div><strong>Model context</strong><span>Preview and exclusions</span></div><button className="icon" aria-label="Close context" onClick={close}><X/></button></header>
-    <div className="context-stat"><span>Estimated context</span><strong>{estimate.toLocaleString()} / {limit?.toLocaleString() || "Unknown"}</strong></div>
+    <div className="context-stat"><span>Estimated context</span><strong>{estimate.toLocaleString()}{limit ? ` / ${limit.toLocaleString()}` : ""}</strong></div>
     <div className="context-limit-source">{loading ? "Checking Ollama…" : `Context window: ${source}`}
       {ollama && <button type="button" title="Refresh Ollama context" aria-label="Refresh context" onClick={() => setRefresh(value => value + 1)}><RefreshCw/></button>}
     </div>

@@ -287,11 +287,18 @@ describe("asynchronous application state", () => {
     await mount();
     const picker = host.querySelector<HTMLButtonElement>(".model-picker")!;
     expect(picker.textContent).toContain("GPT-4");
-    expect(picker.title).toContain(model);
+    expect(picker.title).not.toContain(model);
     await act(async () => picker.click());
     const option = host.querySelector<HTMLButtonElement>('.model-picker-option[role="option"]')!;
     expect(option.textContent).toContain("GPT-4");
-    expect(option.textContent).toContain(model);
+    expect(option.textContent).not.toContain(model);
+    expect(option.querySelector("small")).toBeNull();
+  });
+  it("shows a model ID only when no human-readable name is available", async () => {
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('.composer button[aria-label="Provider and model"]')!.click());
+    const option = host.querySelector<HTMLButtonElement>('.composer .model-picker-option[role="option"]')!;
+    expect(option.textContent).toContain("old-model");
   });
   it("scrolls to the latest message when opening another conversation", async () => {
     await mount();
