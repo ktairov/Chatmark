@@ -1,5 +1,17 @@
 // remark-math parses dollar delimiters, while models also commonly emit LaTeX
 // \(...\) and \[...\]. Convert only complete pairs outside Markdown code.
+function isCurrencyDollar(source: string, index: number): boolean {
+  if (source[index - 1] === "\\" || source[index - 1] === "$") return false;
+  const amount = /^\$\d[\d,.]*/.exec(source.slice(index));
+  if (!amount) return false;
+  const remainder = source.slice(index + amount[0].length);
+  if (remainder.startsWith("$") || /^[a-zA-Z]+\$/.test(remainder)) return false;
+  const next = remainder.trimStart();
+  if (/^[+\-*/=^_{}\\([%]/.test(next)) return false;
+  if (/^[<>]/.test(next) && !/^<br\s*\/?\s*>/i.test(next)) return false;
+  return true;
+}
+
 function normalizeSegment(source: string): string {
   let result = "";
   let codeTicks = 0;
@@ -12,6 +24,11 @@ function normalizeSegment(source: string): string {
       else if (count === codeTicks) codeTicks = 0;
       result += source.slice(index, end);
       index = end;
+      continue;
+    }
+    if (!codeTicks && source[index] === "$" && isCurrencyDollar(source, index)) {
+      result += "\\$";
+      index++;
       continue;
     }
     const opener = source.slice(index, index + 2);

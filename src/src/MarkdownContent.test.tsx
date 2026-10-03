@@ -55,4 +55,21 @@ describe("message Markdown",()=>{
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toContain("<img");
   });
+  it("keeps currency amounts from swallowing table breaks as math",()=>{
+    const html=render("| Key Questions |\n| --- |\n| • **Market cap > $5 bn?** <br> • **Free cash flow > $5 bn?** <br> • ROIC > 10%? |");
+    expect(html.match(/<br\/>/g)).toHaveLength(2);
+    expect(html).toContain("Market cap &gt; $5 bn?");
+    expect(html).toContain("Free cash flow &gt; $5 bn?");
+    expect(html).not.toContain('class="katex"');
+  });
+  it("still renders dollar-delimited numeric formulas",()=>{
+    const html=render("Calculate $5 + 2 = 7$, $5x$, and $5 (x+1)$.");
+    expect(html.match(/class="katex"/g)).toHaveLength(3);
+  });
+  it("keeps currency amounts and code samples readable",()=>{
+    const html=render("The price is $5 and the budget is $10. Code: `$5`.");
+    expect(html).toContain("$5 and the budget is $10");
+    expect(html).toContain("<code>$5</code>");
+    expect(html).not.toContain('class="katex"');
+  });
 });
