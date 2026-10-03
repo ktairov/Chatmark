@@ -43,4 +43,16 @@ describe("message Markdown",()=>{
     expect(html).toContain("Partial fractions");
     expect(html).not.toContain("katex-error");
   });
+  it("renders br tags as line breaks inside table cells only",()=>{
+    const html=render("| Step | Questions |\n| --- | --- |\n| 1 | First?<br>Second?<br />Third?<BR/>Fourth? |\n\nOutside <br> stays literal.\n\n`<br>` stays code.");
+    expect(html).toMatch(/First\?<br\/>\s*Second\?<br\/>\s*Third\?<br\/>\s*Fourth\?/);
+    expect(html).toContain("Outside &lt;br&gt; stays literal.");
+    expect(html).toContain("<code>&lt;br&gt;</code>");
+  });
+  it("does not render arbitrary HTML in table cells",()=>{
+    const html=render("| Text |\n| --- |\n| Safe<br><img src=x onerror=alert(1)> | ");
+    expect(html).toContain("Safe<br/>");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).not.toContain("<img");
+  });
 });

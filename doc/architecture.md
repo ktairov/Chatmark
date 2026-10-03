@@ -21,7 +21,7 @@ Markdown workspace, settings.json, API провайдеров
 | [App.tsx](../src/src/App.tsx) | Состояние приложения, sidebar, диалоги, настройки, MessageCard, генерация, события и обработчики действий |
 | [api.ts](../src/src/api.ts) | Типизированные обёртки Tauri invoke/listen и системных диалогов |
 | [model.ts](../src/src/model.ts) | TypeScript-модель, дерево веток, видимые сообщения, редактирование и оценки контекста |
-| [MarkdownContent.tsx](../src/src/MarkdownContent.tsx) | Общий Markdown-рендерер с GFM, remark-math и KaTeX |
+| [MarkdownContent.tsx](../src/src/MarkdownContent.tsx) | Общий Markdown-рендерер с GFM, remark-math и KaTeX; безопасный перенос `<br>` в ячейках таблиц |
 | [useConversationSearch.ts](../src/src/hooks/useConversationSearch.ts) | Debounce поиска и игнорирование результатов устаревшего запроса/workspace |
 | [providerModels.ts](../src/src/services/providerModels.ts) | Слияние фонового каталога моделей без замены остальных настроек |
 | [ProviderSettings.tsx](../src/src/ProviderSettings.tsx) | Отдельная конфигурация подключения и поиск/выбор моделей из временного каталога |
