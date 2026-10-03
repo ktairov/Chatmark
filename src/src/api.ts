@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
 import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, ProviderInput, ProviderModelOption, SettingsInput } from "./model";
 
 export type ModelCatalog = {provider_id:string;models:string[]};
@@ -15,6 +16,10 @@ export const api={
   saveSettings:(input:SettingsInput)=>invoke<AppSettings>("save_settings",{input}),
   setDefaultModel:(providerId:string,model:string,pinned:boolean)=>invoke<AppSettings>("set_default_model",{providerId,model,pinned}),
   switchWorkspace:(path:string)=>invoke<AppSettings>("switch_workspace",{path}),
+  createWorkspace:(parent:string,name:string)=>invoke<AppSettings>("create_workspace",{parent,name}),
+  forgetWorkspace:(path:string)=>invoke<AppSettings>("forget_workspace",{path}),
+  showWorkspace:(path:string)=>openPath(path),
+  workspaceStatus:(path:string)=>invoke<boolean>("workspace_status",{path}),
   exportSettings:(directory:string)=>invoke<string>("export_settings",{directory}),
   list:()=>invoke<ConversationMeta[]>("list_conversations"),
   folders:()=>invoke<FolderEntry[]>("list_conversation_folders"),
@@ -60,8 +65,8 @@ export const api={
   chooseExportFolder:async()=>{const selected=await open({directory:true,multiple:false,title:"Export conversation"});return typeof selected==="string"?selected:null},
   exit:()=>invoke<void>("exit_app"),
   hide:()=>invoke<void>("hide_main_window"),
-  chooseWorkspace:async(current?:string)=>{
-    const selected=await open({directory:true,multiple:false,defaultPath:current,title:"Choose Chatmark workspace"});
+  chooseWorkspace:async(current?:string,title="Open Chatmark workspace")=>{
+    const selected=await open({directory:true,multiple:false,defaultPath:current,title});
     return typeof selected==="string"?selected:null;
   },
 };

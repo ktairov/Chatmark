@@ -30,8 +30,8 @@ use providers::{
     GenerationState,
 };
 use settings::{
-    export_settings, get_settings, save_settings, set_default_model, switch_workspace,
-    SettingsWriteState,
+    create_workspace, export_settings, forget_workspace, get_settings, save_settings,
+    set_default_model, switch_workspace, workspace_status, SettingsWriteState,
 };
 use state::{LifecycleState, WorkspaceState};
 
@@ -120,6 +120,9 @@ pub fn run() {
             change_conversation_password,
             remove_conversation_encryption,
             switch_workspace,
+            create_workspace,
+            forget_workspace,
+            workspace_status,
             hide_main_window,
             exit_app
         ])

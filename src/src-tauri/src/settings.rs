@@ -246,6 +246,22 @@ fn default_root(app: &AppHandle) -> PathBuf {
         .join("ChatmarkData")
 }
 
+fn existing_workspace(path: &str) -> Result<PathBuf, String> {
+    let root = Path::new(path).canonicalize().map_err(|_| {
+        "Workspace folder is unavailable. Locate it again or remove it from the list.".to_string()
+    })?;
+    if !root.is_dir() {
+        return Err("Workspace path is not a folder.".into());
+    }
+    if !root.join("chats").is_dir() || !root.join("archive").is_dir() {
+        return Err(
+            "This folder is not a Chatmark workspace. Use Create Workspace for a new folder."
+                .into(),
+        );
+    }
+    Ok(root)
+}
+
 fn defaults(app: &AppHandle) -> StoredSettings {
     let workspace_root = default_root(app).to_string_lossy().into_owned();
     StoredSettings {
@@ -336,7 +352,9 @@ fn view(settings: &StoredSettings) -> SettingsView {
 pub(crate) fn initialize(app: &AppHandle) -> Result<PathBuf, String> {
     let settings = read(app)?;
     let root = PathBuf::from(&settings.workspace_root);
-    ensure_layout(&root)?;
+    if !settings_path(app)?.exists() {
+        ensure_layout(&root)?;
+    }
     if !settings_path(app)?.exists() {
         write(app, &settings)?;
     }
@@ -475,10 +493,7 @@ pub(crate) fn save_settings(
         .lock()
         .map_err(|_| "Settings lock is unavailable.")?;
     let previous = read(&app)?;
-    let root = Path::new(&input.workspace_root)
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(&input.workspace_root));
-    ensure_layout(&root)?;
+    let root = existing_workspace(&input.workspace_root)?;
     let providers: Vec<_> = input
         .providers
         .into_iter()
@@ -620,10 +635,7 @@ pub(crate) fn switch_workspace(
         .lock()
         .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
-    let root = Path::new(&path)
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(&path));
-    ensure_layout(&root)?;
+    let root = existing_workspace(&path)?;
     let root_string = root.to_string_lossy().into_owned();
     settings.workspace_root = root_string.clone();
     if !settings.workspace_roots.contains(&root_string) {
@@ -637,9 +649,81 @@ pub(crate) fn switch_workspace(
     Ok(view(&settings))
 }
 
+#[tauri::command]
+pub(crate) fn create_workspace(
+    parent: String,
+    name: String,
+    app: AppHandle,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
+    writes: State<SettingsWriteState>,
+) -> Result<SettingsView, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err("Enter a folder name without path separators.".into());
+    }
+    let parent = Path::new(&parent)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if !parent.is_dir() {
+        return Err("Choose an existing parent folder.".into());
+    }
+    let root = parent.join(name);
+    fs::create_dir(&root).map_err(|e| format!("Could not create workspace folder: {e}"))?;
+    ensure_layout(&root)?;
+    switch_workspace(
+        root.to_string_lossy().into_owned(),
+        app,
+        state,
+        unlocks,
+        writes,
+    )
+}
+
+#[tauri::command]
+pub(crate) fn forget_workspace(
+    path: String,
+    app: AppHandle,
+    writes: State<SettingsWriteState>,
+) -> Result<SettingsView, String> {
+    let _guard = writes
+        .0
+        .lock()
+        .map_err(|_| "Settings lock is unavailable.")?;
+    let mut settings = read(&app)?;
+    if path == settings.workspace_root {
+        return Err("Switch to another workspace before removing this one from the list.".into());
+    }
+    settings.workspace_roots.retain(|root| root != &path);
+    write(&app, &settings)?;
+    Ok(view(&settings))
+}
+
+#[tauri::command]
+pub(crate) fn workspace_status(path: String) -> Result<bool, String> {
+    Ok(existing_workspace(&path).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_workspace_does_not_create_missing_directories() {
+        let parent = tempfile::tempdir().unwrap();
+        let absent = parent.path().join("absent");
+        assert!(existing_workspace(absent.to_str().unwrap()).is_err());
+        assert!(!absent.exists());
+        let unrelated = parent.path().join("unrelated");
+        fs::create_dir(&unrelated).unwrap();
+        assert!(existing_workspace(unrelated.to_str().unwrap()).is_err());
+        assert!(!unrelated.join("chats").exists());
+        ensure_layout(&unrelated).unwrap();
+        assert_eq!(
+            existing_workspace(unrelated.to_str().unwrap()).unwrap(),
+            unrelated.canonicalize().unwrap()
+        );
+    }
 
     fn connection() -> ProviderConnection {
         ProviderConnection {

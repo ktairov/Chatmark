@@ -31,6 +31,11 @@ vi.mock("./api", () => ({
     create: vi.fn(),
     fork: vi.fn(),
     switchWorkspace: vi.fn(),
+    createWorkspace: vi.fn(),
+    forgetWorkspace: vi.fn(),
+    showWorkspace: vi.fn(),
+    workspaceStatus: vi.fn(),
+    chooseWorkspace: vi.fn(),
     save: vi.fn(),
     append: vi.fn(),
     attach: vi.fn(),
@@ -118,6 +123,7 @@ beforeEach(() => {
     structuredClone(id === "second" ? second : first),
   );
   vi.mocked(api.refreshOllamaModels).mockResolvedValue([]);
+  vi.mocked(api.workspaceStatus).mockResolvedValue(true);
   vi.mocked(api.modelContext).mockResolvedValue({allocated_context: null, model_limit: null});
   vi.mocked(api.modelThinkingSupport).mockResolvedValue(true);
   vi.mocked(api.setDefaultModel).mockImplementation(async (providerId, model, pinned) => ({
@@ -784,6 +790,73 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".markdown")).toBeNull();
     expect(host.querySelector(".no-selection")).not.toBeNull();
     expect(localStorage.getItem("chatmark-active-conversation")).toBeNull();
+  });
+  it("keeps the current workspace and conversation when switching fails", async () => {
+    await mount();
+    vi.mocked(api.switchWorkspace).mockRejectedValue(new Error("Workspace folder is unavailable"));
+    await act(async()=>{
+      const picker=host.querySelector<HTMLSelectElement>('[aria-label="Workspace"]')!;
+      picker.value="/workspace/two";
+      picker.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    expect(host.querySelector(".markdown")?.textContent).toContain(first.messages[0].content);
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="Workspace"]')?.value).toBe("/workspace/one");
+    expect(host.querySelector(".toast")?.textContent).toContain("unavailable");
+  });
+  it("rolls back when the new workspace cannot be loaded", async () => {
+    await mount();
+    vi.mocked(api.switchWorkspace).mockImplementation(async path=>({...settingsFixture,workspace_root:path}));
+    vi.mocked(api.list).mockRejectedValueOnce(new Error("Cannot read chats"));
+    await act(async()=>{
+      const picker=host.querySelector<HTMLSelectElement>('[aria-label="Workspace"]')!;
+      picker.value="/workspace/two";
+      picker.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    expect(api.switchWorkspace).toHaveBeenNthCalledWith(2,"/workspace/one");
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("First conversation");
+    expect(host.querySelector(".toast")?.textContent).toContain("Cannot read chats");
+  });
+  it("restores the last conversation and folder for each workspace", async () => {
+    localStorage.setItem("chatmark-workspace-state:%2Fworkspace%2Ftwo",JSON.stringify({activeId:"second",folder:"Projects",archive:false}));
+    await mount();
+    vi.mocked(api.switchWorkspace).mockResolvedValue({...settingsFixture,workspace_root:"/workspace/two"});
+    await act(async()=>{
+      const picker=host.querySelector<HTMLSelectElement>('[aria-label="Workspace"]')!;
+      picker.value="/workspace/two";
+      picker.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Second conversation");
+    expect(JSON.parse(localStorage.getItem("chatmark-workspace-state:%2Fworkspace%2Fone")||"null")?.activeId).toBe("first");
+  });
+  it("manages workspaces without deleting their data", async () => {
+    await mount();
+    vi.mocked(api.forgetWorkspace).mockResolvedValue({...settingsFixture,workspace_roots:["/workspace/one"]});
+    await act(async()=>host.querySelector<HTMLButtonElement>('[title="Manage workspaces"]')!.click());
+    const dialog=host.querySelector<HTMLElement>(".workspace-manager")!;
+    expect(dialog.textContent).toContain("/workspace/two");
+    await act(async()=>{
+      const row=[...dialog.querySelectorAll(".workspace-manager-row")].find(item=>item.textContent?.includes("/workspace/two"))!;
+      [...row.querySelectorAll("button")].find(button=>button.textContent==="Remove")!.click();
+    });
+    expect(api.forgetWorkspace).toHaveBeenCalledWith("/workspace/two");
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+  it("creates a workspace through the dedicated action", async () => {
+    await mount();
+    vi.mocked(api.createWorkspace).mockResolvedValue({...settingsFixture,workspace_root:"/workspace/New"});
+    vi.mocked(api.list).mockResolvedValue([]);
+    await act(async()=>host.querySelector<HTMLButtonElement>('[title="Manage workspaces"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button=>button.textContent==="Create Workspace…")!.click());
+    const dialog=host.querySelector<HTMLElement>(".workspace-manager")!;
+    const fields=dialog.querySelectorAll<HTMLInputElement>("input");
+    await act(async()=>{
+      for(const [input,value] of [[fields[0],"/workspace"],[fields[1],"New"]] as const){
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+    });
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button=>button.textContent==="Create Workspace")!.click());
+    expect(api.createWorkspace).toHaveBeenCalledWith("/workspace","New");
   });
   it("ignores old workspace search results even when the query stays the same", async () => {
     await mount();

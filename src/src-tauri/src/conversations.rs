@@ -342,6 +342,14 @@ pub(crate) fn ensure_layout(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn require_layout(root: &Path) -> Result<(), String> {
+    if root.is_dir() && root.join("chats").is_dir() && root.join("archive").is_dir() {
+        Ok(())
+    } else {
+        Err("Workspace folder is unavailable or incomplete. Choose another workspace or locate this one again.".into())
+    }
+}
+
 fn slug(title: &str) -> String {
     let mut value = String::new();
     let mut dash = false;
@@ -724,7 +732,7 @@ pub(crate) fn list_conversations(
     state: State<WorkspaceState>,
 ) -> Result<Vec<ConversationMeta>, String> {
     let root = state.root()?;
-    ensure_layout(&root)?;
+    require_layout(&root)?;
     let mut result: Vec<_> = files(&root)?
         .into_iter()
         .filter_map(|path| {
@@ -780,7 +788,7 @@ pub(crate) fn list_conversation_folders(
     state: State<WorkspaceState>,
 ) -> Result<Vec<FolderEntry>, String> {
     let root = state.root()?;
-    ensure_layout(&root)?;
+    require_layout(&root)?;
     let base = root.join("chats");
     let mut result = vec![];
     collect_folders(&base, &base, &mut result)?;
@@ -795,7 +803,7 @@ pub(crate) fn create_conversation_folder(
     state: State<WorkspaceState>,
 ) -> Result<FolderEntry, String> {
     let root = state.root()?;
-    ensure_layout(&root)?;
+    require_layout(&root)?;
     let parent = validate_folder_path(&parent)?;
     let name = validate_folder_name(&name)?;
     let path = root.join("chats").join(parent).join(name);
@@ -1163,7 +1171,7 @@ pub(crate) fn create_conversation(
     state: State<WorkspaceState>,
 ) -> Result<Conversation, String> {
     let root = state.root()?;
-    ensure_layout(&root)?;
+    require_layout(&root)?;
     let timestamp = now();
     let conversation = Conversation {
         meta: ConversationMeta {
@@ -1341,7 +1349,9 @@ fn branch_title(content: &str, message_number: usize) -> String {
         normalized
     } else {
         let prefix: String = normalized.chars().take(47).collect();
-        let end = prefix.rfind(' ').filter(|position| prefix[..*position].chars().count() >= 24);
+        let end = prefix
+            .rfind(' ')
+            .filter(|position| prefix[..*position].chars().count() >= 24);
         format!("{}…", prefix[..end.unwrap_or(prefix.len())].trim_end())
     }
 }
@@ -1552,7 +1562,7 @@ pub(crate) fn import_conversation(
     state: State<WorkspaceState>,
 ) -> Result<ConversationMeta, String> {
     let root = state.root()?;
-    ensure_layout(&root)?;
+    require_layout(&root)?;
     let markdown = fs::read_to_string(&source).map_err(|e| e.to_string())?;
     let meta = parse_meta(&markdown)?;
     if files(&root)?
@@ -1689,20 +1699,31 @@ mod tests {
         ensure_layout(temp.path()).unwrap();
         let mut conversation = sample();
         conversation.meta.archived = true;
-        atomic_write(&conversation_path(temp.path(), &conversation), &render(&conversation).unwrap()).unwrap();
-        let result = append_to_root(temp.path(), &conversation.meta.id, NewMessage {
-            role: MessageRole::User,
-            content: "Should not be saved".into(),
-            author: None,
-            provider: None,
-            model: None,
-            thinking_mode: None,
-            attachments: vec![],
-            interrupted: false,
-            error: None,
-        });
+        atomic_write(
+            &conversation_path(temp.path(), &conversation),
+            &render(&conversation).unwrap(),
+        )
+        .unwrap();
+        let result = append_to_root(
+            temp.path(),
+            &conversation.meta.id,
+            NewMessage {
+                role: MessageRole::User,
+                content: "Should not be saved".into(),
+                author: None,
+                provider: None,
+                model: None,
+                thinking_mode: None,
+                attachments: vec![],
+                interrupted: false,
+                error: None,
+            },
+        );
         assert!(result.unwrap_err().contains("Restore the conversation"));
-        assert_eq!(load_from_root(temp.path(), &conversation.meta.id).unwrap(), conversation);
+        assert_eq!(
+            load_from_root(temp.path(), &conversation.meta.id).unwrap(),
+            conversation
+        );
     }
 
     #[test]
@@ -1712,16 +1733,23 @@ mod tests {
         let mut meta = sample().meta;
         meta.encrypted = true;
         let original_body = "```chatmark-encrypted\nopaque-ciphertext\n```\n";
-        write_raw(&conversation_path_for_meta(temp.path(), &meta), &meta, original_body).unwrap();
+        write_raw(
+            &conversation_path_for_meta(temp.path(), &meta),
+            &meta,
+            original_body,
+        )
+        .unwrap();
 
         set_archive_status_in_root(temp.path(), &meta.id, true).unwrap();
-        let (archived_path, archived_meta, archived_body) = raw_for_id(temp.path(), &meta.id).unwrap();
+        let (archived_path, archived_meta, archived_body) =
+            raw_for_id(temp.path(), &meta.id).unwrap();
         assert!(archived_path.starts_with(temp.path().join("archive")));
         assert!(archived_meta.archived);
         assert_eq!(archived_body.trim_start_matches('\n'), original_body);
 
         set_archive_status_in_root(temp.path(), &meta.id, false).unwrap();
-        let (restored_path, restored_meta, restored_body) = raw_for_id(temp.path(), &meta.id).unwrap();
+        let (restored_path, restored_meta, restored_body) =
+            raw_for_id(temp.path(), &meta.id).unwrap();
         assert!(restored_path.starts_with(temp.path().join("chats")));
         assert!(!restored_meta.archived);
         assert_eq!(restored_body.trim_start_matches('\n'), original_body);
@@ -1843,10 +1871,17 @@ mod tests {
     #[test]
     fn branch_title_comes_from_the_selected_message() {
         assert_eq!(branch_title("четыре", 4), "четыре");
-        assert_eq!(branch_title("  First line\n  second line  ", 2), "First line second line");
+        assert_eq!(
+            branch_title("  First line\n  second line  ", 2),
+            "First line second line"
+        );
         assert_eq!(branch_title("   ", 5), "Branch at message 5");
         assert_eq!(branch_title(&"я".repeat(80), 1).chars().count(), 48);
-        assert!(branch_title("This is a somewhat longer message whose ending should be shortened", 1).ends_with('…'));
+        assert!(branch_title(
+            "This is a somewhat longer message whose ending should be shortened",
+            1
+        )
+        .ends_with('…'));
     }
 
     #[test]
