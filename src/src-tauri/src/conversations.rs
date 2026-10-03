@@ -433,16 +433,36 @@ pub(crate) fn migrate_workspace_layout(root: &Path) -> Result<(), String> {
     ensure_layout(root)?;
     let backups = root.join(".chatmark/legacy-backups");
     if root.join("chats").is_dir() {
+        let legacy_chats = root.join("chats");
+        let entries = fs::read_dir(&legacy_chats)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        for entry in &entries {
+            if !entry.file_name().to_string_lossy().starts_with('.') {
+                let target = root.join(entry.file_name());
+                if fs::symlink_metadata(&target).is_ok() {
+                    return Err(format!("Workspace migration found a conflicting path: {}", target.display()));
+                }
+            }
+        }
         move_legacy_backups(&root.join("chats"), &backups.join("chats"))?;
-        for entry in fs::read_dir(root.join("chats")).map_err(|e| e.to_string())? {
+        for entry in fs::read_dir(&legacy_chats).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                let legacy_files = root.join(".chatmark/legacy-workspace-files/chats");
+                fs::create_dir_all(&legacy_files).map_err(|e| e.to_string())?;
+                let target = unique_file(&legacy_files, &entry.file_name().to_string_lossy());
+                fs::rename(entry.path(), target).map_err(|e| e.to_string())?;
+                continue;
+            }
             let target = root.join(entry.file_name());
             if fs::symlink_metadata(&target).is_ok() {
                 return Err(format!("Workspace migration found a conflicting path: {}", target.display()));
             }
             fs::rename(entry.path(), target).map_err(|e| e.to_string())?;
         }
-        fs::remove_dir(root.join("chats")).map_err(|e| e.to_string())?;
+        fs::remove_dir(legacy_chats).map_err(|e| e.to_string())?;
     }
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -2354,6 +2374,31 @@ mod tests {
         assert!(migrate_workspace_layout(root).is_err());
         assert_eq!(fs::read(root.join("chats/Projects/old.md")).unwrap(), b"legacy conversation");
         assert_eq!(fs::read(root.join("Projects/new.md")).unwrap(), b"current conversation");
+    }
+
+    #[test]
+    fn partially_migrated_workspace_preserves_finder_metadata_and_finishes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("chats/Some")).unwrap();
+        fs::create_dir_all(archive_dir(root)).unwrap();
+        fs::create_dir_all(assets_dir(root)).unwrap();
+        fs::write(root.join(".chatmark/layout-version"), b"1\n").unwrap();
+        fs::write(root.join(".DS_Store"), b"root metadata").unwrap();
+        fs::write(root.join("chats/.DS_Store"), b"old metadata").unwrap();
+        fs::write(root.join("already-moved.md"), b"moved conversation").unwrap();
+        fs::write(root.join("chats/still-here.md"), b"remaining conversation").unwrap();
+        fs::write(root.join("chats/Some/nested.md"), b"nested conversation").unwrap();
+
+        migrate_workspace_layout(root).unwrap();
+        migrate_workspace_layout(root).unwrap();
+        assert!(!root.join("chats").exists());
+        assert_eq!(fs::read(root.join(".DS_Store")).unwrap(), b"root metadata");
+        assert_eq!(fs::read(root.join(".chatmark/legacy-workspace-files/chats/.DS_Store")).unwrap(), b"old metadata");
+        assert_eq!(fs::read(root.join("already-moved.md")).unwrap(), b"moved conversation");
+        assert_eq!(fs::read(root.join("still-here.md")).unwrap(), b"remaining conversation");
+        assert_eq!(fs::read(root.join("Some/nested.md")).unwrap(), b"nested conversation");
+        assert_eq!(fs::read_to_string(root.join(".chatmark/layout-version")).unwrap(), "2\n");
     }
 
     #[test]
