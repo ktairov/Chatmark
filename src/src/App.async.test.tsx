@@ -43,6 +43,7 @@ vi.mock("./api", () => ({
     readImageAttachment: vi.fn(),
     chooseAttachment: vi.fn(),
     generate: vi.fn(),
+    compact: vi.fn(),
     encrypt: vi.fn(),
     unlock: vi.fn(),
     lock: vi.fn(),
@@ -461,6 +462,35 @@ describe("asynchronous application state", () => {
     await act(async () => sendButton.click());
     expect(api.continueReply).toHaveBeenCalledWith("first", "answer");
     expect(api.append).not.toHaveBeenCalled();
+  });
+  it("asks before compacting an encrypted chat with its actual remote provider", async () => {
+    const secured=structuredClone(first);
+    secured.encrypted=true;
+    secured.default_provider="remote";
+    secured.default_model="remote-model";
+    secured.messages.push({...secured.messages[0],id:"second-message",role:"assistant",content:"Response"});
+    vi.mocked(api.settings).mockResolvedValue({...settingsFixture,providers:[...settingsFixture.providers,{
+      ...settingsFixture.providers[0],id:"remote",name:"Remote service",kind:"openai",local:false,
+      models:["remote-model"],default_model:"remote-model",
+    }]});
+    vi.mocked(api.list).mockResolvedValue([secured]);
+    vi.mocked(api.load).mockResolvedValue(secured);
+    vi.mocked(api.unlock).mockResolvedValue(secured);
+    vi.mocked(api.compact).mockResolvedValue(secured);
+    const confirm=vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm",confirm);
+    await mount();
+    await unlockCurrentConversation();
+    const selectButtons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    expect(selectButtons).toHaveLength(2);
+    await act(async()=>selectButtons[0].click());
+    await act(async()=>selectButtons[1].click());
+    const compact=host.querySelector<HTMLButtonElement>(".compact-bar .primary")!;
+    await act(async()=>compact.click());
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Remote service"));
+    expect(api.compact).not.toHaveBeenCalled();
+    await act(async()=>compact.click());
+    expect(api.compact).toHaveBeenCalledWith("first",["first-message","second-message"]);
   });
   it("disables thinking for an Ollama model without the capability", async () => {
     const withThinking = {...first, thinking_mode: "medium"};
