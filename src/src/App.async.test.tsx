@@ -157,7 +157,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Add to chat"))!.click());
     const file=new File([new Uint8Array([137,80,78,71,13,10,26,10])],"screenshot.png",{type:"image/png"});
     const paste=new Event("paste",{bubbles:true,cancelable:true});
     Object.defineProperty(paste,"clipboardData",{value:{items:[{kind:"file",type:"image/png",getAsFile:()=>file}],getData:()=>""}});
@@ -230,9 +230,9 @@ describe("asynchronous application state", () => {
   it("uses the selected send mode for Command-Enter without running it on selection", async () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
-    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Respond");
+    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Send + reply");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Add to chat"))!.click());
     expect(api.append).not.toHaveBeenCalled();
     expect(host.querySelector<HTMLButtonElement>(".send-primary")?.disabled).toBe(true);
     expect(host.querySelector(".send-actions")?.classList.contains("send-actions-disabled")).toBe(true);
@@ -359,9 +359,9 @@ describe("asynchronous application state", () => {
       input.dispatchEvent(new Event("input", {bubbles: true}));
     });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Add to chat"))!.click());
     const sendButton = host.querySelector<HTMLButtonElement>(".send-primary")!;
-    expect(sendButton.textContent).toBe("Send only");
+    expect(sendButton.textContent).toBe("Add to chat");
     expect(sendButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-send");
     expect(api.append).not.toHaveBeenCalled();
     await act(async () => sendButton.click());
@@ -369,9 +369,9 @@ describe("asynchronous application state", () => {
     expect(api.generate).not.toHaveBeenCalled();
     expect(host.querySelector(".messages")?.textContent).toContain("Saved for later");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Continue")!.click());
-    expect(sendButton.textContent).toBe("Continue");
-    expect(sendButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-rotate-ccw");
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Get reply")!.click());
+    expect(sendButton.textContent).toBe("Get reply");
+    expect(sendButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-sparkles");
     expect(api.generate).not.toHaveBeenCalled();
     await act(async () => sendButton.click());
     expect(api.generate).toHaveBeenCalledWith("first");
@@ -384,10 +384,10 @@ describe("asynchronous application state", () => {
     vi.mocked(api.continueReply).mockResolvedValue(answered);
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Continue")!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Continue reply")!.click());
     expect(api.continueReply).not.toHaveBeenCalled();
     const sendButton = host.querySelector<HTMLButtonElement>(".send-primary")!;
-    expect(sendButton.textContent).toBe("Continue");
+    expect(sendButton.textContent).toBe("Continue reply");
     await act(async () => sendButton.click());
     expect(api.continueReply).toHaveBeenCalledWith("first", "answer");
     expect(api.append).not.toHaveBeenCalled();
