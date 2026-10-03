@@ -12,6 +12,8 @@ import {
 import type { Conversation, ConversationMeta } from "./model";
 import type { ModelCatalog } from "./api";
 
+const menuHarness=vi.hoisted(()=>({handler:null as ((action:string)=>void)|null}));
+
 vi.mock("./api", () => ({
   api: {
     settings: vi.fn(),
@@ -43,11 +45,12 @@ vi.mock("./api", () => ({
     stop: vi.fn(),
     pinConversation: vi.fn(),
     archive: vi.fn(),
+    delete: vi.fn(),
     chooseExportFolder: vi.fn(),
     exportConversation: vi.fn(),
   },
   events: {
-    menu: async () => () => {},
+    menu: async (handler:(action:string)=>void) => {menuHarness.handler=handler;return()=>{if(menuHarness.handler===handler)menuHarness.handler=null}},
     closeRequested: async () => () => {},
     exitRequested: async () => () => {},
     generationChunk: async () => () => {},
@@ -98,6 +101,7 @@ async function unlockCurrentConversation(password = "source-password") {
 }
 
 beforeEach(() => {
+  menuHarness.handler=null;
   vi.resetAllMocks();
   vi.useFakeTimers();
   localStorage.clear();
@@ -137,6 +141,66 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("routes global menu commands to folder, context and appearance controls", async () => {
+    await mount();
+    await act(async()=>menuHarness.handler?.("chatmark.new-folder"));
+    expect(host.querySelector('[role="dialog"][aria-label="New folder"]')).not.toBeNull();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="New folder"] button[type="button"]')!.click());
+    await act(async()=>menuHarness.handler?.("chatmark.toggle-context"));
+    expect(host.querySelector(".context-panel")).not.toBeNull();
+    await act(async()=>menuHarness.handler?.("chatmark.theme.night"));
+    expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("dark");
+  });
+  it("routes File export and archive commands to the current conversation", async () => {
+    vi.mocked(api.chooseExportFolder).mockResolvedValue("/export");
+    vi.mocked(api.exportConversation).mockResolvedValue("/export/chat.md");
+    await mount();
+    await act(async()=>menuHarness.handler?.("chatmark.export"));
+    expect(api.exportConversation).toHaveBeenCalledWith("first","/export",false);
+    await act(async()=>menuHarness.handler?.("chatmark.archive"));
+    expect(api.archive).toHaveBeenCalledWith("first",true);
+  });
+  it("archives a selected locked conversation from File without unlocking it", async () => {
+    const locked={...first,encrypted:true};
+    vi.mocked(api.list).mockResolvedValue([locked,second]);
+    localStorage.setItem("chatmark-active-conversation","first");
+    await mount();
+    expect(host.querySelector(".locked-conversation")).not.toBeNull();
+    await act(async()=>menuHarness.handler?.("chatmark.archive"));
+    expect(api.archive).toHaveBeenCalledWith("first",true);
+    expect(api.unlock).not.toHaveBeenCalled();
+  });
+  it("discards an unsaved conversation from its toolbar without deleting a file", async () => {
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button=>button.textContent==="Move to Trash…")!.click());
+    expect(host.querySelector(".modal h2")?.textContent).toContain("Discard");
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button=>button.textContent==="Discard")!.click());
+    expect(api.delete).not.toHaveBeenCalled();
+  });
+  it("offers Undo in a temporary notice rather than the conversation toolbar", async () => {
+    await mount();
+    expect(host.querySelector(".top-actions")?.textContent).not.toContain("Undo");
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Delete")!.click());
+    expect(host.querySelector(".undo-toast")?.textContent).toContain("Undo");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".undo-toast button")!.click());
+    expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({id:"first",messages:expect.arrayContaining([expect.objectContaining({state:"active"})])}));
+    expect(host.querySelector(".undo-toast")).toBeNull();
+  });
+  it("keeps toolbar actions short and orders conversation menus by purpose", async () => {
+    await mount();
+    const toolbar=host.querySelector(".top-actions")!;
+    expect(toolbar.querySelectorAll(":scope > button")).toHaveLength(3);
+    await act(async()=>toolbar.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    expect([...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].map(button=>button.textContent)).toEqual([
+      "Rename","Move to Folder","Edit Tags","Pin","Export Conversation…","Move to Trash…",
+    ]);
+    await act(async()=>host.querySelector<HTMLElement>(".conversation-row")!.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true})));
+    expect([...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].map(button=>button.textContent)).toEqual([
+      "Rename","Move to Folder","Edit Tags","Pin","Archive","Move to Trash…",
+    ]);
+  });
   it("adds a reference through the in-app plus dialog", async () => {
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Add reference"]')!.click());
@@ -335,7 +399,7 @@ describe("asynchronous application state", () => {
     expect(row.querySelector(".lucide-pin")).toBeNull();
     await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true})));
     const labels = [...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].map(button => button.textContent?.trim());
-    expect(labels).toEqual(["Restore", "Move to Trash"]);
+    expect(labels).toEqual(["Restore", "Move to Trash…"]);
     expect(host.querySelector(".topbar .title-input")?.tagName).toBe("STRONG");
     expect(host.querySelector(".composer")).toBeNull();
     expect(host.querySelector('[aria-label="Conversation actions"]')).toBeNull();
@@ -774,7 +838,7 @@ describe("asynchronous application state", () => {
     await mount();
     const open = async () => {
       await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
-      await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit tags")!.click());
+      await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit Tags")!.click());
     };
     await open();
     const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
@@ -794,13 +858,13 @@ describe("asynchronous application state", () => {
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
     expect(host.querySelector('[role="dialog"][aria-label="Conversation details"]')).toBeNull();
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Export conversation")!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Export Conversation…")!.click());
     expect(api.exportConversation).toHaveBeenCalledWith("first", "/export", false);
   });
   it("saves tags from the dedicated editor opened through the toolbox", async () => {
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit tags")!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit Tags")!.click());
     await act(async () => {
       const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Research");
@@ -810,6 +874,21 @@ describe("asynchronous application state", () => {
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button => button.textContent === "Save")!.click());
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({id: "first", tags: ["Research"]}));
     expect(host.querySelector(".tag-editor")).toBeNull();
+  });
+  it("edits tags on a sidebar conversation without switching the open conversation", async () => {
+    await mount();
+    const row=[...host.querySelectorAll<HTMLElement>(".conversation-row")].find(item=>item.textContent?.includes("Second conversation"))!;
+    await act(async()=>row.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true})));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button=>button.textContent==="Edit Tags")!.click());
+    await act(async()=>{
+      const input=host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"Sidebar tag");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>host.querySelector<HTMLButtonElement>(".tag-editor-add button")!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button=>button.textContent==="Save")!.click());
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({id:"second",tags:["Sidebar tag"]}));
+    expect(host.querySelector(".title-input")?.getAttribute("value")).not.toBe("Second conversation");
   });
   it("shows the current parent title and opens an archived parent from a branch", async () => {
     const parent = { ...first, archived: true, title: "Original conversation", messages:[...first.messages,{...first.messages[0],id:"later",content:"Later message"}] };
