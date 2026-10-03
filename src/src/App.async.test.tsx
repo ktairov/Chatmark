@@ -230,7 +230,7 @@ describe("asynchronous application state", () => {
   it("uses the selected send mode for Command-Enter without running it on selection", async () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
-    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Send + reply");
+    expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Send");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Add to chat"))!.click());
     expect(api.append).not.toHaveBeenCalled();
@@ -369,8 +369,8 @@ describe("asynchronous application state", () => {
     expect(api.generate).not.toHaveBeenCalled();
     expect(host.querySelector(".messages")?.textContent).toContain("Saved for later");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Get reply")!.click());
-    expect(sendButton.textContent).toBe("Get reply");
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.querySelector("strong")?.textContent === "Continue reply")!.click());
+    expect(sendButton.textContent).toBe("Continue reply");
     expect(sendButton.querySelector("svg")?.getAttribute("class")).toContain("lucide-sparkles");
     expect(api.generate).not.toHaveBeenCalled();
     await act(async () => sendButton.click());
