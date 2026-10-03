@@ -36,7 +36,7 @@ export function SendActions({ action, generating, busy, hasDraft, canContinue, p
   const choose = (next: SendAction) => { onActionChange(next); setOpen(false); };
   const label = action === "send" ? "Respond" : action === "send-only" ? "Send only" : "Continue";
   const disabled = busy || (action === "continue" ? !canContinue : !hasDraft);
-  return <div className="send-actions" ref={root}>
+  return <div className={`send-actions ${!generating && disabled ? "send-actions-disabled" : ""}`} ref={root}>
     <button type="button" className="send send-primary" aria-label={generating ? "Stop generation" : label} title={generating ? "Stop generation" : label} disabled={!generating && disabled} onClick={generating ? onStop : onActivate}>{generating ? <Square/> : action === "send" ? <Sparkles/> : action === "send-only" ? <Send/> : <RotateCcw/>}<span>{generating ? "Stop" : label}</span></button>
     {!generating && <button type="button" className="send send-dropdown" aria-label="Send options" aria-haspopup="menu" aria-expanded={open} title="Send options" disabled={busy} onClick={() => setOpen(value => !value)}><ChevronUp/></button>}
     {open && <div className="send-actions-menu" role="menu" aria-label="Send options">

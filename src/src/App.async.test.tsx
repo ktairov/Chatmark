@@ -235,11 +235,13 @@ describe("asynchronous application state", () => {
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Send only"))!.click());
     expect(api.append).not.toHaveBeenCalled();
     expect(host.querySelector<HTMLButtonElement>(".send-primary")?.disabled).toBe(true);
+    expect(host.querySelector(".send-actions")?.classList.contains("send-actions-disabled")).toBe(true);
     await act(async () => {
       const input = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Only save this");
       input.dispatchEvent(new Event("input", {bubbles: true}));
     });
+    expect(host.querySelector(".send-actions")?.classList.contains("send-actions-disabled")).toBe(false);
     await act(async () => host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", metaKey: true, bubbles: true})));
     expect(api.append).toHaveBeenCalledWith("first", expect.objectContaining({content: "Only save this"}));
     expect(api.generate).not.toHaveBeenCalled();
