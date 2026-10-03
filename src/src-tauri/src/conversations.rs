@@ -1492,7 +1492,18 @@ pub(crate) fn apply_compact(
                 .ok_or_else(|| "Compact message not found.".to_string())
         })
         .collect::<Result<_, _>>()?;
-    if positions.windows(2).any(|pair| pair[1] != pair[0] + 1) {
+    let visible_positions: Vec<_> = conversation
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| message.state == MessageState::Active && !conversation.context.excluded_message_ids.contains(&message.id))
+        .map(|(position, _)| position)
+        .collect();
+    let visible_start = visible_positions.iter().position(|position| *position == positions[0]);
+    if visible_start
+        .and_then(|start| visible_positions.get(start..start + positions.len()))
+        != Some(positions.as_slice())
+    {
         return Err("Compact requires one continuous message range.".into());
     }
     let start = positions[0];
@@ -2310,5 +2321,37 @@ mod tests {
         let markdown = fs::read_to_string(path).unwrap();
         assert!(markdown.contains("Greeting exchanged."));
         assert!(markdown.contains("Hello **Markdown**."));
+    }
+
+    #[test]
+    fn compact_accepts_a_continuous_visible_range_with_hidden_messages_between() {
+        let temp = tempfile::tempdir().unwrap();
+        ensure_layout(temp.path()).unwrap();
+        let mut conversation = sample();
+        let mut deleted = conversation.messages[0].clone();
+        deleted.id = "deleted-between".into();
+        deleted.state = MessageState::Deleted;
+        let mut excluded = conversation.messages[0].clone();
+        excluded.id = "context-excluded-between".into();
+        conversation.context.excluded_message_ids.push(excluded.id.clone());
+        let mut second = conversation.messages[0].clone();
+        second.id = "msg-2".into();
+        second.role = MessageRole::Assistant;
+        let mut third = second.clone();
+        third.id = "msg-3".into();
+        conversation.messages.extend([deleted, excluded, second, third]);
+        let path = conversation_path(temp.path(), &conversation);
+        atomic_write(&path, &render(&conversation).unwrap()).unwrap();
+
+        let unlocks = UnlockedChats::default();
+        let noncontinuous = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-3".into()], "Invalid".into(), "Prompt".into(), String::new(), None, None, &unlocks);
+        assert!(noncontinuous.unwrap_err().contains("continuous message range"));
+
+        let compacted = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-2".into()], "Valid summary".into(), "Prompt".into(), String::new(), None, None, &unlocks).unwrap();
+        let summary = compacted.messages.iter().find(|message| message.role == MessageRole::Summary).unwrap();
+        assert_eq!(summary.source_message_ids, vec!["msg-1", "msg-2"]);
+        assert_eq!(compacted.messages.iter().filter(|message| message.state == MessageState::Compacted).count(), 2);
+        assert_eq!(compacted.messages.iter().find(|message| message.id == "deleted-between").unwrap().state, MessageState::Deleted);
+        assert_eq!(compacted.messages.iter().find(|message| message.id == "context-excluded-between").unwrap().state, MessageState::Active);
     }
 }
