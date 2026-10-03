@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Plus, RefreshCw, Search, Settings2, Trash2, X } from "lucide-react";
 import { api } from "./api";
 import { errorMessage, type Provider, type ProviderInput, type ProviderKind, type ProviderModelOption, type SettingsInput } from "./model";
+import { modelEntries, modelLabel } from "./modelCatalog";
 import "./provider-settings.css";
 
 const labels: Record<ProviderKind, string> = {
@@ -51,11 +52,10 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
     ? availableModels[selected.id || ""]?.map(id => ({id, name:id})) : undefined;
   const catalog = selected ? catalogs[selected.id || ""] || backgroundCatalog : undefined;
   const models = useMemo(() => {
-    const byId = new Map((catalog || []).map(model => [model.id, model]));
-    selectedModels.forEach(id => { if (!byId.has(id)) byId.set(id, {id, name: selected?.model_names?.[id] || id}); });
-    return [...byId.values()].sort((a, b) => (selected?.kind === "openrouter" ? a.name.localeCompare(b.name) : a.id.localeCompare(b.id)) || a.id.localeCompare(b.id));
+    if (!selected) return [];
+    return modelEntries(selected, catalog).sort((a, b) => (selected.kind === "openrouter" ? a.displayName.localeCompare(b.displayName) : a.id.localeCompare(b.id)) || a.id.localeCompare(b.id));
   }, [catalog, selectedModels, selected?.kind, selected?.model_names]);
-  const filtered = models.filter(model => (!showSelected || selectedModels.includes(model.id)) && `${model.name} ${model.id}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = models.filter(model => (!showSelected || model.selected) && `${model.displayName} ${model.id}`.toLowerCase().includes(query.trim().toLowerCase()));
 
   useEffect(() => { setQuery(""); setShowSelected(false); setLoadError(""); }, [selectedId]);
 
@@ -89,7 +89,7 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
     const model_names = {...selected.model_names};
     if (enabled) delete model_names[model];
     else {
-      const name = models.find(item => item.id === model)?.name;
+      const name = models.find(item => item.id === model)?.displayName;
       if (name && name !== model) model_names[model] = name;
     }
     const nextProvider = { ...selected, models: nextModels, model_names, default_model: selected.default_model === model && enabled ? (nextModels[0] || null) : selected.default_model || (!enabled ? model : null) };
@@ -135,7 +135,7 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
     <div className="provider-default"><label htmlFor="new-chat-model">Default model for new conversations</label><select id="new-chat-model" value={defaultValue} onChange={event => {
       const [providerId, model] = event.target.value ? JSON.parse(event.target.value) as [string, string] : [null, null];
       onChange({ ...draft, default_provider: providerId, default_model: model });
-    }}><option value="">Choose when starting a chat</option>{draft.providers.filter(provider => provider.id && provider.models.length).map(provider => <optgroup key={provider.id!} label={provider.name}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.id, model])}>{provider.model_names?.[model] || model}</option>)}</optgroup>)}</select></div>
+    }}><option value="">Choose when starting a chat</option>{draft.providers.filter(provider => provider.id && provider.models.length).map(provider => <optgroup key={provider.id!} label={provider.name}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.id, model])}>{modelLabel(provider, model)}</option>)}</optgroup>)}</select></div>
     <div className="provider-browser">
       <nav className="provider-nav" aria-label="Connections">{draft.providers.map(provider => <button key={provider.id} className={selectedId === provider.id ? "selected" : ""} onClick={() => setSelectedId(provider.id || null)}><span className="provider-nav-name">{provider.name}<small>{labels[provider.kind]} · {provider.models.length} selected</small></span><ChevronRight/></button>)}{!draft.providers.length && <p>No providers yet. Add one to get started.</p>}</nav>
       <div className="provider-details">{selected ? <>
@@ -144,9 +144,9 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
         <div className="provider-model-meta"><span>{catalog ? `${catalog.length} available · ` : ""}{selectedModels.length} selected</span>{!catalog ? <button onClick={() => void loadModels()} disabled={loading || !selected.base_url}>{loading ? "Loading…" : "Load catalog"}</button> : <button onClick={() => setShowSelected(value => !value)} className={showSelected ? "active" : ""}>{showSelected ? "Show all" : "Selected only"}</button>}</div>
         {loadError && <p className="provider-error" role="alert">{loadError}</p>}
         {!catalog && !selectedModels.length && !loading && <div className="provider-empty"><p>Load the catalog to choose models from this provider.</p><button onClick={() => void loadModels()} disabled={!selected.base_url}>Load available models</button></div>}
-        <div className="provider-model-list">{filtered.map(model => <label key={model.id} className="provider-model-row"><input type="checkbox" checked={selectedModels.includes(model.id)} onChange={() => toggleModel(model.id)}/><span className="provider-model-label" title={model.id}><strong>{model.name}</strong>{model.name !== model.id && <small>{model.id}</small>}</span>{selectedModels.includes(model.id) && <Check/>}</label>)}{(catalog || selectedModels.length > 0) && !filtered.length && <p className="provider-no-results">No models match this search.</p>}</div>
+        <div className="provider-model-list">{filtered.map(model => <label key={model.id} className="provider-model-row"><input type="checkbox" checked={model.selected} onChange={() => toggleModel(model.id)}/><span className="provider-model-label" title={model.id}><strong>{model.displayName}</strong>{model.displayName !== model.id && <small>{model.id}</small>}</span>{model.selected && <Check/>}</label>)}{(catalog || selectedModels.length > 0) && !filtered.length && <p className="provider-no-results">No models match this search.</p>}</div>
         <form className="provider-manual" onSubmit={event => { event.preventDefault(); const model = manualModel.trim(); if (model && !selectedModels.includes(model)) toggleModel(model); setManualModel(""); }}><input aria-label="Model ID" placeholder="Or enter a model ID manually" value={manualModel} onChange={event => setManualModel(event.target.value)}/><button disabled={!manualModel.trim()}>Add</button></form>
-        {!!selectedModels.length && <label className="provider-specific-default">Preferred model for this provider<select value={selected.default_model || ""} onChange={event => replaceProvider({ ...selected, default_model: event.target.value || null })}><option value="">No preference</option>{selectedModels.map(model => <option key={model} value={model}>{selected.model_names?.[model] || model}</option>)}</select></label>}
+        {!!selectedModels.length && <label className="provider-specific-default">Preferred model for this provider<select value={selected.default_model || ""} onChange={event => replaceProvider({ ...selected, default_model: event.target.value || null })}><option value="">No preference</option>{selectedModels.map(model => <option key={model} value={model}>{modelLabel(selected, model)}</option>)}</select></label>}
         {!!selectedModels.length && <details className="provider-context-overrides"><summary>Context window overrides</summary><p>Optional fallback when the provider does not report its allocated context. Tokens, not characters.</p>{selectedModels.map(model => <label key={model}><span title={model}>{model}</span><input type="number" min="1" step="1" placeholder="Unknown" aria-label={`Context window for ${model}`} value={selected.context_windows?.[model] || ""} onChange={event => setContextWindow(model, event.target.value)}/></label>)}</details>}
       </> : <div className="provider-empty"><p>Select a provider or add a new one.</p></div>}</div>
     </div>

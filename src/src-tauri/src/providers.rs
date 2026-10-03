@@ -978,6 +978,16 @@ mod tests {
         assert_eq!(models[0].name, "GPT-4");
         assert_eq!(models[1].name, "vendor/unnamed");
     }
+
+    #[test]
+    fn provider_catalogs_use_human_names_when_available() {
+        let anthropic = serde_json::json!({"data":[{"id":"claude-test","display_name":"Claude Friendly"}]});
+        assert_eq!(model_options_from_response(&ProviderKind::Anthropic, &anthropic)[0].name, "Claude Friendly");
+        let gemini = serde_json::json!({"models":[{"name":"models/gemini-test","displayName":"Gemini Friendly"}]});
+        let model = &model_options_from_response(&ProviderKind::Gemini, &gemini)[0];
+        assert_eq!(model.id, "gemini-test");
+        assert_eq!(model.name, "Gemini Friendly");
+    }
 }
 
 #[tauri::command]
@@ -1351,13 +1361,13 @@ fn model_options_from_response(kind: &ProviderKind, value: &Value) -> Vec<ModelO
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|model| model.get("name").and_then(Value::as_str))
-            .map(|name| {
+            .filter_map(|model| {
+                let name = model.get("name").and_then(Value::as_str)?;
                 let id = name.trim_start_matches("models/").to_string();
-                ModelOption {
-                    name: id.clone(),
+                Some(ModelOption {
+                    name: model.get("displayName").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&id).to_string(),
                     id,
-                }
+                })
             })
             .collect(),
         _ => value
@@ -1367,9 +1377,9 @@ fn model_options_from_response(kind: &ProviderKind, value: &Value) -> Vec<ModelO
             .flatten()
             .filter_map(|model| {
                 let id = model.get("id")?.as_str()?.to_string();
-                let name = if matches!(kind, ProviderKind::Openrouter) {
+                let name = if matches!(kind, ProviderKind::Openrouter | ProviderKind::Anthropic) {
                     model
-                        .get("name")
+                        .get(if matches!(kind, ProviderKind::Anthropic) { "display_name" } else { "name" })
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|name| !name.is_empty())

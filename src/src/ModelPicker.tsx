@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronUp, Star } from "lucide-react";
 import type { Provider } from "./model";
+import { modelEntries, modelLabel } from "./modelCatalog";
 import "./model-picker.css";
 
 type Choice = { providerId: string; model: string };
@@ -24,11 +25,11 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
   const trigger = useRef<HTMLButtonElement>(null);
   const groups = useMemo(() => providers.map(provider => ({
     provider,
-    models: [...new Set([...provider.models, ...(provider.default_model ? [provider.default_model] : [])])],
+    models: modelEntries(provider).filter(entry => entry.selected),
   })).filter(group => group.models.length), [providers]);
-  const choices = useMemo<Choice[]>(() => groups.flatMap(group => group.models.map(value => ({ providerId: group.provider.id, model: value }))), [groups]);
+  const choices = useMemo<Choice[]>(() => groups.flatMap(group => group.models.map(entry => ({ providerId: group.provider.id, model: entry.id }))), [groups]);
   const selected = providers.find(provider => provider.id === providerId);
-  const selectedName = model ? selected?.model_names?.[model] || model : null;
+  const selectedName = model ? selected ? modelLabel(selected, model) : model : null;
   const selectedIndex = choices.findIndex(choice => choice.providerId === providerId && choice.model === model);
 
   useEffect(() => {
@@ -79,13 +80,13 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
     {open && <div className="model-picker-popover" role="listbox" aria-label="Available provider models">
       {groups.map(group => <div className="model-picker-group" role="group" aria-label={group.provider.name} key={group.provider.id}>
         <div className="model-picker-group-label">{group.provider.local ? "Local · " : ""}{group.provider.name}</div>
-        {group.models.map(value => {
+        {group.models.map(entry => {
+          const value = entry.id;
           const index = optionIndex++;
           const isSelected = providerId === group.provider.id && model === value;
           const isDefault = defaultProviderId === group.provider.id && defaultModel === value;
-          const name = group.provider.model_names?.[value] || value;
           return <div className="model-picker-row" key={value}>
-            <button type="button" role="option" aria-selected={isSelected} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose({ providerId: group.provider.id, model: value })}><span className="model-picker-check" aria-hidden="true">{isSelected && <Check/>}</span><span className="model-picker-name"><span>{name}</span></span></button>
+            <button type="button" role="option" aria-selected={isSelected} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose({ providerId: group.provider.id, model: value })}><span className="model-picker-check" aria-hidden="true">{isSelected && <Check/>}</span><span className="model-picker-name"><span>{entry.displayName}</span></span></button>
             {onPin && <button type="button" className={`model-picker-default ${isDefault ? "selected" : ""}`} aria-label={isDefault ? `Remove ${value} as default model` : `Set ${value} as default model for new conversations`} aria-pressed={isDefault} title={isDefault ? "Remove default model" : "Make default for new conversations"} disabled={pinning} onClick={() => onPin(group.provider.id, value, !isDefault)}><Star aria-hidden="true" fill={isDefault ? "currentColor" : "none"}/></button>}
           </div>;
         })}
