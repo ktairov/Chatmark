@@ -484,6 +484,11 @@ pub(crate) fn parse_meta(markdown: &str) -> Result<ConversationMeta, String> {
     Ok(meta)
 }
 
+pub(crate) fn require_editable(meta: &ConversationMeta) -> Result<(), String> {
+    if meta.archived { Err("Restore the conversation before editing it.".into()) }
+    else { Ok(()) }
+}
+
 pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversation, String> {
     let system_prompt = body
         .find(SYSTEM_START)
@@ -669,9 +674,7 @@ pub(crate) fn append_to_root(
         return Err("Message cannot be empty.".into());
     }
     let (path, mut conversation) = find(root, id)?;
-    if conversation.meta.archived {
-        return Err("Restore the conversation before adding messages.".into());
-    }
+    require_editable(&conversation.meta)?;
     conversation.messages.push(Message {
         id: Uuid::new_v4().to_string(),
         role: input.role,
@@ -719,7 +722,8 @@ pub(crate) fn save_loaded(
     conversation: &Conversation,
     unlocks: &UnlockedChats,
 ) -> Result<(), String> {
-    let (path, _, _) = raw_for_id(root, &conversation.meta.id)?;
+    let (path, stored, _) = raw_for_id(root, &conversation.meta.id)?;
+    require_editable(&stored)?;
     if conversation.meta.encrypted {
         crate::crypto::save_unlocked(root, conversation, unlocks)
     } else {
@@ -991,9 +995,7 @@ pub(crate) fn rename_conversation(
         return Err("Conversation title cannot be empty.".into());
     }
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
-    if meta.archived {
-        return Err("Restore the conversation before renaming it.".into());
-    }
+    require_editable(&meta)?;
     meta.title = title.into();
     meta.updated_at = now();
     let destination = conversation_path_for_meta(&root, &meta);
@@ -1012,9 +1014,7 @@ pub(crate) fn set_conversation_pinned(
 ) -> Result<ConversationMeta, String> {
     let root = state.root()?;
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
-    if meta.archived && pinned {
-        return Err("Archived conversations cannot be pinned.".into());
-    }
+    require_editable(&meta)?;
     meta.pinned = pinned;
     meta.updated_at = now();
     write_raw(&path, &meta, &body)?;
@@ -1036,9 +1036,7 @@ pub(crate) fn move_conversation_to_folder(
         return Err("Destination folder does not exist.".into());
     }
     let (old_path, meta, _) = raw_for_id(&root, &id)?;
-    if meta.archived {
-        return Err("Restore the conversation before moving it to a folder.".into());
-    }
+    require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &id, &unlocks)?
     } else {
@@ -1215,9 +1213,8 @@ pub(crate) fn save_conversation(
 ) -> Result<Conversation, String> {
     let root = state.root()?;
     let (path, stored, _) = raw_for_id(&root, &conversation.meta.id)?;
-    if stored.archived {
-        return Err("Restore the conversation before editing it.".into());
-    }
+    require_editable(&stored)?;
+    conversation.meta.archived = stored.archived;
     conversation.meta.created_at = stored.created_at;
     conversation.meta.updated_at = now();
     conversation.meta.attachment_count = conversation
@@ -1259,9 +1256,7 @@ pub(crate) fn append_with_unlock(
     unlocks: &UnlockedChats,
 ) -> Result<Conversation, String> {
     let (_, meta, _) = raw_for_id(root, id)?;
-    if meta.archived {
-        return Err("Restore the conversation before adding messages.".into());
-    }
+    require_editable(&meta)?;
     if !meta.encrypted {
         return append_to_root(root, id, input);
     }
@@ -1367,6 +1362,7 @@ pub(crate) fn fork_conversation(
 ) -> Result<Conversation, String> {
     let root = state.root()?;
     let (_, meta, _) = raw_for_id(&root, &id)?;
+    require_editable(&meta)?;
     let parent = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &id, &unlocks)?
     } else {
@@ -1445,6 +1441,7 @@ pub(crate) fn apply_compact(
         return Err("Choose a non-empty message range and summary.".into());
     }
     let (path, meta, _) = raw_for_id(root, id)?;
+    require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(root, id, unlocks)?
     } else {
@@ -1524,9 +1521,7 @@ pub(crate) fn restore_compact(
 ) -> Result<Conversation, String> {
     let root = state.root()?;
     let (path, meta, _) = raw_for_id(&root, &id)?;
-    if meta.archived {
-        return Err("Restore the conversation before editing its messages.".into());
-    }
+    require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &id, &unlocks)?
     } else {
@@ -1878,6 +1873,55 @@ mod tests {
             load_from_root(temp.path(), &conversation.meta.id).unwrap(),
             conversation
         );
+    }
+
+    #[test]
+    fn archived_conversation_rejects_mutations_but_allows_tag_cleanup_and_restore() {
+        let directory = tempfile::tempdir().unwrap();
+        ensure_layout(directory.path()).unwrap();
+        let mut chat = sample();
+        chat.meta.archived = true;
+        let path = conversation_path(directory.path(), &chat);
+        atomic_write(&path, &render(&chat).unwrap()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let source = directory.path().join("source.txt");
+        fs::write(&source, b"data").unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+        app.manage(UnlockedChats::default());
+
+        assert!(set_conversation_pinned(chat.meta.id.clone(), false, app.state()).is_err());
+        assert!(fork_conversation(chat.meta.id.clone(), chat.messages[0].id.clone(), None, None, app.state(), app.state()).is_err());
+        assert!(crate::attachments::attach_file(chat.meta.id.clone(), source.to_string_lossy().into_owned(), true, app.state(), app.state()).is_err());
+        assert!(crate::crypto::encrypt_conversation(chat.meta.id.clone(), "password".into(), app.state(), app.state()).is_err());
+        assert!(save_conversation(chat.clone(), app.state(), app.state()).is_err());
+        assert!(compact_messages(chat.meta.id.clone(), vec![chat.messages[0].id.clone()], "Summary".into(), "Prompt".into(), app.state(), app.state()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        let changed = delete_conversation_tag("work".into(), app.state()).unwrap();
+        assert_eq!(changed.len(), 1);
+        assert!(raw_for_id(directory.path(), &chat.meta.id).unwrap().1.tags.is_empty());
+        set_conversation_archived(chat.meta.id.clone(), false, app.state()).unwrap();
+        assert!(!raw_for_id(directory.path(), &chat.meta.id).unwrap().1.archived);
+    }
+
+    #[test]
+    fn archived_encrypted_chat_cannot_change_password_or_remove_encryption() {
+        let directory = tempfile::tempdir().unwrap();
+        ensure_layout(directory.path()).unwrap();
+        let mut chat = sample();
+        chat.meta.id = "protected".into();
+        let path = conversation_path(directory.path(), &chat);
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+        app.manage(UnlockedChats::default());
+        crate::crypto::encrypt_new(&path, chat.clone(), "old password", &app.state::<UnlockedChats>()).unwrap();
+        set_conversation_archived(chat.meta.id.clone(), true, app.state()).unwrap();
+        let (archived_path, _, _) = raw_for_id(directory.path(), &chat.meta.id).unwrap();
+        let original = fs::read(&archived_path).unwrap();
+        assert!(crate::crypto::change_conversation_password(chat.meta.id.clone(), "new password".into(), app.state(), app.state()).is_err());
+        assert!(crate::crypto::remove_conversation_encryption(chat.meta.id.clone(), app.state(), app.state()).is_err());
+        assert_eq!(fs::read(archived_path).unwrap(), original);
     }
 
     #[test]

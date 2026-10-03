@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 use crate::{
     conversations::{
         atomic_write, atomic_write_bytes, load_from_root, parse_body, raw_for_id, render_body,
-        render_frontmatter, Conversation, CryptoMetadata,
+        render_frontmatter, require_editable, Conversation, CryptoMetadata,
     },
     state::WorkspaceState,
 };
@@ -223,7 +223,8 @@ pub(crate) fn encrypt_conversation(
         return Err("Password cannot be empty.".into());
     }
     let root = workspace.root()?;
-    let (path, _, _) = raw_for_id(&root, &id)?;
+    let (path, meta, _) = raw_for_id(&root, &id)?;
+    require_editable(&meta)?;
     let conversation = load_from_root(&root, &id)?;
     let encrypted = encrypt_new(&path, conversation, &password, &unlocks)?;
     transform_assets(&root, &id, true, &unlocks)?;
@@ -334,6 +335,7 @@ pub(crate) fn change_conversation_password(
     }
     let root = workspace.root()?;
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
+    require_editable(&meta)?;
     let content_key = unlocked_key(&unlocks, &id)?;
     let mut salt = [0u8; SALT_LEN];
     OsRng.fill_bytes(&mut salt);
@@ -359,7 +361,8 @@ pub(crate) fn remove_conversation_encryption(
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
     let root = workspace.root()?;
-    let (path, _, _) = raw_for_id(&root, &id)?;
+    let (path, meta, _) = raw_for_id(&root, &id)?;
+    require_editable(&meta)?;
     let mut conversation = load_unlocked(&root, &id, &unlocks)?;
     transform_assets(&root, &id, false, &unlocks)?;
     conversation.meta.encrypted = false;

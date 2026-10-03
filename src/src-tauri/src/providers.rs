@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::{
     conversations::{
-        apply_compact, load_from_root, raw_for_id, save_loaded, Conversation, Message, MessageRole,
+        apply_compact, load_from_root, raw_for_id, require_editable, save_loaded, Conversation, Message, MessageRole,
         MessageState,
     },
     crypto::UnlockedChats,
@@ -388,9 +388,7 @@ pub(crate) async fn generate_reply(
 ) -> Result<Conversation, String> {
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
-    if meta.archived {
-        return Err("Restore the conversation before generating a reply.".into());
-    }
+    require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?
     } else {
@@ -561,9 +559,7 @@ pub(crate) async fn continue_reply(
 ) -> Result<Conversation, String> {
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
-    if meta.archived {
-        return Err("Restore the conversation before continuing a reply.".into());
-    }
+    require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?
     } else {
@@ -691,9 +687,7 @@ pub(crate) async fn compact_range(
     }
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
-    if meta.archived {
-        return Err("Restore the conversation before compacting it.".into());
-    }
+    require_editable(&meta)?;
     let source = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?
     } else {

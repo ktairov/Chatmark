@@ -1,5 +1,5 @@
 use crate::{
-    conversations::{atomic_write_bytes, load_from_root, raw_for_id, Attachment, Conversation},
+    conversations::{atomic_write_bytes, load_from_root, raw_for_id, require_editable, Attachment, Conversation},
     crypto::{decrypt_asset, encrypt_asset, UnlockedChats},
     state::WorkspaceState,
 };
@@ -129,6 +129,7 @@ pub(crate) fn attach_file(
     }
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
+    require_editable(&meta)?;
     let directory = root.join("assets").join(&conversation_id);
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let target = unique_target(&directory, &name);
@@ -184,6 +185,7 @@ pub(crate) fn attach_image(
     if !valid { return Err("Image content does not match its file type.".into()); }
     let root = workspace.root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
+    require_editable(&meta)?;
     let directory = root.join("assets").join(&conversation_id);
     fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let name = format!("pasted-{}.{}", Uuid::new_v4(), extension);
