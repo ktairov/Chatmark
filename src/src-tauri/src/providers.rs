@@ -93,6 +93,7 @@ struct GenerationStatus {
 
 struct CompletionResult {
     content: String,
+    reasoning: String,
     interrupted: bool,
     failure: Option<String>,
     input_tokens: Option<u64>,
@@ -408,6 +409,7 @@ async fn stream_completion(
     });
     Ok(CompletionResult {
         content,
+        reasoning,
         interrupted,
         failure: stream_failure,
         input_tokens,
@@ -744,6 +746,9 @@ pub(crate) async fn compact_range(
         message_ids,
         completion.content,
         prompt,
+        completion.reasoning,
+        completion.output_tokens,
+        completion.tokens_per_second,
         &unlocks,
     )?;
     operation.finish("completed");

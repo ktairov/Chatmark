@@ -13,6 +13,7 @@ import type { Conversation, ConversationMeta } from "./model";
 import type { ModelCatalog } from "./api";
 
 const menuHarness=vi.hoisted(()=>({handler:null as ((action:string)=>void)|null}));
+const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void)|null}));
 
 vi.mock("./api", () => ({
   api: {
@@ -59,7 +60,7 @@ vi.mock("./api", () => ({
     menu: async (handler:(action:string)=>void) => {menuHarness.handler=handler;return()=>{if(menuHarness.handler===handler)menuHarness.handler=null}},
     closeRequested: async () => () => {},
     exitRequested: async () => () => {},
-    generationChunk: async () => () => {},
+    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
   },
 }));
 
@@ -108,6 +109,7 @@ async function unlockCurrentConversation(password = "source-password") {
 
 beforeEach(() => {
   menuHarness.handler=null;
+  generationHarness.handler=null;
   vi.resetAllMocks();
   vi.useFakeTimers();
   localStorage.clear();
@@ -829,6 +831,34 @@ describe("asynchronous application state", () => {
     expect(api.stop).toHaveBeenCalledWith("compact:first");
     await act(async()=>pending.resolve({...source,title:"Stale compact title"}));
     expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("Second conversation");
+  });
+  it("streams Compact as a Summary card with live speed and keeps the final speed", async () => {
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Response"});
+    const completed=structuredClone(source);
+    completed.messages=[{
+      ...source.messages[1],id:"summary-message",role:"summary",content:"Compact summary.",reasoning:"Short reasoning",
+      source_message_ids:["first-message","second-message"],input_tokens:12,output_tokens:7,tokens_per_second:7.5,
+    },...source.messages.map(message=>({...message,state:"compacted" as const}))];
+    let finished=false;
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?(finished?completed:source):second));
+    const pending=deferred<Conversation>();
+    vi.mocked(api.compact).mockReturnValue(pending.promise);
+    await mount();
+    const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>buttons[0].click());
+    await act(async()=>buttons[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".compact-bar .primary")!.click());
+    expect(host.querySelector('[data-message-id="compact-stream"]')?.textContent).toContain("Summary");
+    await act(async()=>{generationHarness.handler?.({conversation_id:"compact:first",kind:"reasoning",delta:"Short reasoning"});generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"Compact "})});
+    await act(async()=>{vi.advanceTimersByTime(1000);generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"summary."})});
+    const preview=host.querySelector('[data-message-id="compact-stream"]');
+    expect(preview?.textContent).toContain("Compact summary.");
+    expect(preview?.textContent).toMatch(/\d+\.\d tok\/s/);
+    finished=true;
+    await act(async()=>pending.resolve(completed));
+    expect(host.querySelector('[data-message-id="compact-stream"]')).toBeNull();
+    expect(host.querySelector('[data-message-id="summary-message"]')?.textContent).toContain("7.5 tok/s");
   });
   it("ignores late search results and late errors after a query changed", async () => {
     await mount();

@@ -1458,7 +1458,7 @@ pub(crate) fn compact_messages(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    apply_compact(&state.root()?, &id, message_ids, summary, prompt, &unlocks)
+    apply_compact(&state.root()?, &id, message_ids, summary, prompt, String::new(), None, None, &unlocks)
 }
 
 pub(crate) fn apply_compact(
@@ -1467,6 +1467,9 @@ pub(crate) fn apply_compact(
     message_ids: Vec<String>,
     summary: String,
     prompt: String,
+    reasoning: String,
+    generated_tokens: Option<u64>,
+    tokens_per_second: Option<f64>,
     unlocks: &UnlockedChats,
 ) -> Result<Conversation, String> {
     if message_ids.is_empty() || summary.trim().is_empty() {
@@ -1510,12 +1513,12 @@ pub(crate) fn apply_compact(
         .map(|message| message.content.chars().count() as u64)
         .sum::<u64>()
         .div_ceil(4);
-    let output_tokens = (summary.chars().count() as u64).div_ceil(4);
+    let output_tokens = generated_tokens.unwrap_or_else(|| (summary.chars().count() as u64).div_ceil(4));
     let compact = Message {
         id: Uuid::new_v4().to_string(),
         role: MessageRole::Summary,
         content: summary,
-        reasoning: String::new(),
+        reasoning,
         created_at: now(),
         author: None,
         provider: conversation.meta.default_provider.clone(),
@@ -1527,7 +1530,7 @@ pub(crate) fn apply_compact(
         interrupted: false,
         input_tokens: Some(input_tokens),
         output_tokens: Some(output_tokens),
-        tokens_per_second: None,
+        tokens_per_second,
         cost: None,
         source_message_ids: message_ids,
         compact_prompt: Some(prompt),
@@ -2278,9 +2281,16 @@ mod tests {
             vec!["msg-1".into(), "msg-2".into()],
             "Greeting exchanged.".into(),
             "Summarize".into(),
+            "Reasoning while summarizing.".into(),
+            Some(22),
+            Some(7.5),
             &UnlockedChats::default(),
         )
         .unwrap();
+        let summary = compacted.messages.iter().find(|message| message.role == MessageRole::Summary).unwrap();
+        assert_eq!(summary.reasoning, "Reasoning while summarizing.");
+        assert_eq!(summary.output_tokens, Some(22));
+        assert_eq!(summary.tokens_per_second, Some(7.5));
         assert_eq!(
             compacted
                 .messages
