@@ -72,4 +72,11 @@ describe("message Markdown",()=>{
     expect(html).toContain("<code>$5</code>");
     expect(html).not.toContain('class="katex"');
   });
+  it("keeps a parenthetical explanation after a price from becoming math",()=>{
+    const html=render("If a company is worth $100, an investor won't buy it for $95 (which they might think is cheap). They will wait until the price drops to $60 or $70.");
+    expect(html).toContain("$95 (which they might think is cheap)");
+    expect(html).toContain("$60 or $70");
+    expect(html).not.toContain('class="katex"');
+    expect(html).not.toContain("katex-error");
+  });
 });

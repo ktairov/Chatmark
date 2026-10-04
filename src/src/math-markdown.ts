@@ -7,7 +7,11 @@ function isCurrencyDollar(source: string, index: number): boolean {
   const remainder = source.slice(index + amount[0].length);
   if (remainder.startsWith("$") || /^[a-zA-Z]+\$/.test(remainder)) return false;
   const next = remainder.trimStart();
-  if (/^[+\-*/=^_{}\\([%]/.test(next)) return false;
+  if (next.startsWith("(")) {
+    const parenthetical = /^\(([^)\n]*)\)([^\n]*)/.exec(next);
+    if (parenthetical && /\$/.test(parenthetical[2]) &&
+      (/^\s*\$/.test(parenthetical[2]) || /[+*/=^_\\]/.test(parenthetical[1]))) return false;
+  } else if (/^[+\-*/=^_{}\\[%]/.test(next)) return false;
   if (/^[<>]/.test(next) && !/^<br\s*\/?\s*>/i.test(next)) return false;
   return true;
 }
