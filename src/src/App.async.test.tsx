@@ -159,7 +159,8 @@ describe("asynchronous application state", () => {
       "New conversation",
     ]);
     expect(host.querySelector(".brand > button")?.getAttribute("aria-label")).toBe("Settings");
-    expect(host.querySelector(".brand > div")?.textContent).toBe("Chatmark");
+    expect(host.querySelector(".brand > div strong")?.textContent).toBe("Chatmark");
+    expect(host.querySelector(".brand > div span")?.textContent).toBe("Local conversations");
     await act(async () => actions[0].click());
     expect(host.querySelector('[role="dialog"][aria-label="New folder"]')).not.toBeNull();
   });
