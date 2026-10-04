@@ -1237,6 +1237,16 @@ describe("asynchronous application state", () => {
     await open();
     expect(host.querySelector(".tag-pill")).toBeNull();
   });
+  it("shows the selected conversation's tags beside its title", async () => {
+    const taggedFirst = {...first, tags:["Research", "Ideas"]};
+    const taggedSecond = {...second, tags:["Work"]};
+    vi.mocked(api.list).mockResolvedValue([taggedFirst, taggedSecond]);
+    vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "second" ? taggedSecond : taggedFirst));
+    await mount();
+    expect([...host.querySelectorAll(".topbar-tag")].map(tag => tag.textContent)).toEqual(["Research", "Ideas"]);
+    await clickConversation("Second conversation");
+    expect([...host.querySelectorAll(".topbar-tag")].map(tag => tag.textContent)).toEqual(["Work"]);
+  });
   it("exports from the conversation toolbox without opening details", async () => {
     vi.mocked(api.chooseExportFolder).mockResolvedValue("/export");
     vi.mocked(api.exportConversation).mockResolvedValue("/export/chat.md");
@@ -1247,6 +1257,10 @@ describe("asynchronous application state", () => {
     expect(api.exportConversation).toHaveBeenCalledWith("first", "/export", false);
   });
   it("saves tags from the dedicated editor opened through the toolbox", async () => {
+    vi.mocked(api.save).mockImplementation(async value => {
+      vi.mocked(api.load).mockResolvedValue(structuredClone(value));
+      return value;
+    });
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit Tags")!.click());
@@ -1259,6 +1273,7 @@ describe("asynchronous application state", () => {
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button => button.textContent === "Save")!.click());
     expect(api.save).toHaveBeenCalledWith(expect.objectContaining({id: "first", tags: ["Research"]}));
     expect(host.querySelector(".tag-editor")).toBeNull();
+    expect(host.querySelector(".topbar-tag")?.textContent).toBe("Research");
   });
   it("edits tags on a sidebar conversation without switching the open conversation", async () => {
     await mount();
