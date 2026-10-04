@@ -435,7 +435,16 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
   const pinnedItems=useMemo(()=>archiveView?[]:filtered.filter(item=>item.pinned),[filtered,archiveView]);
   const regularItems=useMemo(()=>archiveView?filtered:filtered.filter(item=>!item.pinned),[filtered,archiveView]);
   const tree=useMemo(()=>archiveView?regularItems.map(item=>({...item,children:[]})):buildConversationTree(regularItems.filter(item=>!item.folder),sortMode),[regularItems,archiveView,sortMode]);
-  const folderTree=useMemo(()=>buildFolderTree(folders),[folders]);
+  const folderTree=useMemo(()=>{
+    if(!selectedTag)return buildFolderTree(folders);
+    const matchingPaths=new Set<string>();
+    for(const item of regularItems){
+      if(!item.folder)continue;
+      const parts=item.folder.split("/");
+      for(let depth=1;depth<=parts.length;depth++)matchingPaths.add(parts.slice(0,depth).join("/"));
+    }
+    return buildFolderTree(folders.filter(folder=>matchingPaths.has(folder.path)));
+  },[folders,regularItems,selectedTag]);
   const messages=conversation?visibleMessages(conversation):[];
   const unlockedId=conversation?.encrypted?conversation.id:null;
   const lastConversationalMessage=[...messages].reverse().find(message=>message.role==="user"||message.role==="assistant");

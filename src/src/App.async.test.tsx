@@ -1182,6 +1182,26 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".tag-filter")?.textContent).toContain("Work");
     expect(host.querySelector(".conversation-tree")?.textContent).toContain("Second conversation");
   });
+  it("hides empty folders during tag filtering while keeping parents of matching chats", async () => {
+    const nested = {...conversationFixture("nested", "Nested research"), folder:"Projects/Research", tags:["Research"]};
+    const other = {...conversationFixture("other", "Other chat"), folder:"Other", tags:["Work"]};
+    const pinned = {...conversationFixture("pinned", "Pinned research"), folder:"Pinned only", tags:["Research"], pinned:true};
+    vi.mocked(api.list).mockResolvedValue([nested, other, pinned]);
+    vi.mocked(api.folders).mockResolvedValue([
+      {path:"Projects",name:"Projects"}, {path:"Projects/Research",name:"Research"},
+      {path:"Other",name:"Other"}, {path:"Empty",name:"Empty"}, {path:"Pinned only",name:"Pinned only"},
+    ]);
+    await mount();
+    const filter=[...host.querySelectorAll<HTMLButtonElement>(".tag-filter")].find(button=>button.textContent?.includes("Research"))!;
+    await act(async()=>filter.click());
+    const visibleFolders=()=>[...host.querySelectorAll<HTMLElement>(".folder-row")].map(row=>row.textContent?.trim());
+    expect(visibleFolders()).toEqual(["Projects"]);
+    expect(host.querySelector(".pinned-section")?.textContent).toContain("Pinned research");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
+    expect(visibleFolders()).toEqual(["Projects","Research"]);
+    await act(async()=>filter.click());
+    expect(visibleFolders()).toEqual(["Empty","Other","Pinned only","Projects","Research"]);
+  });
   it("does not attach a draft tag when the tag editor is cancelled", async () => {
     await mount();
     const open = async () => {
