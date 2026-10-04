@@ -7,13 +7,19 @@ import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEnt
 export type ModelCatalog = {provider_id:string;models:string[]};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
+export type Skill = {id:string;description:string;content:string};
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.new-folder"|"chatmark.import"|"chatmark.export"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.toggle-context"|"chatmark.theme.day"|"chatmark.theme.night"|"chatmark.theme.settings"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
-export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[] };
+export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
   settings:()=>invoke<AppSettings>("get_settings"),
+  skills:()=>invoke<Skill[]>("list_skills"),
+  saveSkill:(id:string,content:string)=>invoke<Skill>("save_skill",{id,content}),
+  deleteSkill:(id:string)=>invoke<void>("delete_skill",{id}),
+  defaultSkills:()=>invoke<string[]>("get_default_skills"),
+  setDefaultSkills:(ids:string[])=>invoke<string[]>("set_default_skills",{ids}),
   saveSettings:(input:SettingsInput)=>invoke<AppSettings>("save_settings",{input}),
   setDefaultModel:(providerId:string,model:string,pinned:boolean)=>invoke<AppSettings>("set_default_model",{providerId,model,pinned}),
   switchWorkspace:(path:string)=>invoke<AppSettings>("switch_workspace",{path}),

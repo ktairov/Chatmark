@@ -11,6 +11,7 @@ mod providers;
 mod openai_thinking_registry;
 mod provider_catalog;
 mod settings;
+mod skills;
 mod state;
 
 use attachments::{attach_file, attach_image, read_image_attachment};
@@ -37,6 +38,7 @@ use settings::{
     set_default_model, switch_workspace, workspace_status, SettingsWriteState,
 };
 use state::{LifecycleState, WorkspaceState};
+use skills::{delete_skill, get_default_skills, list_skills, save_skill, set_default_skills};
 
 #[cfg(target_os = "macos")]
 use tauri::RunEvent as MacRunEvent;
@@ -79,6 +81,11 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            list_skills,
+            save_skill,
+            delete_skill,
+            get_default_skills,
+            set_default_skills,
             save_settings,
             set_default_model,
             export_settings,

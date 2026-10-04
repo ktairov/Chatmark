@@ -4,7 +4,7 @@ import { ConversationPasswordDialog, EncryptedBranchDialog, Modal, NewFolderDial
 import { SettingsDialog } from "./SettingsDialog";
 import { ConversationView } from "./ConversationView";
 import { Archive, ArchiveRestore, FileText, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Sun, Tag, Trash2, X } from "lucide-react";
-import { api, events, type MenuAction, type ThinkingOptions } from "./api";
+import { api, events, type MenuAction, type ThinkingOptions, type Skill } from "./api";
 import { appearanceVariables, resolvedMode } from "./appearance";
 import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message } from "./model";
 import { mergeModelCatalogs } from "./services/providerModels";
@@ -41,6 +41,9 @@ export function App(){
   const [settingsRevision,setSettingsRevision]=useState(0);
   const settingsRef=useRef<AppSettings|null>(null);settingsRef.current=settings;
   const [availableModels,setAvailableModels]=useState<Record<string,string[]>>({});
+  const [skills,setSkills]=useState<Skill[]>([]);
+  const [nextSkillIds,setNextSkillIds]=useState<string[]>([]);
+  const [skillsRevision,setSkillsRevision]=useState(0);
   const [settingsPreview,setSettingsPreview]=useState<AppSettings|null>(null);const [systemDark,setSystemDark]=useState(()=>window.matchMedia("(prefers-color-scheme: dark)").matches);
   const [colorModeOverride,setColorModeOverride]=useState<"light"|"dark"|null>(null);
   const [items,setItems]=useState<ConversationMeta[]>([]);
@@ -86,6 +89,8 @@ export function App(){
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
   useEffect(()=>localStorage.setItem(sidebarVisibleKey,String(sidebarOpen)),[sidebarOpen]);
   useEffect(()=>localStorage.setItem(sidebarWidthKey,String(sidebarWidth)),[sidebarWidth]);
+  useEffect(()=>{if(!settings?.workspace_root)return;let cancelled=false;void api.skills().then(value=>{if(!cancelled)setSkills(value)}).catch(error=>{if(!cancelled)setError(errorMessage(error))});return()=>{cancelled=true}},[settings?.workspace_root,skillsRevision]);
+  useEffect(()=>setNextSkillIds([]),[conversation?.id]);
   useEffect(()=>{if(settings?.workspace_root)writeWorkspaceState(settings.workspace_root,{activeId,folder:selectedFolder,archive:archiveView})},[settings?.workspace_root,activeId,selectedFolder,archiveView]);
 
   const refresh=useCallback(async(preferred?:string|null)=>{
@@ -160,7 +165,7 @@ export function App(){
   const toggleEncryption=async()=>{if(!conversation)return;if(conversation.encrypted){invalidateOperation();try{await api.lock(conversation.id);externalConsent.current.clear();setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setCompactSelection([]);setLockedTarget({id:conversation.id,title:conversation.title})}catch(e){setError(errorMessage(e))}return}setEncryptDialogOpen(true)};
   const encryptConversation=async(password:string)=>{if(!conversation)throw new Error("No conversation selected.");const stored=await saveStored(conversation);const secured=await api.encrypt(stored.id,password);setUndoSnapshot(null);setConversation(secured);setLockedTarget(null);setEncryptDialogOpen(false);await refresh(secured.id)};
   const unlockConversation=async(password:string)=>{if(!unlockTarget)return;const target=unlockTarget;const loaded=await api.unlock(target.id,password);draftIdRef.current=null;draftInitialRef.current=null;activeIdRef.current=target.id;setActiveId(target.id);setConversation(withPreferredThinkingMode(loaded));setLockedTarget(null);localStorage.setItem("chatmark-active-conversation",target.id);setUnlockTarget(null)};
-  const createAtFolder=useCallback(async(folder:string)=>{invalidateOperation();setBusy(false);const draft=withPreferredThinkingMode(createConversationDraft(settings,folder,selectedTag?[selectedTag]:[]));draftIdRef.current=draft.id;draftInitialRef.current=draft;activeIdRef.current=draft.id;loadSequence.current++;setConversation(draft);setLockedTarget(null);setActiveId(draft.id);setComposer("");setPendingAttachments([]);setPendingImages([]);setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);setSelectedFolder(folder);setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")},[settings,selectedTag]);
+  const createAtFolder=useCallback(async(folder:string)=>{invalidateOperation();setBusy(false);const workspace=workspaceVersion.current;let defaults:string[];try{defaults=await api.defaultSkills()}catch(error){setError(errorMessage(error));return}if(workspace!==workspaceVersion.current)return;const draft=withPreferredThinkingMode(createConversationDraft(settings,folder,selectedTag?[selectedTag]:[]));draft.context.skill_ids=defaults;draftIdRef.current=draft.id;draftInitialRef.current=draft;activeIdRef.current=draft.id;loadSequence.current++;setConversation(draft);setLockedTarget(null);setActiveId(draft.id);setComposer("");setPendingAttachments([]);setPendingImages([]);setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);setSelectedFolder(folder);setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")},[settings,selectedTag]);
   const create=useCallback(async()=>createAtFolder(archiveView?"":selectedFolder),[createAtFolder,archiveView,selectedFolder]);
   const pinModel=async(providerId:string,model:string,pinned:boolean)=>{if(modelPinning)return;setModelPinning(true);try{setSettings(await api.setDefaultModel(providerId,model,pinned))}catch(e){setError(errorMessage(e))}finally{setModelPinning(false)}};
   const createFolder=async(name:string)=>{setFolderBusy(true);try{const folder=await api.createFolder(selectedFolder,name);setSelectedFolder(folder.path);setArchiveView(false);setFolderDialogOpen(false);await refresh()}catch(e){setError(errorMessage(e))}finally{setFolderBusy(false)}};
@@ -198,7 +203,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
   const reloadPartial=async(operation:GenerationOperation)=>{if(!operation.backendStarted||!operationIsCurrent(operation))return;try{const saved=await api.load(operation.conversationId);if(!operationIsCurrent(operation))return;setConversation(saved);await refresh(saved.id)}catch{/* Keep the visible conversation if the checkpoint cannot be loaded. */}};
   const send=async(generate=true)=>{
     if(!conversation||(!composer.trim()&&!pendingImages.length&&!pendingAttachments.length)||busy||(generate&&conversation.default_provider&&conversation.default_model&&!allowExternal(conversation)))return;
-    const source=conversation;const text=composer.trim();const attachments=pendingAttachments;const images=pendingImages;let appended=false;
+    const source=conversation;const text=composer.trim();const attachments=pendingAttachments;const images=pendingImages;const selectedSkills=nextSkillIds;let appended=false;
     const operation=beginOperation(source.id);
     setComposer("");setPendingAttachments([]);setPendingImages([]);
     try{
@@ -207,7 +212,8 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
       if(!operationIsCurrent(operation))return;
       const imageAttachments=await Promise.all(images.map(image=>api.attachImage(configured.id,image.data,image.mimeType)));
       if(!operationIsCurrent(operation))return;
-      let updated=await api.append(configured.id,{role:"user",content:text,attachments:[...attachments,...imageAttachments]});appended=true;
+      let updated=await api.append(configured.id,{role:"user",content:text,attachments:[...attachments,...imageAttachments],skill_ids:selectedSkills});appended=true;
+      setNextSkillIds([]);
       if(!operationIsCurrent(operation))return;
       if(updated.title==="New conversation"){updated.title=(text.replace(/\s+/g," ").slice(0,64)||((images.length||attachments.some(item=>item.kind==="image"))?"Image":"Attachment"));updated=await api.save(updated)}
       if(!operationIsCurrent(operation))return;
@@ -361,6 +367,10 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
         thinkingUnavailableReason={!thinkingReady ? "Checking model capabilities…" : currentThinkingOptions?.value.status === "unavailable" ? "Could not check model capabilities. Your choice is preserved; select Auto to generate now." : currentThinkingOptions?.value.status === "unknown" ? "Model capabilities are unknown; using provider default" : thinkingModes.length === 1 ? "This model does not expose thinking controls" : undefined}
         thinkingCanGenerate={thinkingCanGenerate} canContinue={canContinue} pendingResponse={lastConversationalMessage?.role === "user"}
         sendAction={sendAction} onTextChange={setComposer} onPaste={pasteImage}
+        skills={skills} permanentSkills={conversation.context.skill_ids||[]} nextSkills={nextSkillIds}
+        onAddSkill={id=>setNextSkillIds(current=>current.includes(id)||conversation.context.skill_ids?.includes(id)?current:[...current,id])}
+        onRemoveSkill={id=>{setNextSkillIds(current=>current.filter(value=>value!==id));if(conversation.context.skill_ids?.includes(id)){const next={...conversation,context:{...conversation.context,skill_ids:conversation.context.skill_ids.filter(value=>value!==id)}};setConversation(next);if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}}
+        onToggleSkill={id=>{const permanent=conversation.context.skill_ids||[];const isPermanent=permanent.includes(id);const next={...conversation,context:{...conversation.context,skill_ids:isPermanent?permanent.filter(value=>value!==id):[...permanent,id]}};setConversation(next);setNextSkillIds(current=>isPermanent?[...current.filter(value=>value!==id),id]:current.filter(value=>value!==id));if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}
         onRemoveAttachment={id => setPendingAttachments(items => items.filter(item => item.id !== id))}
         onRemoveImage={id => setPendingImages(items => items.filter(item => item.id !== id))}
         onAttach={() => void attach()} onAddReference={() => setReferenceDialogOpen(true)} onOpenModels={() => void refreshModels()}
@@ -371,10 +381,10 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
         onCancelCompact={() => { setCompactSelection([]); setCompactModelChoice(null); }} onCompact={() => void compact()}
         onSendActionChange={setSendAction} onSend={activateSendAction} onStop={() => void stop()}
       />}
-    </ConversationView>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
+    </ConversationView>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} skills={skills} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
     {error&&<div className="toast"><span>{error}</span><button className="icon" onClick={()=>setError("")}><X/></button></div>}
     {undoSnapshot&&conversation&&undoSnapshot.id===conversation.id&&undoSnapshot.encrypted===conversation.encrypted&&!error&&<div className="toast undo-toast" role="status"><span>Conversation updated</span><button onClick={()=>void undoLastChange()}>Undo</button><button className="icon" aria-label="Dismiss" onClick={()=>setUndoSnapshot(null)}><X/></button></div>}
-    {referenceDialogOpen&&<ReferenceDialog add={addReference} close={()=>setReferenceDialogOpen(false)}/>}
+    {referenceDialogOpen&&<ReferenceDialog add={addReference} skills={skills} onSkillSelect={id=>setNextSkillIds(current=>current.includes(id)||conversation?.context.skill_ids?.includes(id)?current:[...current,id])} close={()=>setReferenceDialogOpen(false)}/>}
     {encryptDialogOpen&&<ConversationPasswordDialog mode="encrypt" submit={encryptConversation} close={()=>setEncryptDialogOpen(false)}/>}
     {unlockTarget&&<ConversationPasswordDialog mode="unlock" submit={unlockConversation} close={()=>setUnlockTarget(null)}/>}
     {pendingBranch&&<EncryptedBranchDialog submit={(encrypted,password)=>createBranch(pendingBranch,encrypted,password)} close={()=>setPendingBranch(null)}/>}
@@ -385,7 +395,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
     {tagsOpen&&<Modal title="Manage tags" close={()=>!busy&&setTagsOpen(false)}><div className="settings-body"><p>Tags are stored with conversations in this workspace. Deleting a tag removes it from every conversation, including archived and encrypted ones.</p><div className="tag-manager-list">{allTags.map(item=><div className="tag-manager-row" key={tagKey(item.name)}><Tag/><span>{item.name}</span><small>{item.count} {item.count===1?"conversation":"conversations"}</small><button className="danger-link" disabled={busy} onClick={()=>void deleteTag(item.name)}><Trash2/>Delete</button></div>)}{!allTags.length&&<p>No tags yet. Open a conversation to add one.</p>}</div></div><footer className="modal-footer"><button onClick={()=>{setTagsOpen(false);openTagDialog()}} disabled={!conversation||conversation.archived}>Add to current conversation</button><button onClick={()=>setTagsOpen(false)}>Done</button></footer></Modal>}
     {tagsDialogOpen&&tagsDialogTarget&&<Modal title="Tags" close={()=>!busy&&setTagsDialogOpen(false)}><div className="settings-body"><section><TagEditor tags={detailTags} catalog={allTags.map(item=>item.name)} onChange={setDetailTags}/></section></div><footer className="modal-footer"><button onClick={()=>setTagsDialogOpen(false)} disabled={busy}>Cancel</button><button className="primary" disabled={busy} onClick={async()=>{if(tagsDialogTarget.id===conversation?.id){if(await persist({...conversation,tags:detailTags}))setTagsDialogOpen(false)}else{setBusy(true);try{await api.save({...tagsDialogTarget,tags:detailTags});await refresh(activeId);setTagsDialogOpen(false)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}}}}>Save</button></footer></Modal>}
     {workspaceDialogOpen&&settings&&<WorkspaceDialog settings={settings} busy={busy} create={createWorkspace} openWorkspace={openWorkspace} forget={forgetWorkspace} show={showWorkspace} close={()=>setWorkspaceDialogOpen(false)}/>}
-    {settingsOpen&&settings&&<SettingsDialog value={settings} availableModels={availableModels} manageWorkspaces={()=>{setSettingsOpen(false);setWorkspaceDialogOpen(true)}} preview={input=>setSettingsPreview({...settings,...input,providers:settings.providers})} close={()=>{setSettingsPreview(null);setSettingsOpen(false)}} save={async input=>{
+    {settingsOpen&&settings&&<SettingsDialog value={settings} availableModels={availableModels} onSkillsChanged={()=>setSkillsRevision(value=>value+1)} manageWorkspaces={()=>{setSettingsOpen(false);setWorkspaceDialogOpen(true)}} preview={input=>setSettingsPreview({...settings,...input,providers:settings.providers})} close={()=>{setSettingsPreview(null);setSettingsOpen(false)}} save={async input=>{
       try{
         const previousRoot=settings.workspace_root;if(input.workspace_root!==previousRoot){workspaceVersion.current++;loadSequence.current++;listSequence.current++;activeIdRef.current=""}const next=await api.saveSettings(input);setSettings(next);setSettingsRevision(value=>value+1);setSettingsPreview(null);setColorModeOverride(null);setSettingsOpen(false);
         if(next.workspace_root!==previousRoot){setConversation(null);setActiveId("");setSelectedFolder("");setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")}

@@ -18,6 +18,11 @@ const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_i
 vi.mock("./api", () => ({
   api: {
     settings: vi.fn(),
+    skills: vi.fn(),
+    defaultSkills: vi.fn(),
+    setDefaultSkills: vi.fn(),
+    saveSkill: vi.fn(),
+    deleteSkill: vi.fn(),
     list: vi.fn(),
     folders: vi.fn(),
     load: vi.fn(),
@@ -120,6 +125,8 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
   vi.mocked(api.settings).mockResolvedValue(structuredClone(settingsFixture));
+  vi.mocked(api.skills).mockResolvedValue([]);
+  vi.mocked(api.defaultSkills).mockResolvedValue([]);
   vi.mocked(api.list).mockResolvedValue([first, second]);
   vi.mocked(api.folders).mockResolvedValue([]);
   vi.mocked(api.load).mockImplementation(async (id) =>
@@ -485,6 +492,24 @@ describe("asynchronous application state", () => {
     await act(async () => sendButton.click());
     expect(api.generate).toHaveBeenCalledWith("first");
     expect(api.append).toHaveBeenCalledOnce();
+  });
+  it("attaches a selected skill to the next user message without adding it to message text", async () => {
+    vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",description:"Explain unfamiliar code",content:"---\nname: explain-code\ndescription: Explain unfamiliar code\n---\nExplain clearly."}]);
+    vi.mocked(api.append).mockImplementation(async (_id, message) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:message.content,skill_ids:message.skill_ids}]}));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>(".skill-picker-button")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('.skill-picker-menu [role="option"]')!.click());
+    expect(host.querySelector(".skill-chip")?.textContent).toContain("explain-code");
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Explain this");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Add to chat"))!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({content:"Explain this",skill_ids:["explain-code"]}));
+    expect(host.querySelector(".skill-chip")).toBeNull();
   });
   it("continues the latest completed answer without sending the draft", async () => {
     const answered = structuredClone(first);

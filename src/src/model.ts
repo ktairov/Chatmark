@@ -11,6 +11,7 @@ export type Message = {
   source_message_ids:string[]; compact_prompt?:string|null;
   summary_edits?:{content:string;edited_at:string}[];
   inconsistent?:boolean;
+  skill_ids?:string[];
 };
 export type ConversationMeta = {
   chatmark_version:number; id:string; title:string; created_at:string; updated_at:string;
@@ -22,7 +23,7 @@ export type ConversationMeta = {
 };
 export type Conversation = ConversationMeta & {
   system_prompt:string; messages:Message[];
-  context:{include_system_prompt:boolean;include_summaries:boolean;excluded_message_ids:string[]};
+  context:{include_system_prompt:boolean;include_summaries:boolean;excluded_message_ids:string[];skill_ids?:string[]};
 };
 export type ProviderKind = "ollama"|"openrouter"|"openai"|"anthropic"|"gemini"|"openai_compatible";
 export type ProviderModelOption = {id:string;name:string};
@@ -43,7 +44,7 @@ export type ConversationNode = ConversationMeta & { children:ConversationNode[] 
 
 export function createConversationDraft(settings:AppSettings|null,folder:string,tags:string[]=[]):Conversation{
   const timestamp=new Date().toISOString();
-  return {chatmark_version:1,id:`draft-${crypto.randomUUID()}`,title:"New conversation",created_at:timestamp,updated_at:timestamp,archived:false,encrypted:false,thinking_mode:"auto",tags,pinned:false,folder,attachment_count:0,default_provider:settings?.default_provider||null,default_model:settings?.default_model||null,system_prompt:"",messages:[],context:{include_system_prompt:true,include_summaries:true,excluded_message_ids:[]}};
+  return {chatmark_version:1,id:`draft-${crypto.randomUUID()}`,title:"New conversation",created_at:timestamp,updated_at:timestamp,archived:false,encrypted:false,thinking_mode:"auto",tags,pinned:false,folder,attachment_count:0,default_provider:settings?.default_provider||null,default_model:settings?.default_model||null,system_prompt:"",messages:[],context:{include_system_prompt:true,include_summaries:true,excluded_message_ids:[],skill_ids:[]}};
 }
 
 export function draftHasChanges(initial:Conversation,current:Conversation):boolean{

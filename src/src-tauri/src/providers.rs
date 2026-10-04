@@ -201,11 +201,12 @@ fn chat_request(conversation: &Conversation, root: &Path, unlocks: &UnlockedChat
         })
         .collect::<Result<Vec<_>, String>>()?;
     let request = ChatRequest::new(messages);
-    if conversation.context.include_system_prompt && !conversation.system_prompt.is_empty() {
-        Ok(request.with_system(conversation.system_prompt.clone()))
-    } else {
-        Ok(request)
-    }
+    let once = conversation.messages.iter().rev().find(|message| message.role == MessageRole::User && message.state == MessageState::Active && !conversation.context.excluded_message_ids.contains(&message.id))
+        .map(|message| message.skill_ids.as_slice()).unwrap_or(&[]);
+    let skill_prompt = crate::skills::prompt_for(root, &conversation.context.skill_ids, once)?;
+    let mut system = if conversation.context.include_system_prompt { conversation.system_prompt.clone() } else { String::new() };
+    if let Some(skills) = skill_prompt { if !system.is_empty() { system.push_str("\n\n"); } system.push_str(&skills); }
+    if system.is_empty() { Ok(request) } else { Ok(request.with_system(system)) }
 }
 
 fn adapter_kind(kind: &ProviderKind) -> AdapterKind {
@@ -282,18 +283,17 @@ struct StreamEnvironment<'a> {
     app: &'a AppHandle,
     event_id: &'a str,
     stop: watch::Receiver<bool>,
-    root: &'a Path,
-    unlocks: &'a UnlockedChats,
 }
 
 async fn stream_completion(
     connection: &ProviderConnection,
     conversation: &Conversation,
+    request: ChatRequest,
     model: &str,
     environment: StreamEnvironment<'_>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
-    let StreamEnvironment { app, event_id, mut stop, root, unlocks } = environment;
+    let StreamEnvironment { app, event_id, mut stop } = environment;
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
@@ -305,7 +305,6 @@ async fn stream_completion(
         .with_reqwest(http_client)
         .build()
         .map_err(|error| error.to_string())?;
-    let request = chat_request(conversation, root, unlocks)?;
     let capabilities = tokio::select! {
         result = resolve_thinking_capabilities(connection, model) => result,
         _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
@@ -434,9 +433,10 @@ pub(crate) async fn generate_reply(
         .clone()
         .or(connection.default_model.clone())
         .ok_or("Choose a model first.")?;
+    let request = conversation.clone();
+    let prepared = chat_request(&request, &root, &unlocks)?;
     let (mut operation, stop) = GenerationOperation::start(&generations, &app, conversation_id.clone())?;
     let stop_status = stop.clone();
-    let request = conversation.clone();
     let response = Message {
         id: uuid::Uuid::new_v4().to_string(),
         role: MessageRole::Assistant,
@@ -459,6 +459,7 @@ pub(crate) async fn generate_reply(
         compact_prompt: None,
         summary_edits: vec![],
         inconsistent: false,
+        skill_ids: request.messages.iter().rev().find(|message| message.role == MessageRole::User).map(|message| message.skill_ids.clone()).unwrap_or_default(),
     };
     conversation.messages.push(response);
     let message_index = conversation.messages.len() - 1;
@@ -466,8 +467,9 @@ pub(crate) async fn generate_reply(
     let completion = stream_completion(
         &connection,
         &request,
+        prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, stop, root: &root, unlocks: &unlocks },
+        StreamEnvironment { app: &app, event_id: &conversation_id, stop },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -618,14 +620,17 @@ pub(crate) async fn continue_reply(
         compact_prompt: None,
         summary_edits: vec![],
         inconsistent: false,
+        skill_ids: conversation.messages[index].skill_ids.clone(),
     });
     let prefix = continuation_prefix(&conversation.messages[index]);
     let reasoning_prefix = conversation.messages[index].reasoning.clone();
+    let prepared = chat_request(&request, &root, &unlocks)?;
     let completion = stream_completion(
         &connection,
         &request,
+        prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, stop, root: &root, unlocks: &unlocks },
+        StreamEnvironment { app: &app, event_id: &conversation_id, stop },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -692,7 +697,9 @@ pub(crate) async fn compact_range(
     let mut request = source.clone();
     request.system_prompt = prompt.clone();
     request.context.include_system_prompt = true;
+    request.context.skill_ids.clear();
     request.messages = selected;
+    for message in &mut request.messages { message.skill_ids.clear(); }
     // The conversation's thinking choice belongs to its selected model. A
     // one-off Compact model must not inherit an incompatible explicit effort.
     if source.meta.default_provider.as_deref() != Some(provider_id.as_str())
@@ -706,14 +713,16 @@ pub(crate) async fn compact_range(
     if model.trim().is_empty() {
         return Err("Choose a model first.".into());
     }
+    let prepared = chat_request(&request, &root, &unlocks)?;
     let operation_id = format!("compact:{conversation_id}");
     let (mut operation, stop) = GenerationOperation::start(&generations, &app, operation_id.clone())?;
     let stop_status = stop.clone();
     let completion = stream_completion(
         &connection,
         &request,
+        prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &operation_id, stop, root: &root, unlocks: &unlocks },
+        StreamEnvironment { app: &app, event_id: &operation_id, stop },
         None,
     )
     .await;
@@ -848,6 +857,24 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("image/png"));
         assert!(json.contains("iVBORw0KGgo="));
+    }
+
+    #[test]
+    fn selected_skill_is_added_to_system_without_changing_user_text() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(".chatmark/skills/explain-code");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "---\nname: explain-code\ndescription: Explain code\n---\nExplain with examples.").unwrap();
+        let conversation: Conversation = serde_json::from_value(serde_json::json!({
+            "chatmark_version":1,"id":"chat","title":"Chat","created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "context":{"include_system_prompt":false,"skill_ids":["explain-code"]},
+            "messages":[{"id":"question","role":"user","content":"What does this do?","created_at":"2026-10-01T09:00:00Z"}]
+        })).unwrap();
+        let request = chat_request(&conversation, root.path(), &UnlockedChats::default()).unwrap();
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("Explain with examples."));
+        assert!(json.contains("What does this do?"));
+        assert!(!json.contains("description: Explain code"));
     }
 
     #[test]

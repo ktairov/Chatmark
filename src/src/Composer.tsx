@@ -3,6 +3,8 @@ import { Paperclip, Sparkles, Square, X } from "lucide-react";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 import { SendActions, type SendAction } from "./SendActions";
+import { SkillPicker } from "./SkillPicker";
+import type { Skill } from "./api";
 import type { AppSettings, Attachment, Conversation } from "./model";
 
 export type PendingImage = { id: string; name: string; mimeType: string; data: string };
@@ -31,6 +33,12 @@ type ComposerProps = {
   canContinue: boolean;
   pendingResponse: boolean;
   sendAction: SendAction;
+  skills: Skill[];
+  permanentSkills: string[];
+  nextSkills: string[];
+  onAddSkill: (id:string)=>void;
+  onRemoveSkill: (id:string)=>void;
+  onToggleSkill: (id:string)=>void;
   onTextChange: (value: string) => void;
   onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   onRemoveAttachment: (id: string) => void;
@@ -56,11 +64,12 @@ export function Composer({
   thinkingCanGenerate, canContinue, pendingResponse, sendAction, onTextChange, onPaste,
   onRemoveAttachment, onRemoveImage, onAttach, onAddReference, onOpenModels, onCompactModelSelect,
   onModelSelect, onPinModel, onThinkingChange, onCancelCompact, onCompact, onSendActionChange,
-  onSend, onStop,
+  onSend, onStop, skills, permanentSkills, nextSkills, onAddSkill, onRemoveSkill, onToggleSkill,
 }: ComposerProps) {
   return <div className={`composer-wrap ${compactCount ? "composer-wrap-compact" : ""}`}>
     <div className="composer">
       {compactCount ? <div className="composer-compact-summary" aria-live="polite"><strong>Compact</strong><span>{compactCount === 1 ? "Choose the other end of the range" : `${compactCount} messages · ~${compactEstimatedTokens.toLocaleString()} tokens`}</span></div> : <>
+        <SkillPicker skills={skills} permanent={permanentSkills} once={nextSkills} text={text} onTextChange={onTextChange} onAdd={onAddSkill} onRemove={onRemoveSkill} onToggle={onToggleSkill}/>
         {(!!pendingAttachments.length || !!pendingImages.length) && <div className="pending-attachments">
           {pendingAttachments.map(item => <span className="chip" key={item.id}>{item.kind}: {item.name}<button onClick={() => onRemoveAttachment(item.id)}><X/></button></span>)}
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}

@@ -46,6 +46,8 @@ struct StoredMessageMeta {
     summary_edits: Vec<SummaryEdit>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     inconsistent: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skill_ids: Vec<String>,
 }
 
 impl From<&Message> for StoredMessageMeta {
@@ -71,6 +73,7 @@ impl From<&Message> for StoredMessageMeta {
             compact_prompt: value.compact_prompt.clone(),
             summary_edits: value.summary_edits.clone(),
             inconsistent: value.inconsistent,
+            skill_ids: value.skill_ids.clone(),
         }
     }
 }
@@ -99,6 +102,7 @@ impl StoredMessageMeta {
             compact_prompt: self.compact_prompt,
             summary_edits: self.summary_edits,
             inconsistent: self.inconsistent,
+            skill_ids: self.skill_ids,
         }
     }
 }

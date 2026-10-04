@@ -90,6 +90,8 @@ pub(crate) struct Message {
     pub summary_edits: Vec<SummaryEdit>,
     #[serde(default)]
     pub inconsistent: bool,
+    #[serde(default)]
+    pub skill_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -106,6 +108,8 @@ pub(crate) struct ContextSettings {
     pub include_summaries: bool,
     #[serde(default)]
     pub excluded_message_ids: Vec<String>,
+    #[serde(default)]
+    pub skill_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -127,6 +131,7 @@ impl Default for ContextSettings {
             include_system_prompt: true,
             include_summaries: true,
             excluded_message_ids: vec![],
+            skill_ids: vec![],
         }
     }
 }
@@ -214,6 +219,8 @@ pub(crate) struct NewMessage {
     pub interrupted: bool,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub skill_ids: Vec<String>,
 }
 
 fn now() -> String {
@@ -520,6 +527,7 @@ pub(crate) fn append_to_root(
         compact_prompt: None,
         summary_edits: vec![],
         inconsistent: false,
+        skill_ids: input.skill_ids,
     });
     conversation.meta.attachment_count = conversation
         .messages
@@ -1113,6 +1121,7 @@ pub(crate) fn append_with_unlock(
         compact_prompt: None,
         summary_edits: vec![],
         inconsistent: false,
+        skill_ids: input.skill_ids,
     });
     conversation.meta.attachment_count = conversation
         .messages
@@ -1346,6 +1355,7 @@ pub(crate) fn apply_compact(
         compact_prompt: Some(prompt),
         summary_edits: vec![],
         inconsistent: false,
+        skill_ids: vec![],
     };
     conversation.messages.insert(start, compact);
     conversation.meta.updated_at = now();
@@ -1554,7 +1564,7 @@ mod tests {
         let parent = append_message(parent.meta.id.clone(), NewMessage {
             role: MessageRole::User, content: "Branch from here".into(), author: None,
             provider: None, model: None, thinking_mode: None,
-            attachments: vec![attachment], interrupted: false, error: None,
+            attachments: vec![attachment], interrupted: false, error: None, skill_ids: vec![],
         }, app.state(), app.state()).unwrap();
         let branch = fork_conversation(
             parent.meta.id.clone(), parent.messages[0].id.clone(), None, None,
@@ -1581,7 +1591,7 @@ mod tests {
         append_message(secret.meta.id.clone(), NewMessage {
             role: MessageRole::User, content: "private text".into(), author: None,
             provider: None, model: None, thinking_mode: None, attachments: vec![],
-            interrupted: false, error: None,
+            interrupted: false, error: None, skill_ids: vec![],
         }, app.state(), app.state()).unwrap();
         crate::crypto::encrypt_conversation(
             secret.meta.id.clone(), "test password".into(), app.state(), app.state(),
@@ -1618,7 +1628,7 @@ mod tests {
         append_message(chat.meta.id.clone(), NewMessage {
             role: MessageRole::User, content: "See attachment".into(), author: None,
             provider: None, model: None, thinking_mode: None,
-            attachments: vec![attachment], interrupted: false, error: None,
+            attachments: vec![attachment], interrupted: false, error: None, skill_ids: vec![],
         }, app.state(), app.state()).unwrap();
         let exported = export_conversation(
             chat.meta.id.clone(), export_root.to_string_lossy().into_owned(), false,
@@ -1709,6 +1719,7 @@ mod tests {
                 attachments: vec![],
                 interrupted: false,
                 error: None,
+                skill_ids: vec![],
             },
         );
         assert!(result.unwrap_err().contains("Restore the conversation"));
@@ -1932,6 +1943,7 @@ mod tests {
                 compact_prompt: None,
                 summary_edits: vec![],
                 inconsistent: false,
+                skill_ids: vec![],
             }],
             context: ContextSettings::default(),
         }
@@ -2164,6 +2176,7 @@ mod tests {
             compact_prompt: None,
             summary_edits: vec![],
             inconsistent: false,
+            skill_ids: vec![],
         });
         let path = conversation_path(temp.path(), &conversation);
         atomic_write(&path, &render(&conversation).unwrap()).unwrap();

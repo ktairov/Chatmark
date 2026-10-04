@@ -1,16 +1,17 @@
 import { useState } from "react";
-import { Bot, FolderOpen, Palette, Sparkles, Type, Upload } from "lucide-react";
+import { Bot, FolderOpen, Palette, Sparkles, Type, Upload, BookOpen } from "lucide-react";
 import { api } from "./api";
 import { appearanceDefaults, fontOptions, type ColorMode, type FontId } from "./appearance";
 import { type AppSettings, type SettingsInput } from "./model";
 import { themeOptions } from "./themes";
 import { ProviderSettings } from "./ProviderSettings";
 import { Modal } from "./AppDialogs";
+import { SkillSettings } from "./SkillSettings";
 
 const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
-export function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void}){
-  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact">("general");
+export function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces,onSkillsChanged}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void;onSkillsChanged:()=>void}){
+  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact"|"skills">("general");
   const [draft,setDraft]=useState<SettingsInput>({...value,providers:value.providers.map(provider=>({...provider,api_key:"",remove_api_key:false}))});
   const change=<Key extends keyof SettingsInput>(key:Key,value:SettingsInput[Key])=>{const next={...draft,[key]:value};setDraft(next);preview(next)};
   const resetAppearance=()=>{const next={...draft,...appearanceDefaults};setDraft(next);preview(next)};
@@ -19,6 +20,7 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     <button className={section==="appearance"?"selected":""} onClick={()=>setSection("appearance")}><Type/>Appearance</button>
     <button className={section==="themes"?"selected":""} onClick={()=>setSection("themes")}><Palette/>Themes</button>
     <button className={section==="providers"?"selected":""} onClick={()=>setSection("providers")}><Bot/>Providers</button>
+    <button className={section==="skills"?"selected":""} onClick={()=>setSection("skills")}><BookOpen/>Skills</button>
     <button className={section==="compact"?"selected":""} onClick={()=>setSection("compact")}><Sparkles/>Compact</button>
   </nav><div className="settings-body">
     {section==="general"&&<><div className="settings-title"><h3>General</h3><p>Workspace and portable settings backup.</p></div><section><h3>Workspace</h3><p title={value.workspace_root}>{value.workspace_root}</p><button className="settings-action-button" onClick={manageWorkspaces}><FolderOpen/>Manage workspaces…</button><p>Chats remain portable Markdown files and can be synchronized with your own Git repository.</p></section><section><h3>Settings backup</h3><button className="settings-action-button" onClick={async()=>{const directory=await api.chooseExportFolder();if(directory)window.alert(`Exported without API keys to ${await api.exportSettings(directory)}`)}}><Upload/>Export without secrets</button></section></>}
@@ -32,6 +34,7 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     </>}
     {section==="themes"&&<><div className="settings-title"><h3>Themes</h3><p>Original Plainmark palettes for Day and Night modes.</p></div>{([['day_theme','Day theme','light'],['night_theme','Night theme','dark']] as const).map(([key,label,mode])=><section className="theme-section" key={key}><div className="theme-section-heading"><h4>{label}</h4></div><div className="theme-grid">{themeOptions.map(option=><button key={option.id} className={`theme-card ${draft[key]===option.id?"selected":""}`} onClick={()=>{const next={...draft,[key]:option.id};setDraft(next);preview({...next,color_mode:mode})}}><span className="theme-swatches">{option[mode==="light"?"day":"night"].map(color=><i key={color} style={{background:color}}/>)}</span><strong>{option.label}</strong>{draft[key]===option.id&&<span>✓</span>}</button>)}</div></section>)}</>}
     {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
+    {section==="skills"&&<SkillSettings onChanged={onSkillsChanged}/>}
     {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
   </div></div><footer className="modal-footer"><button onClick={close}>Cancel</button><button className="primary" onClick={()=>save(draft)}>Save settings</button></footer></Modal>;
 }

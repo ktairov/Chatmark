@@ -468,16 +468,21 @@ mod tests {
                 compact_prompt: None,
                 summary_edits: vec![],
                 inconsistent: false,
+                skill_ids: vec!["private-once".into()],
             }],
-            context: ContextSettings::default(),
+            context: ContextSettings { skill_ids: vec!["private-always".into()], ..ContextSettings::default() },
         };
         let unlocks = UnlockedChats::default();
         let encrypted = encrypt_new(&path, conversation, "correct horse", &unlocks).unwrap();
         let disk = std::fs::read_to_string(&path).unwrap();
         assert!(disk.contains("Visible title"));
         assert!(!disk.contains("secret message"));
+        assert!(!disk.contains("private-once"));
+        assert!(!disk.contains("private-always"));
         let loaded = load_unlocked(temp.path(), &encrypted.meta.id, &unlocks).unwrap();
         assert_eq!(loaded.messages[0].content, "secret message");
+        assert_eq!(loaded.messages[0].skill_ids, vec!["private-once"]);
+        assert_eq!(loaded.context.skill_ids, vec!["private-always"]);
         let payload = parse_payload(split_frontmatter(&disk).unwrap().1).unwrap();
         assert!(!payload.ciphertext.is_empty());
 

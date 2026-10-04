@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
-import { api, type ModelContext } from "./api";
+import { api, type ModelContext, type Skill } from "./api";
 import { estimatedTokens, type Conversation, type Provider } from "./model";
 import "./context-panel.css";
 
-export function ContextPanel({ conversation, provider, generationActive, close, toggleMessage, persist }: {
+export function ContextPanel({ conversation, provider, skills=[], generationActive, close, toggleMessage, persist }: {
   conversation: Conversation;
   provider?: Provider;
+  skills?: Skill[];
   generationActive: boolean;
   close: () => void;
   toggleMessage: (id: string) => void;
@@ -34,12 +35,15 @@ export function ContextPanel({ conversation, provider, generationActive, close, 
   const manual = model ? provider?.context_windows?.[model] : undefined;
   const allocated = discovered?.allocated_context;
   const limit = allocated || manual || null;
-  const estimate = estimatedTokens(conversation);
+  const activeSkills = [...new Set([...(conversation.context.skill_ids||[]), ...(conversation.messages.filter(message=>message.role==="user"&&message.state==="active").at(-1)?.skill_ids||[])])];
+  const skillTokens = Math.ceil(activeSkills.reduce((sum,id)=>sum+(skills.find(skill=>skill.id===id)?.content.length||0),0)/4);
+  const estimate = estimatedTokens(conversation)+skillTokens;
   const source = allocated ? "allocated by Ollama" : manual ? "manual setting" : "unknown";
 
   return <aside className="context-panel">
     <header><div><strong>Model context</strong><span>Preview and exclusions</span></div><button className="icon" aria-label="Close context" onClick={close}><X/></button></header>
     <div className="context-stat"><span>Estimated context</span><strong>{estimate.toLocaleString()}{limit ? ` / ${limit.toLocaleString()}` : ""}</strong></div>
+    {!!activeSkills.length&&<div className="context-limit-source">Skills: {activeSkills.join(", ")} · ~{skillTokens.toLocaleString()} tokens</div>}
     <div className="context-limit-source">{loading ? "Checking Ollama…" : `Context window: ${source}`}
       {ollama && <button type="button" title="Refresh Ollama context" aria-label="Refresh context" onClick={() => setRefresh(value => value + 1)}><RefreshCw/></button>}
     </div>
