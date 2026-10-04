@@ -1,15 +1,15 @@
 # Архитектура и разработка
 
-Исходная архитектура проверена по `a916894` (0.1.23); документ обновлён с первым пакетом рефакторинга (0.1.24), 2026-10-01. Предлагаемое дальнейшее разделение модулей находится в [плане рефакторинга](refactoring-plan.md).
+Исходная архитектура проверена по `a916894` (0.1.23); карта модулей обновлена 2026-10-04 после разделения UI и Rust-файлов. Дальнейшие работы находятся в [плане рефакторинга](refactoring-plan.md).
 
 ## Границы приложения
 
 React/TypeScript управляет экраном и вызывает Tauri-команды. Rust хранит файлы, настройки и ключи, выполняет шифрование и сетевые запросы. Для общения с LLM используется `genai`; собственного HTTP/SSE-парсера генерации в интерфейсе нет. Получение списка моделей реализовано отдельно через `reqwest`.
 
 ```text
-React: App, Markdown, модели данных, оформление
+React: App → Sidebar / ConversationView / Composer, Markdown, оформление
                  │ invoke / events
-Rust: Tauri commands → conversations / settings / crypto / providers
+Rust: Tauri commands → conversations + format / settings / crypto / providers + catalog
                  │
 Markdown workspace, settings.json, API провайдеров
 ```
@@ -18,11 +18,15 @@ Markdown workspace, settings.json, API провайдеров
 
 | Файл | Ответственность сейчас |
 | --- | --- |
-| [App.tsx](../src/src/App.tsx) | Состояние приложения, sidebar, диалоги, настройки, MessageCard, генерация, события и обработчики действий |
+| [App.tsx](../src/src/App.tsx) | Координация экранов, диалоги, состояние беседы и обработчики действий; ещё не тонкий контейнер |
+| [Sidebar.tsx](../src/src/Sidebar.tsx), [SidebarTree.tsx](../src/src/SidebarTree.tsx) | Sidebar, дерево бесед и папок, pinned, теги, выбор workspace и DnD-представление |
+| [ConversationView.tsx](../src/src/ConversationView.tsx), [ConversationMessage.tsx](../src/src/ConversationMessage.tsx) | System prompt, список и карточка сообщений, inline edit, отображение streaming/Compact |
+| [Composer.tsx](../src/src/Composer.tsx) | Поле ввода, вложения, выбор модели/Thinking, кнопки отправки и Compact |
 | [api.ts](../src/src/api.ts) | Типизированные обёртки Tauri invoke/listen и системных диалогов |
 | [model.ts](../src/src/model.ts) | TypeScript-модель, дерево веток, видимые сообщения, редактирование и оценки контекста |
 | [MarkdownContent.tsx](../src/src/MarkdownContent.tsx) | Общий Markdown-рендерер с GFM, remark-math и KaTeX; безопасный перенос `<br>` в ячейках таблиц |
 | [useConversationSearch.ts](../src/src/hooks/useConversationSearch.ts) | Debounce поиска и игнорирование результатов устаревшего запроса/workspace |
+| [useGenerationOperation.ts](../src/src/hooks/useGenerationOperation.ts) | Идентичность операции, streaming-снимок, отмена и фильтрация поздних chunk по workspace/chat |
 | [providerModels.ts](../src/src/services/providerModels.ts) | Слияние фонового каталога моделей без замены остальных настроек |
 | [ProviderSettings.tsx](../src/src/ProviderSettings.tsx) | Отдельная конфигурация подключения и поиск/выбор моделей из временного каталога |
 | [TagEditor.tsx](../src/src/TagEditor.tsx) | Назначение тегов, выбор существующих и построение списка тегов workspace из метаданных чатов |
@@ -32,15 +36,15 @@ Markdown workspace, settings.json, API провайдеров
 | [appearance.ts](../src/src/appearance.ts), [themes.ts](../src/src/themes.ts) | Шрифты, темы и CSS-переменные |
 | [styles.css](../src/src/styles.css), [sidebar-menu.css](../src/src/sidebar-menu.css), [markdown.css](../src/src/markdown.css) | Основная раскладка, sidebar/контекстные меню и рендеринг содержимого |
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
-| [conversations.rs](../src/src-tauri/src/conversations.rs) | Модель, Markdown-парсер, файловые операции, поиск, папки, ветки, Compact и перенос |
-| [providers.rs](../src/src-tauri/src/providers.rs) | Адаптеры genai, контекст запроса, streaming, продолжение, Compact, список моделей и сведения о контексте Ollama |
+| [conversations.rs](../src/src-tauri/src/conversations.rs), [conversation_format.rs](../src/src-tauri/src/conversation_format.rs) | Модель и операции с беседами; отдельно сериализация/парсинг Markdown и метаданных |
+| [providers.rs](../src/src-tauri/src/providers.rs), [provider_catalog.rs](../src/src-tauri/src/provider_catalog.rs) | Генерация, streaming, thinking и контекст модели; отдельно каталог доступных моделей провайдеров |
 | [openai_thinking_registry.rs](../src/src-tauri/src/openai_thinking_registry.rs) | Локальные проверенные режимы reasoning для точных ID моделей OpenAI |
 | [settings.rs](../src/src-tauri/src/settings.rs) | Настройки, ключи, представление без секретов и переключение workspace |
 | [crypto.rs](../src/src-tauri/src/crypto.rs) | Пароли, ключи в памяти, шифрование тела и assets |
 | [attachments.rs](../src/src-tauri/src/attachments.rs) | Копирование вложений, внешние ссылки, перенос assets при ветвлении |
 | [state.rs](../src/src-tauri/src/state.rs) | Активный корень workspace и разрешение выхода |
 
-Большинство компонентов остаётся внутри App. В `hooks/` выделен поиск, в `services/` — слияние моделей; полноценное разделение экрана пока не выполнено.
+App больше не содержит реализацию основных экранов sidebar, сообщений и composer, но всё ещё содержит часть диалогов и многие обработчики. Файловый repository, папки и импорт пока остаются в `conversations.rs`; построение LLM-запроса и orchestration — в `providers.rs`. Это завершённые границы первого пакета, не полное разделение всех модулей.
 
 ## Настройки и состояние
 
@@ -48,7 +52,7 @@ Rust хранит `StoredSettings` с ключами. Интерфейс пол�
 
 Выбор workspace и настройки провайдеров записываются в файл конфигурации. Создание workspace и подключение существующего — разные backend-команды: открытие проверяет `.chatmark/archive/` и `.chatmark/assets/` и не создаёт структуру в произвольной папке. Автоматической миграции workspace больше нет. Удаление workspace из списка не удаляет файлы. UI хранит последний разговор, папку и вкладку отдельно для каждого workspace в localStorage; ширина и видимость sidebar общие. Данные беседы приходят из файлов; localStorage не является хранилищем сообщений.
 
-App сейчас отдельно держит draft настроек, preview оформления, выбранный разговор, результаты поиска, вложения, выбранный диапазон Compact и streaming. Эти состояния связаны обработчиками и эффектами одного компонента. Формат и типы Rust/TypeScript поддерживаются вручную.
+App держит draft настроек, preview оформления, выбранный разговор, вложения и диапазон Compact. Идентичность операции и потоковые строки вынесены в `useGenerationOperation`; координация отправки/Continue/Compact остаётся в App. Формат и типы Rust/TypeScript поддерживаются вручную.
 
 Теги не имеют отдельного хранилища: каждый разговор содержит массив `tags` в YAML frontmatter. Sidebar строит каталог из метаданных активных и архивных разговоров. `tag:имя` в поиске проверяет точное совпадение по метаданным, включая заблокированные зашифрованные чаты. Команда `delete_conversation_tag` меняет только frontmatter всех совпавших файлов, оставляя тело (включая зашифрованное) неизменным. Это последовательная операция над файлами, пока без транзакционного отката при сбое посередине.
 
