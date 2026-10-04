@@ -1,0 +1,64 @@
+import type { ReactNode, RefObject } from "react";
+import { ChevronRight, GitBranch, Sparkles } from "lucide-react";
+import { MessageCard } from "./ConversationMessage";
+import type { Conversation, Message } from "./model";
+
+type ConversationViewProps = {
+  conversation: Conversation;
+  messages: Message[];
+  messagesRef: RefObject<HTMLDivElement | null>;
+  systemOpen: boolean;
+  compacting: boolean;
+  compactSelection: string[];
+  streamingMessage: Message;
+  generating: boolean;
+  editingMessage: Pick<Message, "id" | "content" | "role"> | null;
+  busy: boolean;
+  onParentClick: () => void;
+  onToggleSystem: () => void;
+  onSystemChange: (text: string) => void;
+  onSystemSave: () => void;
+  onEditingChange: (id: string, text: string) => void;
+  onEditingSave: () => void;
+  onEditingCancel: () => void;
+  onSelectCompact: (id: string) => void;
+  onRestoreCompact: (id: string) => void;
+  onContinue: (message: Message) => void;
+  onRegenerate: (message: Message) => void;
+  onEdit: (message: Message) => void;
+  onDelete: (message: Message) => void;
+  onFork: (id: string) => void;
+  children?: ReactNode;
+};
+
+export function ConversationView({
+  conversation, messages, messagesRef, systemOpen, compacting, compactSelection, streamingMessage,
+  generating, editingMessage, busy, onParentClick, onToggleSystem, onSystemChange, onSystemSave,
+  onEditingChange, onEditingSave, onEditingCancel, onSelectCompact, onRestoreCompact, onContinue,
+  onRegenerate, onEdit, onDelete, onFork, children,
+}: ConversationViewProps) {
+  return <div className="conversation-pane">
+    <div className="conversation-meta">
+      {conversation.parent_conversation_id && <button title={`Forked at message ${conversation.forked_from_message_id || "unknown"}`} onClick={onParentClick}><GitBranch/>Parent conversation</button>}
+      <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>System prompt</button>
+      {systemOpen && <textarea value={conversation.system_prompt} placeholder="Instructions applied to this conversation" readOnly={conversation.archived} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && onSystemSave()}/>}
+    </div>
+    <div className="messages" ref={messagesRef}>
+      {messages.length ? messages.map(message => {
+        if (compacting && compactSelection.includes(message.id)) return compactSelection[0] === message.id
+          ? <MessageCard key="compact-stream" streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}}/>
+          : null;
+        return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived}
+          selected={compactSelection.includes(message.id)} editing={!conversation.archived && editingMessage?.id === message.id ? editingMessage.content : undefined}
+          editingBusy={busy} onEditingChange={text => onEditingChange(message.id, text)} onEditingSave={onEditingSave}
+          onEditingCancel={onEditingCancel} onSelect={message.role !== "summary" ? () => onSelectCompact(message.id) : undefined}
+          onRestore={message.role === "summary" ? () => onRestoreCompact(message.id) : undefined}
+          onContinue={message.role === "assistant" && message.interrupted ? () => onContinue(message) : undefined}
+          onRegenerate={message.role === "assistant" ? () => onRegenerate(message) : undefined}
+          onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)}/>;
+      }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>Start a lasting conversation</h1><p>Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.</p></div>}
+      {generating && <MessageCard streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}}/>}
+    </div>
+    {children}
+  </div>;
+}
