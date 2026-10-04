@@ -371,6 +371,13 @@ pub(crate) fn require_editable(meta: &ConversationMeta) -> Result<(), String> {
     else { Ok(()) }
 }
 
+fn require_matching_encryption(stored: &ConversationMeta, incoming: &ConversationMeta) -> Result<(), String> {
+    if stored.encrypted != incoming.encrypted || stored.crypto != incoming.crypto {
+        return Err("Conversation encryption changed. Reload it before saving.".into());
+    }
+    Ok(())
+}
+
 
 pub(crate) fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
     atomic_write_bytes(path, contents.as_bytes())
@@ -553,6 +560,7 @@ pub(crate) fn save_loaded(
 ) -> Result<(), String> {
     let (path, stored, _) = raw_for_id(root, &conversation.meta.id)?;
     require_editable(&stored)?;
+    require_matching_encryption(&stored, &conversation.meta)?;
     if conversation.meta.encrypted {
         crate::crypto::save_unlocked(root, conversation, unlocks)
     } else {
@@ -1045,6 +1053,7 @@ pub(crate) fn save_conversation(
     let root = state.root()?;
     let (path, stored, _) = raw_for_id(&root, &conversation.meta.id)?;
     require_editable(&stored)?;
+    require_matching_encryption(&stored, &conversation.meta)?;
     conversation.meta.archived = stored.archived;
     conversation.meta.created_at = stored.created_at;
     conversation.meta.updated_at = now();
@@ -1727,6 +1736,33 @@ mod tests {
             load_from_root(temp.path(), &conversation.meta.id).unwrap(),
             conversation
         );
+    }
+
+    #[test]
+    fn stale_plaintext_snapshot_cannot_replace_an_encrypted_conversation() {
+        let directory = tempfile::tempdir().unwrap();
+        ensure_layout(directory.path()).unwrap();
+        let snapshot = sample();
+        let path = conversation_path(directory.path(), &snapshot);
+        atomic_write(&path, &render(&snapshot).unwrap()).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+        app.manage(UnlockedChats::default());
+        let encrypted = crate::crypto::encrypt_new(&path, snapshot.clone(), "secret", &app.state::<UnlockedChats>()).unwrap();
+        let original = fs::read(&path).unwrap();
+
+        assert!(save_conversation(snapshot.clone(), app.state(), app.state()).unwrap_err().contains("encryption changed"));
+        assert!(save_loaded(directory.path(), &snapshot, &app.state::<UnlockedChats>()).unwrap_err().contains("encryption changed"));
+        let mut broken_metadata = encrypted.clone();
+        broken_metadata.meta.crypto = None;
+        assert!(save_conversation(broken_metadata, app.state(), app.state()).unwrap_err().contains("encryption changed"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        let mut updated = encrypted;
+        updated.messages[0].content = "A safe encrypted edit".into();
+        save_conversation(updated, app.state(), app.state()).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("A safe encrypted edit"));
+        assert_eq!(crate::crypto::load_unlocked(directory.path(), &snapshot.meta.id, &app.state::<UnlockedChats>()).unwrap().messages[0].content, "A safe encrypted edit");
     }
 
     #[test]

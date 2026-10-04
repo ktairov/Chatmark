@@ -761,6 +761,8 @@ describe("asynchronous application state", () => {
     vi.mocked(api.list).mockImplementation(async()=>[vi.mocked(api.encrypt).mock.calls.length?secured:first,second]);
     vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="second"?second:vi.mocked(api.encrypt).mock.calls.length?secured:first));
     await mount();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Delete")!.click());
+    expect(host.querySelector(".undo-toast")?.textContent).toContain("Undo");
     await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Encrypt conversation"]')!.click());
     const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Encrypt conversation"]')!;
     expect(dialog).toBeTruthy();
@@ -780,6 +782,7 @@ describe("asynchronous application state", () => {
     expect(api.encrypt).toHaveBeenCalledWith("first","secret");
     expect(host.querySelector('[role="dialog"][aria-label="Encrypt conversation"]')).toBeNull();
     expect(host.querySelector('button[title="Lock now"]')).toBeTruthy();
+    expect(host.querySelector(".undo-toast")).toBeNull();
   });
   it("unlocks an encrypted conversation through the in-app password dialog", async () => {
     const secured={...second,encrypted:true};
