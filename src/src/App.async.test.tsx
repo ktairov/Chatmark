@@ -584,6 +584,25 @@ describe("asynchronous application state", () => {
     expect(picker.textContent).toContain("Auto");
     expect(picker.title).toContain("unknown");
   });
+  it("preserves a selected thinking mode when capability discovery fails", async () => {
+    vi.mocked(api.modelThinkingOptions).mockRejectedValue(new Error("offline"));
+    await mount();
+    const picker=host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
+    expect(picker.textContent).toContain("off");
+    expect(picker.title).toContain("Could not check");
+    expect(picker.disabled).toBe(false);
+    await act(async()=>picker.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('.thinking-picker-popover [role="option"]')!.click());
+    expect(picker.textContent).toContain("Auto");
+  });
+  it("rechecks thinking after saving connection settings even when its URL is unchanged", async () => {
+    vi.mocked(api.saveSettings).mockResolvedValue(structuredClone(settingsFixture));
+    await mount();
+    expect(api.modelThinkingOptions).toHaveBeenCalledTimes(1);
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.modal-footer button')].find(button=>button.textContent==="Save settings")!.click());
+    expect(api.modelThinkingOptions).toHaveBeenCalledTimes(2);
+  });
   it("opens Thinking above the composer and changes the mode", async () => {
     await mount();
     const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;

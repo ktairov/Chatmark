@@ -13,11 +13,12 @@ export function ThinkingPicker({ mode, modes, disabled = false, unavailableReaso
   const [highlighted, setHighlighted] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const visibleMode = modes.includes(mode) ? mode : "auto";
+  const visibleMode = mode;
+  const canChoose = modes.length > 1 || !modes.includes(mode);
 
   useEffect(() => {
-    if (disabled || modes.length < 2) setOpen(false);
-  }, [disabled, modes.length]);
+    if (disabled || !canChoose) setOpen(false);
+  }, [disabled, canChoose]);
 
   useEffect(() => {
     if (!open) return;
@@ -44,7 +45,7 @@ export function ThinkingPicker({ mode, modes, disabled = false, unavailableReaso
       event.preventDefault();
       setOpen(false);
       trigger.current?.focus();
-    } else if (event.target !== trigger.current || disabled || modes.length < 2) {
+    } else if (event.target !== trigger.current || disabled || !canChoose) {
       return;
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
@@ -57,7 +58,7 @@ export function ThinkingPicker({ mode, modes, disabled = false, unavailableReaso
   }
 
   return <div className="thinking-picker-wrap" ref={root} onKeyDown={onKeyDown}>
-    <button ref={trigger} type="button" className="thinking-picker" aria-label="Thinking mode" aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={disabled || modes.length < 2} onClick={() => open ? setOpen(false) : openMenu()}>
+    <button ref={trigger} type="button" className="thinking-picker" aria-label="Thinking mode" aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={disabled || !canChoose} onClick={() => open ? setOpen(false) : openMenu()}>
       <span>Thinking: {visibleMode === "auto" ? "Auto" : visibleMode}</span><ChevronUp aria-hidden="true"/>
     </button>
     {open && <div className="model-picker-popover thinking-picker-popover" role="listbox" aria-label="Thinking modes">
