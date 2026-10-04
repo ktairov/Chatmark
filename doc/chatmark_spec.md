@@ -21,7 +21,7 @@
 | Защита | Argon2id/XChaCha20-Poly1305 для тела и скопированных assets; метаданные открыты |
 | Вложения | Хранение и references есть; загрузки содержимого в LLM нет |
 | Перенос | Импорт/экспорт Chatmark; round-trip assets требует исправления |
-| Пока отсутствует | SQLite-индекс, watcher, полноценные backup/миграции, tool calling/MCP, RAG, точная стоимость |
+| Пока отсутствует | SQLite-индекс, watcher, полноценные backup и общая система миграций, tool calling/MCP, RAG, точная стоимость |
 
 ## 1. Назначение
 
@@ -182,7 +182,7 @@ ChatmarkData/
 
 ```md
 ---
-chatmark_version: 1
+chatmark_version: 2
 id: <conversation-uuid>
 title: Спецификация Chatmark
 created_at: 2026-09-30T12:00:00+03:00
@@ -204,15 +204,11 @@ tags:
 <!-- chatmark:context {"include_system_prompt":true,"include_summaries":true,"excluded_message_ids":[]} -->
 
 <!-- chatmark:message {"id":"message-1","role":"user","created_at":"2026-09-30T12:00:00+03:00","state":"active"} -->
-## User
-
 Текст сообщения.
 
 <!-- /chatmark:message -->
 
 <!-- chatmark:message {"id":"message-2","role":"assistant","created_at":"2026-09-30T12:15:00+03:00","state":"active"} -->
-## Assistant
-
 Текст ответа.
 
 <!-- /chatmark:message -->
@@ -270,7 +266,7 @@ tags:
 
 ````md
 ---
-chatmark_version: 1
+chatmark_version: 2
 id: <conversation-uuid>
 title: Личный разговор
 created_at: 2026-09-30T12:00:00+03:00
@@ -520,7 +516,7 @@ Sidebar меняет ширину мышью, скрывается/показы�
 - отмену удаления и compact, а также отмену редактирования в текущем сеансе;
 - понятное отображение того, локальная модель используется или внешняя.
 
-Текущая реализация имеет streaming-checkpoints, атомарную замену отдельных файлов, stop/continue, Undo последнего edit/delete, Compact restore и ручной экспорт. Автоматические backup, миграции формата и согласованные транзакции нескольких файлов отсутствуют. Сохранение частичного ответа не заменяет полноценный механизм восстановления после сбоя. Точные проблемы lifecycle и сети зафиксированы в плане рефакторинга.
+Текущая реализация имеет streaming-checkpoints, атомарную замену отдельных файлов, stop/continue, Undo последнего edit/delete, Compact restore, ручной экспорт и миграцию Markdown-формата v1 → v2 при открытии workspace (зашифрованных бесед — после разблокировки). Автоматические backup, общая система миграций и согласованные транзакции нескольких файлов отсутствуют. Сохранение частичного ответа не заменяет полноценный механизм восстановления после сбоя. Точные проблемы lifecycle и сети зафиксированы в плане рефакторинга.
 
 ## 16. Дополнительные функции
 
