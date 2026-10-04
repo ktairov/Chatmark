@@ -7,6 +7,7 @@ import { themeOptions } from "./themes";
 import { ProviderSettings } from "./ProviderSettings";
 import { Modal } from "./AppDialogs";
 import { SkillSettings } from "./SkillSettings";
+import "./settings-dialog.css";
 
 const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
@@ -35,6 +36,6 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     {section==="themes"&&<><div className="settings-title"><h3>Themes</h3><p>Original Plainmark palettes for Day and Night modes.</p></div>{([['day_theme','Day theme','light'],['night_theme','Night theme','dark']] as const).map(([key,label,mode])=><section className="theme-section" key={key}><div className="theme-section-heading"><h4>{label}</h4></div><div className="theme-grid">{themeOptions.map(option=><button key={option.id} className={`theme-card ${draft[key]===option.id?"selected":""}`} onClick={()=>{const next={...draft,[key]:option.id};setDraft(next);preview({...next,color_mode:mode})}}><span className="theme-swatches">{option[mode==="light"?"day":"night"].map(color=><i key={color} style={{background:color}}/>)}</span><strong>{option.label}</strong>{draft[key]===option.id&&<span>✓</span>}</button>)}</div></section>)}</>}
     {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
     {section==="skills"&&<SkillSettings onChanged={onSkillsChanged}/>}
-    {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
+    {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button className="settings-header-action" onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
   </div></div><footer className="modal-footer"><button onClick={close}>Cancel</button><button className="primary" onClick={()=>save(draft)}>Save settings</button></footer></Modal>;
 }

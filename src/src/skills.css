@@ -22,7 +22,6 @@
 .skill-settings-row small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .skill-settings-row label{display:flex;align-items:center;gap:3px;font-size:10px;color:var(--muted)}
 .skill-settings-header-actions{display:flex;gap:6px}
-.skill-settings-header-actions button{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .skill-settings-header-actions svg{width:14px;height:14px}
 .skill-settings-preview{min-width:0;max-height:470px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--field);padding:12px}
 .skill-settings-preview h4{margin:0 0 5px}

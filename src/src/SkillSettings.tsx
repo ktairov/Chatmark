@@ -46,7 +46,7 @@ export function SkillSettings({ onChanged }: { onChanged: () => void }) {
   const missingDefaults = defaults.filter(id => !skills.some(skill => skill.id === id));
 
   return <>
-    <div className="settings-title section-title"><div><h3>Skills</h3><p>Copy a standard SKILL.md folder into this workspace, then refresh the list.</p></div><div className="skill-settings-header-actions"><button onClick={() => void refresh()} disabled={busy}><RefreshCw/>Refresh</button><button onClick={() => void openFolder()}><FolderOpen/>Open in Finder</button></div></div>
+    <div className="settings-title section-title"><div><h3>Skills</h3><p>Copy a standard SKILL.md folder into this workspace, then refresh the list.</p></div><div className="skill-settings-header-actions"><button className="settings-header-action" onClick={() => void refresh()} disabled={busy}><RefreshCw/>Refresh</button><button className="settings-header-action" onClick={() => void openFolder()}><FolderOpen/>Open in Finder</button></div></div>
     <div className="skill-settings-layout">
       <div className="skill-settings-list">
         {skills.map(skill => <div className="skill-settings-row" key={skill.id}>

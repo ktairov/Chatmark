@@ -1,0 +1,17 @@
+.settings-modal .settings-header-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text-soft);
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.settings-modal .settings-header-action:hover:not(:disabled) { background: var(--hover); }
+.settings-modal .settings-header-action:disabled { opacity: .55; cursor: default; }

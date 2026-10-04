@@ -269,7 +269,7 @@ describe("asynchronous application state", () => {
     const file=new File([new Uint8Array([137,80,78,71,13,10,26,10])],"screenshot.png",{type:"image/png"});
     const paste=new Event("paste",{bubbles:true,cancelable:true});
     Object.defineProperty(paste,"clipboardData",{value:{items:[{kind:"file",type:"image/png",getAsFile:()=>file}],getData:()=>""}});
-    await act(async()=>{host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(paste);await new Promise(resolve=>setTimeout(resolve,0))});
+    await act(async()=>{host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(paste);await new Promise(resolve=>setTimeout(resolve,50))});
     expect(paste.defaultPrevented).toBe(true);
     expect(host.querySelector(".pending-image-preview")).not.toBeNull();
     const send=host.querySelector<HTMLButtonElement>(".send-primary")!;
@@ -799,6 +799,7 @@ describe("asynchronous application state", () => {
     await mount();
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Skills")!.click());
+    expect(host.querySelectorAll(".skill-settings-header-actions .settings-header-action")).toHaveLength(2);
     expect(host.querySelector(".skill-settings-list")?.textContent).toContain("conversation-to-article");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-settings-row > button")!.click());
     expect(host.querySelector(".skill-settings-preview pre")?.textContent).toContain("Write Markdown.");
@@ -806,6 +807,8 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".settings-title")?.textContent).not.toContain("New skill");
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".skill-settings-header-actions button")].find(button=>button.textContent==="Open in Finder")!.click());
     expect(api.openSkillsFolder).toHaveBeenCalledOnce();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Compact")!.click());
+    expect(host.querySelector<HTMLButtonElement>(".settings-title .settings-header-action")?.textContent).toBe("Restore default");
   });
   it("opens an in-app password dialog and encrypts after matching confirmation", async () => {
     const secured={...first,encrypted:true};
