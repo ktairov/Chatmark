@@ -97,6 +97,12 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  border-radius: 6px;
+}
+
+.model-picker-row.highlighted,
+.model-picker-row:hover {
+  background: var(--hover);
 }
 
 .model-picker-row .model-picker-option {
@@ -119,7 +125,6 @@
 
 .model-picker-default:hover,
 .model-picker-default:focus-visible {
-  background: var(--hover);
   color: var(--text);
 }
 
@@ -135,11 +140,6 @@
 .model-picker-default svg {
   width: 14px;
   height: 14px;
-}
-
-.model-picker-option.highlighted,
-.model-picker-option:hover {
-  background: var(--hover);
 }
 
 .model-picker-option[aria-selected="true"] {
