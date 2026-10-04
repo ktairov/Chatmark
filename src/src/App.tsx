@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
-import { MarkdownContent } from "./MarkdownContent";
+import { MessageCard } from "./ConversationMessage";
 import { Archive, ArchiveRestore, Bot, CheckSquare, Download, GitBranch, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, RotateCcw, Search, Send, Settings, Sparkles, Square, Sun, Tag, Trash2, Type, Upload, User, X } from "lucide-react";
 import { api, events, type MenuAction, type ThinkingOptions } from "./api";
 import { appearanceDefaults, appearanceVariables, fontOptions, resolvedMode, type ColorMode, type FontId } from "./appearance";
@@ -108,26 +108,6 @@ function readImage(file:File):Promise<PendingImage>{
   return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error("Could not read the pasted image."));reader.onload=()=>{const result=String(reader.result||"");const data=result.split(",",2)[1];if(!data){reject(new Error("Could not read the pasted image."));return}resolve({id:crypto.randomUUID(),name:file.name||"Pasted image",mimeType:file.type,data})};reader.readAsDataURL(file)});
 }
 
-function ImageAttachment({conversationId,attachment}:{conversationId:string;attachment:Attachment}){
-  const [source,setSource]=useState("");
-  useEffect(()=>{let active=true;void api.readImageAttachment(conversationId,attachment.id).then(value=>{if(active)setSource(value)}).catch(()=>{});return()=>{active=false}},[conversationId,attachment.id]);
-  return source?<img className="message-image" src={source} alt={attachment.name}/>:<span className="chip">{attachment.name}</span>;
-}
-function MessageCard({message,conversationId,selected,editing,editingBusy,streaming,readOnly,onEditingChange,onEditingSave,onEditingCancel,onSelect,onEdit,onDelete,onFork,onRestore,onContinue,onRegenerate}:{message:Message;conversationId?:string;selected?:boolean;editing?:string;editingBusy?:boolean;streaming?:boolean;readOnly?:boolean;onEditingChange?:(content:string)=>void;onEditingSave?:()=>void;onEditingCancel?:()=>void;onSelect?:()=>void;onEdit:()=>void;onDelete:()=>void;onFork:()=>void;onRestore?:()=>void;onContinue?:()=>void;onRegenerate?:()=>void}){
-  const editorRef=useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(()=>{const editor=editorRef.current;if(!editor||editing===undefined)return;editor.style.height="auto";editor.style.height=`${editor.scrollHeight}px`},[editing]);
-  const roleIcon=message.role==="user"?<User/>:message.role==="assistant"?<Bot/>:message.role==="summary"?<Sparkles/>:<FileText/>;
-  return <article data-message-id={message.id} className={`message message-${message.role} ${selected?"compact-selected":""} ${editing!==undefined?"message-editing":""}`}>
-    <div className="message-rail"><span className="avatar">{roleIcon}</span><span className="rail-line"/></div>
-    <div className="message-main"><header><strong>{message.role[0].toUpperCase()+message.role.slice(1)}</strong><span>{displayDate(message.created_at)}</span>{message.model&&<span className="chip">{message.model}</span>}{message.role==="summary"&&message.input_tokens!=null&&<span className="chip" title={`${message.summary_edits?.length||0} manual summary edits`}>~{message.input_tokens} → ~{message.output_tokens} tokens</span>}{message.inconsistent&&<span className="chip warning">Earlier history changed</span>}</header>
-      {!!message.reasoning&&<details className="reasoning-block" open={streaming||undefined}><summary><ChevronRight/><span>{streaming&&!message.content?"Thinking…":"Thinking"}</span></summary><div className="markdown"><MarkdownContent>{message.reasoning}</MarkdownContent></div></details>}
-      {editing!==undefined?<div className="inline-message-editor"><textarea ref={editorRef} autoFocus value={editing} onChange={event=>onEditingChange?.(event.target.value)} onKeyDown={event=>{if(event.key==="Escape")onEditingCancel?.();if(event.key==="Enter"&&(event.metaKey||event.ctrlKey)){event.preventDefault();onEditingSave?.()}}}/><div><span>Markdown · ⌘ Enter to save</span><button onClick={onEditingCancel}>Cancel</button><button className="primary" disabled={editingBusy} onClick={onEditingSave}>{editingBusy?"Saving…":"Save"}</button></div></div>:<div className="markdown"><MarkdownContent>{message.content}</MarkdownContent></div>}
-      {message.error&&<p className="warning">Generation failed: {message.error}</p>}
-      {!!message.attachments.length&&<div className="attachments">{message.attachments.map(item=>item.copied&&/\.(png|jpe?g|webp|gif)$/i.test(item.name)&&conversationId?<ImageAttachment key={item.id} conversationId={conversationId} attachment={item}/>:<span className="chip" key={item.id}>{item.name}</span>)}</div>}
-      {editing===undefined&&<footer className="message-footer"><div className="message-actions">{!streaming&&<><button onClick={()=>navigator.clipboard.writeText(message.content)}><Copy/>Copy</button>{!readOnly&&<>{onSelect&&<button onClick={onSelect}><CheckSquare/>{selected?"Selected":"Compact"}</button>}{onRestore&&<button onClick={onRestore}><RotateCcw/>Restore range</button>}{onContinue&&<button onClick={onContinue}><Send/>Continue</button>}{onRegenerate&&<button onClick={onRegenerate}><RotateCcw/>Regenerate</button>}<button onClick={onEdit}><Pencil/>Edit</button><button onClick={onFork}><GitBranch/>Branch</button><button onClick={onDelete}><Trash2/>Delete</button></>}</>}</div>{(message.role==="assistant"||message.role==="summary")&&message.tokens_per_second!=null&&<span className="generation-speed" title={message.output_tokens!=null?`${message.output_tokens.toLocaleString()} generated tokens`:"Generation speed"}>{message.tokens_per_second.toFixed(1)} tok/s</span>}</footer>}
-    </div>
-  </article>;
-}
 
 function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void}){
   const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact">("general");
