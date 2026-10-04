@@ -215,15 +215,29 @@ describe("asynchronous application state", () => {
   it("keeps toolbar actions short and orders conversation menus by purpose", async () => {
     await mount();
     const toolbar=host.querySelector(".top-actions")!;
-    expect(toolbar.querySelectorAll(":scope > button")).toHaveLength(3);
+    const toolbarButtons=[...toolbar.querySelectorAll<HTMLButtonElement>(":scope > button")];
+    expect(toolbarButtons.slice(0,2).map(button=>button.getAttribute("aria-label"))).toEqual(["Rename conversation","Edit Tags"]);
+    expect(toolbarButtons[2].textContent).toContain("Context");
     await act(async()=>toolbar.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
     expect([...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].map(button=>button.textContent)).toEqual([
-      "Rename","Move to Folder","Edit Tags","Pin","Export Conversation…","Move to Trash…",
+      "Move to Folder","Pin","Archive","Encrypt conversation…","Export Conversation…","Move to Trash…",
     ]);
     await act(async()=>host.querySelector<HTMLElement>(".conversation-row")!.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true})));
     expect([...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].map(button=>button.textContent)).toEqual([
       "Rename","Move to Folder","Edit Tags","Pin","Archive","Move to Trash…",
     ]);
+  });
+  it("opens Rename and Tags from the toolbar and archives from the actions menu", async () => {
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('.top-actions [aria-label="Rename conversation"]')!.click());
+    expect(host.querySelector('[role="dialog"][aria-label="Rename conversation"]')).not.toBeNull();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="Rename conversation"] button[type="button"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('.top-actions [aria-label="Edit Tags"]')!.click());
+    expect(host.querySelector('.modal h2')?.textContent).toBe("Tags");
+    await act(async()=>host.querySelector<HTMLButtonElement>('.modal-footer button')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button=>button.textContent==="Archive")!.click());
+    expect(api.archive).toHaveBeenCalledWith("first",true);
   });
   it("adds a reference through the in-app plus dialog", async () => {
     await mount();
@@ -763,7 +777,8 @@ describe("asynchronous application state", () => {
     await mount();
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Delete")!.click());
     expect(host.querySelector(".undo-toast")?.textContent).toContain("Undo");
-    await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Encrypt conversation"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button=>button.textContent==="Encrypt conversation…")!.click());
     const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Encrypt conversation"]')!;
     expect(dialog).toBeTruthy();
     expect(api.encrypt).not.toHaveBeenCalled();
@@ -781,7 +796,8 @@ describe("asynchronous application state", () => {
     await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
     expect(api.encrypt).toHaveBeenCalledWith("first","secret");
     expect(host.querySelector('[role="dialog"][aria-label="Encrypt conversation"]')).toBeNull();
-    expect(host.querySelector('button[title="Lock now"]')).toBeTruthy();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    expect([...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].some(button=>button.textContent==="Lock now")).toBe(true);
     expect(host.querySelector(".undo-toast")).toBeNull();
   });
   it("unlocks an encrypted conversation through the in-app password dialog", async () => {
@@ -814,7 +830,8 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[role="dialog"][aria-label="Unlock conversation"]')).toBeNull();
     expect(host.querySelector(".markdown")?.textContent).toContain("Body of Second conversation");
     expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Unlocked conversation"]')).toBeTruthy();
-    await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Lock now"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button=>button.textContent==="Lock now")!.click());
     expect(host.querySelector(".locked-conversation h1")?.textContent).toBe("Conversation is locked");
     expect([...host.querySelectorAll(".conversation-row")].find(row=>row.textContent?.includes("Second conversation"))?.querySelector('[aria-label="Locked conversation"]')).toBeTruthy();
   });
@@ -1222,8 +1239,7 @@ describe("asynchronous application state", () => {
   it("does not attach a draft tag when the tag editor is cancelled", async () => {
     await mount();
     const open = async () => {
-      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
-      await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit Tags")!.click());
+      await act(async () => host.querySelector<HTMLButtonElement>('.top-actions button[aria-label="Edit Tags"]')!.click());
     };
     await open();
     const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
@@ -1262,8 +1278,7 @@ describe("asynchronous application state", () => {
       return value;
     });
     await mount();
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button => button.textContent === "Edit Tags")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.top-actions button[aria-label="Edit Tags"]')!.click());
     await act(async () => {
       const input = host.querySelector<HTMLInputElement>('input[aria-label="New or existing tag"]')!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Research");

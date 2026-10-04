@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, FolderOpen, KeyRound, MoreHorizontal, Pencil, Pin, RotateCcw, Tag, Trash2, UnlockKeyhole } from "lucide-react";
+import { Archive, Download, FolderOpen, KeyRound, LockKeyhole, MoreHorizontal, Pin, RotateCcw, Trash2, UnlockKeyhole } from "lucide-react";
 import "./conversation-toolbox.css";
 
-export function ConversationToolbox({pinned,encrypted,hasHidden,createdAt,updatedAt,onRename,onMove,onTags,onExport,onPin,onRestoreHidden,onChangePassword,onRemoveEncryption,onTrash}:{
+export function ConversationToolbox({pinned,encrypted,hasHidden,createdAt,updatedAt,onMove,onPin,onArchive,onToggleEncryption,onExport,onRestoreHidden,onChangePassword,onRemoveEncryption,onTrash}:{
   pinned:boolean;encrypted:boolean;hasHidden:boolean;createdAt:string;updatedAt:string;
-  onRename:()=>void;onMove:()=>void;onTags:()=>void;onExport:()=>void;onPin:()=>void;onRestoreHidden:()=>void;
+  onMove:()=>void;onPin:()=>void;onArchive:()=>void;onToggleEncryption:()=>void;onExport:()=>void;onRestoreHidden:()=>void;
   onChangePassword:()=>void;onRemoveEncryption:()=>void;onTrash:()=>void;
 }){
   const [open,setOpen]=useState(false);
@@ -21,10 +21,11 @@ export function ConversationToolbox({pinned,encrypted,hasHidden,createdAt,update
   return <div className="conversation-toolbox" ref={root}>
     <button className="icon" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={open} title="Conversation actions" onClick={()=>setOpen(value=>!value)}><MoreHorizontal/></button>
     {open&&<div className="conversation-toolbox-menu" role="menu" aria-label="Conversation actions">
-      <button role="menuitem" onClick={()=>choose(onRename)}><Pencil/>Rename</button>
       <button role="menuitem" onClick={()=>choose(onMove)}><FolderOpen/>Move to Folder</button>
-      <button role="menuitem" onClick={()=>choose(onTags)}><Tag/>Edit Tags</button>
       <button role="menuitem" onClick={()=>choose(onPin)}><Pin/>{pinned?"Unpin":"Pin"}</button>
+      <div className="conversation-toolbox-separator"/>
+      <button role="menuitem" onClick={()=>choose(onArchive)}><Archive/>Archive</button>
+      <button role="menuitem" onClick={()=>choose(onToggleEncryption)}>{encrypted?<UnlockKeyhole/>:<LockKeyhole/>}{encrypted?"Lock now":"Encrypt conversation…"}</button>
       <div className="conversation-toolbox-separator"/>
       <button role="menuitem" onClick={()=>choose(onExport)}><Download/>Export Conversation…</button>
       {(encrypted||hasHidden)&&<div className="conversation-toolbox-separator"/>}
