@@ -50,14 +50,14 @@ export function SkillSettings({ onChanged }: { onChanged: () => void }) {
     <div className="skill-settings-layout">
       <div className="skill-settings-list">
         {skills.map(skill => <div className="skill-settings-row" key={skill.id}>
-          <button className={selected === skill.id ? "selected" : ""} onClick={() => setSelected(skill.id)}><strong>{skill.id}</strong><small>{skill.error || skill.description}</small></button>
+          <button className={selected === skill.id ? "selected" : ""} onClick={() => setSelected(skill.id)}><strong>{skill.name}</strong><small>{skill.error || skill.description}</small></button>
           <label title="Use by default in new conversations"><input type="checkbox" checked={defaults.includes(skill.id)} disabled={!!skill.error} onChange={() => void toggleDefault(skill.id)}/>Default</label>
         </div>)}
         {missingDefaults.map(id => <div className="skill-settings-row" key={id}><span className="skill-missing-default">{id} · missing</span><label><input type="checkbox" checked onChange={() => void toggleDefault(id)}/>Default</label></div>)}
         {!skills.length && !missingDefaults.length && <p>No skills yet. Open the folder in Finder to add one.</p>}
       </div>
       <div className="skill-settings-preview">
-        {chosen ? <><h4>{chosen.id}</h4><p>{chosen.error || chosen.description}</p>{!chosen.error && <pre>{chosen.content}</pre>}</> : <p>Select a skill to read its SKILL.md. Add, edit, or remove skill folders in Finder; Chatmark never runs scripts from them.</p>}
+        {chosen ? <><h4>{chosen.name}</h4><p>{chosen.error || chosen.description}</p><p>Folder ID: {chosen.id}</p>{!chosen.error && <pre>{chosen.content}</pre>}</> : <p>Select a skill to read its SKILL.md. Add, edit, or remove skill folders in Finder; Chatmark never runs scripts from them.</p>}
       </div>
     </div>
     {error && <p role="alert" className="skill-error">{error}</p>}

@@ -12,6 +12,7 @@ const MAX_ACTIVE: usize = 8;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Skill {
     pub id: String,
+    pub name: String,
     pub description: String,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,10 +104,11 @@ fn read_skill(root: &Path, id: &str) -> Result<Skill, String> {
     let yaml = content.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"))
         .ok_or_else(|| format!("Skill {id} needs YAML frontmatter."))?.0;
     let frontmatter: Frontmatter = serde_yaml::from_str(yaml).map_err(|error| format!("Invalid skill {id}: {error}"))?;
-    if frontmatter.name != id || frontmatter.description.trim().is_empty() {
-        return Err(format!("Skill {id} needs a matching name and nonempty description."));
+    let name = frontmatter.name.trim();
+    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) || frontmatter.description.trim().is_empty() {
+        return Err(format!("Skill {id} needs a nonempty name (up to 80 characters) and description."));
     }
-    Ok(Skill { id: id.into(), description: frontmatter.description, content, error: None })
+    Ok(Skill { id: id.into(), name: name.into(), description: frontmatter.description, content, error: None })
 }
 
 pub(crate) fn list_in_root(root: &Path) -> Result<Vec<Skill>, String> {
@@ -123,7 +125,7 @@ pub(crate) fn list_in_root(root: &Path) -> Result<Vec<Skill>, String> {
         let id = entry.file_name().to_string_lossy().into_owned();
         skills.push(match read_skill(root, &id) {
             Ok(skill) => skill,
-            Err(error) => Skill { id, description: "Unavailable skill".into(), content: String::new(), error: Some(error) },
+            Err(error) => Skill { name: id.clone(), id, description: "Unavailable skill".into(), content: String::new(), error: Some(error) },
         });
     }
     skills.sort_by(|a, b| a.id.cmp(&b.id));
@@ -190,13 +192,27 @@ mod tests {
         assert!(defaults_in_root(root.path()).unwrap().is_empty());
         let folder = directory(root.path()).join("bad-skill");
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("SKILL.md"), "---\nname: other\ndescription: Wrong name\n---\nBody").unwrap();
+        fs::write(folder.join("SKILL.md"), "---\nname: '  '\ndescription: Empty name\n---\nBody").unwrap();
         assert!(read_skill(root.path(), "bad-skill").is_err());
         fs::write(folder.join("SKILL.md"), "x".repeat(16 * 1024 + 1)).unwrap();
         assert!(read_skill(root.path(), "bad-skill").is_err());
         let listed = list_in_root(root.path()).unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].error.is_some());
+    }
+
+    #[test]
+    fn folder_id_remains_stable_when_display_name_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = directory(root.path()).join("conversation-to-article");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), "---\nname: Статья из разговора\ndescription: Write an article\n---\nWrite Markdown.").unwrap();
+        let listed = list_in_root(root.path()).unwrap();
+        assert_eq!(listed[0].id, "conversation-to-article");
+        assert_eq!(listed[0].name, "Статья из разговора");
+        let prompt = prompt_for(root.path(), &["conversation-to-article".into()], &[]).unwrap().unwrap();
+        assert!(prompt.contains("<skill id=\"conversation-to-article\">"));
+        assert!(prompt.contains("Write Markdown."));
     }
 
     #[test]

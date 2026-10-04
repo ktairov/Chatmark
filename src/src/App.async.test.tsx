@@ -493,15 +493,16 @@ describe("asynchronous application state", () => {
     expect(api.append).toHaveBeenCalledOnce();
   });
   it("attaches a selected skill to the next user message without adding it to message text", async () => {
-    vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",description:"Explain unfamiliar code",content:"---\nname: explain-code\ndescription: Explain unfamiliar code\n---\nExplain clearly."}]);
+    vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain unfamiliar code",content:"---\nname: Explain Code\ndescription: Explain unfamiliar code\n---\nExplain clearly."}]);
     vi.mocked(api.append).mockImplementation(async (_id, message) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:message.content,skill_ids:message.skill_ids}]}));
     await mount();
     const toolbarButtons = [...host.querySelectorAll<HTMLButtonElement>(".composer-toolbar .attach-button")];
     expect(toolbarButtons.map(button => button.getAttribute("aria-label") || button.getAttribute("title"))).toEqual(["Attach a copy", "Add reference", "Skills"]);
     expect(toolbarButtons[2].textContent?.trim()).toBe("");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-picker-button")!.click());
+    expect(host.querySelector('.skill-picker-menu [role="option"]')?.textContent).toContain("Explain Code");
     await act(async()=>host.querySelector<HTMLButtonElement>('.skill-picker-menu [role="option"]')!.click());
-    expect(host.querySelector(".skill-chip")?.textContent).toContain("explain-code");
+    expect(host.querySelector(".skill-chip")?.textContent).toContain("Explain Code");
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Explain this");
@@ -797,14 +798,15 @@ describe("asynchronous application state", () => {
     expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")).toBeNull();
   });
   it("shows installed skills read-only and opens their folder in Finder", async () => {
-    vi.mocked(api.skills).mockResolvedValue([{id:"conversation-to-article",description:"Write an article",content:"---\nname: conversation-to-article\ndescription: Write an article\n---\nWrite Markdown."}]);
+    vi.mocked(api.skills).mockResolvedValue([{id:"conversation-to-article",name:"Статья из разговора",description:"Write an article",content:"---\nname: Статья из разговора\ndescription: Write an article\n---\nWrite Markdown."}]);
     vi.mocked(api.openSkillsFolder).mockResolvedValue();
     await mount();
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Skills")!.click());
     expect(host.querySelectorAll(".skill-settings-header-actions .settings-header-action")).toHaveLength(2);
-    expect(host.querySelector(".skill-settings-list")?.textContent).toContain("conversation-to-article");
+    expect(host.querySelector(".skill-settings-list")?.textContent).toContain("Статья из разговора");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-settings-row > button")!.click());
+    expect(host.querySelector(".skill-settings-preview")?.textContent).toContain("Folder ID: conversation-to-article");
     expect(host.querySelector(".skill-settings-preview pre")?.textContent).toContain("Write Markdown.");
     expect(host.querySelector(".skill-settings-layout textarea")).toBeNull();
     expect(host.querySelector(".settings-title")?.textContent).not.toContain("New skill");
