@@ -6,7 +6,7 @@ import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEnt
 
 export type ModelCatalog = {provider_id:string;models:string[]};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
-export type ThinkingOptions = {modes:string[];known:boolean};
+export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.new-folder"|"chatmark.import"|"chatmark.export"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.toggle-context"|"chatmark.theme.day"|"chatmark.theme.night"|"chatmark.theme.settings"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };

@@ -258,13 +258,13 @@ fn reasoning_effort(mode: &str) -> Option<ReasoningEffort> {
 
 fn chat_options(
     connection: &ProviderConnection,
-    conversation: &Conversation,
+    mode: &str,
 ) -> ChatOptions {
     let mut options = ChatOptions::default()
         .with_capture_usage(true)
         .with_capture_reasoning_content(true)
         .with_normalize_reasoning_content(true);
-    if let Some(effort) = reasoning_effort(&conversation.meta.thinking_mode) {
+    if let Some(effort) = reasoning_effort(mode) {
         options = options.with_reasoning_effort(effort);
     }
     if !connection.headers.is_empty() {
@@ -308,17 +308,11 @@ async fn stream_completion(
         .map_err(|error| error.to_string())?;
     let request = chat_request(conversation, root, unlocks)?;
     let capabilities = tokio::select! {
-        result = fetch_thinking_capabilities(connection, model) => result.unwrap_or_else(|_| ThinkingCapabilities::unknown()),
+        result = resolve_thinking_capabilities(connection, model) => result,
         _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
     };
-    let mode = &conversation.meta.thinking_mode;
-    if !capabilities.modes.iter().any(|available| available == mode)
-        && !(matches!(connection.kind, ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::OpenaiCompatible)
-            && connection.thinking_modes.iter().any(|available| available == mode))
-    {
-        return Err(format!("Thinking mode '{mode}' is not supported by this model. Select Auto or another available mode."));
-    }
-    let options = chat_options(connection, conversation);
+    capabilities.validate(&conversation.meta.thinking_mode)?;
+    let options = chat_options(connection, &conversation.meta.thinking_mode);
     let response = tokio::select! {
         response = client.exec_chat_stream(service_target(connection, model), request, Some(&options)) => response.map_err(|error| error.to_string())?,
         _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
@@ -924,6 +918,52 @@ mod tests {
         assert!(reasoning_effort("auto").is_none());
     }
 
+    #[tokio::test]
+    async fn one_resolver_controls_ui_modes_and_outgoing_request_options() {
+        let connection: ProviderConnection = serde_json::from_value(serde_json::json!({
+            "id":"openai", "name":"OpenAI", "kind":"openai", "base_url":"https://api.openai.com/v1",
+            "api_key":"test", "models":[], "headers":{}, "thinking_modes":[], "local":false
+        })).unwrap();
+        let known = resolve_thinking_capabilities(&connection, "gpt-5.4").await;
+        assert_eq!(known.status, CapabilityStatus::Verified);
+        assert!(known.validate("low").is_ok());
+        assert!(matches!(chat_options(&connection, "low").reasoning_effort, Some(ReasoningEffort::Low)));
+        assert!(known.validate("on").is_err());
+
+        let unknown = resolve_thinking_capabilities(&connection, "unlisted-model").await;
+        assert_eq!(unknown.status, CapabilityStatus::Unknown);
+        assert!(unknown.validate("auto").is_ok());
+        assert!(unknown.validate("low").is_err());
+        assert!(chat_options(&connection, "auto").reasoning_effort.is_none());
+
+        let unavailable = ThinkingCapabilities::unavailable();
+        assert_eq!(unavailable.status, CapabilityStatus::Unavailable);
+        assert!(unavailable.validate("low").unwrap_err().contains("Could not verify"));
+        assert!(unavailable.validate("auto").is_ok());
+        assert_eq!(serde_json::to_value(&unavailable).unwrap()["status"], "unavailable");
+    }
+
+    #[test]
+    fn configured_modes_remain_unverified_but_are_allowed() {
+        let capabilities = ThinkingCapabilities::configured(&["off".into(), "low".into(), "low".into()]);
+        assert_eq!(capabilities.status, CapabilityStatus::Unknown);
+        assert_eq!(capabilities.modes, ["auto", "off", "low"]);
+        assert!(capabilities.validate("low").is_ok());
+        assert!(capabilities.validate("high").is_err());
+    }
+
+    #[tokio::test]
+    async fn discovery_failure_is_reported_as_unavailable() {
+        let connection: ProviderConnection = serde_json::from_value(serde_json::json!({
+            "id":"ollama", "name":"Ollama", "kind":"ollama", "base_url":"not a URL",
+            "models":[], "headers":{}, "thinking_modes":["off"], "local":true
+        })).unwrap();
+        let capabilities = resolve_thinking_capabilities(&connection, "missing-model").await;
+        assert_eq!(capabilities.status, CapabilityStatus::Unavailable);
+        assert_eq!(capabilities.modes, ["auto"]);
+        assert!(capabilities.validate("off").is_err());
+    }
+
     #[test]
     fn separates_allocated_context_from_model_capability() {
         let running = serde_json::json!({"models":[
@@ -1100,12 +1140,24 @@ fn model_context_from_responses(model: &str, running: &Value, details: &Value) -
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub(crate) struct ThinkingCapabilities {
     modes: Vec<String>,
-    known: bool,
+    status: CapabilityStatus,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum CapabilityStatus {
+    Verified,
+    Unknown,
+    Unavailable,
 }
 
 impl ThinkingCapabilities {
     fn unknown() -> Self {
-        Self { modes: vec!["auto".into()], known: false }
+        Self { modes: vec!["auto".into()], status: CapabilityStatus::Unknown }
+    }
+
+    fn unavailable() -> Self {
+        Self { modes: vec!["auto".into()], status: CapabilityStatus::Unavailable }
     }
 
     fn known(modes: impl IntoIterator<Item = String>) -> Self {
@@ -1115,7 +1167,27 @@ impl ThinkingCapabilities {
                 values.push(mode);
             }
         }
-        Self { modes: values, known: true }
+        Self { modes: values, status: CapabilityStatus::Verified }
+    }
+
+    fn configured(modes: &[String]) -> Self {
+        let mut result = Self::unknown();
+        for mode in modes {
+            if mode != "auto" && !result.modes.contains(mode) {
+                result.modes.push(mode.clone());
+            }
+        }
+        result
+    }
+
+    fn validate(&self, mode: &str) -> Result<(), String> {
+        if self.modes.iter().any(|available| available == mode) {
+            return Ok(());
+        }
+        if self.status == CapabilityStatus::Unavailable {
+            return Err("Could not verify this model's thinking modes. Select Auto and try again.".into());
+        }
+        Err(format!("Thinking mode '{mode}' is not supported by this model. Select Auto or another available mode."))
     }
 }
 
@@ -1195,10 +1267,12 @@ pub(crate) async fn get_model_thinking_options(
     app: AppHandle,
 ) -> Result<ThinkingCapabilities, String> {
     let connection = provider(&app, &provider_id)?;
-    if model.is_empty() {
-        return Ok(ThinkingCapabilities::unknown());
-    }
-    fetch_thinking_capabilities(&connection, &model).await
+    Ok(resolve_thinking_capabilities(&connection, &model).await)
+}
+
+async fn resolve_thinking_capabilities(connection: &ProviderConnection, model: &str) -> ThinkingCapabilities {
+    if model.is_empty() { return ThinkingCapabilities::unknown(); }
+    fetch_thinking_capabilities(connection, model).await.unwrap_or_else(|_| ThinkingCapabilities::unavailable())
 }
 
 async fn fetch_thinking_capabilities(connection: &ProviderConnection, model: &str) -> Result<ThinkingCapabilities, String> {
@@ -1233,10 +1307,7 @@ async fn fetch_thinking_capabilities(connection: &ProviderConnection, model: &st
             Some(modes) => ThinkingCapabilities::known(modes.iter().map(|mode| (*mode).into())),
             None => ThinkingCapabilities::unknown(),
         }),
-        _ => Ok(ThinkingCapabilities {
-            modes: std::iter::once("auto".into()).chain(connection.thinking_modes.iter().cloned()).collect(),
-            known: false,
-        }),
+        _ => Ok(ThinkingCapabilities::configured(&connection.thinking_modes)),
     }
 }
 

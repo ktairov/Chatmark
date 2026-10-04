@@ -207,7 +207,7 @@ export function App(){
   const [items,setItems]=useState<ConversationMeta[]>([]);
   const [folders,setFolders]=useState<FolderEntry[]>([]);const [selectedFolder,setSelectedFolder]=useState("");
   const [conversation,setConversation]=useState<Conversation|null>(null);
-  const [thinkingOptions,setThinkingOptions]=useState<{key:string;value:ThinkingOptions;error:boolean}|null>(null);
+  const [thinkingOptions,setThinkingOptions]=useState<{key:string;value:ThinkingOptions}|null>(null);
   const [modelPinning,setModelPinning]=useState(false);
   const [activeId,setActiveId]=useState(localStorage.getItem("chatmark-active-conversation")||"");
   const messagesRef=useRef<HTMLDivElement>(null);
@@ -446,12 +446,12 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
     setThinkingOptions(null);
     if(!thinkingKey||!provider?.id||!conversation?.default_model)return;
     const providerId=provider.id, model=conversation.default_model;
-    const apply=(value:ThinkingOptions,error:boolean)=>{
+    const apply=(value:ThinkingOptions)=>{
       if(cancelled)return;
-      setThinkingOptions({key:thinkingKey,value,error});
-      if(!error)setConversation(current=>current?.default_provider===providerId&&current.default_model===model&&!value.modes.includes(current.thinking_mode)?{...current,thinking_mode:"auto"}:current);
+      setThinkingOptions({key:thinkingKey,value});
+      if(value.status!=="unavailable")setConversation(current=>current?.default_provider===providerId&&current.default_model===model&&!value.modes.includes(current.thinking_mode)?{...current,thinking_mode:"auto"}:current);
     };
-    void api.modelThinkingOptions(providerId,model).then(value=>apply(value,false)).catch(()=>apply({modes:["auto"],known:false},true));
+    void api.modelThinkingOptions(providerId,model).then(apply).catch(()=>apply({modes:["auto"],status:"unavailable"}));
     return()=>{cancelled=true};
   },[thinkingKey]);
   const currentThinkingOptions=thinkingOptions?.key===thinkingKey?thinkingOptions:null;
@@ -500,7 +500,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
           <button className="attach-button" title="Attach a copy" onClick={attach}><Paperclip/></button>
           <button className="attach-button" title="Add reference" aria-label="Add reference" onClick={()=>setReferenceDialogOpen(true)}>＋</button>
           <ModelPicker providers={settings?.providers||[]} providerId={conversation.default_provider} model={conversation.default_model} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} pinning={modelPinning} onOpen={()=>void refreshModels()} onSelect={(default_provider,default_model)=>setConversation(current=>current?.id===conversation.id?{...current,default_provider,default_model}:current)} onPin={(providerId,model,pinned)=>void pinModel(providerId,model,pinned)}/>
-          <ThinkingPicker mode={conversation.thinking_mode} modes={thinkingModes} disabled={!thinkingReady} unavailableReason={!thinkingReady?"Checking model capabilities…":currentThinkingOptions?.error?"Could not check model capabilities. Your choice is preserved; select Auto to generate now.":!currentThinkingOptions?.value.known?"Model capabilities are unknown; using provider default":thinkingModes.length===1?"This model does not expose thinking controls":undefined} onChange={thinking_mode=>setConversation(current=>current?.id===conversation.id?{...current,thinking_mode}:current)}/>
+          <ThinkingPicker mode={conversation.thinking_mode} modes={thinkingModes} disabled={!thinkingReady} unavailableReason={!thinkingReady?"Checking model capabilities…":currentThinkingOptions?.value.status==="unavailable"?"Could not check model capabilities. Your choice is preserved; select Auto to generate now.":currentThinkingOptions?.value.status==="unknown"?"Model capabilities are unknown; using provider default":thinkingModes.length===1?"This model does not expose thinking controls":undefined} onChange={thinking_mode=>setConversation(current=>current?.id===conversation.id?{...current,thinking_mode}:current)}/>
         </>}</div>{compactSelection.length?<div className="composer-compact-actions">{!compacting&&<button type="button" className="composer-compact-cancel" onClick={()=>{setCompactSelection([]);setCompactModelChoice(null)}}>Cancel</button>}<button type="button" className="send composer-compact-submit" onClick={compacting?()=>void stop():()=>void compact()} disabled={!compacting&&(compactSelection.length<2||busy||!compactProviderId||!compactModel||!compactThinkingReady)}>{compacting?<Square/>:<Sparkles/>}<span>{compacting?"Stop":"Compact"}</span></button></div>:<SendActions action={sendAction} generating={!!generatingId} busy={busy} canGenerate={thinkingCanGenerate} hasDraft={!!composer.trim()||!!pendingImages.length||!!pendingAttachments.length} canContinue={canContinue} pendingResponse={lastConversationalMessage?.role==="user"} onActionChange={setSendAction} onActivate={activateSendAction} onStop={()=>void stop()}/>}</div>
       </div><p className="composer-hint">{compactSelection.length?compactSelection.length===1?"Select the last message to compact a range":compactProvider?.local?"Selected range stays on this computer":"External providers receive the selected range":`⌘ Enter to run the selected action · ${provider?.local?"Context stays on this computer":"External providers receive the active context"}`}</p></div>}
     </div>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
