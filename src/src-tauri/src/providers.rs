@@ -6,7 +6,7 @@ use genai::{
     Client as GenAiClient, Headers as GenAiHeaders, ModelIden, ServiceTarget,
 };
 use reqwest::{
-    header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, CONTENT_TYPE},
+    header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE},
     Client as HttpClient,
 };
 use serde::Serialize;
@@ -32,8 +32,7 @@ use crate::{
     crypto::UnlockedChats,
     openai_thinking_registry,
     settings::{
-        compact_prompt, ollama_connections, provider, ProviderConnection,
-        ProviderInput, ProviderKind,
+        compact_prompt, provider, ProviderConnection, ProviderKind,
     },
     state::WorkspaceState,
 };
@@ -126,7 +125,7 @@ impl StreamCheckpoint<'_> {
     }
 }
 
-fn endpoint(base: &str, suffix: &str) -> String {
+pub(crate) fn endpoint(base: &str, suffix: &str) -> String {
     format!(
         "{}/{}",
         base.trim_end_matches('/'),
@@ -134,7 +133,7 @@ fn endpoint(base: &str, suffix: &str) -> String {
     )
 }
 
-fn headers(connection: &ProviderConnection) -> Result<HeaderMap, String> {
+pub(crate) fn headers(connection: &ProviderConnection) -> Result<HeaderMap, String> {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     for (name, value) in &connection.headers {
@@ -766,6 +765,7 @@ pub(crate) fn stop_generation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider_catalog::model_options_from_response;
 
     #[test]
     fn generation_registry_rejects_duplicates_and_releases_finished_operations() {
@@ -1030,75 +1030,6 @@ mod tests {
     }
 }
 
-#[tauri::command]
-pub(crate) async fn list_provider_models(
-    provider_id: String,
-    app: AppHandle,
-) -> Result<Vec<String>, String> {
-    let connection = provider(&app, &provider_id)?;
-    Ok(
-        fetch_provider_models(&connection, Duration::from_secs(connection.timeout_seconds))
-            .await?
-            .into_iter()
-            .map(|model| model.id)
-            .collect(),
-    )
-}
-
-#[tauri::command]
-pub(crate) async fn preview_provider_models(
-    input: ProviderInput,
-    app: AppHandle,
-) -> Result<Vec<ModelOption>, String> {
-    let saved_key = input
-        .id
-        .as_deref()
-        .and_then(|id| provider(&app, id).ok())
-        .map(|connection| connection.api_key)
-        .unwrap_or_default();
-    let connection = ProviderConnection {
-        id: input.id.unwrap_or_default(),
-        name: input.name,
-        kind: input.kind,
-        base_url: input.base_url,
-        api_key: if input.remove_api_key {
-            String::new()
-        } else {
-            input
-                .api_key
-                .filter(|key| !key.is_empty())
-                .unwrap_or(saved_key)
-        },
-        models: input.models,
-        model_names: input.model_names,
-        context_windows: input.context_windows,
-        default_model: input.default_model,
-        headers: input.headers,
-        timeout_seconds: input.timeout_seconds,
-        thinking_modes: input.thinking_modes,
-        local: input.local,
-    };
-    if connection.base_url.trim().is_empty() {
-        return Err("Set the provider Base URL before loading models.".into());
-    }
-    fetch_provider_models(
-        &connection,
-        Duration::from_secs(connection.timeout_seconds.clamp(1, 30)),
-    )
-    .await
-}
-
-#[derive(Serialize)]
-pub(crate) struct ModelCatalog {
-    provider_id: String,
-    models: Vec<String>,
-}
-
-#[derive(Clone, Serialize)]
-pub(crate) struct ModelOption {
-    id: String,
-    name: String,
-}
 
 #[derive(Serialize)]
 pub(crate) struct ModelContext {
@@ -1353,117 +1284,4 @@ pub(crate) async fn get_model_context(
         _ => Value::Null,
     };
     Ok(model_context_from_responses(&model, &running, &details))
-}
-
-#[tauri::command]
-pub(crate) async fn refresh_ollama_models(app: AppHandle) -> Result<Vec<ModelCatalog>, String> {
-    let connections = ollama_connections(&app)?;
-    let results = futures_util::future::join_all(connections.iter().map(|connection| {
-        fetch_provider_models(
-            connection,
-            Duration::from_secs(connection.timeout_seconds.min(5)),
-        )
-    }))
-    .await;
-    let mut catalogs = Vec::new();
-    for (connection, result) in connections.iter().zip(results) {
-        let Ok(models) = result else { continue };
-        let models: Vec<String> = models.into_iter().map(|model| model.id).collect();
-        catalogs.push(ModelCatalog {
-            provider_id: connection.id.clone(),
-            models,
-        });
-    }
-    Ok(catalogs)
-}
-
-async fn fetch_provider_models(
-    connection: &ProviderConnection,
-    timeout: Duration,
-) -> Result<Vec<ModelOption>, String> {
-    let mut request_headers = headers(connection)?;
-    let url = match connection.kind {
-        ProviderKind::Anthropic => {
-            request_headers.insert(
-                "x-api-key",
-                HeaderValue::from_str(&connection.api_key).map_err(|e| e.to_string())?,
-            );
-            request_headers.insert("anthropic-version", HeaderValue::from_static("2023-06-01"));
-            endpoint(&connection.base_url, "models")
-        }
-        ProviderKind::Gemini => {
-            request_headers.insert(
-                "x-goog-api-key",
-                HeaderValue::from_str(&connection.api_key).map_err(|e| e.to_string())?,
-            );
-            endpoint(&connection.base_url, "models")
-        }
-        _ => {
-            if !connection.api_key.is_empty() {
-                request_headers.insert(
-                    AUTHORIZATION,
-                    HeaderValue::from_str(&format!("Bearer {}", connection.api_key))
-                        .map_err(|e| e.to_string())?,
-                );
-            }
-            endpoint(&connection.base_url, "models")
-        }
-    };
-    let response = HttpClient::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(url)
-        .headers(request_headers)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("Could not list models: {}", response.status()));
-    }
-    let value: Value = response.json().await.map_err(|e| e.to_string())?;
-    Ok(model_options_from_response(&connection.kind, &value))
-}
-
-fn model_options_from_response(kind: &ProviderKind, value: &Value) -> Vec<ModelOption> {
-    let mut models: Vec<ModelOption> = match kind {
-        ProviderKind::Gemini => value
-            .get("models")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|model| {
-                let name = model.get("name").and_then(Value::as_str)?;
-                let id = name.trim_start_matches("models/").to_string();
-                Some(ModelOption {
-                    name: model.get("displayName").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&id).to_string(),
-                    id,
-                })
-            })
-            .collect(),
-        _ => value
-            .get("data")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|model| {
-                let id = model.get("id")?.as_str()?.to_string();
-                let name = if matches!(kind, ProviderKind::Openrouter | ProviderKind::Anthropic) {
-                    model
-                        .get(if matches!(kind, ProviderKind::Anthropic) { "display_name" } else { "name" })
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(&id)
-                        .to_string()
-                } else {
-                    id.clone()
-                };
-                Some(ModelOption { id, name })
-            })
-            .collect(),
-    };
-    models.sort_by(|a, b| a.id.cmp(&b.id));
-    models.dedup_by(|a, b| a.id == b.id);
-    models
 }

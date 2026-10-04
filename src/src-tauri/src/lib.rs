@@ -9,6 +9,7 @@ mod crypto;
 mod menu;
 mod providers;
 mod openai_thinking_registry;
+mod provider_catalog;
 mod settings;
 mod state;
 
@@ -26,10 +27,10 @@ use crypto::{
     remove_conversation_encryption, unlock_conversation, UnlockedChats,
 };
 use menu::build_app_menu;
+use provider_catalog::{list_provider_models, preview_provider_models, refresh_ollama_models};
 use providers::{
     compact_range, continue_reply, generate_reply, get_model_context, get_model_thinking_options,
-    list_provider_models, preview_provider_models, refresh_ollama_models, stop_generation,
-    GenerationState,
+    stop_generation, GenerationState,
 };
 use settings::{
     create_workspace, export_settings, forget_workspace, get_settings, save_settings,
