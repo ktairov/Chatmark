@@ -664,6 +664,43 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".model-picker")?.textContent).toContain("new-model");
     expect(host.querySelector(".model-picker-popover")).toBeNull();
   });
+  it("restores each model's thinking mode after switching and restarting", async () => {
+    vi.mocked(api.settings).mockResolvedValue({
+      ...settingsFixture,
+      providers: [{...settingsFixture.providers[0], models: ["old-model", "new-model"]}],
+    });
+    await mount();
+    const chooseMode=async(label:string)=>{
+      await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!.click());
+      await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.thinking-picker-popover [role="option"]')].find(option=>option.textContent===label)!.click());
+    };
+    const chooseModel=async(label:string)=>{
+      await act(async()=>host.querySelector<HTMLButtonElement>('.composer .model-picker')!.click());
+      await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.composer .model-picker-option[role="option"]')].find(option=>option.textContent?.includes(label))!.click());
+    };
+    await chooseMode("Low");
+    await chooseModel("new-model");
+    expect(host.querySelector('[aria-label="Thinking mode"]')?.textContent).toContain("Auto");
+    await chooseMode("High");
+    await chooseModel("old-model");
+    expect(host.querySelector('[aria-label="Thinking mode"]')?.textContent).toContain("Low");
+    await act(async()=>root.unmount());
+    root=createRoot(host);
+    await mount();
+    expect(host.querySelector('[aria-label="Thinking mode"]')?.textContent).toContain("Low");
+    await chooseModel("new-model");
+    expect(host.querySelector('[aria-label="Thinking mode"]')?.textContent).toContain("High");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    expect(host.querySelector('[aria-label="Thinking mode"]')?.textContent).toContain("Low");
+  });
+  it("clears a saved mode when the model confirms it is unsupported", async () => {
+    localStorage.setItem("chatmark-model-thinking-modes-v1", JSON.stringify({[JSON.stringify(["ollama", "old-model"])]:"high"}));
+    vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","off"],status:"verified"});
+    await mount();
+    expect(host.querySelector('[aria-label="Thinking mode"]')?.textContent).toContain("Auto");
+    const saved=JSON.parse(localStorage.getItem("chatmark-model-thinking-modes-v1")!);
+    expect(saved[JSON.stringify(["ollama", "old-model"])]).toBe("auto");
+  });
   it("pins a model as the default for new conversations and can unpin it", async () => {
     vi.mocked(api.settings).mockResolvedValue({
       ...settingsFixture,
