@@ -125,3 +125,21 @@
   background: var(--hover);
   color: var(--text);
 }
+
+.settings-nav button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.settings-modal .settings-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-modal .settings-action-button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
