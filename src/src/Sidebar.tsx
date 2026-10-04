@@ -1,0 +1,97 @@
+import { useState, type MouseEvent, type RefObject } from "react";
+import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { Download, Folder, FolderPlus, MessageSquarePlus, Search, Settings, Square, Tag } from "lucide-react";
+import { tagKey } from "./TagEditor";
+import { ChatsRoot, FolderTreeItem, PinnedSection, TreeItem, type FolderNode, type SidebarDrag } from "./SidebarTree";
+import type { AppSettings, ConversationMeta, ConversationNode } from "./model";
+
+type SortMode = "updated" | "created" | "title";
+type SidebarProps = {
+  settings: AppSettings | null;
+  selectedFolder: string;
+  search: string;
+  searchRef: RefObject<HTMLInputElement | null>;
+  selectedTag: string | null;
+  archiveView: boolean;
+  sortMode: SortMode;
+  pinnedItems: ConversationMeta[];
+  regularItems: ConversationMeta[];
+  tree: ConversationNode[];
+  folderTree: FolderNode[];
+  activeId: string;
+  unlockedId: string | null;
+  parents: Map<string, ConversationMeta>;
+  allTags: { name: string; count: number }[];
+  onSettings: () => void;
+  onNewFolder: () => void;
+  onNewConversation: () => void;
+  onSearchChange: (value: string) => void;
+  onArchiveChange: (value: boolean) => void;
+  onSortChange: (value: SortMode) => void;
+  onSelectFolder: (path: string) => void;
+  onSelect: (id: string) => void;
+  onConversationMenu: (event: MouseEvent, id: string) => void;
+  onFolderMenu: (event: MouseEvent, path: string) => void;
+  onRootMenu: (event: MouseEvent) => void;
+  onOpenParent: (parent: ConversationMeta, messageId: string | null) => void;
+  onDropConversation: (id: string, folder: string) => void;
+  onDropFolder: (path: string, parent: string) => void;
+  onManageTags: () => void;
+  onTagSelect: (tag: string) => void;
+  onSwitchWorkspace: (path: string) => void;
+  onManageWorkspaces: () => void;
+  onImportConversation: () => void;
+};
+
+export function Sidebar({
+  settings, selectedFolder, search, searchRef, selectedTag, archiveView, sortMode, pinnedItems,
+  regularItems, tree, folderTree, activeId, unlockedId, parents, allTags, onSettings, onNewFolder,
+  onNewConversation, onSearchChange, onArchiveChange, onSortChange, onSelectFolder, onSelect,
+  onConversationMenu, onFolderMenu, onRootMenu, onOpenParent, onDropConversation, onDropFolder,
+  onManageTags, onTagSelect, onSwitchWorkspace, onManageWorkspaces, onImportConversation,
+}: SidebarProps) {
+  const [activeDrag, setActiveDrag] = useState<SidebarDrag | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const endDrag = (event: DragEndEvent) => {
+    const dragged = event.active.data.current as SidebarDrag | undefined;
+    const folder = event.over?.data.current?.path;
+    setActiveDrag(null);
+    if (!dragged || typeof folder !== "string") return;
+    if (dragged.kind === "folder") onDropFolder(dragged.path, folder);
+    else onDropConversation(dragged.id, folder);
+  };
+
+  return <aside className="sidebar">
+    <header className="brand">
+      <button className="sidebar-icon-button" title="Settings" aria-label="Settings" onClick={onSettings}><Settings/></button>
+      <div><strong>Chatmark</strong><span>Local conversations</span></div>
+      <nav className="brand-actions" aria-label="Create">
+        <button className="sidebar-icon-button" title={selectedFolder ? `New folder inside ${selectedFolder}` : "New folder"} aria-label="New folder" onClick={onNewFolder}><FolderPlus/></button>
+        <button className="sidebar-icon-button" title="New conversation" aria-label="New conversation" onClick={onNewConversation}><MessageSquarePlus/></button>
+      </nav>
+    </header>
+    <label className="search"><Search/><input ref={searchRef} value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search or tag:name"/><kbd>⌘K</kbd></label>
+    <nav className="sidebar-tabs">
+      <button className={!archiveView ? "active" : ""} onClick={() => onArchiveChange(false)}>Conversations</button>
+      <button className={archiveView ? "active" : ""} onClick={() => onArchiveChange(true)}>Archive</button>
+      <select title="Sort conversations" value={sortMode} onChange={event => onSortChange(event.target.value as SortMode)}><option value="updated">Updated</option><option value="created">Created</option><option value="title">Title</option></select>
+    </nav>
+    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={event => setActiveDrag(event.active.data.current as SidebarDrag)} onDragCancel={() => setActiveDrag(null)} onDragEnd={endDrag}>
+      <div className="conversation-tree">
+        {!!pinnedItems.length && <PinnedSection items={pinnedItems} active={activeId} unlockedId={unlockedId} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent}/>}
+        {!archiveView && <ChatsRoot selected={selectedFolder === ""} select={() => onSelectFolder("")} menu={onRootMenu}/>}
+        {!archiveView && folderTree.map(folder => <FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} activeDrag={activeDrag} selected={selectedFolder} select={onSelect} selectFolder={onSelectFolder} menuConversation={onConversationMenu} menuFolder={onFolderMenu} parents={parents} openParent={onOpenParent}/>)}
+        {tree.map(node => <TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent} draggable={!archiveView}/>)}
+        {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTag ? "Nothing found" : archiveView ? "Archive is empty" : "Create your first conversation"}</p>}
+      </div>
+      <DragOverlay dropAnimation={null}>{activeDrag && <div className="conversation-drag-overlay">{activeDrag.kind === "folder" ? <Folder/> : <MessageSquarePlus/>}<span>{activeDrag.title}</span></div>}</DragOverlay>
+    </DndContext>
+    <div className="tag-section"><div className="tag-section-header"><Tag/><span>Tags</span><button onClick={onManageTags}>Manage</button></div><div className="tag-section-list">
+      {allTags.map(item => <button className={`tag-filter ${selectedTag && tagKey(selectedTag) === tagKey(item.name) ? "active" : ""}`} key={tagKey(item.name)} onClick={() => onTagSelect(item.name)} title={`Filter by ${item.name}`}><span>{item.name}</span><small>{item.count}</small></button>)}
+      {!allTags.length && <p className="tag-section-empty">No tags yet</p>}
+    </div></div>
+    <footer className="workspace"><Square/><select aria-label="Workspace" title={settings?.workspace_root} value={settings?.workspace_root || ""} onChange={event => onSwitchWorkspace(event.target.value)}>
+      {settings?.workspace_roots.map(path => <option key={path} value={path}>{path.split("/").pop() || path}{settings.workspace_roots.filter(other => other.split("/").pop() === path.split("/").pop()).length > 1 ? ` — ${path}` : ""}</option>)}
+    </select><button className="icon" title="Manage workspaces" onClick={onManageWorkspaces}><FolderPlus/></button><button className="icon" title="Import conversation" onClick={onImportConversation}><Download/></button></footer>
+  </aside>;
+}

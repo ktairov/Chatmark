@@ -20,7 +20,7 @@ export function TreeItem({node,active,unlockedId,select,menu,parents,openParent,
   </div>;
 }
 
-type FolderNode=FolderEntry&{children:FolderNode[]};
+export type FolderNode=FolderEntry&{children:FolderNode[]};
 export function buildFolderTree(folders:FolderEntry[]):FolderNode[]{
   const nodes=new Map(folders.map(folder=>[folder.path,{...folder,children:[]} as FolderNode]));
   const roots:FolderNode[]=[];

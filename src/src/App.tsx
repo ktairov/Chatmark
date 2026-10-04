@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import { MessageCard } from "./ConversationMessage";
 import { Composer, type PendingImage } from "./Composer";
 import { Archive, ArchiveRestore, Bot, CheckSquare, Download, GitBranch, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Pencil, Pin, RotateCcw, Search, Send, Settings, Sparkles, Square, Sun, Tag, Trash2, Type, Upload, User, X } from "lucide-react";
@@ -13,7 +12,8 @@ import { useGenerationOperation, type GenerationOperation } from "./hooks/useGen
 import { ProviderSettings } from "./ProviderSettings";
 import { TagEditor, tagCatalog, tagKey } from "./TagEditor";
 import { BranchSource } from "./BranchSource";
-import { buildFolderTree, remapFolderPath, TreeItem, FolderTreeItem, ChatsRoot, PinnedSection, type SidebarDrag } from "./SidebarTree";
+import { buildFolderTree, remapFolderPath } from "./SidebarTree";
+import { Sidebar } from "./Sidebar";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
@@ -173,7 +173,6 @@ export function App(){
   const [undoSnapshot,setUndoSnapshot]=useState<Conversation|null>(null);const [sortMode,setSortMode]=useState<"updated"|"created"|"title">("updated");
   useEffect(()=>{if(!undoSnapshot)return;const timer=window.setTimeout(()=>setUndoSnapshot(null),8000);return()=>window.clearTimeout(timer)},[undoSnapshot]);
   const [editingMessage,setEditingMessage]=useState<Pick<Message,"id"|"content"|"role">|null>(null);
-  const [activeDrag,setActiveDrag]=useState<SidebarDrag|null>(null);
   const externalConsent=useRef(new Set<string>());
   const refreshingModels=useRef(false);const lastModelRefresh=useRef(0);
   const workspaceVersion=useRef(0);const loadSequence=useRef(0);const listSequence=useRef(0);
@@ -183,7 +182,6 @@ export function App(){
   const materializingDraftRef=useRef<Promise<Conversation>|null>(null);
   const {activeOperation,streamText,setStreamText,streamReasoning,setStreamReasoning,streamCharacters,streamStartedAt,generatingId,setGeneratingId,compacting,setCompacting,resetStreamMetrics,operationIsCurrent,beginOperation,invalidateOperation,finishOperation}=useGenerationOperation(workspaceVersion,activeIdRef,setBusy);
   const searchMatches=useConversationSearch(search,settings?.workspace_root,error=>setError(errorMessage(error)));
-  const dragSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:6}}));
   useEffect(()=>{activeIdRef.current=activeId},[activeId]);
 
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
@@ -269,8 +267,6 @@ export function App(){
   const createFolder=async(name:string)=>{setFolderBusy(true);try{const folder=await api.createFolder(selectedFolder,name);setSelectedFolder(folder.path);setArchiveView(false);setFolderDialogOpen(false);await refresh()}catch(e){setError(errorMessage(e))}finally{setFolderBusy(false)}};
   const moveByDrop=async(id:string,folder:string)=>{const item=items.find(value=>value.id===id);if(!item||item.archived||item.folder===folder)return;setBusy(true);try{const moved=await api.moveToFolder(id,folder);if(conversation?.id===id)setConversation(moved);await refresh(id)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const moveFolderByDrop=async(path:string,parent:string)=>{if(!folderMoveDestination(path,parent))return;setBusy(true);try{const moved=await api.moveFolder(path,parent);setSelectedFolder(current=>remapFolderPath(current,path,moved.path));await refresh(activeId)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
-  const startSidebarDrag=(event:DragStartEvent)=>setActiveDrag(event.active.data.current as SidebarDrag);
-  const endSidebarDrag=(event:DragEndEvent)=>{const dragged=event.active.data.current as SidebarDrag|undefined;const folder=event.over?.data.current?.path;setActiveDrag(null);if(!dragged||typeof folder!=="string")return;if(dragged.kind==="folder")void moveFolderByDrop(dragged.path,folder);else void moveByDrop(dragged.id,folder)};
   const showConversationMenu=(event:React.MouseEvent,id:string)=>{event.preventDefault();event.stopPropagation();setSidebarMenu({kind:"conversation",path:id,x:event.clientX,y:event.clientY})};
   const showFolderMenu=(event:React.MouseEvent,path:string)=>{event.preventDefault();event.stopPropagation();setSelectedFolder(path);setSidebarMenu({kind:"folder",path,x:event.clientX,y:event.clientY})};
   const showRootMenu=(event:React.MouseEvent)=>{event.preventDefault();event.stopPropagation();setSelectedFolder("");setSidebarMenu({kind:"root",path:"",x:event.clientX,y:event.clientY})};
@@ -416,13 +412,21 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
   const menuFolder=sidebarMenu?.kind==="folder"?folders.find(folder=>folder.path===sidebarMenu.path):undefined;
 
   return <main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
-    {sidebarOpen&&<aside className="sidebar"><header className="brand"><button className="sidebar-icon-button" title="Settings" aria-label="Settings" onClick={()=>setSettingsOpen(true)}><Settings/></button><div><strong>Chatmark</strong><span>Local conversations</span></div><nav className="brand-actions" aria-label="Create"><button className="sidebar-icon-button" title={selectedFolder?`New folder inside ${selectedFolder}`:"New folder"} aria-label="New folder" onClick={()=>setFolderDialogOpen(true)}><FolderPlus/></button><button className="sidebar-icon-button" title="New conversation" aria-label="New conversation" onClick={create}><MessageSquarePlus/></button></nav></header>
-      <label className="search"><Search/><input ref={searchRef} value={search} onChange={e=>{setSearch(e.target.value);if(e.target.value.trim().toLowerCase().startsWith("tag:"))setSelectedTag(null)}} placeholder="Search or tag:name"/><kbd>⌘K</kbd></label>
-      <nav className="sidebar-tabs"><button className={!archiveView?"active":""} onClick={()=>setArchiveView(false)}>Conversations</button><button className={archiveView?"active":""} onClick={()=>setArchiveView(true)}>Archive</button><select title="Sort conversations" value={sortMode} onChange={e=>setSortMode(e.target.value as typeof sortMode)}><option value="updated">Updated</option><option value="created">Created</option><option value="title">Title</option></select></nav>
-<DndContext sensors={dragSensors} collisionDetection={pointerWithin} onDragStart={startSidebarDrag} onDragCancel={()=>setActiveDrag(null)} onDragEnd={endSidebarDrag}><div className="conversation-tree">{!!pinnedItems.length&&<PinnedSection items={pinnedItems} active={activeId} unlockedId={unlockedId} select={select} menu={showConversationMenu} parents={parents} openParent={openParent}/>} {!archiveView&&<ChatsRoot selected={selectedFolder===""} select={()=>setSelectedFolder("")} menu={showRootMenu}/>} {!archiveView&&folderTree.map(folder=><FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} activeDrag={activeDrag} selected={selectedFolder} select={select} selectFolder={setSelectedFolder} menuConversation={showConversationMenu} menuFolder={showFolderMenu} parents={parents} openParent={openParent}/>)}{tree.map(node=><TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} select={select} menu={showConversationMenu} parents={parents} openParent={openParent} draggable={!archiveView}/>)}{!tree.length&&!pinnedItems.length&&(archiveView||!folderTree.length)&&<p className="empty-list">{search||selectedTag?"Nothing found":archiveView?"Archive is empty":"Create your first conversation"}</p>}</div><DragOverlay dropAnimation={null}>{activeDrag&&<div className="conversation-drag-overlay">{activeDrag.kind==="folder"?<Folder/>:<MessageSquarePlus/>}<span>{activeDrag.title}</span></div>}</DragOverlay></DndContext>
-      <div className="tag-section"><div className="tag-section-header"><Tag/><span>Tags</span><button onClick={()=>setTagsOpen(true)}>Manage</button></div><div className="tag-section-list">{allTags.map(item=><button className={`tag-filter ${selectedTag&&tagKey(selectedTag)===tagKey(item.name)?"active":""}`} key={tagKey(item.name)} onClick={()=>setSelectedTag(current=>current&&tagKey(current)===tagKey(item.name)?null:item.name)} title={`Filter by ${item.name}`}><span>{item.name}</span><small>{item.count}</small></button>)}{!allTags.length&&<p className="tag-section-empty">No tags yet</p>}</div></div>
-      <footer className="workspace"><Square/><select aria-label="Workspace" title={settings?.workspace_root} value={settings?.workspace_root||""} onChange={event=>void switchWorkspace(event.target.value)}>{settings?.workspace_roots.map(path=><option key={path} value={path}>{path.split("/").pop()||path}{settings.workspace_roots.filter(other=>other.split("/").pop()===path.split("/").pop()).length>1?` — ${path}`:""}</option>)}</select><button className="icon" title="Manage workspaces" onClick={()=>setWorkspaceDialogOpen(true)}><FolderPlus/></button><button className="icon" title="Import conversation" onClick={importChat}><Download/></button></footer>
-    </aside>}
+    {sidebarOpen && <Sidebar
+      settings={settings} selectedFolder={selectedFolder} search={search} searchRef={searchRef}
+      selectedTag={selectedTag} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
+      regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} unlockedId={unlockedId}
+      parents={parents} allTags={allTags} onSettings={() => setSettingsOpen(true)}
+      onNewFolder={() => setFolderDialogOpen(true)} onNewConversation={() => void create()}
+      onSearchChange={value => { setSearch(value); if (value.trim().toLowerCase().startsWith("tag:")) setSelectedTag(null); }}
+      onArchiveChange={setArchiveView} onSortChange={setSortMode} onSelectFolder={setSelectedFolder}
+      onSelect={id => void select(id)} onConversationMenu={showConversationMenu} onFolderMenu={showFolderMenu}
+      onRootMenu={showRootMenu} onOpenParent={openParent}
+      onDropConversation={(id, folder) => void moveByDrop(id, folder)} onDropFolder={(path, parent) => void moveFolderByDrop(path, parent)}
+      onManageTags={() => setTagsOpen(true)} onTagSelect={tag => setSelectedTag(current => current && tagKey(current) === tagKey(tag) ? null : tag)}
+      onSwitchWorkspace={path => void switchWorkspace(path)} onManageWorkspaces={() => setWorkspaceDialogOpen(true)}
+      onImportConversation={() => void importChat()}
+    />}
     {sidebarOpen&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabIndex={0} onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))setSidebarWidth(clampSidebarWidth(event.clientX))}} onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId)}} onKeyDown={event=>{if(event.key==="ArrowLeft")setSidebarWidth(width=>clampSidebarWidth(width-20));if(event.key==="ArrowRight")setSidebarWidth(width=>clampSidebarWidth(width+20))}}/>}
     <section className="content"><header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}</button>{conversation?<>
       {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} onChange={e=>setConversation({...conversation,title:e.target.value})} onBlur={()=>void persist(conversation)}/>}
