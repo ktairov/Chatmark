@@ -389,7 +389,7 @@ fn slug(title: &str) -> String {
             separator = true;
         }
     }
-    value.trim_matches('_').chars().take(48).collect::<String>().trim_end_matches('_').into()
+    value.trim_matches('_').chars().take(12).collect::<String>().trim_end_matches('_').into()
 }
 
 fn filename_id(id: &str) -> String {
@@ -429,6 +429,14 @@ fn validate_folder_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+fn filename_for_meta(meta: &ConversationMeta, suffix_length: usize) -> String {
+    let title = slug(&meta.title);
+    let kind = if meta.parent_conversation_id.is_some() { "br" } else { "or" };
+    let id = filename_id(&meta.id);
+    let suffix = &id[id.len().saturating_sub(suffix_length)..];
+    format!("{}-{kind}{suffix}.md", if title.is_empty() { "untitled" } else { &title })
+}
+
 fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> PathBuf {
     let directory = if meta.archived { archive_dir(root) } else { root.to_path_buf() };
     let folder = if meta.archived {
@@ -436,15 +444,32 @@ fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> PathBuf {
     } else {
         validate_folder_path(&meta.folder).unwrap_or_default()
     };
-    let title = slug(&meta.title);
-    let kind = if meta.parent_conversation_id.is_some() { "br" } else { "or" };
-    directory.join(folder).join(format!(
-        "{}-{kind}{}.md",
-        if title.is_empty() { "untitled" } else { &title },
-        filename_id(&meta.id)
-    ))
+    directory.join(folder).join(filename_for_meta(meta, 5))
 }
 
+fn available_conversation_path(
+    directory: &Path,
+    meta: &ConversationMeta,
+    current: Option<&Path>,
+    reserved: &HashSet<PathBuf>,
+) -> Result<PathBuf, String> {
+    let id_length = filename_id(&meta.id).len();
+    for suffix_length in 5..=id_length.max(5) {
+        let candidate = directory.join(filename_for_meta(meta, suffix_length));
+        if current == Some(candidate.as_path()) || (!candidate.exists() && !reserved.contains(&candidate)) {
+            return Ok(candidate);
+        }
+    }
+    Err(format!("No unique filename is available for conversation {}.", meta.id))
+}
+
+fn destination_for_meta(root: &Path, meta: &ConversationMeta, current: Option<&Path>) -> Result<PathBuf, String> {
+    let canonical = conversation_path_for_meta(root, meta);
+    let directory = canonical.parent().ok_or("Conversation directory is unavailable.")?;
+    available_conversation_path(directory, meta, current, &HashSet::new())
+}
+
+#[cfg(test)]
 fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
     conversation_path_for_meta(root, &conversation.meta)
 }
@@ -643,12 +668,14 @@ fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 pub(crate) fn rename_legacy_conversation_files(root: &Path) -> Result<(), String> {
-    let legacy = Regex::new(r"^\d{4}-\d{2}-\d{2}--.+--[0-9a-fA-F]{8}\.md$")
+    let legacy = Regex::new(r"^(?:\d{4}-\d{2}-\d{2}--.+--[0-9a-fA-F]{8}|.+-(?:or|br)[0-9a-fA-F]{32})\.md$")
         .map_err(|error| error.to_string())?;
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut moves = Vec::new();
     let mut destinations = HashSet::new();
-    for path in files(root)? {
+    let mut paths = files(root)?;
+    paths.sort();
+    for path in paths {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
         if !legacy.is_match(name) { continue; }
         if !path.canonicalize().map_err(|error| error.to_string())?.starts_with(&canonical_root) {
@@ -657,13 +684,14 @@ pub(crate) fn rename_legacy_conversation_files(root: &Path) -> Result<(), String
         let markdown = fs::read_to_string(&path).map_err(|error| error.to_string())?;
         let Ok(meta) = parse_meta(&markdown) else { continue };
         if meta.id.is_empty() { continue; }
-        let canonical_name = conversation_path_for_meta(root, &meta)
-            .file_name().ok_or("Conversation filename is unavailable.")?.to_owned();
-        let destination = path.with_file_name(canonical_name);
+        let destination = available_conversation_path(
+            path.parent().ok_or("Conversation directory is unavailable.")?,
+            &meta,
+            Some(&path),
+            &destinations,
+        )?;
         if path == destination { continue; }
-        if destination.exists() || !destinations.insert(destination.clone()) {
-            return Err(format!("Cannot rename conversation because the target already exists: {}", destination.display()));
-        }
+        destinations.insert(destination.clone());
         moves.push((path, destination));
     }
     let mut completed = Vec::new();
@@ -777,7 +805,7 @@ pub(crate) fn append_to_root(
 }
 
 fn write_existing(root: &Path, old_path: &Path, conversation: &Conversation) -> Result<(), String> {
-    let new_path = conversation_path(root, conversation);
+    let new_path = destination_for_meta(root, &conversation.meta, Some(old_path))?;
     atomic_write(&new_path, &render(conversation)?)?;
     if new_path != old_path && old_path.exists() {
         fs::remove_file(old_path).map_err(|e| e.to_string())?;
@@ -1068,7 +1096,7 @@ pub(crate) fn rename_conversation(
     require_editable(&meta)?;
     meta.title = title.into();
     meta.updated_at = now();
-    let destination = conversation_path_for_meta(&root, &meta);
+    let destination = destination_for_meta(&root, &meta, Some(&path))?;
     write_raw(&destination, &meta, &body)?;
     if destination != path && path.exists() {
         fs::remove_file(path).map_err(|error| error.to_string())?;
@@ -1114,7 +1142,7 @@ pub(crate) fn move_conversation_to_folder(
     };
     conversation.meta.folder = folder;
     conversation.meta.updated_at = now();
-    let destination = conversation_path(&root, &conversation);
+    let destination = destination_for_meta(&root, &conversation.meta, Some(&old_path))?;
     if conversation.meta.encrypted {
         crate::crypto::save_unlocked(&root, &conversation, &unlocks)?;
         if destination != old_path {
@@ -1270,7 +1298,7 @@ pub(crate) fn create_conversation(
         messages: vec![],
         context: ContextSettings::default(),
     };
-    let path = conversation_path(&root, &conversation);
+    let path = destination_for_meta(&root, &conversation.meta, None)?;
     atomic_write(&path, &render(&conversation)?)?;
     Ok(conversation)
 }
@@ -1380,7 +1408,7 @@ pub(crate) fn set_conversation_archived(
 fn set_archive_status_in_root(root: &Path, id: &str, archived: bool) -> Result<(), String> {
     let (path, mut meta, body) = raw_for_id(root, id)?;
     apply_archive_status(&mut meta, archived);
-    let destination = conversation_path_for_meta(root, &meta);
+    let destination = destination_for_meta(root, &meta, Some(&path))?;
     write_raw(&destination, &meta, &body)?;
     if destination != path && path.exists() {
         fs::remove_file(path).map_err(|error| error.to_string())?;
@@ -1457,7 +1485,7 @@ pub(crate) fn fork_conversation(
     fork.meta.encrypted = false;
     fork.meta.crypto = None;
     fork.messages.truncate(end + 1);
-    let path = conversation_path(&root, &fork);
+    let path = destination_for_meta(&root, &fork.meta, None)?;
     if branch_encrypted {
         let password = password
             .filter(|value| !value.is_empty())
@@ -1660,10 +1688,7 @@ pub(crate) fn import_conversation(
         return Err("A conversation with this ID already exists in the workspace.".into());
     }
     let source_path = Path::new(&source);
-    let target = conversation_path_for_meta(&root, &ConversationMeta { folder: String::new(), ..meta.clone() });
-    if target.exists() {
-        return Err("A file with this conversation name already exists in the workspace.".into());
-    }
+    let target = destination_for_meta(&root, &ConversationMeta { folder: String::new(), ..meta.clone() }, None)?;
     atomic_write(&target, &markdown)?;
     if let Some(assets) = import_asset_directory(source_path, &meta.id) {
         copy_asset_directory(&assets, &assets_dir(&root).join(&meta.id), None)?
@@ -2163,11 +2188,11 @@ mod tests {
         conversation.meta.id = "123e4567-e89b-12d3-a456-426614174000".into();
         conversation.meta.title = "Объясни архитектуру VLIW!".into();
         let original = conversation_path(root.path(), &conversation);
-        assert_eq!(original.file_name().unwrap(), "объясни_архитектуру_vliw-or123e4567e89b12d3a456426614174000.md");
+        assert_eq!(original.file_name().unwrap(), "объясни_архи-or74000.md");
         conversation.meta.parent_conversation_id = Some("parent-id".into());
         conversation.meta.title = "Четвёртое сообщение".into();
         let branch = conversation_path(root.path(), &conversation);
-        assert_eq!(branch.file_name().unwrap(), "четвёртое_сообщение-br123e4567e89b12d3a456426614174000.md");
+        assert_eq!(branch.file_name().unwrap(), "четвёртое_со-br74000.md");
     }
 
     #[test]
@@ -2192,20 +2217,30 @@ mod tests {
         let branch_bytes = format!("{}opaque encrypted body\n", render_frontmatter(&branch.meta).unwrap());
         fs::write(&old_branch, &branch_bytes).unwrap();
 
+        let mut current = original.clone();
+        current.meta.id = "123e4567-e89b-12d3-a456-426614174002".into();
+        current.meta.folder.clear();
+        let full_id_name = root.path().join("project_idea-or123e4567e89b12d3a456426614174002.md");
+        let current_bytes = render(&current).unwrap();
+        fs::write(&full_id_name, &current_bytes).unwrap();
+
         rename_legacy_conversation_files(root.path()).unwrap();
         let new_original = conversation_path(root.path(), &original);
         let new_branch = conversation_path(root.path(), &branch);
+        let new_current = conversation_path(root.path(), &current);
         assert!(!old_original.exists());
         assert!(!old_branch.exists());
+        assert!(!full_id_name.exists());
         assert_eq!(fs::read_to_string(&new_original).unwrap(), original_bytes);
         assert_eq!(fs::read_to_string(&new_branch).unwrap(), branch_bytes);
+        assert_eq!(fs::read_to_string(&new_current).unwrap(), current_bytes);
         assert_eq!(raw_for_id(root.path(), &original.meta.id).unwrap().0, new_original);
         assert_eq!(raw_for_id(root.path(), &branch.meta.id).unwrap().0, new_branch);
         rename_legacy_conversation_files(root.path()).unwrap();
     }
 
     #[test]
-    fn old_filename_rename_never_overwrites_an_existing_target() {
+    fn old_filename_rename_extends_id_instead_of_overwriting_a_target() {
         let root = tempfile::tempdir().unwrap();
         ensure_layout(root.path()).unwrap();
         let mut conversation = sample();
@@ -2214,9 +2249,28 @@ mod tests {
         fs::write(&old, render(&conversation).unwrap()).unwrap();
         let target = conversation_path(root.path(), &conversation);
         fs::write(&target, "existing data").unwrap();
-        assert!(rename_legacy_conversation_files(root.path()).is_err());
-        assert!(old.exists());
+        rename_legacy_conversation_files(root.path()).unwrap();
+        assert!(!old.exists());
         assert_eq!(fs::read_to_string(target).unwrap(), "existing data");
+        assert!(root.path().join(filename_for_meta(&conversation.meta, 6)).exists());
+    }
+
+    #[test]
+    fn two_conversations_with_same_short_suffix_keep_distinct_files() {
+        let root = tempfile::tempdir().unwrap();
+        ensure_layout(root.path()).unwrap();
+        let mut first = sample();
+        first.meta.id = "123e4567-e89b-12d3-a456-426614174000".into();
+        let mut second = first.clone();
+        second.meta.id = "923e4567-e89b-12d3-a456-426614174000".into();
+        let first_path = destination_for_meta(root.path(), &first.meta, None).unwrap();
+        atomic_write(&first_path, &render(&first).unwrap()).unwrap();
+        let second_path = destination_for_meta(root.path(), &second.meta, None).unwrap();
+        assert_ne!(first_path, second_path);
+        assert_eq!(second_path.file_name().unwrap(), filename_for_meta(&second.meta, 6).as_str());
+        atomic_write(&second_path, &render(&second).unwrap()).unwrap();
+        assert_eq!(raw_for_id(root.path(), &first.meta.id).unwrap().0, first_path);
+        assert_eq!(raw_for_id(root.path(), &second.meta.id).unwrap().0, second_path);
     }
 
     #[test]
