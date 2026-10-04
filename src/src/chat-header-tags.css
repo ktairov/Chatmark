@@ -2,28 +2,52 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
 }
 
-.topbar-title-group .title-input {
+.topbar-title-field {
+  display: grid;
+  flex: 1;
   min-width: 80px;
+}
+
+.topbar-title-group.has-tags .topbar-title-field {
+  position: relative;
+  display: block;
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: min(60%, 500px);
+}
+
+.topbar-title-field .title-input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
   margin: 0;
 }
 
-.topbar-title-group.has-tags {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 2px;
+.topbar-title-group.has-tags .title-input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
 }
 
-.topbar-title-group.has-tags .title-input {
-  flex: 0 0 auto;
-  width: 100%;
-  height: 18px;
-  padding: 0;
-  line-height: 18px;
+.topbar-title-group.has-tags .title-input,
+.topbar-title-measure {
+  padding-right: 0;
+}
+
+.topbar-title-measure {
+  display: block;
+  visibility: hidden;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: pre;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 6px 0 6px 6px;
 }
 
 .topbar-title-group strong.title-input {
@@ -34,7 +58,7 @@
 
 .topbar-tags {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1;
   align-items: center;
   gap: 5px;
   min-width: 0;
