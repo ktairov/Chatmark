@@ -567,8 +567,8 @@ describe("asynchronous application state", () => {
     expect(picker.textContent).toContain("Auto");
     await act(async()=>picker.click());
     const modes=[...host.querySelectorAll<HTMLElement>('.thinking-picker-popover [role="option"]')].map(item=>item.textContent);
-    expect(modes).toEqual(["Auto","low","medium","high"]);
-    expect(modes).not.toContain("off");
+    expect(modes).toEqual(["Auto","Low","Medium","High"]);
+    expect(modes).not.toContain("Off");
   });
   it("falls back to Auto when an OpenAI model is absent from the local registry", async () => {
     const unknown={...first,default_provider:"openai",default_model:"new-openai-model",thinking_mode:"off"};
@@ -588,7 +588,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.modelThinkingOptions).mockRejectedValue(new Error("offline"));
     await mount();
     const picker=host.querySelector<HTMLButtonElement>('button[aria-label="Thinking mode"]')!;
-    expect(picker.textContent).toContain("off");
+    expect(picker.textContent).toContain("Off");
     expect(picker.title).toContain("Could not check");
     expect(picker.disabled).toBe(false);
     await act(async()=>picker.click());
@@ -610,8 +610,8 @@ describe("asynchronous application state", () => {
     expect(picker.getAttribute("aria-expanded")).toBe("true");
     const menu = host.querySelector(".thinking-picker-popover")!;
     expect(menu.querySelectorAll('[role="option"]')).toHaveLength(5);
-    await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option => option.textContent === "medium")!.click());
-    expect(picker.textContent).toContain("medium");
+    await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(option => option.textContent === "Medium")!.click());
+    expect(picker.textContent).toContain("Medium");
     expect(host.querySelector(".thinking-picker-popover")).toBeNull();
     await act(async () => picker.click());
     await act(async () => picker.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true})));
