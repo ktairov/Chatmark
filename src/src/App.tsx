@@ -9,6 +9,7 @@ import { buildConversationTree, createConversationDraft, displayDate, draftHasCh
 import { themeOptions } from "./themes";
 import { mergeModelCatalogs } from "./services/providerModels";
 import { useConversationSearch } from "./hooks/useConversationSearch";
+import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
 import { ProviderSettings } from "./ProviderSettings";
 import { TagEditor, tagCatalog, tagKey } from "./TagEditor";
 import { BranchSource } from "./BranchSource";
@@ -165,10 +166,9 @@ export function App(){
   const [pendingAttachments,setPendingAttachments]=useState<Attachment[]>([]);
   const [pendingImages,setPendingImages]=useState<PendingImage[]>([]);
   const [referenceDialogOpen,setReferenceDialogOpen]=useState(false);
-  const [streamText,setStreamText]=useState("");const [streamReasoning,setStreamReasoning]=useState(""); const [streamCharacters,setStreamCharacters]=useState(0);const streamStartedAt=useRef<number|null>(null);const [generatingId,setGeneratingId]=useState("");
   const [contextOpen,setContextOpen]=useState(false); const [sidebarOpen,setSidebarOpen]=useState(loadSidebarVisible);const [sidebarWidth,setSidebarWidth]=useState(loadSidebarWidth);
   const [systemOpen,setSystemOpen]=useState(false);const [tagsDialogOpen,setTagsDialogOpen]=useState(false);const [tagsDialogTarget,setTagsDialogTarget]=useState<Conversation|null>(null);const [detailTags,setDetailTags]=useState<string[]>([]);
-  const [compactSelection,setCompactSelection]=useState<string[]>([]);const [compacting,setCompacting]=useState(false);
+  const [compactSelection,setCompactSelection]=useState<string[]>([]);
   const [compactModelChoice,setCompactModelChoice]=useState<{conversationId:string;workspace:number;providerId:string;model:string}|null>(null);
   const [undoSnapshot,setUndoSnapshot]=useState<Conversation|null>(null);const [sortMode,setSortMode]=useState<"updated"|"created"|"title">("updated");
   useEffect(()=>{if(!undoSnapshot)return;const timer=window.setTimeout(()=>setUndoSnapshot(null),8000);return()=>window.clearTimeout(timer)},[undoSnapshot]);
@@ -178,18 +178,12 @@ export function App(){
   const refreshingModels=useRef(false);const lastModelRefresh=useRef(0);
   const workspaceVersion=useRef(0);const loadSequence=useRef(0);const listSequence=useRef(0);
   const activeIdRef=useRef(activeId);
-  const operationSequence=useRef(0);
-  const activeOperation=useRef<{workspace:number;conversationId:string;generation:number;backendId:string;backendStarted:boolean;stopRequested:boolean}|null>(null);
   const draftIdRef=useRef<string|null>(null);
   const draftInitialRef=useRef<Conversation|null>(null);
   const materializingDraftRef=useRef<Promise<Conversation>|null>(null);
+  const {activeOperation,streamText,setStreamText,streamReasoning,setStreamReasoning,streamCharacters,streamStartedAt,generatingId,setGeneratingId,compacting,setCompacting,resetStreamMetrics,operationIsCurrent,beginOperation,invalidateOperation,finishOperation}=useGenerationOperation(workspaceVersion,activeIdRef,setBusy);
   const searchMatches=useConversationSearch(search,settings?.workspace_root,error=>setError(errorMessage(error)));
   const dragSensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:6}}));
-  const resetStreamMetrics=()=>{setStreamCharacters(0);streamStartedAt.current=null};
-  const operationIsCurrent=(operation:NonNullable<typeof activeOperation.current>)=>activeOperation.current===operation&&operation.workspace===workspaceVersion.current&&operation.conversationId===activeIdRef.current;
-  const beginOperation=(conversationId:string,backendId=conversationId)=>{const operation={workspace:workspaceVersion.current,conversationId,generation:++operationSequence.current,backendId,backendStarted:false,stopRequested:false};activeOperation.current=operation;setBusy(true);return operation};
-  const invalidateOperation=()=>{const previous=activeOperation.current;activeOperation.current=null;setGeneratingId("");setCompacting(false);setStreamText("");setStreamReasoning("");resetStreamMetrics();if(previous?.backendStarted)void api.stop(previous.backendId).catch(()=>{});};
-  const finishOperation=(operation:NonNullable<typeof activeOperation.current>)=>{if(activeOperation.current!==operation||operation.workspace!==workspaceVersion.current)return;activeOperation.current=null;setGeneratingId("");setCompacting(false);setStreamText("");setStreamReasoning("");setBusy(false)};
   useEffect(()=>{activeIdRef.current=activeId},[activeId]);
 
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
@@ -306,7 +300,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
   const showWorkspace=async(path:string)=>{try{await api.showWorkspace(path)}catch(e){setError(errorMessage(e))}};
   const persist=async(next:Conversation)=>{if(draftIdRef.current===next.id&&draftInitialRef.current&&!draftHasChanges(draftInitialRef.current,next)){setConversation(next);return true}setBusy(true);try{const saved=await saveStored(next);if(activeIdRef.current===saved.id)setConversation(saved);await refresh(activeIdRef.current===saved.id?saved.id:activeIdRef.current);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
   const allowExternal=(target:Conversation,providerId=target.default_provider)=>{const destination=settings?.providers.find(item=>item.id===providerId);if(!target.encrypted||!destination||destination.local)return true;const key=JSON.stringify([settings?.workspace_root,target.id,destination.id]);if(externalConsent.current.has(key))return true;const allowed=window.confirm(`This encrypted conversation will be decrypted in memory and its active context sent to ${destination.name}. Continue?`);if(allowed)externalConsent.current.add(key);return allowed};
-  const reloadPartial=async(operation:NonNullable<typeof activeOperation.current>)=>{if(!operation.backendStarted||!operationIsCurrent(operation))return;try{const saved=await api.load(operation.conversationId);if(!operationIsCurrent(operation))return;setConversation(saved);await refresh(saved.id)}catch{/* Keep the visible conversation if the checkpoint cannot be loaded. */}};
+  const reloadPartial=async(operation:GenerationOperation)=>{if(!operation.backendStarted||!operationIsCurrent(operation))return;try{const saved=await api.load(operation.conversationId);if(!operationIsCurrent(operation))return;setConversation(saved);await refresh(saved.id)}catch{/* Keep the visible conversation if the checkpoint cannot be loaded. */}};
   const send=async(generate=true)=>{
     if(!conversation||(!composer.trim()&&!pendingImages.length&&!pendingAttachments.length)||busy||(generate&&conversation.default_provider&&conversation.default_model&&!allowExternal(conversation)))return;
     const source=conversation;const text=composer.trim();const attachments=pendingAttachments;const images=pendingImages;let appended=false;
@@ -362,7 +356,6 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
   useEffect(()=>{const unlisten=events.menu(action=>menuHandlerRef.current(action));return()=>{void unlisten.then(fn=>fn())}},[]);
   useEffect(()=>{const close=events.closeRequested(async()=>{invalidateOperation();await api.lockAll();setConversation(null);setUndoSnapshot(null);setEditingMessage(null);await api.hide()});const exit=events.exitRequested(async()=>{invalidateOperation();await api.lockAll();await api.exit()});return()=>{void close.then(fn=>fn());void exit.then(fn=>fn())}},[]);
   useEffect(()=>{const lockOnSleep=()=>{if(document.visibilityState==="hidden"&&conversation?.encrypted){invalidateOperation();void api.lockAll().finally(()=>{externalConsent.current.clear();setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setActiveId("")})}};document.addEventListener("visibilitychange",lockOnSleep);return()=>document.removeEventListener("visibilitychange",lockOnSleep)},[conversation]);
-  useEffect(()=>{const unlisten=events.generationChunk(event=>{const operation=activeOperation.current;if(!operation||operation.backendId!==event.conversation_id||operation.workspace!==workspaceVersion.current||operation.conversationId!==activeIdRef.current)return;if(streamStartedAt.current===null)streamStartedAt.current=performance.now();setStreamCharacters(value=>value+[...event.delta].length);if(event.kind==="reasoning")setStreamReasoning(value=>value+event.delta);else setStreamText(value=>value+event.delta)});return()=>{void unlisten.then(fn=>fn())}},[]);
   useLayoutEffect(()=>{const messages=messagesRef.current;if(!messages||!conversation)return;const jump=pendingMessageJump.current;if(jump?.conversationId===conversation.id){pendingMessageJump.current=null;const target=Array.from(messages.querySelectorAll<HTMLElement>("[data-message-id]")).find(element=>element.dataset.messageId===jump.messageId);if(target){messages.scrollTop+=target.getBoundingClientRect().top-messages.getBoundingClientRect().top-16;return}}messages.scrollTop=messages.scrollHeight},[conversation?.id]);
   useEffect(()=>{const container=messagesRef.current;if(!container)return;if(generatingId){container.scrollTop=container.scrollHeight;return}if(!compacting)return;const preview=container.querySelector<HTMLElement>('[data-message-id="compact-stream"]');if(!preview)return;const viewport=container.getBoundingClientRect(),card=preview.getBoundingClientRect();if(card.bottom>viewport.bottom)container.scrollTop+=card.bottom-viewport.bottom+16;else if(card.top<viewport.top)container.scrollTop+=card.top-viewport.top-16},[streamText,streamReasoning,generatingId,compacting]);
 
