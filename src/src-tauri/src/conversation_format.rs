@@ -2,22 +2,11 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use crate::conversations::{Attachment, Conversation, ConversationMeta, Message, MessageRole, MessageState, SummaryEdit};
 
-pub(crate) const FORMAT_VERSION: u32 = 2;
+pub(crate) const FORMAT_VERSION: u32 = 1;
 const MESSAGE_START: &str = "<!-- chatmark:message ";
 const MESSAGE_END: &str = "<!-- /chatmark:message -->";
 const SYSTEM_START: &str = "<!-- chatmark:system -->";
 const SYSTEM_END: &str = "<!-- /chatmark:system -->";
-
-fn role_heading(role: &MessageRole) -> &'static str {
-    match role {
-        MessageRole::System => "System",
-        MessageRole::User => "User",
-        MessageRole::Assistant => "Assistant",
-        MessageRole::Tool => "Tool",
-        MessageRole::Summary => "Summary",
-        MessageRole::Note => "Note",
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 struct StoredMessageMeta {
@@ -153,9 +142,10 @@ pub(crate) fn render(conversation: &Conversation) -> Result<String, String> {
     if conversation.meta.encrypted {
         return Err("Encrypted conversations require an unlocked content key.".into());
     }
-    let mut meta = conversation.meta.clone();
-    meta.chatmark_version = FORMAT_VERSION;
-    let mut output = render_frontmatter(&meta)?;
+    if conversation.meta.chatmark_version != FORMAT_VERSION {
+        return Err(format!("Unsupported Chatmark format version {}.", conversation.meta.chatmark_version));
+    }
+    let mut output = render_frontmatter(&conversation.meta)?;
     output.push_str(&render_body(conversation)?);
     Ok(output)
 }
@@ -173,7 +163,7 @@ pub(crate) fn split_frontmatter(markdown: &str) -> Result<(&str, &str), String> 
 pub(crate) fn parse_meta(markdown: &str) -> Result<ConversationMeta, String> {
     let (yaml, _) = split_frontmatter(markdown)?;
     let meta: ConversationMeta = serde_yaml::from_str(yaml).map_err(|e| e.to_string())?;
-    if !matches!(meta.chatmark_version, 1 | FORMAT_VERSION) {
+    if meta.chatmark_version != FORMAT_VERSION {
         return Err(format!(
             "Unsupported Chatmark format version {}.",
             meta.chatmark_version
@@ -190,14 +180,7 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
                 .find(SYSTEM_END)
                 .map(|end| (start, end))
         })
-        .map(|(start, end)| {
-            let block = &body[start + SYSTEM_START.len()..start + SYSTEM_START.len() + end];
-            if meta.chatmark_version == 1 {
-                block.strip_prefix("\n## System\n\n").unwrap_or(block).trim().to_string()
-            } else {
-                block.trim().to_string()
-            }
-        })
+        .map(|(start, end)| body[start + SYSTEM_START.len()..start + SYSTEM_START.len() + end].trim().to_string())
         .unwrap_or_default();
     let context_re =
         Regex::new(r"<!-- chatmark:context (\{.*\}) -->").map_err(|e| e.to_string())?;
@@ -220,13 +203,7 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
             .find(MESSAGE_END)
             .ok_or("Unclosed Chatmark message block.")?;
         let block = remaining[..end].trim();
-        let content = if meta.chatmark_version == 1 {
-            let heading = format!("## {}", role_heading(&stored.role));
-            block.strip_prefix(&heading).unwrap_or(block).trim().to_string()
-        } else {
-            block.to_string()
-        };
-        messages.push(stored.with_content(content));
+        messages.push(stored.with_content(block.to_string()));
         remaining = &remaining[end + MESSAGE_END.len()..];
     }
     Ok(Conversation {

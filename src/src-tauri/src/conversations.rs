@@ -435,19 +435,6 @@ fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(result)
 }
 
-pub(crate) fn migrate_workspace_format(root: &Path) -> Result<(), String> {
-    for path in files(root)? {
-        let Ok(markdown) = fs::read_to_string(&path) else { continue };
-        let Ok(meta) = parse_meta(&markdown) else { continue };
-        if meta.chatmark_version == FORMAT_VERSION || meta.encrypted { continue }
-        let conversation = parse(&markdown)
-            .map_err(|error| format!("Could not update {}: {error}", path.display()))?;
-        atomic_write(&path, &render(&conversation)?)
-            .map_err(|error| format!("Could not update {}: {error}", path.display()))?;
-    }
-    Ok(())
-}
-
 fn read_file(path: &Path) -> Result<Conversation, String> {
     parse(&fs::read_to_string(path).map_err(|e| e.to_string())?)
 }
@@ -1417,7 +1404,7 @@ pub(crate) fn import_conversation(
     let root = state.root()?;
     require_layout(&root)?;
     let markdown = fs::read_to_string(&source).map_err(|e| e.to_string())?;
-    let mut meta = parse_meta(&markdown)?;
+    let meta = parse_meta(&markdown)?;
     if meta.id.trim().is_empty() || meta.id == "." || meta.id == ".." || meta.id.contains(['/', '\\']) {
         return Err("Imported conversation has an invalid ID.".into());
     }
@@ -1429,16 +1416,9 @@ pub(crate) fn import_conversation(
     {
         return Err("A conversation with this ID already exists in the workspace.".into());
     }
-    let stored_markdown = if meta.encrypted {
-        markdown
-    } else {
-        let conversation = parse(&markdown)?;
-        meta.chatmark_version = FORMAT_VERSION;
-        render(&conversation)?
-    };
     let source_path = Path::new(&source);
     let target = destination_for_meta(&root, &ConversationMeta { folder: String::new(), ..meta.clone() }, None)?;
-    atomic_write(&target, &stored_markdown)?;
+    atomic_write(&target, &markdown)?;
     if let Some(assets) = import_asset_directory(source_path, &meta.id) {
         copy_asset_directory(&assets, &assets_dir(&root).join(&meta.id), None)?
     }
@@ -2025,7 +2005,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_v2_preserves_a_real_role_heading_in_message_content() {
+    fn markdown_preserves_a_real_role_heading_in_message_content() {
         let mut conversation = sample();
         conversation.messages[0].content = "## User\n\nThis is my heading.".into();
         let markdown = render(&conversation).unwrap();
@@ -2033,59 +2013,9 @@ mod tests {
     }
 
     #[test]
-    fn workspace_migration_converts_legacy_active_and_archived_messages() {
-        let temp = tempfile::tempdir().unwrap();
-        ensure_layout(temp.path()).unwrap();
-        let make_legacy = |conversation: &Conversation| {
-            render(conversation).unwrap()
-                .replace("chatmark_version: 2", "chatmark_version: 1")
-                .replace("<!-- chatmark:system -->\n", "<!-- chatmark:system -->\n## System\n\n")
-                .replace(" -->\nHello **Markdown**.", " -->\n## User\n\nHello **Markdown**.")
-        };
-        let active = sample();
-        let active_path = temp.path().join("active.md");
-        atomic_write(&active_path, &make_legacy(&active)).unwrap();
-        let mut archived = sample();
-        archived.meta.id = "archived-chat".into();
-        archived.meta.archived = true;
-        let archive_path = archive_dir(temp.path()).join("archived.md");
-        atomic_write(&archive_path, &make_legacy(&archived)).unwrap();
-
-        migrate_workspace_format(temp.path()).unwrap();
-        for (path, original) in [(&active_path, active), (&archive_path, archived)] {
-            let markdown = fs::read_to_string(path).unwrap();
-            assert!(markdown.contains("chatmark_version: 2"));
-            assert!(!markdown.contains("## User\n\nHello"));
-            assert!(!markdown.contains("## System"));
-            let mut expected = original;
-            expected.meta.chatmark_version = FORMAT_VERSION;
-            assert_eq!(parse(&markdown).unwrap(), expected);
-            migrate_workspace_format(temp.path()).unwrap();
-            assert_eq!(fs::read_to_string(path).unwrap(), markdown);
-        }
-    }
-
-    #[test]
-    fn importing_legacy_markdown_writes_the_current_format() {
-        let source_dir = tempfile::tempdir().unwrap();
-        let workspace = tempfile::tempdir().unwrap();
-        ensure_layout(workspace.path()).unwrap();
-        let conversation = sample();
-        let legacy = render(&conversation).unwrap()
-            .replace("chatmark_version: 2", "chatmark_version: 1")
-            .replace("<!-- chatmark:system -->\n", "<!-- chatmark:system -->\n## System\n\n")
-            .replace(" -->\nHello **Markdown**.", " -->\n## User\n\nHello **Markdown**.");
-        let source = source_dir.path().join("legacy.md");
-        fs::write(&source, legacy).unwrap();
-        let app = tauri::test::mock_app();
-        app.manage(WorkspaceState::new(workspace.path().to_path_buf()));
-
-        let imported = import_conversation(source.to_string_lossy().into_owned(), app.state()).unwrap();
-        assert_eq!(imported.chatmark_version, FORMAT_VERSION);
-        let loaded = load_from_root(workspace.path(), &imported.id).unwrap();
-        assert_eq!(loaded.messages[0].content, "Hello **Markdown**.");
-        let stored = fs::read_to_string(files(workspace.path()).unwrap().pop().unwrap()).unwrap();
-        assert!(!stored.contains("## User"));
+    fn markdown_rejects_other_format_versions() {
+        let markdown = render(&sample()).unwrap().replace("chatmark_version: 1", "chatmark_version: 2");
+        assert!(parse(&markdown).unwrap_err().contains("Unsupported Chatmark format version 2"));
     }
 
     #[test]

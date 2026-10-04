@@ -140,24 +140,12 @@ pub(crate) fn save_unlocked(
 ) -> Result<(), String> {
     let (path, _, _) = raw_for_id(root, &conversation.meta.id)?;
     let key = unlocked_key(unlocks, &conversation.meta.id)?;
-    let mut meta = conversation.meta.clone();
-    meta.chatmark_version = FORMAT_VERSION;
-    let mut output = render_frontmatter(&meta)?;
+    if conversation.meta.chatmark_version != FORMAT_VERSION {
+        return Err("Unsupported Chatmark format version.".into());
+    }
+    let mut output = render_frontmatter(&conversation.meta)?;
     output.push_str(&encrypt_body(conversation, &key)?);
     atomic_write(&path, &output)
-}
-
-fn load_and_migrate_unlocked(
-    root: &std::path::Path,
-    id: &str,
-    unlocks: &UnlockedChats,
-) -> Result<Conversation, String> {
-    let mut conversation = load_unlocked(root, id, unlocks)?;
-    if conversation.meta.chatmark_version != FORMAT_VERSION {
-        save_unlocked(root, &conversation, unlocks)?;
-        conversation.meta.chatmark_version = FORMAT_VERSION;
-    }
-    Ok(conversation)
 }
 
 pub(crate) fn encrypt_asset(
@@ -256,6 +244,9 @@ pub(crate) fn encrypt_new(
     if password.is_empty() {
         return Err("Password cannot be empty.".into());
     }
+    if conversation.meta.chatmark_version != FORMAT_VERSION {
+        return Err("Unsupported Chatmark format version.".into());
+    }
     let id = conversation.meta.id.clone();
     let mut content_key = Zeroizing::new(vec![0u8; 32]);
     OsRng.fill_bytes(&mut content_key);
@@ -264,7 +255,6 @@ pub(crate) fn encrypt_new(
     let wrap_key = derive(password, &salt)?;
     let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
     let wrapped = encrypt(&wrap_key, &nonce, &content_key, &key_aad(&id))?;
-    conversation.meta.chatmark_version = FORMAT_VERSION;
     conversation.meta.encrypted = true;
     conversation.meta.crypto = Some(CryptoMetadata {
         kdf: "argon2id".into(),
@@ -313,7 +303,7 @@ pub(crate) fn unlock_conversation(
         .lock()
         .map_err(|_| "Unlock state is unavailable.".to_string())?
         .insert(id.clone(), content_key);
-    let result = load_and_migrate_unlocked(&root, &id, &unlocks);
+    let result = load_unlocked(&root, &id, &unlocks);
     if result.is_err() {
         if let Ok(mut keys) = unlocks.keys.lock() {
             keys.remove(&id);
@@ -491,29 +481,5 @@ mod tests {
         let payload = parse_payload(split_frontmatter(&disk).unwrap().1).unwrap();
         assert!(!payload.ciphertext.is_empty());
 
-        let legacy_body = render_body(&loaded).unwrap()
-            .replace("<!-- chatmark:system -->\n", "<!-- chatmark:system -->\n## System\n\n")
-            .replace(" -->\nsecret message", " -->\n## User\n\nsecret message");
-        let key = unlocked_key(&unlocks, &encrypted.meta.id).unwrap();
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let legacy_payload = payload_block(&EncryptedPayload {
-            nonce: STANDARD.encode(nonce),
-            ciphertext: STANDARD.encode(encrypt(&key, &nonce, legacy_body.as_bytes(), &body_aad(&encrypted.meta.id)).unwrap()),
-        }).unwrap();
-        let mut old_meta = encrypted.meta.clone();
-        old_meta.chatmark_version = 1;
-        let legacy_file = format!("{}{}", render_frontmatter(&old_meta).unwrap(), legacy_payload);
-        atomic_write(&path, &legacy_file).unwrap();
-        assert_eq!(load_unlocked(temp.path(), &encrypted.meta.id, &unlocks).unwrap().messages[0].content, "secret message");
-
-        let migrated = load_and_migrate_unlocked(temp.path(), &encrypted.meta.id, &unlocks).unwrap();
-        assert_eq!(migrated.meta.chatmark_version, FORMAT_VERSION);
-        assert_eq!(migrated.messages[0].content, "secret message");
-        let migrated_disk = std::fs::read_to_string(&path).unwrap();
-        assert!(migrated_disk.contains("chatmark_version: 2"));
-        assert!(!migrated_disk.contains("secret message"));
-        let decrypted = load_unlocked(temp.path(), &encrypted.meta.id, &unlocks).unwrap();
-        assert_eq!(decrypted.system_prompt, "secret system");
-        assert_eq!(decrypted.messages[0].content, "secret message");
     }
 }
