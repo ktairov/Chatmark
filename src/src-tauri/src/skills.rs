@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, path::{Path, PathBuf}};
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::state::WorkspaceState;
 
@@ -13,6 +14,8 @@ pub(crate) struct Skill {
     pub id: String,
     pub description: String,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -103,7 +106,7 @@ fn read_skill(root: &Path, id: &str) -> Result<Skill, String> {
     if frontmatter.name != id || frontmatter.description.trim().is_empty() {
         return Err(format!("Skill {id} needs a matching name and nonempty description."));
     }
-    Ok(Skill { id: id.into(), description: frontmatter.description, content })
+    Ok(Skill { id: id.into(), description: frontmatter.description, content, error: None })
 }
 
 pub(crate) fn list_in_root(root: &Path) -> Result<Vec<Skill>, String> {
@@ -118,7 +121,10 @@ pub(crate) fn list_in_root(root: &Path) -> Result<Vec<Skill>, String> {
         let entry = entry.map_err(|error| error.to_string())?;
         if !entry.file_type().map_err(|error| error.to_string())?.is_dir() { continue; }
         let id = entry.file_name().to_string_lossy().into_owned();
-        skills.push(read_skill(root, &id)?);
+        skills.push(match read_skill(root, &id) {
+            Ok(skill) => skill,
+            Err(error) => Skill { id, description: "Unavailable skill".into(), content: String::new(), error: Some(error) },
+        });
     }
     skills.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(skills)
@@ -149,38 +155,15 @@ pub(crate) fn list_skills(state: State<WorkspaceState>) -> Result<Vec<Skill>, St
 }
 
 #[tauri::command]
-pub(crate) fn save_skill(id: String, content: String, state: State<WorkspaceState>) -> Result<Skill, String> {
-    if !valid_id(&id) || content.len() as u64 > MAX_SKILL_BYTES { return Err("Invalid skill ID or content exceeds 16 KiB.".into()); }
+pub(crate) fn open_skills_folder(app: tauri::AppHandle, state: State<WorkspaceState>) -> Result<(), String> {
     let root = state.root()?;
     check_service_path(&root)?;
     let base = directory(&root);
-    if base.exists() && fs::symlink_metadata(&base).map_err(|error| error.to_string())?.file_type().is_symlink() { return Err("The skills directory cannot be a symbolic link.".into()); }
-    fs::create_dir_all(&base).map_err(|error| error.to_string())?;
-    let folder = base.join(&id);
-    if folder.exists() && fs::symlink_metadata(&folder).map_err(|error| error.to_string())?.file_type().is_symlink() { return Err("Skill directory cannot be a symbolic link.".into()); }
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let file = folder.join("SKILL.md");
-    if file.exists() && fs::symlink_metadata(&file).map_err(|error| error.to_string())?.file_type().is_symlink() { return Err("SKILL.md cannot be a symbolic link.".into()); }
-    let yaml = content.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"))
-        .ok_or("SKILL.md needs YAML frontmatter.")?.0;
-    let header: Frontmatter = serde_yaml::from_str(yaml).map_err(|error| error.to_string())?;
-    if header.name != id || header.description.trim().is_empty() { return Err("Skill name must match its ID and description cannot be empty.".into()); }
-    let mut temp = tempfile::NamedTempFile::new_in(&folder).map_err(|error| error.to_string())?;
-    use std::io::Write;
-    temp.write_all(content.as_bytes()).map_err(|error| error.to_string())?;
-    temp.persist(&file).map_err(|error| error.to_string())?;
-    read_skill(&root, &id)
-}
-
-#[tauri::command]
-pub(crate) fn delete_skill(id: String, state: State<WorkspaceState>) -> Result<(), String> {
-    let root = state.root()?;
-    read_skill(&root, &id)?;
-    let folder = directory(&root).join(&id);
-    if fs::read_dir(&folder).map_err(|error| error.to_string())?.count() != 1 {
-        return Err("This skill contains other files. Remove them manually before deleting it.".into());
+    if base.exists() && fs::symlink_metadata(&base).map_err(|error| error.to_string())?.file_type().is_symlink() {
+        return Err("The skills directory cannot be a symbolic link.".into());
     }
-    trash::delete(folder).map_err(|error| error.to_string())
+    fs::create_dir_all(&base).map_err(|error| error.to_string())?;
+    app.opener().open_path(base.to_string_lossy().into_owned(), None::<&str>).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -211,6 +194,24 @@ mod tests {
         assert!(read_skill(root.path(), "bad-skill").is_err());
         fs::write(folder.join("SKILL.md"), "x".repeat(16 * 1024 + 1)).unwrap();
         assert!(read_skill(root.path(), "bad-skill").is_err());
+        let listed = list_in_root(root.path()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].error.is_some());
+    }
+
+    #[test]
+    fn standard_skill_folder_can_contain_extra_files() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = directory(root.path()).join("article");
+        fs::create_dir_all(folder.join("references")).unwrap();
+        fs::write(folder.join("references/style.md"), "Not automatically loaded").unwrap();
+        fs::write(folder.join("SKILL.md"), "---\nname: article\ndescription: Write an article\n---\nWrite Markdown.").unwrap();
+        let listed = list_in_root(root.path()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].error.is_none());
+        let prompt = prompt_for(root.path(), &["article".into()], &[]).unwrap().unwrap();
+        assert!(prompt.contains("Write Markdown."));
+        assert!(!prompt.contains("Not automatically loaded"));
     }
 
     #[cfg(unix)]

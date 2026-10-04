@@ -38,7 +38,7 @@ use settings::{
     set_default_model, switch_workspace, workspace_status, SettingsWriteState,
 };
 use state::{LifecycleState, WorkspaceState};
-use skills::{delete_skill, get_default_skills, list_skills, save_skill, set_default_skills};
+use skills::{get_default_skills, list_skills, open_skills_folder, set_default_skills};
 
 #[cfg(target_os = "macos")]
 use tauri::RunEvent as MacRunEvent;
@@ -82,8 +82,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             list_skills,
-            save_skill,
-            delete_skill,
+            open_skills_folder,
             get_default_skills,
             set_default_skills,
             save_settings,

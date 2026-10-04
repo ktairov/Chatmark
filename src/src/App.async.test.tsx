@@ -21,8 +21,7 @@ vi.mock("./api", () => ({
     skills: vi.fn(),
     defaultSkills: vi.fn(),
     setDefaultSkills: vi.fn(),
-    saveSkill: vi.fn(),
-    deleteSkill: vi.fn(),
+    openSkillsFolder: vi.fn(),
     list: vi.fn(),
     folders: vi.fn(),
     load: vi.fn(),
@@ -793,6 +792,20 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".modal-footer")?.textContent).not.toContain("Reset appearance");
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button => button.textContent === "Providers")!.click());
     expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")).toBeNull();
+  });
+  it("shows installed skills read-only and opens their folder in Finder", async () => {
+    vi.mocked(api.skills).mockResolvedValue([{id:"conversation-to-article",description:"Write an article",content:"---\nname: conversation-to-article\ndescription: Write an article\n---\nWrite Markdown."}]);
+    vi.mocked(api.openSkillsFolder).mockResolvedValue();
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Skills")!.click());
+    expect(host.querySelector(".skill-settings-list")?.textContent).toContain("conversation-to-article");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".skill-settings-row > button")!.click());
+    expect(host.querySelector(".skill-settings-preview pre")?.textContent).toContain("Write Markdown.");
+    expect(host.querySelector(".skill-settings-layout textarea")).toBeNull();
+    expect(host.querySelector(".settings-title")?.textContent).not.toContain("New skill");
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".skill-settings-header-actions button")].find(button=>button.textContent==="Open in Finder")!.click());
+    expect(api.openSkillsFolder).toHaveBeenCalledOnce();
   });
   it("opens an in-app password dialog and encrypts after matching confirmation", async () => {
     const secured={...first,encrypted:true};

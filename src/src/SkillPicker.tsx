@@ -11,12 +11,12 @@ export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd
   const [query,setQuery]=useState("");
   const slash=text.startsWith("/")&&!text.includes("\n");
   const filter=slash?text.slice(1):query;
-  const matches=skills.filter(skill=>`${skill.id} ${skill.description}`.toLowerCase().includes(filter.toLowerCase()));
+  const matches=skills.filter(skill=>!skill.error&&`${skill.id} ${skill.description}`.toLowerCase().includes(filter.toLowerCase()));
   const selected=[...new Set([...permanent,...once])];
   const choose=(id:string)=>{onAdd(id);if(slash)onTextChange(text.replace(/^\/[^\s]*\s*/, ""));setOpen(false);setQuery("")};
   return <div className="skill-picker">
     {selected.length>0&&<div className="skill-chips">{selected.map(id=>{
-      const available=skills.some(skill=>skill.id===id);
+      const available=skills.some(skill=>skill.id===id&&!skill.error);
       const persistent=permanent.includes(id);
       return <span className={`skill-chip ${available?"":"missing"}`} key={id} title={available?"":"Skill is unavailable in this workspace"}>
         <BookOpen/><span>{id}{!available&&" · missing"}</span>
