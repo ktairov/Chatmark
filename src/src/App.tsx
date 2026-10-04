@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Composer, type PendingImage } from "./Composer";
 import { ConversationPasswordDialog, EncryptedBranchDialog, Modal, NewFolderDialog, SidebarFormDialog, WorkspaceDialog, type SidebarForm } from "./AppDialogs";
+import { SettingsDialog } from "./SettingsDialog";
 import { ConversationView } from "./ConversationView";
-import { Archive, ArchiveRestore, Bot, FileText, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, Palette, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Sparkles, Sun, Tag, Trash2, Type, Upload, X } from "lucide-react";
+import { Archive, ArchiveRestore, FileText, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Sun, Tag, Trash2, X } from "lucide-react";
 import { api, events, type MenuAction, type ThinkingOptions } from "./api";
-import { appearanceDefaults, appearanceVariables, fontOptions, resolvedMode, type ColorMode, type FontId } from "./appearance";
-import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message, type SettingsInput } from "./model";
-import { themeOptions } from "./themes";
+import { appearanceVariables, resolvedMode } from "./appearance";
+import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message } from "./model";
 import { mergeModelCatalogs } from "./services/providerModels";
 import { useConversationSearch } from "./hooks/useConversationSearch";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
-import { ProviderSettings } from "./ProviderSettings";
 import { TagEditor, tagCatalog, tagKey } from "./TagEditor";
 import { buildFolderTree, remapFolderPath } from "./SidebarTree";
 import { Sidebar } from "./Sidebar";
@@ -21,7 +20,6 @@ import { ReferenceDialog, type ReferenceKind } from "./ReferenceDialog";
 import { readWorkspaceState, writeWorkspaceState } from "./workspaceState";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
 
-const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 const sidebarWidthKey="chatmark-sidebar-width";
 const sidebarVisibleKey="chatmark-sidebar-visible";
 const defaultSidebarWidth=290;
@@ -36,33 +34,6 @@ function readImage(file:File):Promise<PendingImage>{
   return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error("Could not read the pasted image."));reader.onload=()=>{const result=String(reader.result||"");const data=result.split(",",2)[1];if(!data){reject(new Error("Could not read the pasted image."));return}resolve({id:crypto.randomUUID(),name:file.name||"Pasted image",mimeType:file.type,data})};reader.readAsDataURL(file)});
 }
 
-
-function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void}){
-  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact">("general");
-  const [draft,setDraft]=useState<SettingsInput>({...value,providers:value.providers.map(provider=>({...provider,api_key:"",remove_api_key:false}))});
-  const change=<Key extends keyof SettingsInput>(key:Key,value:SettingsInput[Key])=>{const next={...draft,[key]:value};setDraft(next);preview(next)};
-  const resetAppearance=()=>{const next={...draft,...appearanceDefaults};setDraft(next);preview(next)};
-  return <Modal title="Settings" close={close} wide><div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">
-    <button className={section==="general"?"selected":""} onClick={()=>setSection("general")}><FolderOpen/>General</button>
-    <button className={section==="appearance"?"selected":""} onClick={()=>setSection("appearance")}><Type/>Appearance</button>
-    <button className={section==="themes"?"selected":""} onClick={()=>setSection("themes")}><Palette/>Themes</button>
-    <button className={section==="providers"?"selected":""} onClick={()=>setSection("providers")}><Bot/>Providers</button>
-    <button className={section==="compact"?"selected":""} onClick={()=>setSection("compact")}><Sparkles/>Compact</button>
-  </nav><div className="settings-body">
-    {section==="general"&&<><div className="settings-title"><h3>General</h3><p>Workspace and portable settings backup.</p></div><section><h3>Workspace</h3><p title={value.workspace_root}>{value.workspace_root}</p><button onClick={manageWorkspaces}><FolderOpen/>Manage workspaces…</button><p>Chats remain portable Markdown files and can be synchronized with your own Git repository.</p></section><section><h3>Settings backup</h3><button onClick={async()=>{const directory=await api.chooseExportFolder();if(directory)window.alert(`Exported without API keys to ${await api.exportSettings(directory)}`)}}><Upload/>Export without secrets</button></section></>}
-    {section==="appearance"&&<>
-      <div className="settings-title"><h3>Appearance</h3><p>Fonts and dimensions adapted from Plainmark.</p></div>
-      <div className="setting-group"><span>Color mode</span><div className="settings-segmented">{([['system','System'],['light','Day'],['dark','Night']] as Array<[ColorMode,string]>).map(([id,label])=><button key={id} className={draft.color_mode===id?"selected":""} onClick={()=>change("color_mode",id)}>{label}</button>)}</div></div>
-      <div className="setting-row"><span><strong>Interface font</strong><small>Sidebar and controls</small></span><div className="setting-controls"><select value={draft.ui_font} onChange={e=>change("ui_font",e.target.value as FontId)}>{fontOptions.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select><select value={draft.sidebar_font_size} onChange={e=>change("sidebar_font_size",Number(e.target.value))}>{Array.from({length:11},(_,i)=>i+11).map(size=><option key={size} value={size}>{size} px</option>)}</select></div></div>
-      <div className="setting-row"><span><strong>Reading font</strong><small>Messages and Markdown</small></span><div className="setting-controls"><select value={draft.reading_font} onChange={e=>change("reading_font",e.target.value as FontId)}>{fontOptions.map(option=><option key={option.id} value={option.id}>{option.label}</option>)}</select><select value={draft.content_font_size} onChange={e=>change("content_font_size",Number(e.target.value))}>{Array.from({length:14},(_,i)=>i+13).map(size=><option key={size} value={size}>{size} px</option>)}</select></div></div>
-      <label className="setting-slider"><span><strong>Conversation width</strong><output>{draft.content_width}px</output></span><input type="range" min="560" max="1400" step="20" value={draft.content_width} onChange={e=>change("content_width",Number(e.target.value))}/></label>
-      <div className="appearance-reset"><button onClick={resetAppearance}>Reset appearance</button></div>
-    </>}
-    {section==="themes"&&<><div className="settings-title"><h3>Themes</h3><p>Original Plainmark palettes for Day and Night modes.</p></div>{([['day_theme','Day theme','light'],['night_theme','Night theme','dark']] as const).map(([key,label,mode])=><section className="theme-section" key={key}><div className="theme-section-heading"><h4>{label}</h4></div><div className="theme-grid">{themeOptions.map(option=><button key={option.id} className={`theme-card ${draft[key]===option.id?"selected":""}`} onClick={()=>{const next={...draft,[key]:option.id};setDraft(next);preview({...next,color_mode:mode})}}><span className="theme-swatches">{option[mode==="light"?"day":"night"].map(color=><i key={color} style={{background:color}}/>)}</span><strong>{option.label}</strong>{draft[key]===option.id&&<span>✓</span>}</button>)}</div></section>)}</>}
-    {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
-    {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
-  </div></div><footer className="modal-footer"><button onClick={close}>Cancel</button><button className="primary" onClick={()=>save(draft)}>Save settings</button></footer></Modal>;
-}
 
 export function App(){
   const [settings,setSettings]=useState<AppSettings|null>(null);

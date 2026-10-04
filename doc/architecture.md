@@ -18,7 +18,8 @@ Markdown workspace, settings.json, API провайдеров
 
 | Файл | Ответственность сейчас |
 | --- | --- |
-| [App.tsx](../src/src/App.tsx) | Координация экранов, диалоги, состояние беседы и обработчики действий; ещё не тонкий контейнер |
+| [App.tsx](../src/src/App.tsx) | Координация экранов, состояние беседы и обработчики действий; ещё не тонкий контейнер |
+| [AppDialogs.tsx](../src/src/AppDialogs.tsx), [SettingsDialog.tsx](../src/src/SettingsDialog.tsx) | Диалоги папок, workspace, шифрования и экран настроек; состояние форм локально для диалогов |
 | [Sidebar.tsx](../src/src/Sidebar.tsx), [SidebarTree.tsx](../src/src/SidebarTree.tsx) | Sidebar, дерево бесед и папок, pinned, теги, выбор workspace и DnD-представление |
 | [ConversationView.tsx](../src/src/ConversationView.tsx), [ConversationMessage.tsx](../src/src/ConversationMessage.tsx) | System prompt, список и карточка сообщений, inline edit, отображение streaming/Compact |
 | [Composer.tsx](../src/src/Composer.tsx) | Поле ввода, вложения, выбор модели/Thinking, кнопки отправки и Compact |
@@ -44,7 +45,7 @@ Markdown workspace, settings.json, API провайдеров
 | [attachments.rs](../src/src-tauri/src/attachments.rs) | Копирование вложений, внешние ссылки, перенос assets при ветвлении |
 | [state.rs](../src/src-tauri/src/state.rs) | Активный корень workspace и разрешение выхода |
 
-App больше не содержит реализацию основных экранов sidebar, сообщений и composer, но всё ещё содержит часть диалогов и многие обработчики. Файловый repository, папки и импорт пока остаются в `conversations.rs`; построение LLM-запроса и orchestration — в `providers.rs`. Это завершённые границы первого пакета, не полное разделение всех модулей.
+App больше не содержит реализацию основных экранов sidebar, сообщений, composer и диалогов настроек/workspace/шифрования, но всё ещё содержит часть небольших диалогов и многие обработчики. Файловый repository, папки и импорт пока остаются в `conversations.rs`; построение LLM-запроса и orchestration — в `providers.rs`. Это завершённые границы первого пакета, не полное разделение всех модулей.
 
 ## Настройки и состояние
 
