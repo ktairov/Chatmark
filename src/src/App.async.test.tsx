@@ -157,8 +157,9 @@ describe("asynchronous application state", () => {
     expect(actions.map(button => button.getAttribute("aria-label"))).toEqual([
       "New folder",
       "New conversation",
-      "Settings",
     ]);
+    expect(host.querySelector(".brand > button")?.getAttribute("aria-label")).toBe("Settings");
+    expect(host.querySelector(".brand > div")?.textContent).toBe("Chatmark");
     await act(async () => actions[0].click());
     expect(host.querySelector('[role="dialog"][aria-label="New folder"]')).not.toBeNull();
   });
