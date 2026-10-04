@@ -142,9 +142,9 @@ Chatmark — local-first клиент для продолжительных ра
 
 ```text
 ChatmarkData/
-├── 2026-09-30--project-spec--<id>.md
+├── project_spec-or<uuid>.md
 ├── Projects/
-│   └── 2026-09-30--another-chat--<id>.md
+│   └── another_chat-br<uuid>.md
 └── .chatmark/
     ├── archive/
     │   └── ...

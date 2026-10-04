@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-use crate::{conversations::{archive_dir, assets_dir, ensure_layout}, crypto::UnlockedChats, state::WorkspaceState};
+use crate::{conversations::{archive_dir, assets_dir, ensure_layout, rename_legacy_conversation_files}, crypto::UnlockedChats, state::WorkspaceState};
 
 pub(crate) const DEFAULT_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
@@ -359,6 +359,7 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<PathBuf, String> {
         ensure_layout(&root)?;
         write(app, &settings)?;
     }
+    rename_legacy_conversation_files(&root)?;
     Ok(root)
 }
 
@@ -584,6 +585,7 @@ pub(crate) fn save_settings(
         content_width: input.content_width.clamp(560, 1400),
     };
     let workspace_changed = previous.workspace_root != settings.workspace_root;
+    if workspace_changed { rename_legacy_conversation_files(&root)?; }
     write(&app, &settings)?;
     state.set_root(root)?;
     if workspace_changed {
@@ -606,6 +608,7 @@ pub(crate) fn switch_workspace(
         .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
     let root = existing_workspace(&path)?;
+    rename_legacy_conversation_files(&root)?;
     let root_string = root.to_string_lossy().into_owned();
     settings.workspace_root = root_string.clone();
     if !settings.workspace_roots.contains(&root_string) {
