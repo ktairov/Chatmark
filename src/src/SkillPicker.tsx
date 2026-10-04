@@ -3,9 +3,26 @@ import { BookOpen, X } from "lucide-react";
 import type { Skill } from "./api";
 import "./skills.css";
 
-export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd, onRemove, onToggle }:{
+export function SkillChips({ skills, permanent, once, onRemove, onToggle }:{
+  skills:Skill[]; permanent:string[]; once:string[];
+  onRemove:(id:string)=>void; onToggle:(id:string)=>void;
+}) {
+  const selected=[...new Set([...permanent,...once])];
+  if (!selected.length) return null;
+  return <div className="skill-chips">{selected.map(id=>{
+    const available=skills.some(skill=>skill.id===id&&!skill.error);
+    const persistent=permanent.includes(id);
+    return <span className={`skill-chip ${available?"":"missing"}`} key={id} title={available?"":"Skill is unavailable in this workspace"}>
+      <BookOpen/><span>{id}{!available&&" · missing"}</span>
+      <button type="button" onClick={()=>onToggle(id)} title={persistent?"Use for next reply only":"Use throughout this conversation"}>{persistent?"Conversation":"Next reply"}</button>
+      <button type="button" aria-label={`Remove ${id}`} onClick={()=>onRemove(id)}><X/></button>
+    </span>;
+  })}</div>;
+}
+
+export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd }:{
   skills:Skill[]; permanent:string[]; once:string[]; text:string;
-  onTextChange:(text:string)=>void; onAdd:(id:string)=>void; onRemove:(id:string)=>void; onToggle:(id:string)=>void;
+  onTextChange:(text:string)=>void; onAdd:(id:string)=>void;
 }) {
   const [open,setOpen]=useState(false);
   const [query,setQuery]=useState("");
@@ -14,23 +31,12 @@ export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd
   const matches=skills.filter(skill=>!skill.error&&`${skill.id} ${skill.description}`.toLowerCase().includes(filter.toLowerCase()));
   const selected=[...new Set([...permanent,...once])];
   const choose=(id:string)=>{onAdd(id);if(slash)onTextChange(text.replace(/^\/[^\s]*\s*/, ""));setOpen(false);setQuery("")};
-  return <div className="skill-picker">
-    {selected.length>0&&<div className="skill-chips">{selected.map(id=>{
-      const available=skills.some(skill=>skill.id===id&&!skill.error);
-      const persistent=permanent.includes(id);
-      return <span className={`skill-chip ${available?"":"missing"}`} key={id} title={available?"":"Skill is unavailable in this workspace"}>
-        <BookOpen/><span>{id}{!available&&" · missing"}</span>
-        <button type="button" onClick={()=>onToggle(id)} title={persistent?"Use for next reply only":"Use throughout this conversation"}>{persistent?"Conversation":"Next reply"}</button>
-        <button type="button" aria-label={`Remove ${id}`} onClick={()=>onRemove(id)}><X/></button>
-      </span>;
-    })}</div>}
-    <div className="skill-picker-anchor">
-      <button type="button" className="skill-picker-button" onClick={()=>setOpen(value=>!value)} title="Select skills"><BookOpen/> Skills</button>
+  return <div className="skill-picker-anchor">
+      <button type="button" className="attach-button skill-picker-button" aria-label="Skills" onClick={()=>setOpen(value=>!value)} title="Select skills"><BookOpen/></button>
       {(open||slash)&&<div className="skill-picker-menu" role="listbox" aria-label="Skills">
         {!slash&&<input autoFocus placeholder="Search skills" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Escape")setOpen(false)}}/>}
         {matches.map(skill=><button type="button" role="option" aria-selected={selected.includes(skill.id)} key={skill.id} onClick={()=>choose(skill.id)}><strong>{skill.id}</strong><small>{skill.description}</small></button>)}
         {!matches.length&&<p>No matching skills. Add one in Settings → Skills.</p>}
       </div>}
-    </div>
   </div>;
 }

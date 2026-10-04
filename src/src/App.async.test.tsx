@@ -496,6 +496,9 @@ describe("asynchronous application state", () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",description:"Explain unfamiliar code",content:"---\nname: explain-code\ndescription: Explain unfamiliar code\n---\nExplain clearly."}]);
     vi.mocked(api.append).mockImplementation(async (_id, message) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:message.content,skill_ids:message.skill_ids}]}));
     await mount();
+    const toolbarButtons = [...host.querySelectorAll<HTMLButtonElement>(".composer-toolbar .attach-button")];
+    expect(toolbarButtons.map(button => button.getAttribute("aria-label") || button.getAttribute("title"))).toEqual(["Attach a copy", "Add reference", "Skills"]);
+    expect(toolbarButtons[2].textContent?.trim()).toBe("");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-picker-button")!.click());
     await act(async()=>host.querySelector<HTMLButtonElement>('.skill-picker-menu [role="option"]')!.click());
     expect(host.querySelector(".skill-chip")?.textContent).toContain("explain-code");

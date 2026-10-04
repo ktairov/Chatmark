@@ -3,7 +3,7 @@ import { Paperclip, Sparkles, Square, X } from "lucide-react";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 import { SendActions, type SendAction } from "./SendActions";
-import { SkillPicker } from "./SkillPicker";
+import { SkillChips, SkillPicker } from "./SkillPicker";
 import type { Skill } from "./api";
 import type { AppSettings, Attachment, Conversation } from "./model";
 
@@ -69,7 +69,7 @@ export function Composer({
   return <div className={`composer-wrap ${compactCount ? "composer-wrap-compact" : ""}`}>
     <div className="composer">
       {compactCount ? <div className="composer-compact-summary" aria-live="polite"><strong>Compact</strong><span>{compactCount === 1 ? "Choose the other end of the range" : `${compactCount} messages · ~${compactEstimatedTokens.toLocaleString()} tokens`}</span></div> : <>
-        <SkillPicker skills={skills} permanent={permanentSkills} once={nextSkills} text={text} onTextChange={onTextChange} onAdd={onAddSkill} onRemove={onRemoveSkill} onToggle={onToggleSkill}/>
+        <SkillChips skills={skills} permanent={permanentSkills} once={nextSkills} onRemove={onRemoveSkill} onToggle={onToggleSkill}/>
         {(!!pendingAttachments.length || !!pendingImages.length) && <div className="pending-attachments">
           {pendingAttachments.map(item => <span className="chip" key={item.id}>{item.kind}: {item.name}<button onClick={() => onRemoveAttachment(item.id)}><X/></button></span>)}
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}
@@ -80,6 +80,7 @@ export function Composer({
         {compactCount ? <ModelPicker providers={settings?.providers || []} providerId={compactProviderId} model={compactModel} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} ariaLabel="Compact model" disabled={compacting} onOpen={onOpenModels} onSelect={onCompactModelSelect}/> : <>
           <button className="attach-button" title="Attach a copy" onClick={onAttach}><Paperclip/></button>
           <button className="attach-button" title="Add reference" aria-label="Add reference" onClick={onAddReference}>＋</button>
+          <SkillPicker skills={skills} permanent={permanentSkills} once={nextSkills} text={text} onTextChange={onTextChange} onAdd={onAddSkill}/>
           <ModelPicker providers={settings?.providers || []} providerId={conversation.default_provider} model={conversation.default_model} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} pinning={modelPinning} onOpen={onOpenModels} onSelect={onModelSelect} onPin={onPinModel}/>
           <ThinkingPicker mode={conversation.thinking_mode} modes={thinkingModes} disabled={!thinkingReady} unavailableReason={thinkingUnavailableReason} onChange={onThinkingChange}/>
         </>}
