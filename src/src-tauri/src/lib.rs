@@ -3,6 +3,7 @@ use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 mod attachments;
+mod conversation_format;
 mod conversations;
 mod crypto;
 mod menu;
