@@ -151,6 +151,18 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it("shows folder creation before conversation creation in the sidebar header", async () => {
+    await mount();
+    const actions = [...host.querySelectorAll<HTMLButtonElement>(".brand-actions button")];
+    expect(actions.map(button => button.getAttribute("aria-label"))).toEqual([
+      "New folder",
+      "New conversation",
+      "Settings",
+    ]);
+    await act(async () => actions[0].click());
+    expect(host.querySelector('[role="dialog"][aria-label="New folder"]')).not.toBeNull();
+  });
+
   it("routes global menu commands to folder, context and appearance controls", async () => {
     await mount();
     await act(async()=>menuHarness.handler?.("chatmark.new-folder"));

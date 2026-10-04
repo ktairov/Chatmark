@@ -667,47 +667,6 @@ fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(result)
 }
 
-pub(crate) fn rename_legacy_conversation_files(root: &Path) -> Result<(), String> {
-    let legacy = Regex::new(r"^(?:\d{4}-\d{2}-\d{2}--.+--[0-9a-fA-F]{8}|.+-(?:or|br)[0-9a-fA-F]{32})\.md$")
-        .map_err(|error| error.to_string())?;
-    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
-    let mut moves = Vec::new();
-    let mut destinations = HashSet::new();
-    let mut paths = files(root)?;
-    paths.sort();
-    for path in paths {
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
-        if !legacy.is_match(name) { continue; }
-        if !path.canonicalize().map_err(|error| error.to_string())?.starts_with(&canonical_root) {
-            return Err(format!("Conversation path leaves the workspace: {}", path.display()));
-        }
-        let markdown = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let Ok(meta) = parse_meta(&markdown) else { continue };
-        if meta.id.is_empty() { continue; }
-        let destination = available_conversation_path(
-            path.parent().ok_or("Conversation directory is unavailable.")?,
-            &meta,
-            Some(&path),
-            &destinations,
-        )?;
-        if path == destination { continue; }
-        destinations.insert(destination.clone());
-        moves.push((path, destination));
-    }
-    let mut completed = Vec::new();
-    for (old, new) in moves {
-        if let Err(error) = fs::rename(&old, &new) {
-            let mut rollback_failed = false;
-            for (previous, current) in completed.into_iter().rev() {
-                if fs::rename(current, previous).is_err() { rollback_failed = true; }
-            }
-            return Err(format!("Could not rename {}: {error}{}", old.display(), if rollback_failed { "; some previous renames could not be rolled back" } else { "" }));
-        }
-        completed.push((old, new));
-    }
-    Ok(())
-}
-
 fn read_file(path: &Path) -> Result<Conversation, String> {
     parse(&fs::read_to_string(path).map_err(|e| e.to_string())?)
 }
@@ -2193,66 +2152,6 @@ mod tests {
         conversation.meta.title = "Четвёртое сообщение".into();
         let branch = conversation_path(root.path(), &conversation);
         assert_eq!(branch.file_name().unwrap(), "четвёртое_со-br74000.md");
-    }
-
-    #[test]
-    fn old_filenames_are_renamed_without_changing_contents_or_folders() {
-        let root = tempfile::tempdir().unwrap();
-        ensure_layout(root.path()).unwrap();
-        fs::create_dir(root.path().join("Projects")).unwrap();
-        let mut original = sample();
-        original.meta.id = "123e4567-e89b-12d3-a456-426614174000".into();
-        original.meta.folder = "Projects".into();
-        let old_original = root.path().join("Projects/2026-09-30--project-idea--123e4567.md");
-        let original_bytes = render(&original).unwrap();
-        fs::write(&old_original, &original_bytes).unwrap();
-
-        let mut branch = original.clone();
-        branch.meta.id = "123e4567-e89b-12d3-a456-426614174001".into();
-        branch.meta.title = "Fourth message".into();
-        branch.meta.parent_conversation_id = Some(original.meta.id.clone());
-        branch.meta.archived = true;
-        branch.meta.encrypted = true;
-        let old_branch = archive_dir(root.path()).join("2026-09-30--fourth-message--123e4567.md");
-        let branch_bytes = format!("{}opaque encrypted body\n", render_frontmatter(&branch.meta).unwrap());
-        fs::write(&old_branch, &branch_bytes).unwrap();
-
-        let mut current = original.clone();
-        current.meta.id = "123e4567-e89b-12d3-a456-426614174002".into();
-        current.meta.folder.clear();
-        let full_id_name = root.path().join("project_idea-or123e4567e89b12d3a456426614174002.md");
-        let current_bytes = render(&current).unwrap();
-        fs::write(&full_id_name, &current_bytes).unwrap();
-
-        rename_legacy_conversation_files(root.path()).unwrap();
-        let new_original = conversation_path(root.path(), &original);
-        let new_branch = conversation_path(root.path(), &branch);
-        let new_current = conversation_path(root.path(), &current);
-        assert!(!old_original.exists());
-        assert!(!old_branch.exists());
-        assert!(!full_id_name.exists());
-        assert_eq!(fs::read_to_string(&new_original).unwrap(), original_bytes);
-        assert_eq!(fs::read_to_string(&new_branch).unwrap(), branch_bytes);
-        assert_eq!(fs::read_to_string(&new_current).unwrap(), current_bytes);
-        assert_eq!(raw_for_id(root.path(), &original.meta.id).unwrap().0, new_original);
-        assert_eq!(raw_for_id(root.path(), &branch.meta.id).unwrap().0, new_branch);
-        rename_legacy_conversation_files(root.path()).unwrap();
-    }
-
-    #[test]
-    fn old_filename_rename_extends_id_instead_of_overwriting_a_target() {
-        let root = tempfile::tempdir().unwrap();
-        ensure_layout(root.path()).unwrap();
-        let mut conversation = sample();
-        conversation.meta.id = "123e4567-e89b-12d3-a456-426614174000".into();
-        let old = root.path().join("2026-09-30--project-idea--123e4567.md");
-        fs::write(&old, render(&conversation).unwrap()).unwrap();
-        let target = conversation_path(root.path(), &conversation);
-        fs::write(&target, "existing data").unwrap();
-        rename_legacy_conversation_files(root.path()).unwrap();
-        assert!(!old.exists());
-        assert_eq!(fs::read_to_string(target).unwrap(), "existing data");
-        assert!(root.path().join(filename_for_meta(&conversation.meta, 6)).exists());
     }
 
     #[test]
