@@ -514,6 +514,23 @@ describe("asynchronous application state", () => {
     expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({content:"Explain this",skill_ids:["explain-code"]}));
     expect(host.querySelector(".skill-chip")).toBeNull();
   });
+  it("closes the skill picker on outside click, including slash search", async () => {
+    vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
+    await mount();
+    const trigger=host.querySelector<HTMLButtonElement>(".skill-picker-button")!;
+    await act(async()=>trigger.click());
+    expect(host.querySelector(".skill-picker-menu")).not.toBeNull();
+    await act(async()=>document.body.dispatchEvent(new Event("pointerdown",{bubbles:true})));
+    expect(host.querySelector(".skill-picker-menu")).toBeNull();
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"/ex");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    expect(host.querySelector(".skill-picker-menu")).not.toBeNull();
+    await act(async()=>document.body.dispatchEvent(new Event("pointerdown",{bubbles:true})));
+    expect(host.querySelector(".skill-picker-menu")).toBeNull();
+  });
   it("continues the latest completed answer without sending the draft", async () => {
     const answered = structuredClone(first);
     answered.messages.push({...answered.messages[0], id: "answer", role: "assistant", content: "Initial answer"});
