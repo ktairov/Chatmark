@@ -1,0 +1,15 @@
+.conversation-row .generation-indicator {
+  width: 15px;
+  height: 15px;
+  margin-left: 5px;
+  color: var(--accent);
+  animation: chatmark-generation-spin 1.1s linear infinite;
+}
+
+@keyframes chatmark-generation-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-row .generation-indicator { animation: none; }
+}

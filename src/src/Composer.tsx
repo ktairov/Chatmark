@@ -74,15 +74,15 @@ export function Composer({
           {pendingAttachments.map(item => <span className="chip" key={item.id}>{item.kind}: {item.name}<button onClick={() => onRemoveAttachment(item.id)}><X/></button></span>)}
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}
         </div>}
-        <textarea autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSend(); } }} placeholder="Message the model…" disabled={generating}/>
+        <textarea autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSend(); } }} placeholder="Message the model…" disabled={generating||busy}/>
       </>}
       <div className="composer-toolbar"><div>
         {compactCount ? <ModelPicker providers={settings?.providers || []} providerId={compactProviderId} model={compactModel} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} ariaLabel="Compact model" disabled={compacting} onOpen={onOpenModels} onSelect={onCompactModelSelect}/> : <>
-          <button className="attach-button" title="Attach a copy" onClick={onAttach}><Paperclip/></button>
-          <button className="attach-button" title="Add reference" aria-label="Add reference" onClick={onAddReference}>＋</button>
+          <button className="attach-button" title="Attach a copy" disabled={busy} onClick={onAttach}><Paperclip/></button>
+          <button className="attach-button" title="Add reference" aria-label="Add reference" disabled={busy} onClick={onAddReference}>＋</button>
           <SkillPicker skills={skills} permanent={permanentSkills} once={nextSkills} text={text} onTextChange={onTextChange} onAdd={onAddSkill}/>
-          <ModelPicker providers={settings?.providers || []} providerId={conversation.default_provider} model={conversation.default_model} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} pinning={modelPinning} onOpen={onOpenModels} onSelect={onModelSelect} onPin={onPinModel}/>
-          <ThinkingPicker mode={conversation.thinking_mode} modes={thinkingModes} disabled={!thinkingReady} unavailableReason={thinkingUnavailableReason} onChange={onThinkingChange}/>
+          <ModelPicker providers={settings?.providers || []} providerId={conversation.default_provider} model={conversation.default_model} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} disabled={busy} pinning={modelPinning} onOpen={onOpenModels} onSelect={onModelSelect} onPin={onPinModel}/>
+          <ThinkingPicker mode={conversation.thinking_mode} modes={thinkingModes} disabled={busy||!thinkingReady} unavailableReason={thinkingUnavailableReason} onChange={onThinkingChange}/>
         </>}
       </div>{compactCount ? <div className="composer-compact-actions">
         {!compacting && <button type="button" className="composer-compact-cancel" onClick={onCancelCompact}>Cancel</button>}

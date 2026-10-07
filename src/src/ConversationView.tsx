@@ -41,14 +41,14 @@ export function ConversationView({
     <div className="conversation-meta">
       {conversation.parent_conversation_id && <button title={`Forked at message ${conversation.forked_from_message_id || "unknown"}`} onClick={onParentClick}><GitBranch/>Parent conversation</button>}
       <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>System prompt</button>
-      {systemOpen && <textarea value={conversation.system_prompt} placeholder="Instructions applied to this conversation" readOnly={conversation.archived} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && onSystemSave()}/>}
+      {systemOpen && <textarea value={conversation.system_prompt} placeholder="Instructions applied to this conversation" readOnly={conversation.archived || busy} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && !busy && onSystemSave()}/>}
     </div>
     <div className="messages" ref={messagesRef}>
       {messages.length ? messages.map(message => {
         if (compacting && compactSelection.includes(message.id)) return compactSelection[0] === message.id
           ? <MessageCard key="compact-stream" streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}}/>
           : null;
-        return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived}
+        return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived || busy}
           selected={compactSelection.includes(message.id)} editing={!conversation.archived && editingMessage?.id === message.id ? editingMessage.content : undefined}
           editingBusy={busy} onEditingChange={text => onEditingChange(message.id, text)} onEditingSave={onEditingSave}
           onEditingCancel={onEditingCancel} onSelect={message.role !== "summary" ? () => onSelectCompact(message.id) : undefined}

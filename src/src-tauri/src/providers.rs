@@ -794,6 +794,20 @@ mod tests {
         assert!(GenerationOperation::start(&state, handle, "chat".into()).is_ok());
     }
 
+    #[test]
+    fn generation_registry_allows_different_conversations_at_once() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+        let state = GenerationState::default();
+        let (mut first, _) = GenerationOperation::start(&state, handle, "first".into()).unwrap();
+        let (mut second, _) = GenerationOperation::start(&state, handle, "second".into()).unwrap();
+        assert_eq!(state.running.lock().unwrap().len(), 2);
+        first.finish("completed");
+        drop(first);
+        assert!(state.running.lock().unwrap().contains_key("second"));
+        second.finish("completed");
+    }
+
     #[tokio::test]
     async fn cancellation_wakes_a_pending_stream_wait() {
         let (sender, mut receiver) = watch::channel(false);

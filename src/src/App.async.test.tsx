@@ -1008,8 +1008,11 @@ describe("asynchronous application state", () => {
     );
     expect(localStorage.getItem("chatmark-active-conversation")).toBe("second");
   });
-  it("does not apply a late generation result after selecting another chat", async () => {
+  it("keeps a reply running after switching chats and updates its sidebar indicator", async () => {
     const pending=deferred<Conversation>();
+    const checkpoint={...first,messages:[...first.messages,{...first.messages[0],id:"partial-response",role:"assistant" as const,content:"Background reply",interrupted:true}]};
+    let checkpointSaved=false;
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"&&checkpointSaved?checkpoint:id==="first"?first:second));
     vi.mocked(api.generate).mockReturnValue(pending.promise);
     await mount();
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
@@ -1017,11 +1020,88 @@ describe("asynchronous application state", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
     expect(api.generate).toHaveBeenCalledWith("first");
     await clickConversation("Second conversation");
-    expect(api.stop).toHaveBeenCalledWith("first");
-    await act(async()=>pending.resolve({...first,title:"Stale generated title"}));
+    expect(api.stop).not.toHaveBeenCalled();
+    const firstRow=[...host.querySelectorAll<HTMLElement>(".conversation-row")].find(row=>row.textContent?.includes("First conversation"))!;
+    expect(firstRow.querySelector('[aria-label="Generating response"]')).not.toBeNull();
+    checkpointSaved=true;
+    await act(async()=>{generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"Background reply"})});
     expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("Second conversation");
     expect(host.querySelector(".messages")?.textContent).toContain("Body of Second conversation");
-    expect(host.querySelector(".messages")?.textContent).not.toContain("Body of First conversation");
+    expect(host.querySelector(".messages")?.textContent).not.toContain("Background reply");
+    await clickConversation("First conversation");
+    expect(host.querySelector(".messages")?.textContent).toContain("Background reply");
+    expect(host.querySelectorAll(".message-assistant")).toHaveLength(1);
+    await clickConversation("Second conversation");
+    await act(async()=>pending.resolve({...first,title:"Finished in background"}));
+    expect(firstRow.querySelector('[aria-label="Generating response"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("Second conversation");
+  });
+  it("runs two chats at once and Stop only targets the selected chat", async () => {
+    const firstReply=deferred<Conversation>();
+    const secondReply=deferred<Conversation>();
+    vi.mocked(api.generate).mockImplementation(id=>id==="first"?firstReply.promise:secondReply.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    await clickConversation("Second conversation");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.generate).toHaveBeenCalledWith("first");
+    expect(api.generate).toHaveBeenCalledWith("second");
+    expect(host.querySelectorAll('[aria-label="Generating response"]')).toHaveLength(2);
+    await act(async()=>{generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"First stream"});generationHarness.handler?.({conversation_id:"second",kind:"content",delta:"Second stream"})});
+    expect(host.querySelector(".messages")?.textContent).toContain("Second stream");
+    expect(host.querySelector(".messages")?.textContent).not.toContain("First stream");
+    await clickConversation("First conversation");
+    expect(host.querySelector(".messages")?.textContent).toContain("First stream");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop generation"]')!.click());
+    expect(api.stop).toHaveBeenCalledWith("first");
+    expect(api.stop).not.toHaveBeenCalledWith("second");
+    await act(async()=>firstReply.resolve(first));
+    expect(host.querySelectorAll('[aria-label="Generating response"]')).toHaveLength(1);
+    await clickConversation("Second conversation");
+    expect(host.querySelector(".messages")?.textContent).toContain("Second stream");
+    await act(async()=>secondReply.resolve(second));
+    expect(host.querySelectorAll('[aria-label="Generating response"]')).toHaveLength(0);
+  });
+  it("keeps an encrypted background reply unlocked until it finishes, then locks it", async () => {
+    const encrypted={...first,encrypted:true};
+    const pending=deferred<Conversation>();
+    vi.mocked(api.list).mockResolvedValue([encrypted,second]);
+    vi.mocked(api.unlock).mockResolvedValue(encrypted);
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?encrypted:second));
+    await mount();
+    await unlockCurrentConversation();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    await clickConversation("Second conversation");
+    expect(api.stop).not.toHaveBeenCalled();
+    expect(api.lock).not.toHaveBeenCalledWith("first");
+    await act(async()=>pending.resolve(encrypted));
+    expect(api.lock).toHaveBeenCalledWith("first");
+  });
+  it("does not duplicate a continued reply when returning to its running chat", async () => {
+    const answered={...first,messages:[...first.messages,{...first.messages[0],id:"answer",role:"assistant" as const,content:"Original"}]};
+    const checkpoint={...answered,messages:answered.messages.map(message=>message.id==="answer"?{...message,content:"Original more",interrupted:true}:message)};
+    const pending=deferred<Conversation>();
+    let checkpointSaved=false;
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?(checkpointSaved?checkpoint:answered):second));
+    vi.mocked(api.continueReply).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.continueReply).toHaveBeenCalledWith("first","answer");
+    await clickConversation("Second conversation");
+    checkpointSaved=true;
+    await act(async()=>generationHarness.handler?.({conversation_id:"first",kind:"content",delta:" more"}));
+    await clickConversation("First conversation");
+    expect(host.querySelectorAll(".message-assistant")).toHaveLength(1);
+    expect(host.querySelector(".message-assistant")?.textContent).toContain("Original more");
+    expect(host.querySelector(".message-assistant")?.textContent).not.toContain("Original more more");
+    await act(async()=>pending.resolve(checkpoint));
   });
   it("does not start generation when Stop is pressed during preparation", async () => {
     const pending=deferred<Conversation>();
@@ -1047,7 +1127,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".messages")?.textContent).toContain("Partial answer");
     expect(api.load).toHaveBeenCalledWith("first");
   });
-  it("stops Compact on chat change and ignores its late result", async () => {
+  it("keeps Compact running when another chat is selected", async () => {
     const source=structuredClone(first);
     source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Response"});
     vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?source:second));
@@ -1060,8 +1140,14 @@ describe("asynchronous application state", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
     expect(api.compact).toHaveBeenCalledOnce();
     await clickConversation("Second conversation");
-    expect(api.stop).toHaveBeenCalledWith("compact:first");
-    await act(async()=>pending.resolve({...source,title:"Stale compact title"}));
+    expect(api.stop).not.toHaveBeenCalled();
+    expect([...host.querySelectorAll<HTMLElement>(".conversation-row")].find(row=>row.textContent?.includes("First conversation"))?.querySelector('[aria-label="Generating response"]')).not.toBeNull();
+    await act(async()=>generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"Background summary"}));
+    await clickConversation("First conversation");
+    expect(host.querySelector(".message-summary")?.textContent).toContain("Background summary");
+    expect(host.querySelector<HTMLButtonElement>(".composer-compact-submit")?.textContent).toBe("Stop");
+    await clickConversation("Second conversation");
+    await act(async()=>pending.resolve({...source,title:"Compacted in background"}));
     expect(host.querySelector<HTMLInputElement>(".title-input")?.value).toBe("Second conversation");
   });
   it("streams Compact as a Summary card with live speed and keeps the final speed", async () => {
