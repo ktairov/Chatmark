@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { ChevronDown, ChevronRight, Folder, FolderOpen, LoaderCircle, LockKeyhole, Pin, UnlockKeyhole } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, LockKeyhole, Pin, UnlockKeyhole } from "lucide-react";
 import { BranchSource } from "./BranchSource";
 import { buildConversationTree, folderMoveDestination, type ConversationMeta, type ConversationNode, type FolderEntry } from "./model";
 import "./generation-indicator.css";
@@ -15,7 +15,7 @@ export function TreeItem({node,active,unlockedId,runningIds,select,menu,parents,
     <div ref={drag.setNodeRef} className={`conversation-row ${node.parent_conversation_id?"branch-row":""} ${active===node.id?"active":""} ${drag.isDragging?"dragging":""}`} onClick={()=>select(node.id)} onContextMenu={event=>menu(event,node.id)} {...drag.listeners} {...drag.attributes}>
       <button className="disclosure" onClick={event=>{event.stopPropagation();setOpen(value=>!value)}} disabled={!node.children.length}>{node.children.length?(open?<ChevronDown/>:<ChevronRight/>):<span/>}</button>
       <span className="conversation-main"><span className="conversation-title">{node.title}</span>{node.parent_conversation_id&&<BranchSource branch={node} parent={parents.get(node.parent_conversation_id)} openParent={openParent}/>}</span>
-      {runningIds.has(node.id)&&<LoaderCircle className="meta-icon generation-indicator" role="img" aria-label="Generating response"/>}{node.encrypted&&(node.id===unlockedId||runningIds.has(node.id)?<UnlockKeyhole className="meta-icon" role="img" aria-label="Unlocked conversation"/>:<LockKeyhole className="meta-icon" role="img" aria-label="Locked conversation"/>)}{node.pinned&&!node.archived&&<Pin className="meta-icon"/>}
+      {runningIds.has(node.id)&&<span className="generation-indicator" role="img" aria-label="Generating response"/>}{node.encrypted&&(node.id===unlockedId||runningIds.has(node.id)?<UnlockKeyhole className="meta-icon" role="img" aria-label="Unlocked conversation"/>:<LockKeyhole className="meta-icon" role="img" aria-label="Locked conversation"/>)}{node.pinned&&!node.archived&&<Pin className="meta-icon"/>}
     </div>
     {open&&node.children.length>0&&<div className="tree-children">{node.children.map(child=><TreeItem key={child.id} node={child} active={active} unlockedId={unlockedId} runningIds={runningIds} select={select} menu={menu} parents={parents} openParent={openParent} draggable={draggable}/>)}</div>}
   </div>;
