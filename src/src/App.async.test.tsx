@@ -1442,6 +1442,18 @@ describe("asynchronous application state", () => {
     await search("");
     expect(visibleFolders()).toEqual(["Empty","Other","Projects"]);
   });
+  it("replaces the search shortcut with a clear button while searching", async () => {
+    vi.mocked(api.search).mockResolvedValue([]);
+    await mount();
+    expect(host.querySelector(".search kbd")?.textContent).toBe("⌘K");
+    expect(host.querySelector(".search-clear")).toBeNull();
+    await search("example");
+    expect(host.querySelector(".search kbd")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('.search-clear[aria-label="Clear search"]')!.click());
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("");
+    expect(host.querySelector(".search kbd")?.textContent).toBe("⌘K");
+    expect(host.querySelector(".search-clear")).toBeNull();
+  });
   it("does not attach a draft tag when the tag editor is cancelled", async () => {
     await mount();
     const open = async () => {
