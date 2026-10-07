@@ -39,9 +39,9 @@ export function FolderTreeItem({node,items,sortMode,active,unlockedId,runningIds
   </div>{open&&hasChildren&&<div className="tree-children">{node.children.map(child=><FolderTreeItem key={child.path} node={child} items={items} sortMode={sortMode} active={active} unlockedId={unlockedId} runningIds={runningIds} activeDrag={activeDrag} selected={selected} select={select} selectFolder={selectFolder} menuConversation={menuConversation} menuFolder={menuFolder} parents={parents} openParent={openParent}/>)}{conversations.map(conversation=><TreeItem key={conversation.id} node={conversation} active={active} unlockedId={unlockedId} runningIds={runningIds} select={select} menu={menuConversation} parents={parents} openParent={openParent}/>)}</div>}</div>;
 }
 
-export function ChatsRoot({selected,select,menu}:{selected:boolean;select:()=>void;menu:(event:React.MouseEvent)=>void}){
+export function ChatsRoot({open,selected,select,menu}:{open:boolean;selected:boolean;select:()=>void;menu:(event:React.MouseEvent)=>void}){
   const drop=useDroppable({id:"folder:__chats_root__",data:{path:""}});
-  return <button ref={drop.setNodeRef} className={`folder-root ${selected?"selected":""} ${drop.isOver?"drop-target":""}`} onClick={select} onContextMenu={menu}><FolderOpen/>Chats</button>;
+  return <button ref={drop.setNodeRef} className={`folder-root chats-root ${selected?"selected":""} ${drop.isOver?"drop-target":""}`} aria-expanded={open} onClick={select} onContextMenu={menu}><FolderOpen/>Chats{open?<ChevronDown className="chats-chevron"/>:<ChevronRight className="chats-chevron"/>}</button>;
 }
 
 export function PinnedSection({items,active,unlockedId,runningIds,select,menu,parents,openParent}:{items:ConversationMeta[];active:string;unlockedId:string|null;runningIds:Set<string>;select:(id:string)=>void;menu:(event:React.MouseEvent,id:string)=>void;parents:Map<string,ConversationMeta>;openParent:(parent:ConversationMeta,messageId:string|null)=>void}){

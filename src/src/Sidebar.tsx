@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type RefObject } from "react";
+import { useEffect, useState, type MouseEvent, type RefObject } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { Download, Folder, FolderPlus, MessageSquarePlus, Search, Settings, Square, Tag, X } from "lucide-react";
 import { tagKey } from "./TagEditor";
@@ -53,6 +53,10 @@ export function Sidebar({
   onManageTags, onTagSelect, onSwitchWorkspace, onManageWorkspaces, onImportConversation,
 }: SidebarProps) {
   const [activeDrag, setActiveDrag] = useState<SidebarDrag | null>(null);
+  const [chatsOpen, setChatsOpen] = useState(true);
+  useEffect(() => {
+    if (search.trim()) setChatsOpen(true);
+  }, [search]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const endDrag = (event: DragEndEvent) => {
     const dragged = event.active.data.current as SidebarDrag | undefined;
@@ -81,9 +85,9 @@ export function Sidebar({
     <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={event => setActiveDrag(event.active.data.current as SidebarDrag)} onDragCancel={() => setActiveDrag(null)} onDragEnd={endDrag}>
       <div className="conversation-tree">
         {!!pinnedItems.length && <PinnedSection items={pinnedItems} active={activeId} unlockedId={unlockedId} runningIds={runningIds} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent}/>}
-        {!archiveView && (!search.trim() || regularItems.length>0) && <ChatsRoot selected={selectedFolder === ""} select={() => onSelectFolder("")} menu={onRootMenu}/>}
-        {!archiveView && folderTree.map(folder => <FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} runningIds={runningIds} activeDrag={activeDrag} selected={selectedFolder} select={onSelect} selectFolder={onSelectFolder} menuConversation={onConversationMenu} menuFolder={onFolderMenu} parents={parents} openParent={onOpenParent}/>)}
-        {tree.map(node => <TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} runningIds={runningIds} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent} draggable={!archiveView}/>)}
+        {!archiveView && (!search.trim() || regularItems.length>0) && <ChatsRoot open={chatsOpen} selected={selectedFolder === ""} select={() => { onSelectFolder(""); setChatsOpen(value => !value); }} menu={onRootMenu}/>}
+        {!archiveView && chatsOpen && folderTree.map(folder => <FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} runningIds={runningIds} activeDrag={activeDrag} selected={selectedFolder} select={onSelect} selectFolder={onSelectFolder} menuConversation={onConversationMenu} menuFolder={onFolderMenu} parents={parents} openParent={onOpenParent}/>)}
+        {(archiveView || chatsOpen) && tree.map(node => <TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} runningIds={runningIds} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent} draggable={!archiveView}/>)}
         {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTag ? "Nothing found" : archiveView ? "Archive is empty" : "Create your first conversation"}</p>}
       </div>
       <DragOverlay dropAnimation={null}>{activeDrag && <div className="conversation-drag-overlay">{activeDrag.kind === "folder" ? <Folder/> : <MessageSquarePlus/>}<span>{activeDrag.title}</span></div>}</DragOverlay>

@@ -18,4 +18,5 @@
 .pinned-section { margin-bottom: 7px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .pinned-root { width: 100%; }
 .pinned-root .pinned-chevron { width: 13px; height: 13px; margin-left: auto; }
+.chats-root .chats-chevron { width: 13px; height: 13px; margin-left: auto; }
 .pinned-section .conversation-row > .meta-icon:last-child { display: none; }

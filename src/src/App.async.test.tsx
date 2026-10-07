@@ -378,6 +378,34 @@ describe("asynchronous application state", () => {
     await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
     expect(host.querySelector(".pinned-section")).toBeNull();
   });
+  it("collapses Chats without hiding its drop target or the Archive", async () => {
+    vi.mocked(api.list).mockResolvedValue([first, {...second, archived: true}]);
+    vi.mocked(api.folders).mockResolvedValue([{path: "Some", name: "Some"}]);
+    await mount();
+    const chats = host.querySelector<HTMLButtonElement>(".chats-root")!;
+    expect(chats.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".conversation-row")).not.toBeNull();
+    expect(host.querySelector(".folder-row")).not.toBeNull();
+    await act(async () => chats.click());
+    expect(chats.getAttribute("aria-expanded")).toBe("false");
+    expect(chats.textContent).toContain("Chats");
+    expect(host.querySelector(".conversation-row")).toBeNull();
+    expect(host.querySelector(".folder-row")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
+    expect(host.querySelector(".chats-root")).toBeNull();
+    expect(host.querySelector(".conversation-row")).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:first-of-type")!.click());
+    expect(host.querySelector(".chats-root")?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => host.querySelector<HTMLButtonElement>(".chats-root")!.click());
+    expect(host.querySelector(".chats-root")?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".conversation-row")).not.toBeNull();
+    expect(host.querySelector(".folder-row")).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".chats-root")!.click());
+    vi.mocked(api.search).mockResolvedValue([first]);
+    await search("First");
+    expect(host.querySelector(".chats-root")?.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".conversation-row")).not.toBeNull();
+  });
   it("starts folders and conversation branches collapsed after each mount", async () => {
     const branch = {...second, parent_conversation_id: first.id, forked_from_message_id: first.messages[0].id};
     const folderConversation = {...conversationFixture("in-folder", "Folder conversation"), folder: "Some"};
