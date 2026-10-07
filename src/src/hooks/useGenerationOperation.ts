@@ -18,6 +18,7 @@ export type GenerationOperation = {
   model?: string;
   initialMessageIds?: string[];
   continuationMessageId?: string;
+  toolMessageId?: string;
   continuationContent?: string;
   continuationReasoning?: string;
 };

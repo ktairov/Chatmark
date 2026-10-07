@@ -96,6 +96,7 @@ struct GenerationStatus {
 struct ToolActivity {
     conversation_id: String,
     workspace_root: String,
+    message_id: String,
     call_id: String,
     name: String,
     target: String,
@@ -296,6 +297,7 @@ fn chat_options(
 struct StreamEnvironment<'a, R: tauri::Runtime> {
     app: &'a AppHandle<R>,
     event_id: &'a str,
+    message_id: &'a str,
     stop: watch::Receiver<bool>,
     tools: Option<ToolAccess<'a>>,
 }
@@ -395,7 +397,7 @@ async fn stream_completion<R: tauri::Runtime>(
     environment: StreamEnvironment<'_, R>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
-    let StreamEnvironment { app, event_id, mut stop, tools: tool_access } = environment;
+    let StreamEnvironment { app, event_id, message_id, mut stop, tools: tool_access } = environment;
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }
@@ -593,7 +595,7 @@ async fn stream_completion<R: tauri::Runtime>(
         request = request.append_message(assistant_tool_turn.unwrap_or_else(|| ChatMessage::from(calls.clone())));
         for call in calls {
             let target = tool_target(&call.fn_name, &call.fn_arguments);
-            let activity = |status: &str| ToolActivity { conversation_id: event_id.into(), workspace_root: access.root.to_string_lossy().into_owned(), call_id: call.call_id.clone(), name: call.fn_name.clone(), target: target.clone(), status: status.into() };
+            let activity = |status: &str| ToolActivity { conversation_id: event_id.into(), workspace_root: access.root.to_string_lossy().into_owned(), message_id: message_id.into(), call_id: call.call_id.clone(), name: call.fn_name.clone(), target: target.clone(), status: status.into() };
             let _ = app.emit("tool-activity", activity("started"));
             let result = tokio::select! {
                 result = async {
@@ -713,13 +715,14 @@ pub(crate) async fn generate_reply(
     };
     conversation.messages.push(response);
     let message_index = conversation.messages.len() - 1;
+    let response_id = conversation.messages[message_index].id.clone();
     save_loaded(&root, &conversation, &unlocks)?;
     let completion = stream_completion(
         &connection,
         &request,
         prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
+        StreamEnvironment { app: &app, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -875,6 +878,7 @@ pub(crate) async fn continue_reply(
         skill_ids: conversation.messages[index].skill_ids.clone(),
     });
     let prefix = continuation_prefix(&conversation.messages[index]);
+    let response_id = conversation.messages[index].id.clone();
     let reasoning_prefix = conversation.messages[index].reasoning.clone();
     let prepared = chat_request(&request, &root, &unlocks)?;
     let brave_key = if web_tools_enabled { crate::settings::brave_search_key(&app)? } else { String::new() };
@@ -883,7 +887,7 @@ pub(crate) async fn continue_reply(
         &request,
         prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
+        StreamEnvironment { app: &app, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -975,7 +979,7 @@ pub(crate) async fn compact_range(
         &request,
         prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &operation_id, stop, tools: None },
+        StreamEnvironment { app: &app, event_id: &operation_id, message_id: "", stop, tools: None },
         None,
     )
     .await;
@@ -1169,7 +1173,7 @@ mod tests {
                 ChatMessage::user("Find the T-34 conversation."),
             ]), "mock",
             StreamEnvironment {
-                app: app.handle(), event_id: "test", stop,
+                app: app.handle(), event_id: "test", message_id: "test-message", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "", files_enabled: true, web_enabled: false }),
             }, None,
         ).await.unwrap();
@@ -1521,7 +1525,7 @@ mod tests {
             ]),
             "gpt-oss:20b",
             StreamEnvironment {
-                app: app.handle(), event_id: "test", stop,
+                app: app.handle(), event_id: "test", message_id: "test-message", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "", files_enabled: true, web_enabled: false }),
             }, None,
         ).await.unwrap();
@@ -1558,7 +1562,7 @@ mod tests {
             ChatRequest::from_user("List workspace files, identify the two largest by byte size, read both, and reply with only the first marker word from each file. Do not quote any other file content."),
             "gpt-oss:20b",
             StreamEnvironment {
-                app: app.handle(), event_id: "test", stop,
+                app: app.handle(), event_id: "test", message_id: "test-message", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "", files_enabled: true, web_enabled: false }),
             }, None,
         ).await.unwrap();

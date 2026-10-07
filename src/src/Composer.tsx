@@ -1,12 +1,11 @@
 import type { ClipboardEvent } from "react";
-import { Check, CircleAlert, FileText, Globe2, LoaderCircle, Paperclip, Search, Sparkles, Square, Wrench, X } from "lucide-react";
+import { Globe2, Paperclip, Sparkles, Square, Wrench, X } from "lucide-react";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 import { SendActions, type SendAction } from "./SendActions";
 import { SkillChips, SkillPicker } from "./SkillPicker";
-import type { Skill, ToolActivity } from "./api";
+import type { Skill } from "./api";
 import type { AppSettings, Attachment, Conversation } from "./model";
-import "./tool-activity.css";
 
 export type PendingImage = { id: string; name: string; mimeType: string; data: string };
 
@@ -39,7 +38,6 @@ type ComposerProps = {
   nextSkills: string[];
   toolsEnabled: boolean;
   webToolsEnabled: boolean;
-  toolActivity: ToolActivity[];
   onToolsChange: (enabled:boolean)=>void;
   onWebToolsChange: (enabled:boolean)=>void;
   onAddSkill: (id:string)=>void;
@@ -71,18 +69,9 @@ export function Composer({
   onRemoveAttachment, onRemoveImage, onAttach, onAddReference, onOpenModels, onCompactModelSelect,
   onModelSelect, onPinModel, onThinkingChange, onCancelCompact, onCompact, onSendActionChange,
   onSend, onStop, skills, permanentSkills, nextSkills, onAddSkill, onRemoveSkill, onToggleSkill,
-  toolsEnabled, webToolsEnabled, toolActivity, onToolsChange, onWebToolsChange,
+  toolsEnabled, webToolsEnabled, onToolsChange, onWebToolsChange,
 }: ComposerProps) {
   return <div className={`composer-wrap ${compactCount ? "composer-wrap-compact" : ""}`}>
-    {!compactCount && toolActivity.length > 0 && <div className="tool-activity-panel" aria-label="Tool activity" aria-live="polite">
-      <span className="tool-activity-heading">Tool activity</span>
-      <div className="tool-activity-list">{toolActivity.map(item => <div className="tool-activity-row" key={item.call_id} title={`${item.name}: ${item.target} (${item.status})`}>
-        {item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" ? <Search/> : <FileText/>}
-        <span className="tool-activity-name">{item.name.replaceAll("_", " ")}</span>
-        <span className="tool-activity-target" title={item.target}>{item.target}</span>
-        {item.status === "started" ? <LoaderCircle className="tool-activity-spinner" aria-label="Running"/> : item.status === "failed" ? <CircleAlert aria-label="Failed"/> : item.status === "stopped" ? <X aria-label="Stopped"/> : <Check aria-label="Completed"/>}
-      </div>)}</div>
-    </div>}
     <div className="composer">
       {compactCount ? <div className="composer-compact-summary" aria-live="polite"><strong>Compact</strong><span>{compactCount === 1 ? "Choose the other end of the range" : `${compactCount} messages · ~${compactEstimatedTokens.toLocaleString()} tokens`}</span></div> : <>
         <SkillChips skills={skills} permanent={permanentSkills} once={nextSkills} onRemove={onRemoveSkill} onToggle={onToggleSkill}/>

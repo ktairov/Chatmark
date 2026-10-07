@@ -102,7 +102,7 @@ export function App(){
   useEffect(()=>{if(!settings?.workspace_root)return;let cancelled=false;void api.skills().then(value=>{if(!cancelled)setSkills(value)}).catch(error=>{if(!cancelled)setError(errorMessage(error))});return()=>{cancelled=true}},[settings?.workspace_root,skillsRevision]);
   useEffect(()=>setNextSkillIds([]),[conversation?.id]);
   useEffect(()=>{setToolsEnabled(settings?.workspace_root&&conversation?.id?readChatToolsEnabled(settings.workspace_root,conversation.id):false);setWebToolsEnabled(settings?.workspace_root&&conversation?.id?readChatWebToolsEnabled(settings.workspace_root,conversation.id):false)},[settings?.workspace_root,conversation?.id]);
-  useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.workspace_root!==settingsRef.current?.workspace_root)return;setToolActivityByChat(current=>{const previous=current[event.conversation_id]||[];const index=previous.findIndex(item=>item.call_id===event.call_id);const next=index<0?[...previous,event].slice(-20):previous.map((item,position)=>position===index?event:item);return {...current,[event.conversation_id]:next}})});return()=>{void unlisten.then(fn=>fn())}},[]);
+  useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.workspace_root!==settingsRef.current?.workspace_root)return;const operation=operationFor(event.conversation_id);if(operation)operation.toolMessageId=event.message_id;setToolActivityByChat(current=>{const previous=current[event.conversation_id]||[];const index=previous.findIndex(item=>item.call_id===event.call_id);const next=index<0?[...previous,event].slice(-20):previous.map((item,position)=>position===index?event:item);return {...current,[event.conversation_id]:next}})});return()=>{void unlisten.then(fn=>fn())}},[]);
   const clearToolActivity=(id:string)=>setToolActivityByChat(current=>({...current,[id]:[]}));
   useEffect(()=>{if(settings?.workspace_root)writeWorkspaceState(settings.workspace_root,{activeId,folder:selectedFolder,archive:archiveView})},[settings?.workspace_root,activeId,selectedFolder,archiveView]);
 
@@ -389,7 +389,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     </>:<strong>{lockedTarget?.title||"Chatmark"}</strong>}<button className="icon header-icon-button theme-toggle" type="button" title={colorMode==="dark"?"Day mode":"Night mode"} aria-label={colorMode==="dark"?"Switch to day mode":"Switch to night mode"} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button></header>
     {conversation ? <div className="conversation-layout"><ConversationView
       conversation={conversation} messages={messages} messagesRef={messagesRef} systemOpen={systemOpen}
-      compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage}
+      compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage} toolActivity={toolActivityByChat[conversation.id]||[]} streamingToolMessageId={selectedOperation?.toolMessageId}
       generating={!!generatingId&&!selectedOperation?.continuationMessageId} editingMessage={editingMessage} busy={busy||runningIds.has(activeId)}
       onParentClick={() => { const parent = parents.get(conversation.parent_conversation_id!); if (parent) openParent(parent, conversation.forked_from_message_id ?? null); else setError("Parent conversation is unavailable."); }}
       onToggleSystem={() => setSystemOpen(value => !value)}
@@ -413,7 +413,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         thinkingCanGenerate={thinkingCanGenerate} canContinue={canContinue} pendingResponse={lastConversationalMessage?.role === "user"}
         sendAction={sendAction} onTextChange={setComposer} onPaste={pasteImage}
         skills={skills} permanentSkills={conversation.context.skill_ids||[]} nextSkills={nextSkillIds}
-        toolsEnabled={toolsEnabled} webToolsEnabled={webToolsEnabled} toolActivity={toolActivityByChat[conversation.id]||[]}
+        toolsEnabled={toolsEnabled} webToolsEnabled={webToolsEnabled}
         onToolsChange={enabled=>{setToolsEnabled(enabled);if(settings?.workspace_root)writeChatToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
         onWebToolsChange={enabled=>{setWebToolsEnabled(enabled);if(settings?.workspace_root)writeChatWebToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
         onAddSkill={id=>setNextSkillIds(current=>current.includes(id)||conversation.context.skill_ids?.includes(id)?current:[...current,id])}

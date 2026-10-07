@@ -8,7 +8,7 @@ export type ModelCatalog = {provider_id:string;models:string[]};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
-export type ToolActivity = {conversation_id:string;workspace_root:string;call_id:string;name:string;target:string;status:"started"|"completed"|"failed"|"stopped"};
+export type ToolActivity = {conversation_id:string;workspace_root:string;message_id:string;call_id:string;name:string;target:string;status:"started"|"completed"|"failed"|"stopped"};
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.new-folder"|"chatmark.import"|"chatmark.export"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.toggle-context"|"chatmark.theme.day"|"chatmark.theme.night"|"chatmark.theme.settings"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };

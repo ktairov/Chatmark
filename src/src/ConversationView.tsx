@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import { ChevronRight, GitBranch, Sparkles } from "lucide-react";
 import { MessageCard } from "./ConversationMessage";
+import type { ToolActivity } from "./api";
 import type { Conversation, Message } from "./model";
 
 type ConversationViewProps = {
@@ -11,6 +12,8 @@ type ConversationViewProps = {
   compacting: boolean;
   compactSelection: string[];
   streamingMessage: Message;
+  toolActivity: ToolActivity[];
+  streamingToolMessageId?: string;
   generating: boolean;
   editingMessage: Pick<Message, "id" | "content" | "role"> | null;
   busy: boolean;
@@ -33,7 +36,7 @@ type ConversationViewProps = {
 };
 
 export function ConversationView({
-  conversation, messages, messagesRef, systemOpen, compacting, compactSelection, streamingMessage,
+  conversation, messages, messagesRef, systemOpen, compacting, compactSelection, streamingMessage, toolActivity, streamingToolMessageId,
   generating, editingMessage, busy, onParentClick, onToggleSystem, onSystemChange, onSystemSave,
   onEditingChange, onEditingSave, onEditingCancel, onSelectCompact, onRestoreCompact, onContinue,
   onRegenerate, onEdit, onDelete, onFork, onOpenLinkError, children,
@@ -49,7 +52,7 @@ export function ConversationView({
         if (compacting && compactSelection.includes(message.id)) return compactSelection[0] === message.id
           ? <MessageCard key="compact-stream" streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>
           : null;
-        return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived || busy}
+        return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived || busy} toolActivity={toolActivity.filter(item=>item.message_id===message.id)}
           selected={compactSelection.includes(message.id)} editing={!conversation.archived && editingMessage?.id === message.id ? editingMessage.content : undefined}
           editingBusy={busy} onEditingChange={text => onEditingChange(message.id, text)} onEditingSave={onEditingSave}
           onEditingCancel={onEditingCancel} onSelect={message.role !== "summary" ? () => onSelectCompact(message.id) : undefined}
@@ -58,7 +61,7 @@ export function ConversationView({
           onRegenerate={message.role === "assistant" ? () => onRegenerate(message) : undefined}
           onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)} onOpenLinkError={onOpenLinkError}/>;
       }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>Start a lasting conversation</h1><p>Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.</p></div>}
-      {generating && <MessageCard streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
+      {generating && <MessageCard streaming message={streamingMessage} toolActivity={toolActivity.filter(item=>item.message_id===streamingToolMessageId)} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
     </div>
     {children}
   </div>;
