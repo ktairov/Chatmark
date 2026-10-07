@@ -1314,6 +1314,28 @@ describe("asynchronous application state", () => {
     expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("");
     expect(visibleFolders()).toEqual(["Empty","Other","Pinned only","Projects"]);
   });
+  it("hides empty folders during text search and restores them when search is cleared", async () => {
+    const nested = {...conversationFixture("nested", "Nested research"), folder:"Projects/Research"};
+    const other = {...conversationFixture("other", "Other chat"), folder:"Other"};
+    vi.mocked(api.list).mockResolvedValue([nested, other]);
+    vi.mocked(api.folders).mockResolvedValue([
+      {path:"Projects",name:"Projects"}, {path:"Projects/Research",name:"Research"},
+      {path:"Other",name:"Other"}, {path:"Empty",name:"Empty"},
+    ]);
+    vi.mocked(api.search).mockImplementation(async query => query === "research" ? [nested] : []);
+    await mount();
+    const visibleFolders=()=>[...host.querySelectorAll<HTMLElement>(".folder-row")].map(row=>row.textContent?.trim());
+    await search("research");
+    expect(visibleFolders()).toEqual(["Projects"]);
+    await act(async()=>host.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
+    expect(visibleFolders()).toEqual(["Projects","Research"]);
+    await search("missing");
+    expect(host.querySelector(".folder-row")).toBeNull();
+    expect(host.querySelector(".folder-root:not(.pinned-root)")).toBeNull();
+    expect(host.querySelector(".empty-list")?.textContent).toBe("Nothing found");
+    await search("");
+    expect(visibleFolders()).toEqual(["Empty","Other","Projects"]);
+  });
   it("does not attach a draft tag when the tag editor is cancelled", async () => {
     await mount();
     const open = async () => {

@@ -1,7 +1,7 @@
 import { useState, type MouseEvent, type RefObject } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { Download, Folder, FolderPlus, MessageSquarePlus, Search, Settings, Square, Tag } from "lucide-react";
-import { tagKey, tagSearchValue } from "./TagEditor";
+import { tagKey } from "./TagEditor";
 import { ChatsRoot, FolderTreeItem, PinnedSection, TreeItem, type FolderNode, type SidebarDrag } from "./SidebarTree";
 import type { AppSettings, ConversationMeta, ConversationNode } from "./model";
 
@@ -79,7 +79,7 @@ export function Sidebar({
     <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={event => setActiveDrag(event.active.data.current as SidebarDrag)} onDragCancel={() => setActiveDrag(null)} onDragEnd={endDrag}>
       <div className="conversation-tree">
         {!!pinnedItems.length && <PinnedSection items={pinnedItems} active={activeId} unlockedId={unlockedId} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent}/>}
-        {!archiveView && (tagSearchValue(search)===null || regularItems.length>0) && <ChatsRoot selected={selectedFolder === ""} select={() => onSelectFolder("")} menu={onRootMenu}/>}
+        {!archiveView && (!search.trim() || regularItems.length>0) && <ChatsRoot selected={selectedFolder === ""} select={() => onSelectFolder("")} menu={onRootMenu}/>}
         {!archiveView && folderTree.map(folder => <FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} activeDrag={activeDrag} selected={selectedFolder} select={onSelect} selectFolder={onSelectFolder} menuConversation={onConversationMenu} menuFolder={onFolderMenu} parents={parents} openParent={onOpenParent}/>)}
         {tree.map(node => <TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent} draggable={!archiveView}/>)}
         {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTag ? "Nothing found" : archiveView ? "Archive is empty" : "Create your first conversation"}</p>}
