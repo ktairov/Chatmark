@@ -389,7 +389,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     </>:<strong>{lockedTarget?.title||"Chatmark"}</strong>}<button className="icon header-icon-button theme-toggle" type="button" title={colorMode==="dark"?"Day mode":"Night mode"} aria-label={colorMode==="dark"?"Switch to day mode":"Switch to night mode"} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button></header>
     {conversation ? <div className="conversation-layout"><ConversationView
       conversation={conversation} messages={messages} messagesRef={messagesRef} systemOpen={systemOpen}
-      compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage} toolActivity={toolActivityByChat[conversation.id]||[]} streamingToolMessageId={selectedOperation?.toolMessageId}
+      compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage} toolActivity={toolActivityByChat[conversation.id]||[]} streamingToolMessageId={selectedOperation?.toolMessageId} activeToolMessageId={selectedOperation?.toolMessageId}
       generating={!!generatingId&&!selectedOperation?.continuationMessageId} editingMessage={editingMessage} busy={busy||runningIds.has(activeId)}
       onParentClick={() => { const parent = parents.get(conversation.parent_conversation_id!); if (parent) openParent(parent, conversation.forked_from_message_id ?? null); else setError("Parent conversation is unavailable."); }}
       onToggleSystem={() => setSystemOpen(value => !value)}

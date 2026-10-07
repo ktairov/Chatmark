@@ -609,6 +609,7 @@ describe("asynchronous application state", () => {
     const file:ToolActivity={conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"first-reply",call_id:"file-1",name:"read_file",target:"Research/report.md",status:"started"};
     await act(async()=>toolHarness.handler?.(file));
     expect(host.querySelector('[data-message-id="first-reply"] .tool-activity-row')?.textContent).toContain("Research/report.md");
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="first-reply"] .tool-activity-panel')?.open).toBe(false);
     expect(host.querySelector(".composer-wrap .tool-activity-panel")).toBeNull();
     expect(host.querySelector('[aria-label="Running"]')).not.toBeNull();
     await act(async()=>toolHarness.handler?.({...file,status:"completed"}));
@@ -618,8 +619,11 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".tool-activity-panel")?.textContent).not.toContain("example.com");
     await clickConversation("Second conversation");
     expect(host.querySelector('[data-message-id="second-reply"] .tool-activity-panel')?.textContent).toContain("https://example.com/article");
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="second-reply"] .tool-activity-panel')?.open).toBe(false);
     expect(host.querySelector(".tool-activity-panel")?.textContent).not.toContain("Research/report.md");
     expect(host.querySelector('[aria-label="Failed"]')).not.toBeNull();
+    await act(async()=>host.querySelector<HTMLElement>('[data-message-id="second-reply"] .tool-activity-panel summary')!.click());
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="second-reply"] .tool-activity-panel')?.open).toBe(true);
   });
   it("shows file tool activity below a streaming reply and keeps it with the completed reply", async () => {
     const pending=deferred<Conversation>();
@@ -632,10 +636,12 @@ describe("asynchronous application state", () => {
     const event:ToolActivity={conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"new-reply",call_id:"search-1",name:"search_files",target:"report",status:"started"};
     await act(async()=>toolHarness.handler?.(event));
     expect(host.querySelector('[data-message-id="stream"] .tool-activity-panel')?.textContent).toContain("report");
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="stream"] .tool-activity-panel')?.open).toBe(true);
     const completed=structuredClone(first);
     completed.messages.push({...completed.messages[0],id:"new-reply",role:"assistant",content:"Found it"});
     await act(async()=>pending.resolve(completed));
     expect(host.querySelector('[data-message-id="new-reply"] .tool-activity-panel')?.textContent).toContain("report");
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="new-reply"] .tool-activity-panel')?.open).toBe(false);
   });
   it("closes the skill picker on outside click, including slash search", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
@@ -1224,6 +1230,9 @@ describe("asynchronous application state", () => {
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
     await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
     expect(api.continueReply).toHaveBeenCalledWith("first","answer");
+    const activity:ToolActivity={conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"answer",call_id:"continue-file",name:"read_file",target:"notes.md",status:"started"};
+    await act(async()=>toolHarness.handler?.(activity));
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="answer"] .tool-activity-panel')?.open).toBe(true);
     await clickConversation("Second conversation");
     checkpointSaved=true;
     await act(async()=>generationHarness.handler?.({conversation_id:"first",kind:"content",delta:" more"}));
@@ -1232,6 +1241,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".message-assistant")?.textContent).toContain("Original more");
     expect(host.querySelector(".message-assistant")?.textContent).not.toContain("Original more more");
     await act(async()=>pending.resolve(checkpoint));
+    expect(host.querySelector<HTMLDetailsElement>('[data-message-id="answer"] .tool-activity-panel')?.open).toBe(false);
   });
   it("does not start generation when Stop is pressed during preparation", async () => {
     const pending=deferred<Conversation>();
