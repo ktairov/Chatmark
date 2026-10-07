@@ -177,6 +177,9 @@ fn chat_request(conversation: &Conversation, root: &Path, unlocks: &UnlockedChat
         .filter(|message| {
             conversation.context.include_summaries || message.role != MessageRole::Summary
         })
+        .filter(|message| {
+            message.role != MessageRole::Assistant || text_tool_call(&message.content, true).is_none()
+        })
         .map(|message| -> Result<ChatMessage, String> {
             let mut content = message.content.clone();
             let mut images = Vec::new();
@@ -383,7 +386,7 @@ async fn stream_completion<R: tauri::Runtime>(
         let mut calls: Vec<ToolCall> = Vec::new();
         let mut assistant_tool_turn = None;
         let mut pending_tool_text = String::new();
-        let mut buffering_tool_text = tool_access.is_some();
+        let mut buffering_tool_text = true;
         loop {
             let event = tokio::select! {
                 event = stream.next() => event,
@@ -396,6 +399,9 @@ async fn stream_completion<R: tauri::Runtime>(
             }
             Ok(ChatStreamEvent::ReasoningChunk(chunk)) if !chunk.content.is_empty() => {
                 Some(("reasoning", chunk.content))
+            }
+            Ok(ChatStreamEvent::ToolCallChunk(chunk)) if tool_access.is_none() => {
+                return Err(format!("The model tried to call {}, but Tools are off. Enable Tools and retry.", chunk.tool_call.fn_name));
             }
             Ok(ChatStreamEvent::End(end)) => {
                 if let Some(usage) = end.captured_usage {
@@ -440,9 +446,15 @@ async fn stream_completion<R: tauri::Runtime>(
         }
         if !pending_tool_text.is_empty() {
             let parsed = if calls.is_empty() && !*stop.borrow() && stream_failure.is_none() {
-                text_tool_call(&pending_tool_text, tool_access.as_ref().is_some_and(|access| !access.brave_key.is_empty()))
+                text_tool_call(&pending_tool_text, true)
             } else { None };
             if let Some(call) = parsed {
+                let Some(access) = &tool_access else {
+                    return Err(format!("The model tried to call {}, but Tools are off. Enable Tools and retry.", call.fn_name));
+                };
+                if call.fn_name == "web_search" && access.brave_key.is_empty() {
+                    return Err("Web search requires a Brave Search API key in Tools settings.".into());
+                }
                 assistant_tool_turn = Some(ChatMessage::from(vec![call.clone()]));
                 calls.push(call);
             } else {
@@ -1095,6 +1107,23 @@ mod tests {
         assert!(json.contains("Explain with examples."));
         assert!(json.contains("What does this do?"));
         assert!(!json.contains("description: Explain code"));
+    }
+
+    #[test]
+    fn prior_textual_tool_calls_do_not_contaminate_new_prompts() {
+        let root = tempfile::tempdir().unwrap();
+        let conversation: Conversation = serde_json::from_value(serde_json::json!({
+            "chatmark_version":1,"id":"chat","title":"Chat",
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[
+                {"id":"first","role":"user","content":"List all files","created_at":"2026-10-01T09:00:00Z"},
+                {"id":"pseudo","role":"assistant","content":"**Tool Call:**\n```json\n{\"tool_name\":\"list_files\",\"arguments\":{}}\n```","created_at":"2026-10-01T09:00:01Z"},
+                {"id":"second","role":"user","content":"Try again","created_at":"2026-10-01T09:00:02Z"}
+            ]
+        })).unwrap();
+        let request = chat_request(&conversation, root.path(), &UnlockedChats::default()).unwrap();
+        assert_eq!(request.messages.len(), 2);
+        assert!(!serde_json::to_string(&request).unwrap().contains("Tool Call"));
     }
 
     #[test]
