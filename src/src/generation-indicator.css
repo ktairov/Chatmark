@@ -1,15 +1,26 @@
 .conversation-row .generation-indicator {
+  position: relative;
   display: block;
   width: 16px;
   height: 16px;
   margin-left: 5px;
   border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 50%;
+}
+
+.conversation-row .generation-indicator::after {
+  position: absolute;
+  inset: -2px;
+  border: 2px solid transparent;
   border-top-color: var(--accent);
   border-right-color: var(--accent);
   border-radius: 50%;
+  content: "";
+  will-change: transform;
   animation: chatmark-generation-spin 0.85s linear infinite;
 }
 
 @keyframes chatmark-generation-spin {
-  to { transform: rotate(360deg); }
+  from { transform: translateZ(0) rotate(0deg); }
+  to { transform: translateZ(0) rotate(360deg); }
 }
