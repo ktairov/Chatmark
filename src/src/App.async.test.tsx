@@ -554,7 +554,40 @@ describe("asynchronous application state", () => {
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Continue reply"))!.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".send-primary")!.click());
     expect(api.generate).toHaveBeenCalledWith("first", true);
+    expect(host.querySelector('[aria-label="Disable tools"]')).not.toBeNull();
+    await clickConversation("Second conversation");
     expect(host.querySelector('[aria-label="Enable tools"]')).not.toBeNull();
+    await clickConversation("First conversation");
+    expect(host.querySelector('[aria-label="Disable tools"]')).not.toBeNull();
+    await act(async()=>root.unmount());
+    root=createRoot(host);
+    await mount();
+    expect(host.querySelector('[aria-label="Disable tools"]')).not.toBeNull();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Disable tools"]')!.click());
+    expect(host.querySelector('[aria-label="Enable tools"]')).not.toBeNull();
+    await act(async()=>root.unmount());
+    root=createRoot(host);
+    await mount();
+    expect(host.querySelector('[aria-label="Enable tools"]')).not.toBeNull();
+  });
+  it("keeps Tools enabled when an unsaved chat gets its permanent ID", async () => {
+    vi.mocked(api.append).mockImplementation(async(id,message)=>({
+      ...conversationFixture(id),
+      messages:[{...first.messages[0],id:"new-user",content:message.content}],
+    }));
+    vi.mocked(api.generate).mockImplementation(async id=>conversationFixture(id));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Enable tools"]')!.click());
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"List files");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.generate).toHaveBeenCalledWith("created",true);
+    expect(host.querySelector('[aria-label="Disable tools"]')).not.toBeNull();
+    expect(localStorage.getItem(`chatmark-tools-enabled:${encodeURIComponent(settingsFixture.workspace_root)}:created`)).toBe("true");
   });
   it("closes the skill picker on outside click, including slash search", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);

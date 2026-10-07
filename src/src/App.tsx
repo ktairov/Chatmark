@@ -18,7 +18,7 @@ import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
 import { ReferenceDialog, type ReferenceKind } from "./ReferenceDialog";
 import { ErrorToast } from "./ErrorToast";
-import { readWorkspaceState, writeWorkspaceState } from "./workspaceState";
+import { moveChatToolsPreference, readChatToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeWorkspaceState } from "./workspaceState";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
 import "./chat-header-tags.css";
 
@@ -100,8 +100,7 @@ export function App(){
   useEffect(()=>localStorage.setItem(sidebarWidthKey,String(sidebarWidth)),[sidebarWidth]);
   useEffect(()=>{if(!settings?.workspace_root)return;let cancelled=false;void api.skills().then(value=>{if(!cancelled)setSkills(value)}).catch(error=>{if(!cancelled)setError(errorMessage(error))});return()=>{cancelled=true}},[settings?.workspace_root,skillsRevision]);
   useEffect(()=>setNextSkillIds([]),[conversation?.id]);
-  useEffect(()=>{setToolsEnabled(false);setToolActivity(null)},[settings?.workspace_root]);
-  useEffect(()=>{if(conversation?.id.startsWith("draft-")){setToolsEnabled(false);setToolActivity(null)}},[conversation?.id]);
+  useEffect(()=>{setToolsEnabled(settings?.workspace_root&&conversation?.id?readChatToolsEnabled(settings.workspace_root,conversation.id):false);setToolActivity(null)},[settings?.workspace_root,conversation?.id]);
   useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.conversation_id===activeIdRef.current)setToolActivity(event.name)});return()=>{void unlisten.then(fn=>fn())}},[]);
   useEffect(()=>{if(settings?.workspace_root)writeWorkspaceState(settings.workspace_root,{activeId,folder:selectedFolder,archive:archiveView})},[settings?.workspace_root,activeId,selectedFolder,archiveView]);
 
@@ -125,7 +124,7 @@ export function App(){
   },[]);
   const finishChatOperation=async(operation:GenerationOperation)=>{
     const lock=operationIsCurrent(operation)&&operation.encrypted&&!operationVisible(operation);
-    if(operationVisible(operation)){setToolActivity(null);if(operation.backendStarted&&operation.kind==="reply")setToolsEnabled(false)}
+    if(operationVisible(operation))setToolActivity(null);
     finishOperation(operation);
     if(lock){
       const pending=api.lock(operation.conversationId);
@@ -161,7 +160,7 @@ export function App(){
   },[]);
   const select=async(id:string,messageId?:string|null)=>{
     pendingSelectionRef.current=id;
-    if(id!==conversation?.id){setToolsEnabled(false);setToolActivity(null)}
+    if(id!==conversation?.id)setToolActivity(null);
     if(id!==conversation?.id){setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([])}
     pendingMessageJump.current=messageId?{conversationId:id,messageId}:null;
     const workspace=workspaceVersion.current;const request=++loadSequence.current;
@@ -188,6 +187,8 @@ export function App(){
     const operation=(async()=>{
       const created=await api.create({title:next.title,default_provider:next.default_provider,default_model:next.default_model,system_prompt:next.system_prompt,tags:next.tags,folder:next.folder});
       const saved=await api.save({...next,id:created.id,created_at:created.created_at,updated_at:created.updated_at});
+      if(settings?.workspace_root&&toolsEnabled){writeChatToolsEnabled(settings.workspace_root,draftId,true)}
+      if(settings?.workspace_root)moveChatToolsPreference(settings.workspace_root,draftId,saved.id);
       if(draftIdRef.current===draftId){draftIdRef.current=null;draftInitialRef.current=null;if(activeIdRef.current===draftId){activeIdRef.current=saved.id;setActiveId(saved.id);setConversation(saved);localStorage.setItem("chatmark-active-conversation",saved.id)}}
       return saved;
     })();
@@ -408,7 +409,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         thinkingCanGenerate={thinkingCanGenerate} canContinue={canContinue} pendingResponse={lastConversationalMessage?.role === "user"}
         sendAction={sendAction} onTextChange={setComposer} onPaste={pasteImage}
         skills={skills} permanentSkills={conversation.context.skill_ids||[]} nextSkills={nextSkillIds}
-        toolsEnabled={toolsEnabled} toolActivity={toolActivity} onToolsChange={setToolsEnabled}
+        toolsEnabled={toolsEnabled} toolActivity={toolActivity} onToolsChange={enabled=>{setToolsEnabled(enabled);if(settings?.workspace_root&&!conversation.id.startsWith("draft-"))writeChatToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
         onAddSkill={id=>setNextSkillIds(current=>current.includes(id)||conversation.context.skill_ids?.includes(id)?current:[...current,id])}
         onRemoveSkill={id=>{setNextSkillIds(current=>current.filter(value=>value!==id));if(conversation.context.skill_ids?.includes(id)){const next={...conversation,context:{...conversation.context,skill_ids:conversation.context.skill_ids.filter(value=>value!==id)}};setConversation(next);if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}}
         onToggleSkill={id=>{const permanent=conversation.context.skill_ids||[];const isPermanent=permanent.includes(id);const next={...conversation,context:{...conversation.context,skill_ids:isPermanent?permanent.filter(value=>value!==id):[...permanent,id]}};setConversation(next);setNextSkillIds(current=>isPermanent?[...current.filter(value=>value!==id),id]:current.filter(value=>value!==id));if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}

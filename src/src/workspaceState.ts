@@ -12,3 +12,19 @@ export function readWorkspaceState(root:string):WorkspaceViewState {
 export function writeWorkspaceState(root:string,state:WorkspaceViewState):void {
   localStorage.setItem(key(root),JSON.stringify(state));
 }
+
+const toolsKey=(root:string,id:string)=>`chatmark-tools-enabled:${encodeURIComponent(root)}:${encodeURIComponent(id)}`;
+
+export function readChatToolsEnabled(root:string,id:string):boolean {
+  return localStorage.getItem(toolsKey(root,id))==="true";
+}
+
+export function writeChatToolsEnabled(root:string,id:string,enabled:boolean):void {
+  if(enabled)localStorage.setItem(toolsKey(root,id),"true");
+  else localStorage.removeItem(toolsKey(root,id));
+}
+
+export function moveChatToolsPreference(root:string,fromId:string,toId:string):void {
+  if(readChatToolsEnabled(root,fromId))writeChatToolsEnabled(root,toId,true);
+  localStorage.removeItem(toolsKey(root,fromId));
+}
