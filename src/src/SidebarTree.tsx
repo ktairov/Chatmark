@@ -1,16 +1,13 @@
-import { memo, useState } from "react";
+import { useState } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { ChevronDown, ChevronRight, Folder, FolderOpen, LockKeyhole, Pin, UnlockKeyhole } from "lucide-react";
 import { BranchSource } from "./BranchSource";
+import { GenerationIndicator } from "./GenerationIndicator";
 import { buildConversationTree, folderMoveDestination, type ConversationMeta, type ConversationNode, type FolderEntry } from "./model";
-import "./generation-indicator.css";
 
 type ConversationDrag={kind:"conversation";id:string;title:string};
 type FolderDrag={kind:"folder";path:string;title:string};
 export type SidebarDrag=ConversationDrag|FolderDrag;
-const GenerationIndicator = memo(function GenerationIndicator() {
-  return <span className="generation-indicator" role="img" aria-label="Generating response"/>;
-});
 export function TreeItem({node,active,unlockedId,runningIds,select,menu,parents,openParent,draggable=true}:{node:ConversationNode;active:string;unlockedId:string|null;runningIds:Set<string>;select:(id:string)=>void;menu:(event:React.MouseEvent,id:string)=>void;parents:Map<string,ConversationMeta>;openParent:(parent:ConversationMeta,messageId:string|null)=>void;draggable?:boolean}){
   const [open,setOpen]=useState(false);
   const drag=useDraggable({id:`conversation:${node.id}`,data:{kind:"conversation",id:node.id,title:node.title} satisfies ConversationDrag,disabled:!draggable});

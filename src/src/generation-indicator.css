@@ -8,15 +8,17 @@
   border-radius: 50%;
 }
 
-.conversation-row .generation-indicator::after {
+.conversation-row .generation-indicator-arc {
   position: absolute;
   inset: -2px;
   border: 2px solid transparent;
   border-top-color: var(--accent);
   border-right-color: var(--accent);
   border-radius: 50%;
-  content: "";
   will-change: transform;
+}
+
+.conversation-row .generation-indicator-arc.generation-indicator-fallback {
   animation: chatmark-generation-spin 0.85s linear infinite;
 }
 
