@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     fs,
+    io::Write,
     net::{IpAddr, SocketAddr},
     path::{Component, Path, PathBuf},
     time::Duration,
@@ -13,6 +14,21 @@ use std::{
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_PAGE_BYTES: usize = 1_000_000;
+const DEFAULT_WORKSPACE_CONTEXT: &str = include_str!("../prompts/chatmark.md");
+
+pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
+    let path = root.join(".chatmark/chatmark.md");
+    fs::create_dir_all(path.parent().ok_or("Invalid workspace context path.")?)
+        .map_err(|error| format!("Cannot create the Chatmark workspace folder: {error}"))?;
+    match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut file) => file.write_all(DEFAULT_WORKSPACE_CONTEXT.as_bytes())
+            .map_err(|error| format!("Cannot create the workspace context file: {error}"))?,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {},
+        Err(error) => return Err(format!("Cannot create the workspace context file: {error}")),
+    }
+    fs::read_to_string(&path)
+        .map_err(|error| format!("Cannot read the workspace context file: {error}"))
+}
 
 pub(crate) fn definitions(include_web_search: bool) -> Vec<Tool> {
     let mut tools = vec![
@@ -431,6 +447,17 @@ pub(crate) async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_context_preserves_edits_and_recreates_missing_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(".chatmark/chatmark.md");
+        assert_eq!(workspace_context(root.path()).unwrap(), DEFAULT_WORKSPACE_CONTEXT);
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT_WORKSPACE_CONTEXT);
+        fs::write(&path, "Custom workspace guidance").unwrap();
+        assert_eq!(workspace_context(root.path()).unwrap(), "Custom workspace guidance");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(workspace_context(root.path()).unwrap(), DEFAULT_WORKSPACE_CONTEXT);
+    }
     #[test]
     fn web_search_is_only_offered_with_a_key() {
         assert_eq!(definitions(false).len(), 4);
