@@ -298,6 +298,30 @@ struct ToolAccess<'a> {
     brave_key: &'a str,
 }
 
+// Some models print a tool invocation as JSON instead of emitting a native tool call.
+// Accept only an entire, exact invocation of a tool offered for this request.
+fn text_tool_call(text: &str, web_search_available: bool) -> Option<ToolCall> {
+    let text = text.trim();
+    if text.len() > 16_000 { return None; }
+    let text = if let Some(fenced) = text.strip_prefix("```") {
+        let (language, body) = fenced.split_once('\n')?;
+        if !language.trim().is_empty() && !language.trim().eq_ignore_ascii_case("json") { return None; }
+        body.strip_suffix("```")?.trim()
+    } else { text };
+    let value: Value = serde_json::from_str(text).ok()?;
+    let object = value.as_object()?;
+    if object.len() != 2 { return None; }
+    let name = object.get("tool_name")?.as_str()?;
+    let arguments = object.get("arguments")?;
+    if !arguments.is_object() { return None; }
+    let offered = matches!(name, "list_files" | "read_file" | "search_files" | "read_web_page")
+        || (web_search_available && name == "web_search");
+    offered.then(|| ToolCall {
+        call_id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+        fn_name: name.to_owned(), fn_arguments: arguments.clone(), thought_signatures: None,
+    })
+}
+
 async fn stream_completion<R: tauri::Runtime>(
     connection: &ProviderConnection,
     conversation: &Conversation,
@@ -348,6 +372,8 @@ async fn stream_completion<R: tauri::Runtime>(
         let mut stream = response.stream;
         let mut calls: Vec<ToolCall> = Vec::new();
         let mut assistant_tool_turn = None;
+        let mut pending_tool_text = String::new();
+        let mut buffering_tool_text = tool_access.is_some();
         loop {
             let event = tokio::select! {
                 event = stream.next() => event,
@@ -386,9 +412,35 @@ async fn stream_completion<R: tauri::Runtime>(
         };
             let Some((kind, text)) = delta else { continue; };
             first_token_at.get_or_insert_with(Instant::now);
+            if kind == "content" && buffering_tool_text {
+                pending_tool_text.push_str(&text);
+                let first = pending_tool_text.trim_start().chars().next();
+                if first.is_none() || (matches!(first, Some('{' | '`')) && pending_tool_text.len() <= 16_000) {
+                    continue;
+                }
+                buffering_tool_text = false;
+                let visible = std::mem::take(&mut pending_tool_text);
+                content.push_str(&visible);
+                if let Some(value) = checkpoint.as_mut() { value.save(&content, &reasoning, true)? }
+                let _ = app.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "content".into(), delta: visible });
+                continue;
+            }
             if kind == "content" { content.push_str(&text); } else { reasoning.push_str(&text); }
             if let Some(value) = checkpoint.as_mut() { value.save(&content, &reasoning, true)? }
             let _ = app.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: kind.into(), delta: text });
+        }
+        if !pending_tool_text.is_empty() {
+            let parsed = if calls.is_empty() && !*stop.borrow() && stream_failure.is_none() {
+                text_tool_call(&pending_tool_text, tool_access.as_ref().is_some_and(|access| !access.brave_key.is_empty()))
+            } else { None };
+            if let Some(call) = parsed {
+                assistant_tool_turn = Some(ChatMessage::from(vec![call.clone()]));
+                calls.push(call);
+            } else {
+                content.push_str(&pending_tool_text);
+                if let Some(value) = checkpoint.as_mut() { value.save(&content, &reasoning, true)? }
+                let _ = app.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "content".into(), delta: pending_tool_text });
+            }
         }
         if *stop.borrow() || stream_failure.is_some() { break; }
         if calls.is_empty() {
@@ -826,6 +878,18 @@ pub(crate) fn stop_generation(
 mod tests {
     use super::*;
     use crate::provider_catalog::model_options_from_response;
+
+    #[test]
+    fn text_tool_calls_require_an_exact_offered_invocation() {
+        let call = text_tool_call("{\"tool_name\":\"list_files\",\"arguments\":{}}", false).unwrap();
+        assert_eq!(call.fn_name, "list_files");
+        assert_eq!(call.fn_arguments, serde_json::json!({}));
+        assert!(text_tool_call("```json\n{\"tool_name\":\"list_files\",\"arguments\":{}}\n```", false).is_some());
+        assert!(text_tool_call("Here is a tool call: {\"tool_name\":\"list_files\",\"arguments\":{}}", false).is_none());
+        assert!(text_tool_call("{\"tool_name\":\"list_files\",\"arguments\":{},\"extra\":1}", false).is_none());
+        assert!(text_tool_call("{\"tool_name\":\"web_search\",\"arguments\":{\"query\":\"test\"}}", false).is_none());
+        assert!(text_tool_call("{\"tool_name\":\"web_search\",\"arguments\":{\"query\":\"test\"}}", true).is_some());
+    }
 
     #[test]
     fn generation_registry_rejects_duplicates_and_releases_finished_operations() {

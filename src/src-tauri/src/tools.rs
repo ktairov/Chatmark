@@ -16,7 +16,7 @@ const MAX_PAGE_BYTES: usize = 1_000_000;
 
 pub(crate) fn definitions(include_web_search: bool) -> Vec<Tool> {
     let mut tools = vec![
-        Tool::new("list_files").with_description("List files and folders in the current Chatmark workspace. Paths are relative to the workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; empty for workspace root"}},"additionalProperties":false})),
+        Tool::new("list_files").with_description("Recursively list files and folders in the current Chatmark workspace, including files inside folders. Paths are relative to the workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})),
         Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})),
         Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})),
         Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return its readable text. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})),
@@ -84,31 +84,25 @@ fn list_files(root: &Path, path: &str) -> Result<String, String> {
         return Err("Path is not a folder.".into());
     }
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .filter_map(|entry| {
-            let resolved = entry.path().canonicalize().ok()?;
-            if !resolved.starts_with(&canonical_root)
-                || resolved
-                    .strip_prefix(&canonical_root)
-                    .ok()?
-                    .components()
-                    .any(|part| match part {
-                        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
-                        _ => false,
-                    })
-            {
-                return None;
+    let mut entries = Vec::new();
+    let mut pending = vec![directory];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry.file_name().to_string_lossy().starts_with('.') { continue; }
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            if metadata.file_type().is_symlink() { continue; }
+            let relative = path.strip_prefix(&canonical_root).map_err(|error| error.to_string())?;
+            let label = relative.to_string_lossy();
+            if metadata.is_dir() {
+                entries.push(format!("{label}/"));
+                pending.push(path);
+            } else if metadata.is_file() {
+                entries.push(label.into_owned());
             }
-            Some(format!(
-                "{}{}",
-                entry.file_name().to_string_lossy(),
-                if resolved.is_dir() { "/" } else { "" }
-            ))
-        })
-        .collect::<Vec<_>>();
+        }
+    }
     entries.sort();
     let remaining = entries.len().saturating_sub(200);
     entries.truncate(200);
@@ -446,8 +440,12 @@ mod tests {
     fn file_tools_stay_in_workspace() {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("note.md"), "one\ntwo").unwrap();
+        fs::create_dir(root.path().join("Folder")).unwrap();
+        fs::write(root.path().join("Folder/nested.md"), "nested").unwrap();
         fs::create_dir(root.path().join(".chatmark")).unwrap();
         assert!(list_files(root.path(), "").unwrap().contains("note.md"));
+        assert!(list_files(root.path(), "").unwrap().contains("Folder/nested.md"));
+        assert!(list_files(root.path(), "Folder").unwrap().contains("Folder/nested.md"));
         assert!(!list_files(root.path(), "").unwrap().contains(".chatmark"));
         assert_eq!(read_file(root.path(), "note.md").unwrap(), "one\ntwo");
         assert!(read_file(root.path(), "../note.md").is_err());
