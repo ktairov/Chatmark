@@ -1,12 +1,18 @@
 # ChatGPT OAuth в Chatmark: исследование
 
-Дата: 2026-10-01. Статус: исследовано, **не реализовано**.
+Обновлено: 2026-10-07. Статус: исследовано, **не реализовано**.
 
 ## Вывод
 
-Официальный путь существует: [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart) разрешает open-source клиентам использовать ChatGPT plan usage через OAuth без пользовательского API-ключа, если учётная запись и запрос соответствуют требованиям. В [OpenCode](https://opencode.ai/docs/providers) пользователю предлагается выбор между входом ChatGPT Plus/Pro в браузере и ручным API key. Это разные способы авторизации и их нельзя сводить к одному полю «ключ».
+Официальный путь существует: [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart) допускает open-source инструменты и личные локальные проекты к ChatGPT plan usage через OAuth без пользовательского API-ключа, если учётная запись и запрос соответствуют требованиям. Для такого клиента не нужен предварительный client ID: первое подключение динамически регистрируется с `client_id=dynamic_agent_client`, затем OpenAI возвращает выданный ID для сохранения и повторного входа. Для платного или удалённо размещённого продукта предусмотрен отдельный запрос доступа. [Регистрация](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), [доступность](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt).
 
 Это не доступ к обычному ChatGPT веб-интерфейсу, не импорт разговоров и не произвольный bearer-токен. Identity-scopes сами по себе не дают права на inference: нужны отдельные Responses API scopes и согласие пользователя. [Источник](https://developers.openai.com/siwc/quickstart).
+
+## Почему доступ нельзя обещать до реального запроса
+
+- Успешный вход подтверждает личность. Для генерации дополнительно требуется фактически выданный scope `chatgpt.tokens.use.direct`; пользователь может отклонить это разрешение. В таком случае показать «подключено, использование плана выключено», а не «готово к генерации». [Вход](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), [ошибки](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery).
+- Каталог `/v1/models` привязан к выбранному аккаунту, но сам по себе не подтверждает право на конкретную модель или операцию. По явному действию пользователя нужен короткий пробный запрос через `POST /v1/responses` с `store: false` и `stream: true`; успех — только `response.completed`. Проверка расходует доступный лимит и относится к выбранной модели и моменту времени. [Модели и inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
+- Даже после входа возможны 403 `subscription_sharing_user_not_eligible` из-за пользователя/workspace/политики, 429 `subscription_sharing_usage_limit_exceeded`, 503 `subscription_sharing_usage_unavailable` и 400 `subscription_sharing_unsupported_capability`. Не повторять OAuth циклом для eligibility-ошибки и не переключаться незаметно на платный API key. [Ошибки и восстановление](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery).
 
 ## Что потребуется
 
