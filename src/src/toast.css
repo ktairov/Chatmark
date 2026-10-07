@@ -21,3 +21,42 @@
   flex: 0 0 32px;
   align-self: flex-start;
 }
+
+.error-toast {
+  width: min(420px, calc(100vw - 36px));
+  max-width: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.error-toast .error-toast-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-toast-toggle {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  white-space: nowrap;
+  padding: 5px 2px;
+}
+
+.error-toast.expanded {
+  width: min(720px, calc(100vw - 36px));
+  max-height: min(70vh, 520px);
+  align-items: flex-start;
+}
+
+.error-toast.expanded .error-toast-message {
+  max-height: min(62vh, 460px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

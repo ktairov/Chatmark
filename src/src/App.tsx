@@ -17,6 +17,7 @@ import { ContextPanel } from "./ContextPanel";
 import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
 import { ReferenceDialog, type ReferenceKind } from "./ReferenceDialog";
+import { ErrorToast } from "./ErrorToast";
 import { readWorkspaceState, writeWorkspaceState } from "./workspaceState";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
 import "./chat-header-tags.css";
@@ -415,7 +416,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         onSendActionChange={setSendAction} onSend={activateSendAction} onStop={() => void stop()}
       />}
     </ConversationView>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} skills={skills} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
-    {error&&<div className="toast" role="alert"><span>{error}</span><button className="icon" aria-label="Dismiss error" onClick={()=>setError("")}><X/></button></div>}
+    {error&&<ErrorToast key={error} message={error} dismiss={()=>setError("")}/>}
     {undoSnapshot&&conversation&&undoSnapshot.id===conversation.id&&undoSnapshot.encrypted===conversation.encrypted&&!error&&<div className="toast undo-toast" role="status"><span>Conversation updated</span><button onClick={()=>void undoLastChange()}>Undo</button><button className="icon" aria-label="Dismiss" onClick={()=>setUndoSnapshot(null)}><X/></button></div>}
     {referenceDialogOpen&&<ReferenceDialog add={addReference} skills={skills} onSkillSelect={id=>setNextSkillIds(current=>current.includes(id)||conversation?.context.skill_ids?.includes(id)?current:[...current,id])} close={()=>setReferenceDialogOpen(false)}/>}
     {encryptDialogOpen&&<ConversationPasswordDialog mode="encrypt" submit={encryptConversation} close={()=>setEncryptDialogOpen(false)}/>}

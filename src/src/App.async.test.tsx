@@ -1127,7 +1127,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".messages")?.textContent).toContain("Partial answer");
     expect(api.load).toHaveBeenCalledWith("first");
   });
-  it("keeps a long provider error available in a dismissible alert", async () => {
+  it("collapses a long provider error and lets the user expand or dismiss it", async () => {
     const detail=`HTTP 404: ${"model-not-found/".repeat(80)}`;
     vi.mocked(api.generate).mockRejectedValue(new Error(detail));
     await mount();
@@ -1136,6 +1136,14 @@ describe("asynchronous application state", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
     const alert=host.querySelector<HTMLElement>('.toast[role="alert"]')!;
     expect(alert.textContent).toContain(detail);
+    expect(alert.classList.contains("expanded")).toBe(false);
+    const toggle=alert.querySelector<HTMLButtonElement>(".error-toast-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async()=>toggle.click());
+    expect(alert.classList.contains("expanded")).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await act(async()=>toggle.click());
+    expect(alert.classList.contains("expanded")).toBe(false);
     await act(async()=>alert.querySelector<HTMLButtonElement>('[aria-label="Dismiss error"]')!.click());
     expect(host.querySelector('.toast[role="alert"]')).toBeNull();
   });
