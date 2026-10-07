@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use genai::chat::Tool;
+use htmd::{element_handler::Handlers, Element, HtmlToMarkdown};
 use reqwest::{redirect::Policy, Client, Url};
 use scraper::{Html, Selector};
 use serde_json::{json, Value};
@@ -39,7 +40,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
     }
     if web_enabled {
-        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return its readable text. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})));
+        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return readable Markdown with absolute links. Use a returned link URL in another read_web_page call to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})));
     }
     if web_enabled && include_web_search {
         tools.push(Tool::new("web_search").with_description("Search the public web using Brave Search. Returns up to five temporary results.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
@@ -411,30 +412,47 @@ async fn read_web_page(address: &str) -> Result<String, String> {
         }
         let html = String::from_utf8(bytes).map_err(|_| "Web page is not UTF-8.".to_string())?;
         if mime.starts_with("text/plain") {
-            return Ok(bounded(&html));
+            return Ok(bounded(&format!("Source: {url}\n\n{html}")));
         }
-        let stripped = ["script", "style", "noscript"]
-            .into_iter()
-            .fold(html, |text, tag| {
-                let pattern = format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}\s*>");
-                regex::Regex::new(&pattern)
-                    .map(|regex| regex.replace_all(&text, " ").into_owned())
-                    .unwrap_or(text)
-            });
-        let document = Html::parse_document(&stripped);
-        let selector = Selector::parse("body").map_err(|error| error.to_string())?;
-        let body = document
-            .select(&selector)
-            .next()
-            .ok_or("Page has no readable body.")?;
-        let text = body.text().collect::<Vec<_>>().join(" ");
-        return Ok(format!(
-            "Source: {}\n{}",
-            url,
-            bounded(&text.split_whitespace().collect::<Vec<_>>().join(" "))
-        ));
+        return Ok(bounded(&format!("Source: {url}\n\n{}", html_to_markdown(&html, &url)?)));
     }
     Err("Too many redirects.".into())
+}
+
+fn html_to_markdown(html: &str, page_url: &Url) -> Result<String, String> {
+    let document = Html::parse_document(html);
+    let base_selector = Selector::parse("base[href]").map_err(|error| error.to_string())?;
+    let base_url = document.select(&base_selector).next()
+        .and_then(|element| element.value().attr("href"))
+        .and_then(|href| page_url.join(href).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .unwrap_or_else(|| page_url.clone());
+    let article_selector = Selector::parse("article").map_err(|error| error.to_string())?;
+    let main_selector = Selector::parse("main").map_err(|error| error.to_string())?;
+    let body_selector = Selector::parse("body").map_err(|error| error.to_string())?;
+    let article = document.select(&article_selector)
+        .filter(|element| element.text().any(|text| !text.trim().is_empty()))
+        .max_by_key(|element| element.text().map(str::len).sum::<usize>());
+    let main = document.select(&main_selector)
+        .filter(|element| element.text().any(|text| !text.trim().is_empty()))
+        .max_by_key(|element| element.text().map(str::len).sum::<usize>());
+    let body = document.select(&body_selector)
+        .find(|element| element.text().any(|text| !text.trim().is_empty()));
+    let content = if article.as_ref().is_some_and(|article| main.as_ref().is_none_or(|main| {
+        article.text().map(str::len).sum::<usize>() >= main.text().map(str::len).sum::<usize>() / 2
+    })) { article } else { main.or(article).or(body) }.ok_or("Page has no readable body.")?;
+    let converter = HtmlToMarkdown::builder()
+        .skip_tags(vec!["script", "style", "noscript", "nav", "header", "footer", "aside", "form"])
+        .add_handler(vec!["a"], move |handlers: &dyn Handlers, element: Element| {
+            let content = handlers.walk_children(element.node).content;
+            let Some(href) = element.attrs.iter().find(|attr| attr.name.local.as_ref() == "href") else { return Some(content.into()); };
+            let Ok(target) = base_url.join(href.value.as_ref()) else { return Some(content.into()); };
+            if !matches!(target.scheme(), "http" | "https") { return Some(content.into()); }
+            let label = if content.trim().is_empty() { target.as_str() } else { content.trim() };
+            Some(format!("[{label}](<{}>)", target.as_str()).into())
+        })
+        .build();
+    converter.convert(&content.html()).map_err(|error| format!("Cannot convert web page to Markdown: {error}"))
 }
 
 pub(crate) async fn execute(
@@ -543,5 +561,39 @@ mod tests {
     async fn page_reader_rejects_local_and_non_http_urls() {
         assert!(read_web_page("http://127.0.0.1/private").await.is_err());
         assert!(read_web_page("file:///etc/passwd").await.is_err());
+    }
+    #[test]
+    fn web_page_markdown_preserves_structure_and_resolves_links() {
+        let page = Url::parse("https://example.com/posts/current").unwrap();
+        let html = r#"<html><head><base href="/docs/"></head><body>
+            <nav>Menu links</nav><main><h1>Primary article</h1>
+            <p>Read <a href="next">the next page</a> and <a href="https://other.example/guide">the guide</a>.</p>
+            <ul><li>First point</li><li>Second point</li></ul>
+            <a href="javascript:alert(1)">Unsafe link</a><script>hidden instructions</script>
+            </main></body></html>"#;
+        let markdown = html_to_markdown(html, &page).unwrap();
+        assert!(markdown.contains("# Primary article"), "{markdown}");
+        assert!(markdown.contains("[the next page](<https://example.com/docs/next>)"), "{markdown}");
+        assert!(markdown.contains("[the guide](<https://other.example/guide>)"), "{markdown}");
+        assert!(markdown.contains("First point"), "{markdown}");
+        assert!(markdown.contains("Unsafe link"), "{markdown}");
+        assert!(!markdown.contains("javascript:"), "{markdown}");
+        assert!(!markdown.contains("Menu links"), "{markdown}");
+        assert!(!markdown.contains("hidden instructions"), "{markdown}");
+    }
+    #[test]
+    fn web_page_markdown_falls_back_to_body_and_uses_page_url() {
+        let page = Url::parse("https://example.com/articles/start").unwrap();
+        let markdown = html_to_markdown("<body><h2>Overview</h2><p><a href='../next'>Continue</a></p></body>", &page).unwrap();
+        assert!(markdown.contains("## Overview"), "{markdown}");
+        assert!(markdown.contains("[Continue](<https://example.com/next>)"), "{markdown}");
+    }
+    #[test]
+    fn web_page_markdown_keeps_all_links_on_an_index_page() {
+        let page = Url::parse("https://example.com/index").unwrap();
+        let html = "<body><main><h1>Index</h1><article><a href='/one'>First entry</a></article><article><a href='/two'>Second entry</a></article></main></body>";
+        let markdown = html_to_markdown(html, &page).unwrap();
+        assert!(markdown.contains("https://example.com/one"), "{markdown}");
+        assert!(markdown.contains("https://example.com/two"), "{markdown}");
     }
 }
