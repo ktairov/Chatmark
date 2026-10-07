@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use genai::chat::Tool;
 use reqwest::{redirect::Policy, Client, Url};
 use scraper::{Html, Selector};
@@ -32,7 +33,7 @@ pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
 
 pub(crate) fn definitions(include_web_search: bool) -> Vec<Tool> {
     let mut tools = vec![
-        Tool::new("list_files").with_description("Recursively list files and folders in the current Chatmark workspace, including files inside folders. Paths are relative to the workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})),
+        Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})),
         Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})),
         Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})),
         Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return its readable text. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})),
@@ -55,6 +56,10 @@ fn bounded(value: &str) -> String {
         output.push_str("\n[Truncated]");
     }
     output
+}
+
+fn file_timestamp(value: std::io::Result<std::time::SystemTime>) -> String {
+    value.map(|time| DateTime::<Utc>::from(time).to_rfc3339()).unwrap_or_else(|_| "-".into())
 }
 
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -112,20 +117,21 @@ fn list_files(root: &Path, path: &str) -> Result<String, String> {
             let relative = path.strip_prefix(&canonical_root).map_err(|error| error.to_string())?;
             let label = relative.to_string_lossy();
             if metadata.is_dir() {
-                entries.push(format!("{label}/"));
+                entries.push((label.to_string(), format!("folder\t{label}/\t-\t{}\t{}", file_timestamp(metadata.created()), file_timestamp(metadata.modified()))));
                 pending.push(path);
             } else if metadata.is_file() {
-                entries.push(label.into_owned());
+                entries.push((label.to_string(), format!("file\t{label}\t{}\t{}\t{}", metadata.len(), file_timestamp(metadata.created()), file_timestamp(metadata.modified()))));
             }
         }
     }
-    entries.sort();
+    entries.sort_by(|(left, _), (right, _)| left.cmp(right));
     let remaining = entries.len().saturating_sub(200);
-    entries.truncate(200);
+    let mut lines = vec!["type\tpath\tsize_bytes\tcreated_at\tmodified_at".to_owned()];
+    lines.extend(entries.into_iter().take(200).map(|(_, line)| line));
     if remaining > 0 {
-        entries.push(format!("[{} more entries]", remaining));
+        lines.push(format!("[{} more entries]", remaining));
     }
-    Ok(bounded(&entries.join("\n")))
+    Ok(bounded(&lines.join("\n")))
 }
 
 fn read_file(root: &Path, path: &str) -> Result<String, String> {
@@ -480,6 +486,26 @@ mod tests {
         assert!(search_files(root.path(), "two")
             .unwrap()
             .contains("note.md:2"));
+    }
+    #[test]
+    fn file_listing_keeps_path_order_and_exposes_size_and_timestamps() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a-small.md"), "one").unwrap();
+        fs::create_dir(root.path().join("middle-folder")).unwrap();
+        fs::write(root.path().join("z-large.md"), "longer text").unwrap();
+        let listing = list_files(root.path(), "").unwrap();
+        assert!(listing.starts_with("type\tpath\tsize_bytes\tcreated_at\tmodified_at\n"));
+        assert!(listing.contains("file\ta-small.md\t3\t"));
+        assert!(listing.contains("folder\tmiddle-folder/\t-\t"));
+        assert!(listing.contains("file\tz-large.md\t11\t"));
+        assert!(listing.find("a-small.md").unwrap() < listing.find("z-large.md").unwrap());
+        for line in listing.lines().skip(1) {
+            let columns: Vec<_> = line.split('\t').collect();
+            assert_eq!(columns.len(), 5);
+            for timestamp in &columns[3..] {
+                assert!(*timestamp == "-" || DateTime::parse_from_rfc3339(timestamp).is_ok());
+            }
+        }
     }
     #[cfg(unix)]
     #[test]
