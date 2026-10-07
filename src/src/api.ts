@@ -8,6 +8,7 @@ export type ModelCatalog = {provider_id:string;models:string[]};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
+export type ToolActivity = {conversation_id:string;workspace_root:string;call_id:string;name:string;target:string;status:"started"|"completed"|"failed"|"stopped"};
 
 export type MenuAction = "chatmark.new-conversation"|"chatmark.new-folder"|"chatmark.import"|"chatmark.export"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.toggle-context"|"chatmark.theme.day"|"chatmark.theme.night"|"chatmark.theme.settings"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
@@ -45,8 +46,8 @@ export const api={
   archive:(id:string,archived:boolean)=>invoke<void>("set_conversation_archived",{id,archived}),
   delete:(id:string)=>invoke<void>("delete_conversation",{id}),
   fork:(id:string,messageId:string,password?:string|null,encrypted?:boolean)=>invoke<Conversation>("fork_conversation",{id,messageId,password:password||null,encrypted:encrypted??null}),
-  generate:(conversationId:string,toolsEnabled=false)=>invoke<Conversation>("generate_reply",{conversationId,toolsEnabled}),
-  continueReply:(conversationId:string,messageId:string,toolsEnabled=false)=>invoke<Conversation>("continue_reply",{conversationId,messageId,toolsEnabled}),
+  generate:(conversationId:string,toolsEnabled=false,webToolsEnabled=false)=>invoke<Conversation>("generate_reply",{conversationId,toolsEnabled,webToolsEnabled}),
+  continueReply:(conversationId:string,messageId:string,toolsEnabled=false,webToolsEnabled=false)=>invoke<Conversation>("continue_reply",{conversationId,messageId,toolsEnabled,webToolsEnabled}),
   stop:(conversationId:string)=>invoke<void>("stop_generation",{conversationId}),
   compact:(conversationId:string,messageIds:string[],providerId:string,model:string)=>invoke<Conversation>("compact_range",{conversationId,messageIds,providerId,model}),
   providerModels:(providerId:string)=>invoke<string[]>("list_provider_models",{providerId}),
@@ -82,5 +83,5 @@ export const events={
   closeRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("window-close-requested",handler),
   exitRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("app-exit-requested",handler),
   generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})),
-  toolActivity:(handler:(event:{conversation_id:string;name:string})=>void):Promise<UnlistenFn>=>listen("tool-activity",event=>handler(event.payload as {conversation_id:string;name:string})),
+  toolActivity:(handler:(event:ToolActivity)=>void):Promise<UnlistenFn>=>listen("tool-activity",event=>handler(event.payload as ToolActivity)),
 };

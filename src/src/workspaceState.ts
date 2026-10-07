@@ -14,6 +14,7 @@ export function writeWorkspaceState(root:string,state:WorkspaceViewState):void {
 }
 
 const toolsKey=(root:string,id:string)=>`chatmark-tools-enabled:${encodeURIComponent(root)}:${encodeURIComponent(id)}`;
+const webToolsKey=(root:string,id:string)=>`chatmark-web-tools-enabled:${encodeURIComponent(root)}:${encodeURIComponent(id)}`;
 
 export function readChatToolsEnabled(root:string,id:string):boolean {
   return localStorage.getItem(toolsKey(root,id))==="true";
@@ -24,7 +25,18 @@ export function writeChatToolsEnabled(root:string,id:string,enabled:boolean):voi
   else localStorage.removeItem(toolsKey(root,id));
 }
 
+export function readChatWebToolsEnabled(root:string,id:string):boolean {
+  return localStorage.getItem(webToolsKey(root,id))==="true";
+}
+
+export function writeChatWebToolsEnabled(root:string,id:string,enabled:boolean):void {
+  if(enabled)localStorage.setItem(webToolsKey(root,id),"true");
+  else localStorage.removeItem(webToolsKey(root,id));
+}
+
 export function moveChatToolsPreference(root:string,fromId:string,toId:string):void {
   if(readChatToolsEnabled(root,fromId))writeChatToolsEnabled(root,toId,true);
+  if(readChatWebToolsEnabled(root,fromId))writeChatWebToolsEnabled(root,toId,true);
   localStorage.removeItem(toolsKey(root,fromId));
+  localStorage.removeItem(webToolsKey(root,fromId));
 }

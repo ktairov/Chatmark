@@ -31,14 +31,17 @@ pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
         .map_err(|error| format!("Cannot read the workspace context file: {error}"))
 }
 
-pub(crate) fn definitions(include_web_search: bool) -> Vec<Tool> {
-    let mut tools = vec![
-        Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})),
-        Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})),
-        Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})),
-        Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return its readable text. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})),
-    ];
-    if include_web_search {
+pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_search: bool) -> Vec<Tool> {
+    let mut tools = Vec::new();
+    if files_enabled {
+        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})));
+        tools.push(Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})));
+        tools.push(Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
+    }
+    if web_enabled {
+        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return its readable text. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})));
+    }
+    if web_enabled && include_web_search {
         tools.push(Tool::new("web_search").with_description("Search the public web using Brave Search. Returns up to five temporary results.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
     }
     tools
@@ -466,8 +469,10 @@ mod tests {
     }
     #[test]
     fn web_search_is_only_offered_with_a_key() {
-        assert_eq!(definitions(false).len(), 4);
-        assert_eq!(definitions(true).len(), 5);
+        assert_eq!(definitions(true, false, true).len(), 3);
+        assert_eq!(definitions(false, true, false).len(), 1);
+        assert_eq!(definitions(false, true, true).len(), 2);
+        assert_eq!(definitions(true, true, true).len(), 5);
     }
     #[test]
     fn file_tools_stay_in_workspace() {

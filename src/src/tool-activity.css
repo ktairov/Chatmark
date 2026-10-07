@@ -1,0 +1,64 @@
+.tool-activity-panel {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.tool-activity-heading {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 600;
+}
+
+.tool-activity-list {
+  display: grid;
+  gap: 3px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.tool-activity-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.tool-activity-row svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+
+.tool-activity-row svg:last-child {
+  margin-left: auto;
+}
+
+.tool-activity-name {
+  flex: 0 0 auto;
+  color: var(--text-soft);
+}
+
+.tool-activity-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-activity-spinner {
+  animation: tool-activity-spin 1s linear infinite;
+}
+
+@keyframes tool-activity-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-activity-spinner { animation: none; }
+}
