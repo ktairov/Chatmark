@@ -398,6 +398,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       onRestoreCompact={id => { void (async () => { try { const updated = await api.restoreCompact(conversation.id, id); setConversation(updated); await refresh(updated.id); } catch (error) { setError(errorMessage(error)); } })(); }}
       onContinue={message => void continueResponse(message)} onRegenerate={message => void regenerate(message)}
       onEdit={editMessage} onDelete={deleteMessage} onFork={id => void forkAt(id)}
+      onOpenLinkError={error => setError(errorMessage(error))}
     >
       {!conversation.archived && <Composer
         conversation={conversation} settings={settings} text={composer} pendingAttachments={pendingAttachments} pendingImages={pendingImages}

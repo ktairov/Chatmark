@@ -2,7 +2,10 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { MarkdownContent } from "./MarkdownContent";
+
+vi.mock("@tauri-apps/plugin-opener",()=>({openUrl:vi.fn()}));
 
 describe("code block copy button",()=>{
   it("copies only the code block text",async()=>{
@@ -20,6 +23,42 @@ describe("code block copy button",()=>{
       await act(async()=>root.unmount());
       if(originalClipboard)Object.defineProperty(navigator,"clipboard",originalClipboard);
       else Reflect.deleteProperty(navigator,"clipboard");
+    }
+  });
+});
+
+describe("Markdown links",()=>{
+  it("opens web links in the default browser without navigating the webview",async()=>{
+    const open=vi.mocked(openUrl).mockResolvedValue(undefined);
+    const host=document.createElement("div");
+    const root=createRoot(host);
+    try{
+      await act(async()=>root.render(<MarkdownContent>{"[Example](https://example.com/page)"}</MarkdownContent>));
+      const link=host.querySelector("a")!;
+      const click=new MouseEvent("click",{bubbles:true,cancelable:true});
+      await act(async()=>link.dispatchEvent(click));
+      expect(click.defaultPrevented).toBe(true);
+      expect(open).toHaveBeenCalledWith("https://example.com/page");
+    }finally{
+      await act(async()=>root.unmount());
+      open.mockReset();
+    }
+  });
+
+  it("reports opener errors and does not navigate inside Chatmark",async()=>{
+    const open=vi.mocked(openUrl).mockRejectedValue(new Error("Could not open browser"));
+    const onOpenLinkError=vi.fn();
+    const host=document.createElement("div");
+    const root=createRoot(host);
+    try{
+      await act(async()=>root.render(<MarkdownContent onOpenLinkError={onOpenLinkError}>{"[Example](https://example.com)"}</MarkdownContent>));
+      const click=new MouseEvent("click",{bubbles:true,cancelable:true});
+      await act(async()=>host.querySelector("a")!.dispatchEvent(click));
+      expect(click.defaultPrevented).toBe(true);
+      expect(onOpenLinkError).toHaveBeenCalledWith(expect.objectContaining({message:"Could not open browser"}));
+    }finally{
+      await act(async()=>root.unmount());
+      open.mockReset();
     }
   });
 });

@@ -28,6 +28,7 @@ type ConversationViewProps = {
   onEdit: (message: Message) => void;
   onDelete: (message: Message) => void;
   onFork: (id: string) => void;
+  onOpenLinkError: (error: unknown) => void;
   children?: ReactNode;
 };
 
@@ -35,7 +36,7 @@ export function ConversationView({
   conversation, messages, messagesRef, systemOpen, compacting, compactSelection, streamingMessage,
   generating, editingMessage, busy, onParentClick, onToggleSystem, onSystemChange, onSystemSave,
   onEditingChange, onEditingSave, onEditingCancel, onSelectCompact, onRestoreCompact, onContinue,
-  onRegenerate, onEdit, onDelete, onFork, children,
+  onRegenerate, onEdit, onDelete, onFork, onOpenLinkError, children,
 }: ConversationViewProps) {
   return <div className="conversation-pane">
     <div className="conversation-meta">
@@ -46,7 +47,7 @@ export function ConversationView({
     <div className="messages" ref={messagesRef}>
       {messages.length ? messages.map(message => {
         if (compacting && compactSelection.includes(message.id)) return compactSelection[0] === message.id
-          ? <MessageCard key="compact-stream" streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}}/>
+          ? <MessageCard key="compact-stream" streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>
           : null;
         return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived || busy}
           selected={compactSelection.includes(message.id)} editing={!conversation.archived && editingMessage?.id === message.id ? editingMessage.content : undefined}
@@ -55,9 +56,9 @@ export function ConversationView({
           onRestore={message.role === "summary" ? () => onRestoreCompact(message.id) : undefined}
           onContinue={message.role === "assistant" && message.interrupted ? () => onContinue(message) : undefined}
           onRegenerate={message.role === "assistant" ? () => onRegenerate(message) : undefined}
-          onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)}/>;
+          onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)} onOpenLinkError={onOpenLinkError}/>;
       }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>Start a lasting conversation</h1><p>Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.</p></div>}
-      {generating && <MessageCard streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}}/>}
+      {generating && <MessageCard streaming message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
     </div>
     {children}
   </div>;

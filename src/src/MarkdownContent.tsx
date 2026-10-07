@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { Check, Copy } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Root, RootContent } from "mdast";
 import { normalizeMathMarkdown } from "./math-markdown";
 
@@ -42,9 +43,18 @@ function CodeBlock(props:ComponentProps<"pre">){
   </div>;
 }
 
-export function MarkdownContent({children}:{children:string}){
+export function MarkdownContent({children,onOpenLinkError}:{children:string;onOpenLinkError?:(error:unknown)=>void}){
   return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath,remarkTableBreaks]} rehypePlugins={[[rehypeKatex,{trust:false,strict:"ignore"}]]} components={{
     table:({node: _node,...props})=><div className="markdown-table-scroll"><table {...props}/></div>,
     pre:({node: _node,...props})=><CodeBlock {...props}/>,
+    a:({node: _node,href,...props})=><a href={href} {...props} onClick={event=>{
+      event.preventDefault();
+      if(!href)return;
+      if(!/^(https?:|mailto:|tel:)/i.test(href)){
+        onOpenLinkError?.(new Error("This link cannot be opened outside Chatmark."));
+        return;
+      }
+      void openUrl(href).catch(error=>onOpenLinkError?.(error));
+    }}/>,
   }}>{normalizeMathMarkdown(children)}</ReactMarkdown>;
 }
