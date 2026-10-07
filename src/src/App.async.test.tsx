@@ -890,13 +890,13 @@ describe("asynchronous application state", () => {
     expect(host.querySelector<HTMLButtonElement>(".appearance-reset button")).toBeNull();
   });
   it("shows installed skills read-only and opens their folder in Finder", async () => {
-    vi.mocked(api.skills).mockResolvedValue([{id:"conversation-to-article",name:"Статья из разговора",description:"Write an article",content:"---\nname: Статья из разговора\ndescription: Write an article\n---\nWrite Markdown."}]);
+    vi.mocked(api.skills).mockResolvedValue([{id:"conversation-to-article",name:"Conversation Article",description:"Write an article",content:"---\nname: Conversation Article\ndescription: Write an article\n---\nWrite Markdown."}]);
     vi.mocked(api.openSkillsFolder).mockResolvedValue();
     await mount();
     await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click());
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Skills")!.click());
     expect(host.querySelectorAll(".skill-settings-header-actions .settings-header-action")).toHaveLength(2);
-    expect(host.querySelector(".skill-settings-list")?.textContent).toContain("Статья из разговора");
+    expect(host.querySelector(".skill-settings-list")?.textContent).toContain("Conversation Article");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-settings-row > button")!.click());
     expect(host.querySelector(".skill-settings-preview")?.textContent).toContain("Folder ID: conversation-to-article");
     expect(host.querySelector(".skill-settings-preview pre")?.textContent).toContain("Write Markdown.");
@@ -1622,7 +1622,7 @@ describe("asynchronous application state", () => {
     messages.scrollTop=250;
     const rect=vi.spyOn(HTMLElement.prototype,"getBoundingClientRect").mockImplementation(function(this:HTMLElement){return {top:this.dataset.messageId===first.messages[0].id?160:this.classList.contains("messages")?40:0} as DOMRect});
     const source = host.querySelector<HTMLButtonElement>('.branch-source[aria-label="Open parent conversation: Original conversation"]')!;
-    expect(source.textContent).toContain('от «Original conversation»');
+    expect(source.textContent).toContain('From “Original conversation”');
     await act(async () => source.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true })));
     // React's mouse-enter synthetic event is driven by mouseover.
     await act(async () => source.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
@@ -1652,7 +1652,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.list).mockResolvedValue([orphan]);
     vi.mocked(api.load).mockResolvedValue(orphan);
     await mount();
-    expect(host.querySelector(".branch-source.unavailable")?.textContent).toContain("исходный разговор недоступен");
+    expect(host.querySelector(".branch-source.unavailable")?.textContent).toContain("Parent conversation unavailable");
     expect(host.querySelector(".branch-source.unavailable button")).toBeNull();
   });
 });

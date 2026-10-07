@@ -206,10 +206,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = directory(root.path()).join("conversation-to-article");
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("SKILL.md"), "---\nname: Статья из разговора\ndescription: Write an article\n---\nWrite Markdown.").unwrap();
+        fs::write(folder.join("SKILL.md"), "---\nname: Conversation Article\ndescription: Write an article\n---\nWrite Markdown.").unwrap();
         let listed = list_in_root(root.path()).unwrap();
         assert_eq!(listed[0].id, "conversation-to-article");
-        assert_eq!(listed[0].name, "Статья из разговора");
+        assert_eq!(listed[0].name, "Conversation Article");
         let prompt = prompt_for(root.path(), &["conversation-to-article".into()], &[]).unwrap().unwrap();
         assert!(prompt.contains("<skill id=\"conversation-to-article\">"));
         assert!(prompt.contains("Write Markdown."));

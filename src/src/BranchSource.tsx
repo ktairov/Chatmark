@@ -27,11 +27,11 @@ export function BranchSource({ branch, parent, openParent }: {
     }
   }
 
-  const source = parent ? `от «${parent.title}»` : "исходный разговор недоступен";
+  const source = parent ? `From “${parent.title}”` : "Parent conversation unavailable";
   const tooltip = message
-    ? `${source} · после сообщения: ${message}`
-    : locked ? `${source} · разблокируйте ветку, чтобы увидеть исходное сообщение`
-      : branch.forked_from_message_id ? `${source} · наведите для текста исходного сообщения` : source;
+    ? `${source} · after message: ${message}`
+    : locked ? `${source} · unlock the branch to see the source message`
+      : branch.forked_from_message_id ? `${source} · hover to see the source message` : source;
   const contents = <><GitBranch aria-hidden="true"/><span>{source}</span></>;
   return parent
     ? <button className="branch-source" type="button" aria-label={`Open parent conversation: ${parent.title}`} title={tooltip}

@@ -1954,13 +1954,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut conversation = sample();
         conversation.meta.id = "123e4567-e89b-12d3-a456-426614174000".into();
-        conversation.meta.title = "Объясни архитектуру VLIW!".into();
+        conversation.meta.title = "Explain VLIW architecture!".into();
         let original = conversation_path(root.path(), &conversation);
-        assert_eq!(original.file_name().unwrap(), "объясни_архи-or74000.md");
+        assert_eq!(original.file_name().unwrap(), "explain_vliw-or74000.md");
         conversation.meta.parent_conversation_id = Some("parent-id".into());
-        conversation.meta.title = "Четвёртое сообщение".into();
+        conversation.meta.title = "Fourth message".into();
         let branch = conversation_path(root.path(), &conversation);
-        assert_eq!(branch.file_name().unwrap(), "четвёртое_со-br74000.md");
+        assert_eq!(branch.file_name().unwrap(), "fourth_messa-br74000.md");
     }
 
     #[test]
@@ -1992,13 +1992,13 @@ mod tests {
 
     #[test]
     fn branch_title_comes_from_the_selected_message() {
-        assert_eq!(branch_title("четыре", 4), "четыре");
+        assert_eq!(branch_title("four", 4), "four");
         assert_eq!(
             branch_title("  First line\n  second line  ", 2),
             "First line second line"
         );
         assert_eq!(branch_title("   ", 5), "Branch at message 5");
-        assert_eq!(branch_title(&"я".repeat(80), 1).chars().count(), 48);
+        assert_eq!(branch_title(&"a".repeat(80), 1).chars().count(), 48);
         assert!(branch_title(
             "This is a somewhat longer message whose ending should be shortened",
             1

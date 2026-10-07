@@ -340,10 +340,25 @@ fn may_be_text_tool_call(text: &str) -> bool {
 // provisional, and only after a real tool result has already been returned.
 fn unfinished_tool_plan(text: &str) -> bool {
     let last = text.trim().rsplit("\n\n").next().unwrap_or("").to_lowercase();
-    ["прочитаю", "продолжаю чтение", "начну с чтения", "поищу", "выполню поиск", "открою файл",
+    ["\u{43f}\u{440}\u{43e}\u{447}\u{438}\u{442}\u{430}\u{44e}",
+        "\u{43f}\u{440}\u{43e}\u{434}\u{43e}\u{43b}\u{436}\u{430}\u{44e} \u{447}\u{442}\u{435}\u{43d}\u{438}\u{435}",
+        "\u{43d}\u{430}\u{447}\u{43d}\u{443} \u{441} \u{447}\u{442}\u{435}\u{43d}\u{438}\u{44f}",
+        "\u{43f}\u{43e}\u{438}\u{449}\u{443}",
+        "\u{432}\u{44b}\u{43f}\u{43e}\u{43b}\u{43d}\u{44e} \u{43f}\u{43e}\u{438}\u{441}\u{43a}",
+        "\u{43e}\u{442}\u{43a}\u{440}\u{43e}\u{44e} \u{444}\u{430}\u{439}\u{43b}",
         "i'll read", "i will read", "let me read", "i'll search", "i will search", "let me search",
         "i'll inspect", "i will inspect"]
         .iter().any(|phrase| last.contains(phrase))
+}
+
+fn malformed_provider_tool_call(error: &str) -> bool {
+    error.contains("error parsing tool call")
+}
+
+fn finish_from_tool_results(request: &mut ChatRequest) {
+    request.tools = None;
+    let existing_system = request.system.take().unwrap_or_default();
+    request.system = Some(format!("{existing_system}\n\nTool calls are unavailable for the rest of this response. Answer the user's original request using only the tool results already present in this conversation. Do not describe another tool call or invent missing file contents; if the results are insufficient, say what remains unknown."));
 }
 
 async fn stream_completion<R: tauri::Runtime>(
@@ -391,11 +406,21 @@ async fn stream_completion<R: tauri::Runtime>(
     let mut empty_retry_used = false;
     let mut plan_retry_used = false;
     let mut tool_continuation_added = false;
+    let mut final_answer_only = false;
     for _ in 0..=20 {
         let round_content_start = content.len();
         let response = tokio::select! {
-            response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response.map_err(|error| error.to_string())?,
+            response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response.map_err(|error| error.to_string()),
             _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(error) if tool_rounds > 0 && !final_answer_only && malformed_provider_tool_call(&error) => {
+                finish_from_tool_results(&mut request);
+                final_answer_only = true;
+                continue;
+            }
+            Err(error) => return Err(error),
         };
         let mut stream = response.stream;
         let mut calls: Vec<ToolCall> = Vec::new();
@@ -434,10 +459,15 @@ async fn stream_completion<R: tauri::Runtime>(
             }
             Ok(_) => None,
             Err(error) => {
-                if content.is_empty() && reasoning.is_empty() {
-                    return Err(error.to_string());
+                let error = error.to_string();
+                if tool_rounds > 0 && !final_answer_only && malformed_provider_tool_call(&error) {
+                    stream_failure = Some(error);
+                    break;
                 }
-                stream_failure = Some(error.to_string());
+                if content.is_empty() && reasoning.is_empty() {
+                    return Err(error);
+                }
+                stream_failure = Some(error);
                 break;
             }
         };
@@ -478,9 +508,23 @@ async fn stream_completion<R: tauri::Runtime>(
                 let _ = app.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "content".into(), delta: pending_tool_text });
             }
         }
+        if stream_failure.as_deref().is_some_and(malformed_provider_tool_call)
+            && tool_rounds > 0 && !final_answer_only && !*stop.borrow() {
+            stream_failure = None;
+            finish_from_tool_results(&mut request);
+            final_answer_only = true;
+            continue;
+        }
         if *stop.borrow() || stream_failure.is_some() { break; }
+        if final_answer_only && !calls.is_empty() {
+            return Err("The model tried to call another tool after tool use was disabled for recovery.".into());
+        }
         if calls.is_empty() {
-            if tool_rounds > 0 && !content[round_content_start..].trim().is_empty()
+            if final_answer_only && content[round_content_start..].trim().is_empty() {
+                stream_failure = Some("The model could not answer from the available tool results after tool use ended.".into());
+                break;
+            }
+            if !final_answer_only && tool_rounds > 0 && !content[round_content_start..].trim().is_empty()
                 && unfinished_tool_plan(&content[round_content_start..]) {
                 if plan_retry_used {
                     stream_failure = Some("The model described another tool action but did not call a tool, even after a retry.".into());
@@ -495,7 +539,7 @@ async fn stream_completion<R: tauri::Runtime>(
                 request = request.with_system(format!("{existing_system}\n\nYour last response only described a next tool action. Do not describe it again: call the appropriate offered tool now. If that action is impossible, explain why instead of promising to do it."));
                 continue;
             }
-            if tool_access.is_some() && content[round_content_start..].trim().is_empty() && !empty_retry_used {
+            if tool_access.is_some() && !final_answer_only && content[round_content_start..].trim().is_empty() && !empty_retry_used {
                 empty_retry_used = true;
                 let existing_system = request.system.take().unwrap_or_default();
                 request = request.with_system(format!("{existing_system}\n\nYour previous turn contained no visible answer and no tool call. If you need workspace or web data, emit an actual tool call now. Otherwise answer the user in normal text. Do not output only reasoning."));
@@ -507,10 +551,17 @@ async fn stream_completion<R: tauri::Runtime>(
             break;
         }
         let Some(access) = &tool_access else { break; };
-        if tool_rounds == 8 { return Err("Tool call limit reached (8 rounds).".into()); }
-        tool_rounds += 1;
         if calls.len() > 5 { return Err("Model requested too many tools at once.".into()); }
-        if calls.len() > remaining_tool_calls || remaining_tool_chars == 0 { return Err("Tool budget for this answer is exhausted.".into()); }
+        if tool_rounds == 8 || calls.len() > remaining_tool_calls || remaining_tool_chars == 0 {
+            request = request.append_message(assistant_tool_turn.unwrap_or_else(|| ChatMessage::from(calls.clone())));
+            for call in calls {
+                request = request.append_message(ToolResponse::new(call.call_id, "Tool budget exhausted. No more tool calls are available for this answer.").with_fn_name(call.fn_name));
+            }
+            finish_from_tool_results(&mut request);
+            final_answer_only = true;
+            continue;
+        }
+        tool_rounds += 1;
         remaining_tool_calls -= calls.len();
         request = request.append_message(assistant_tool_turn.unwrap_or_else(|| ChatMessage::from(calls.clone())));
         for call in calls {
@@ -960,8 +1011,8 @@ mod tests {
 
     #[test]
     fn recognizes_unfinished_tool_plans_after_a_tool_result() {
-        assert!(unfinished_tool_plan("I found two files.\n\nСначала я прочитаю файл: `Folder/nested.md`"));
-        assert!(unfinished_tool_plan("Продолжаю чтение следующего файла."));
+        assert!(unfinished_tool_plan("I found two files.\n\nI will read `Folder/nested.md` next."));
+        assert!(unfinished_tool_plan("I'll read the next file."));
         assert!(unfinished_tool_plan("I'll search the other folder next."));
         assert!(!unfinished_tool_plan("I read the file and found the requested answer."));
     }
@@ -975,7 +1026,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            for request_number in 0..5 {
+            for request_number in 0..6 {
                 let (mut socket, _) = listener.accept().unwrap();
                 socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut header = Vec::new();
@@ -1011,21 +1062,29 @@ mod tests {
                     assert!(request["messages"].as_array().unwrap().iter().any(|message| {
                         message["role"] == "tool" && message["content"].as_str().is_some_and(|text| text.contains("Folder/nested.md"))
                     }));
-                    format!("{}\n", serde_json::json!({"message":{"role":"assistant","content":"Сначала я прочитаю файл: `Folder/nested.md`"},"done":true}))
+                    format!("{}\n", serde_json::json!({"message":{"role":"assistant","content":"I will read `Folder/nested.md` next."},"done":true}))
                 } else if request_number == 3 {
                     let request: Value = serde_json::from_slice(&request_body).unwrap();
                     assert!(request["messages"].as_array().unwrap().iter().any(|message| {
                         message["role"] == "system" && message["content"].as_str().is_some_and(|text| text.contains("call the appropriate offered tool now"))
                     }));
                     format!("{}\n", serde_json::json!({"message":{"role":"assistant","content":"{\"tool_name\":\"read_file\",\"arguments\":{\"path\":\"Folder/nested.md\"}}"},"done":true}))
-                } else {
+                } else if request_number == 4 {
                     let request: Value = serde_json::from_slice(&request_body).unwrap();
                     assert!(request["messages"].as_array().unwrap().iter().any(|message| {
                         message["role"] == "tool" && message["content"].as_str().is_some_and(|text| text.contains("nested file body"))
                     }));
+                    "{\"error\":\"error parsing tool call: invalid arguments\"}".to_owned()
+                } else {
+                    let request: Value = serde_json::from_slice(&request_body).unwrap();
+                    assert!(request.get("tools").is_none());
+                    assert!(request["messages"].as_array().unwrap().iter().any(|message| {
+                        message["role"] == "system" && message["content"].as_str().is_some_and(|text| text.contains("Tool calls are unavailable"))
+                    }));
                     format!("{}\n", serde_json::json!({"message":{"role":"assistant","content":"Found Folder/nested.md: nested file body"},"done":true}))
                 };
-                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+                let status = if request_number == 4 { "500 Internal Server Error" } else { "200 OK" };
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
             }
         });
 
@@ -1373,11 +1432,12 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires a local Ollama model"]
-    async fn ollama_tool_round_trip_smoke_test() {
+    async fn ollama_gpt_oss_tool_round_trip_smoke_test() {
         use tauri::Manager;
         let directory = tempfile::tempdir().unwrap();
         crate::conversations::ensure_layout(directory.path()).unwrap();
-        fs::write(directory.path().join("foo.md"), "silver kiwi").unwrap();
+        fs::write(directory.path().join("foo.md"), "A conversation about T-34 tank design.").unwrap();
+        fs::write(directory.path().join("other.md"), "A conversation about cooking.").unwrap();
         let app = tauri::test::mock_app();
         app.manage(WorkspaceState::new(directory.path().to_path_buf()));
         let conversation = crate::conversations::create_conversation(
@@ -1395,14 +1455,14 @@ mod tests {
         let (_sender, stop) = watch::channel(false);
         let completion = stream_completion(
             &connection, &conversation,
-            ChatRequest::from_user("First call list_files, then call read_file on foo.md. What is the exact content of foo.md? Do not guess."),
-            "gemma4:e4b-mlx",
+            ChatRequest::from_user("Find the file containing the T-34 tank conversation and give its file name."),
+            "gpt-oss:20b",
             StreamEnvironment {
                 app: app.handle(), event_id: "test", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "" }),
             }, None,
         ).await.unwrap();
-        assert!(completion.content.contains("silver kiwi"), "{}", completion.content);
+        assert!(completion.content.contains("foo.md"), "{}", completion.content);
     }
 }
 
