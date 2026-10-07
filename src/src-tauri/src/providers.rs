@@ -303,6 +303,10 @@ struct ToolAccess<'a> {
 fn text_tool_call(text: &str, web_search_available: bool) -> Option<ToolCall> {
     let text = text.trim();
     if text.len() > 16_000 { return None; }
+    let text = text.strip_prefix("**Tool Call:**")
+        .or_else(|| text.strip_prefix("Tool Call:"))
+        .unwrap_or(text)
+        .trim();
     let text = if let Some(fenced) = text.strip_prefix("```") {
         let (language, body) = fenced.split_once('\n')?;
         if !language.trim().is_empty() && !language.trim().eq_ignore_ascii_case("json") { return None; }
@@ -320,6 +324,12 @@ fn text_tool_call(text: &str, web_search_available: bool) -> Option<ToolCall> {
         call_id: format!("call_{}", uuid::Uuid::new_v4().simple()),
         fn_name: name.to_owned(), fn_arguments: arguments.clone(), thought_signatures: None,
     })
+}
+
+fn may_be_text_tool_call(text: &str) -> bool {
+    let text = text.trim_start();
+    if text.is_empty() || text.starts_with('{') || text.starts_with("```") || "```".starts_with(text) { return true; }
+    ["**Tool Call:**", "Tool Call:"].iter().any(|prefix| prefix.starts_with(text) || text.starts_with(prefix))
 }
 
 async fn stream_completion<R: tauri::Runtime>(
@@ -414,8 +424,7 @@ async fn stream_completion<R: tauri::Runtime>(
             first_token_at.get_or_insert_with(Instant::now);
             if kind == "content" && buffering_tool_text {
                 pending_tool_text.push_str(&text);
-                let first = pending_tool_text.trim_start().chars().next();
-                if first.is_none() || (matches!(first, Some('{' | '`')) && pending_tool_text.len() <= 16_000) {
+                if pending_tool_text.len() <= 16_000 && may_be_text_tool_call(&pending_tool_text) {
                     continue;
                 }
                 buffering_tool_text = false;
@@ -885,10 +894,92 @@ mod tests {
         assert_eq!(call.fn_name, "list_files");
         assert_eq!(call.fn_arguments, serde_json::json!({}));
         assert!(text_tool_call("```json\n{\"tool_name\":\"list_files\",\"arguments\":{}}\n```", false).is_some());
+        let actual_response = "**Tool Call:**\n```json\n{\n  \"tool_name\": \"list_files\",\n  \"arguments\": {}\n}\n```";
+        assert!(text_tool_call(actual_response, false).is_some());
+        for partial in ["*", "**Tool", "**Tool Call:**", "**Tool Call:**\n`", "**Tool Call:**\n```json\n{"] {
+            assert!(may_be_text_tool_call(partial), "{partial:?}");
+        }
+        assert!(!may_be_text_tool_call("The files are:"));
         assert!(text_tool_call("Here is a tool call: {\"tool_name\":\"list_files\",\"arguments\":{}}", false).is_none());
         assert!(text_tool_call("{\"tool_name\":\"list_files\",\"arguments\":{},\"extra\":1}", false).is_none());
         assert!(text_tool_call("{\"tool_name\":\"web_search\",\"arguments\":{\"query\":\"test\"}}", false).is_none());
         assert!(text_tool_call("{\"tool_name\":\"web_search\",\"arguments\":{\"query\":\"test\"}}", true).is_some());
+    }
+
+    #[tokio::test]
+    async fn markdown_tool_call_runs_and_returns_workspace_files() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use tauri::Manager;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for request_number in 0..3 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut header = Vec::new();
+                while !header.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    socket.read_exact(&mut byte).unwrap();
+                    header.push(byte[0]);
+                }
+                let header = String::from_utf8(header).unwrap();
+                let length = header.lines().find_map(|line| {
+                    line.to_ascii_lowercase().strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                }).unwrap_or(0);
+                let mut request_body = vec![0; length];
+                socket.read_exact(&mut request_body).unwrap();
+                let body = if request_number == 0 {
+                    assert!(header.starts_with("POST /api/show"));
+                    "{\"capabilities\":[\"completion\",\"tools\"]}".to_owned()
+                } else if request_number == 1 {
+                    assert!(header.starts_with("POST /api/chat"));
+                    let request: Value = serde_json::from_slice(&request_body).unwrap();
+                    assert!(request["tools"].is_array());
+                    format!("{}\n{}\n",
+                        serde_json::json!({"message":{"role":"assistant","content":"**Tool Call:**\n```json\n{\"tool_name\":\"list_files\",\"arguments\":{}}\n```"},"done":false}),
+                        serde_json::json!({"message":{"role":"assistant","content":""},"done":true}))
+                } else {
+                    let request: Value = serde_json::from_slice(&request_body).unwrap();
+                    assert!(request["messages"].as_array().unwrap().iter().any(|message| {
+                        message["role"] == "tool" && message["content"].as_str().is_some_and(|text| text.contains("Folder/nested.md"))
+                    }));
+                    format!("{}\n", serde_json::json!({"message":{"role":"assistant","content":"Found Folder/nested.md"},"done":true}))
+                };
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        crate::conversations::ensure_layout(directory.path()).unwrap();
+        fs::create_dir(directory.path().join("Folder")).unwrap();
+        fs::write(directory.path().join("Folder/nested.md"), "test").unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+        let conversation = crate::conversations::create_conversation(
+            crate::conversations::NewConversation {
+                title: Some("Tool test".into()), parent_conversation_id: None,
+                forked_from_message_id: None, default_provider: None, default_model: None,
+                system_prompt: None, folder: String::new(), tags: vec![],
+            }, app.state(),
+        ).unwrap();
+        let connection: ProviderConnection = serde_json::from_value(serde_json::json!({
+            "id":"ollama", "name":"Ollama", "kind":"ollama",
+            "base_url":format!("http://{address}/v1"), "models":[], "headers":{},
+            "thinking_modes":["auto"], "local":true
+        })).unwrap();
+        let (_sender, stop) = watch::channel(false);
+        let completion = stream_completion(
+            &connection, &conversation, ChatRequest::from_user("List all files?"), "mock",
+            StreamEnvironment {
+                app: app.handle(), event_id: "test", stop,
+                tools: Some(ToolAccess { root: directory.path(), brave_key: "" }),
+            }, None,
+        ).await.unwrap();
+        server.join().unwrap();
+        assert_eq!(completion.content, "Found Folder/nested.md");
     }
 
     #[test]
