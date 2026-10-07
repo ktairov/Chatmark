@@ -8,6 +8,7 @@ export const settingsFixture: AppSettings = {
   default_provider: "ollama",
   default_model: "old-model",
   compact_prompt: "Summarize faithfully.",
+  has_brave_search_key: false,
   providers: [
     {
       id: "ollama",

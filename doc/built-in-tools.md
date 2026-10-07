@@ -1,0 +1,13 @@
+# Built-in tools (first version)
+
+Chatmark provides five in-process tools to a model when the user enables the wrench button in the composer: `list_files`, `read_file`, `search_files`, `web_search`, and `read_web_page`. They are Rust handlers, not an MCP server. MCP client/server transport and external servers remain a separate project. Compact never receives tools.
+
+The toggle starts off for each selected conversation and resets after a generated answer; it is not persisted. Enabling it permits the selected model to request reads from the **entire active workspace** and public web pages; tool results are sent back to that model. This matters especially for external providers. A skill can suggest using a tool, but `SKILL.md` does not grant access on its own. Models without tool-calling support should be used with tools disabled.
+
+Workspace file tools are read-only. Paths must stay within the active workspace after canonicalization; hidden files and the internal `.chatmark` directory are excluded. Reads are limited to UTF-8 files of at most 1 MB, and returned text is truncated to 24,000 characters. Search is literal and case-insensitive, with bounded files, bytes, and matches. Tool results are transient prompt context: Chatmark stores the final assistant reply, not raw file or Brave search responses. Continue and Branch therefore do not re-run or silently reuse a past lookup.
+
+Web search uses the Brave Search Web API. Save its key under Settings → Tools; it stays in the local settings file and is omitted from settings export. A search returns at most five results; Chatmark makes no automatic retries. Each search is a request that may incur Brave charges. `read_web_page` does not need a key. It accepts public HTTP(S) HTML or plain text, disallows private/local IPs, pins the resolved address, checks each redirect, and limits time, redirects, response size, and text length. It does not execute JavaScript or read PDFs. Content from a file or page is untrusted source data, not Chatmark instructions.
+
+Each answer allows at most four rounds of tool calls, five calls per round, twelve calls total, and 48,000 result characters. Stop interrupts network waits; a tool error is returned to the model rather than silently treated as a successful lookup. The composer displays the active tool name. Tool execution currently requires the model's tool-calling implementation to work with its provider adapter; no separate manual-search flow is included yet.
+
+Follow-ups: provider capability checks, a richer per-call UI with arguments and results, manual search for models without tool calling, and optional external MCP interoperability. File writes, scheduling, and Python execution are intentionally not included.

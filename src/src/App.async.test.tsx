@@ -65,6 +65,7 @@ vi.mock("./api", () => ({
     closeRequested: async () => () => {},
     exitRequested: async () => () => {},
     generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
+    toolActivity: async () => () => {},
   },
 }));
 
@@ -525,7 +526,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.append).mockImplementation(async (_id, message) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:message.content,skill_ids:message.skill_ids}]}));
     await mount();
     const toolbarButtons = [...host.querySelectorAll<HTMLButtonElement>(".composer-toolbar .attach-button")];
-    expect(toolbarButtons.map(button => button.getAttribute("aria-label") || button.getAttribute("title"))).toEqual(["Attach a copy", "Add reference", "Skills"]);
+    expect(toolbarButtons.map(button => button.getAttribute("aria-label") || button.getAttribute("title"))).toEqual(["Attach a copy", "Add reference", "Skills", "Enable tools"]);
     expect(toolbarButtons[2].textContent?.trim()).toBe("");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-picker-button")!.click());
     expect(host.querySelector('.skill-picker-menu [role="option"]')?.textContent).toContain("Explain Code");
@@ -541,6 +542,19 @@ describe("asynchronous application state", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
     expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({content:"Explain this",skill_ids:["explain-code"]}));
     expect(host.querySelector(".skill-chip")).toBeNull();
+  });
+  it("offers workspace and web tools only after explicit opt-in", async () => {
+    await mount();
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Enable tools"]')!;
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle.click());
+    expect(host.querySelector('[aria-label="Disable tools"]')).not.toBeNull();
+    expect(host.querySelector(".composer-hint")?.textContent).toContain("Workspace file contents may be sent");
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Continue reply"))!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.generate).toHaveBeenCalledWith("first", true);
+    expect(host.querySelector('[aria-label="Enable tools"]')).not.toBeNull();
   });
   it("closes the skill picker on outside click, including slash search", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);

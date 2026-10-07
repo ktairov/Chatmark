@@ -1,0 +1,491 @@
+use genai::chat::Tool;
+use reqwest::{redirect::Policy, Client, Url};
+use scraper::{Html, Selector};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    fs,
+    net::{IpAddr, SocketAddr},
+    path::{Component, Path, PathBuf},
+    time::Duration,
+};
+
+const MAX_FILE_BYTES: u64 = 1_000_000;
+const MAX_RESULT_CHARS: usize = 24_000;
+const MAX_PAGE_BYTES: usize = 1_000_000;
+
+pub(crate) fn definitions(include_web_search: bool) -> Vec<Tool> {
+    let mut tools = vec![
+        Tool::new("list_files").with_description("List files and folders in the current Chatmark workspace. Paths are relative to the workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; empty for workspace root"}},"additionalProperties":false})),
+        Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})),
+        Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})),
+        Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return its readable text. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})),
+    ];
+    if include_web_search {
+        tools.push(Tool::new("web_search").with_description("Search the public web using Brave Search. Returns up to five temporary results.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
+    }
+    tools
+}
+
+fn argument<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
+    args.get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Missing or invalid {name}."))
+}
+
+fn bounded(value: &str) -> String {
+    let mut output: String = value.chars().take(MAX_RESULT_CHARS).collect();
+    if value.chars().count() > MAX_RESULT_CHARS {
+        output.push_str("\n[Truncated]");
+    }
+    output
+}
+
+fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let path = Path::new(relative);
+    if path
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_)))
+        && !relative.is_empty()
+    {
+        return Err("Use a relative path inside the workspace.".into());
+    }
+    if path.components().any(|part| match part {
+        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+        _ => false,
+    }) {
+        return Err("Hidden and internal workspace files are not available to tools.".into());
+    }
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let canonical = root
+        .join(path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err("Path escapes the workspace.".into());
+    }
+    if canonical
+        .strip_prefix(&canonical_root)
+        .map_err(|error| error.to_string())?
+        .components()
+        .any(|part| match part {
+            Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+            _ => false,
+        })
+    {
+        return Err("Hidden and internal workspace files are not available to tools.".into());
+    }
+    Ok(canonical)
+}
+
+fn list_files(root: &Path, path: &str) -> Result<String, String> {
+    let directory = safe_path(root, path)?;
+    if !directory.is_dir() {
+        return Err("Path is not a folder.".into());
+    }
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let mut entries = fs::read_dir(directory)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|entry| {
+            let resolved = entry.path().canonicalize().ok()?;
+            if !resolved.starts_with(&canonical_root)
+                || resolved
+                    .strip_prefix(&canonical_root)
+                    .ok()?
+                    .components()
+                    .any(|part| match part {
+                        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+                        _ => false,
+                    })
+            {
+                return None;
+            }
+            Some(format!(
+                "{}{}",
+                entry.file_name().to_string_lossy(),
+                if resolved.is_dir() { "/" } else { "" }
+            ))
+        })
+        .collect::<Vec<_>>();
+    entries.sort();
+    let remaining = entries.len().saturating_sub(200);
+    entries.truncate(200);
+    if remaining > 0 {
+        entries.push(format!("[{} more entries]", remaining));
+    }
+    Ok(bounded(&entries.join("\n")))
+}
+
+fn read_file(root: &Path, path: &str) -> Result<String, String> {
+    let file = safe_path(root, path)?;
+    if !file.is_file() {
+        return Err("Path is not a file.".into());
+    }
+    if fs::metadata(&file)
+        .map_err(|error| error.to_string())?
+        .len()
+        > MAX_FILE_BYTES
+    {
+        return Err("File exceeds the 1 MB limit.".into());
+    }
+    let text =
+        fs::read_to_string(file).map_err(|_| "Only UTF-8 text files can be read.".to_string())?;
+    Ok(bounded(&text))
+}
+
+fn search_files(root: &Path, query: &str) -> Result<String, String> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 200 {
+        return Err("Search query must contain 1–200 characters.".into());
+    }
+    let mut stack = vec![root.to_path_buf()];
+    let mut examined = 0;
+    let mut total_bytes = 0;
+    let mut matches = Vec::new();
+    let mut visited = HashSet::new();
+    let needle = query.to_lowercase();
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    while let Some(directory) = stack.pop() {
+        if !visited.insert(directory.clone()) {
+            continue;
+        }
+        for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if entry
+                .file_type()
+                .map_err(|error| error.to_string())?
+                .is_symlink()
+            {
+                continue;
+            }
+            let path = entry
+                .path()
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            if !path.starts_with(&canonical_root) {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            examined += 1;
+            if examined > 200 {
+                return Ok(bounded(&format!(
+                    "{}\n[Search stopped after 200 files]",
+                    matches.join("\n")
+                )));
+            }
+            let size = fs::metadata(&path)
+                .map_err(|error| error.to_string())?
+                .len();
+            if size > MAX_FILE_BYTES {
+                continue;
+            }
+            total_bytes += size;
+            if total_bytes > 16_000_000 {
+                return Ok(bounded(&format!(
+                    "{}\n[Search stopped after 16 MB]",
+                    matches.join("\n")
+                )));
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for (index, line) in content.lines().enumerate() {
+                if line.to_lowercase().contains(&needle) {
+                    let relative = path
+                        .strip_prefix(&canonical_root)
+                        .map_err(|error| error.to_string())?;
+                    matches.push(format!(
+                        "{}:{}: {}",
+                        relative.display(),
+                        index + 1,
+                        bounded(line)
+                    ));
+                    if matches.len() >= 40 {
+                        return Ok(bounded(&format!(
+                            "{}\n[Showing first 40 matches]",
+                            matches.join("\n")
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    Ok(if matches.is_empty() {
+        "No matches.".into()
+    } else {
+        bounded(&matches.join("\n"))
+    })
+}
+
+async fn web_search(query: &str, key: &str) -> Result<String, String> {
+    if key.is_empty() {
+        return Err("Add a Brave Search API key in Settings → Tools first.".into());
+    }
+    if query.trim().is_empty()
+        || query.chars().count() > 600
+        || query.split_whitespace().count() > 75
+    {
+        return Err("Search query must contain at most 600 characters and 75 words.".into());
+    }
+    let mut url = Url::parse("https://api.search.brave.com/res/v1/web/search")
+        .map_err(|error| error.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("q", query)
+        .append_pair("count", "5");
+    let response = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?
+        .get(url)
+        .header("X-Subscription-Token", key)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("Brave Search returned HTTP {}.", response.status()));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_PAGE_BYTES as u64)
+    {
+        return Err("Brave Search response exceeds 1 MB.".into());
+    }
+    let mut bytes = Vec::new();
+    use futures_util::StreamExt;
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| error.to_string())?;
+        if bytes.len() + chunk.len() > MAX_PAGE_BYTES {
+            return Err("Brave Search response exceeds 1 MB.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let body: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    let results = body
+        .pointer("/web/results")
+        .and_then(Value::as_array)
+        .ok_or("Brave Search returned no web results.")?;
+    let output = results
+        .iter()
+        .take(5)
+        .map(|item| {
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled");
+            let url = item.get("url").and_then(Value::as_str).unwrap_or("");
+            let summary = item
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            format!("{}\n{}\n{}", bounded(title), url, bounded(summary))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok(bounded(&output))
+}
+
+fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_documentation()
+                || ip.octets()[0] == 0
+                || ip.octets()[0] >= 240
+                || ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1])
+                || ip.octets()[0] == 198 && (18..=19).contains(&ip.octets()[1]))
+        }
+        IpAddr::V6(ip) => ip.to_ipv4_mapped().map_or_else(
+            || {
+                !(ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || ip.is_unique_local()
+                    || ip.is_unicast_link_local()
+                    || ip.segments()[0] == 0x2001 && ip.segments()[1] == 0xdb8)
+            },
+            |mapped| public_ip(IpAddr::V4(mapped)),
+        ),
+    }
+}
+
+async fn read_web_page(address: &str) -> Result<String, String> {
+    let mut url = Url::parse(address).map_err(|_| "Invalid URL.".to_string())?;
+    for _ in 0..=3 {
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Only public HTTP(S) URLs are allowed.".into());
+        }
+        let host = url.host_str().ok_or("URL has no host.")?.to_string();
+        let port = url.port_or_known_default().ok_or("URL has no port.")?;
+        let addresses = tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|_| "Cannot resolve web host.".to_string())?
+            .collect::<Vec<SocketAddr>>();
+        if addresses.is_empty() || addresses.iter().any(|address| !public_ip(address.ip())) {
+            return Err("Private or local network addresses are blocked.".into());
+        }
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(15))
+            .resolve(&host, addresses[0])
+            .build()
+            .map_err(|error| error.to_string())?;
+        let response = client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        if response.status().is_redirection() {
+            let next = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .ok_or("Redirect has no location.")?
+                .to_str()
+                .map_err(|_| "Invalid redirect location.")?;
+            url = url.join(next).map_err(|_| "Invalid redirect URL.")?;
+            continue;
+        }
+        if !response.status().is_success() {
+            return Err(format!("Web page returned HTTP {}.", response.status()));
+        }
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        if !mime.starts_with("text/html") && !mime.starts_with("text/plain") {
+            return Err("Only HTML and plain text pages are supported.".into());
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_PAGE_BYTES as u64)
+        {
+            return Err("Web page exceeds 1 MB.".into());
+        }
+        let mut stream = response.bytes_stream();
+        let mut bytes = Vec::new();
+        use futures_util::StreamExt;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|error| error.to_string())?;
+            if bytes.len() + chunk.len() > MAX_PAGE_BYTES {
+                return Err("Web page exceeds 1 MB.".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let html = String::from_utf8(bytes).map_err(|_| "Web page is not UTF-8.".to_string())?;
+        if mime.starts_with("text/plain") {
+            return Ok(bounded(&html));
+        }
+        let stripped = ["script", "style", "noscript"]
+            .into_iter()
+            .fold(html, |text, tag| {
+                let pattern = format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}\s*>");
+                regex::Regex::new(&pattern)
+                    .map(|regex| regex.replace_all(&text, " ").into_owned())
+                    .unwrap_or(text)
+            });
+        let document = Html::parse_document(&stripped);
+        let selector = Selector::parse("body").map_err(|error| error.to_string())?;
+        let body = document
+            .select(&selector)
+            .next()
+            .ok_or("Page has no readable body.")?;
+        let text = body.text().collect::<Vec<_>>().join(" ");
+        return Ok(format!(
+            "Source: {}\n{}",
+            url,
+            bounded(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+        ));
+    }
+    Err("Too many redirects.".into())
+}
+
+pub(crate) async fn execute(
+    name: &str,
+    args: &Value,
+    root: &Path,
+    brave_key: &str,
+) -> Result<String, String> {
+    match name {
+        "list_files" => list_files(root, args.get("path").and_then(Value::as_str).unwrap_or("")),
+        "read_file" => read_file(root, argument(args, "path")?),
+        "search_files" => search_files(root, argument(args, "query")?),
+        "web_search" => web_search(argument(args, "query")?, brave_key).await,
+        "read_web_page" => read_web_page(argument(args, "url")?).await,
+        _ => Err("Unknown tool.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn web_search_is_only_offered_with_a_key() {
+        assert_eq!(definitions(false).len(), 4);
+        assert_eq!(definitions(true).len(), 5);
+    }
+    #[test]
+    fn file_tools_stay_in_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("note.md"), "one\ntwo").unwrap();
+        fs::create_dir(root.path().join(".chatmark")).unwrap();
+        assert!(list_files(root.path(), "").unwrap().contains("note.md"));
+        assert!(!list_files(root.path(), "").unwrap().contains(".chatmark"));
+        assert_eq!(read_file(root.path(), "note.md").unwrap(), "one\ntwo");
+        assert!(read_file(root.path(), "../note.md").is_err());
+        assert!(read_file(root.path(), ".chatmark/secret").is_err());
+        assert!(search_files(root.path(), "two")
+            .unwrap()
+            .contains("note.md:2"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_cannot_escape_file_tools() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join(".chatmark")).unwrap();
+        fs::write(root.path().join(".chatmark/secret.txt"), "internal").unwrap();
+        fs::write(outside.path().join("secret.txt"), "private").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("outside")).unwrap();
+        std::os::unix::fs::symlink(root.path().join(".chatmark"), root.path().join("inside"))
+            .unwrap();
+        assert!(read_file(root.path(), "outside/secret.txt").is_err());
+        assert!(read_file(root.path(), "inside/secret.txt").is_err());
+        assert!(!list_files(root.path(), "").unwrap().contains("outside"));
+        assert!(!list_files(root.path(), "").unwrap().contains("inside"));
+        assert!(!search_files(root.path(), "private")
+            .unwrap()
+            .contains("secret"));
+    }
+    #[test]
+    fn blocks_local_web_addresses() {
+        assert!(!public_ip("127.0.0.1".parse().unwrap()));
+        assert!(!public_ip("10.0.0.1".parse().unwrap()));
+        assert!(!public_ip("::1".parse().unwrap()));
+        assert!(!public_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(public_ip("8.8.8.8".parse().unwrap()));
+    }
+    #[tokio::test]
+    async fn page_reader_rejects_local_and_non_http_urls() {
+        assert!(read_web_page("http://127.0.0.1/private").await.is_err());
+        assert!(read_web_page("file:///etc/passwd").await.is_err());
+    }
+}

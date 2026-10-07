@@ -45,8 +45,8 @@ export const api={
   archive:(id:string,archived:boolean)=>invoke<void>("set_conversation_archived",{id,archived}),
   delete:(id:string)=>invoke<void>("delete_conversation",{id}),
   fork:(id:string,messageId:string,password?:string|null,encrypted?:boolean)=>invoke<Conversation>("fork_conversation",{id,messageId,password:password||null,encrypted:encrypted??null}),
-  generate:(conversationId:string)=>invoke<Conversation>("generate_reply",{conversationId}),
-  continueReply:(conversationId:string,messageId:string)=>invoke<Conversation>("continue_reply",{conversationId,messageId}),
+  generate:(conversationId:string,toolsEnabled=false)=>invoke<Conversation>("generate_reply",{conversationId,toolsEnabled}),
+  continueReply:(conversationId:string,messageId:string,toolsEnabled=false)=>invoke<Conversation>("continue_reply",{conversationId,messageId,toolsEnabled}),
   stop:(conversationId:string)=>invoke<void>("stop_generation",{conversationId}),
   compact:(conversationId:string,messageIds:string[],providerId:string,model:string)=>invoke<Conversation>("compact_range",{conversationId,messageIds,providerId,model}),
   providerModels:(providerId:string)=>invoke<string[]>("list_provider_models",{providerId}),
@@ -82,4 +82,5 @@ export const events={
   closeRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("window-close-requested",handler),
   exitRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("app-exit-requested",handler),
   generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"reasoning";delta:string})),
+  toolActivity:(handler:(event:{conversation_id:string;name:string})=>void):Promise<UnlistenFn>=>listen("tool-activity",event=>handler(event.payload as {conversation_id:string;name:string})),
 };

@@ -13,6 +13,7 @@ mod provider_catalog;
 mod settings;
 mod skills;
 mod state;
+mod tools;
 
 use attachments::{attach_file, attach_image, read_image_attachment};
 use conversations::{

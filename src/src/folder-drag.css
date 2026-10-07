@@ -19,4 +19,5 @@
 .pinned-root { width: 100%; }
 .pinned-root .pinned-chevron { width: 13px; height: 13px; margin-left: auto; }
 .chats-root .chats-chevron { width: 13px; height: 13px; margin-left: auto; }
+.composer-tools-button.active { color: var(--accent); background: var(--hover); }
 .pinned-section .conversation-row > .meta-icon:last-child { display: none; }

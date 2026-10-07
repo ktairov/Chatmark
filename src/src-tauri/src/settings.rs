@@ -69,6 +69,8 @@ struct StoredSettings {
     default_model: Option<String>,
     #[serde(default)]
     providers: Vec<ProviderConnection>,
+    #[serde(default)]
+    brave_search_key: String,
     #[serde(default = "default_compact_prompt")]
     compact_prompt: String,
     #[serde(default = "default_color_mode")]
@@ -165,6 +167,7 @@ pub(crate) struct SettingsView {
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub providers: Vec<ProviderView>,
+    pub has_brave_search_key: bool,
     pub compact_prompt: String,
     pub color_mode: String,
     pub day_theme: String,
@@ -212,6 +215,10 @@ pub(crate) struct SettingsInput {
     #[serde(default)]
     pub default_model: Option<String>,
     pub providers: Vec<ProviderInput>,
+    #[serde(default)]
+    pub brave_search_key: Option<String>,
+    #[serde(default)]
+    pub remove_brave_search_key: bool,
     pub compact_prompt: String,
     pub color_mode: String,
     pub day_theme: String,
@@ -284,6 +291,7 @@ fn defaults(app: &AppHandle) -> StoredSettings {
             thinking_modes: vec!["auto".into()],
             local: true,
         }],
+        brave_search_key: String::new(),
         compact_prompt: DEFAULT_COMPACT_PROMPT.into(),
         color_mode: default_color_mode(),
         day_theme: default_day_theme(),
@@ -337,6 +345,7 @@ fn view(settings: &StoredSettings) -> SettingsView {
         default_provider: settings.default_provider.clone(),
         default_model: settings.default_model.clone(),
         providers: settings.providers.iter().map(ProviderView::from).collect(),
+        has_brave_search_key: !settings.brave_search_key.is_empty(),
         compact_prompt: settings.compact_prompt.clone(),
         color_mode: settings.color_mode.clone(),
         day_theme: settings.day_theme.clone(),
@@ -380,6 +389,10 @@ pub(crate) fn ollama_connections(app: &AppHandle) -> Result<Vec<ProviderConnecti
 
 pub(crate) fn compact_prompt(app: &AppHandle) -> Result<String, String> {
     Ok(read(app)?.compact_prompt)
+}
+
+pub(crate) fn brave_search_key(app: &AppHandle) -> Result<String, String> {
+    Ok(read(app)?.brave_search_key)
 }
 
 #[tauri::command]
@@ -539,6 +552,11 @@ pub(crate) fn save_settings(
         default_provider,
         default_model,
         providers,
+        brave_search_key: if input.remove_brave_search_key {
+            String::new()
+        } else {
+            input.brave_search_key.filter(|key| !key.is_empty()).unwrap_or(previous.brave_search_key.clone())
+        },
         compact_prompt: if input.compact_prompt.trim().is_empty() {
             DEFAULT_COMPACT_PROMPT.into()
         } else {
@@ -704,6 +722,7 @@ mod tests {
     fn exported_settings_file_omits_api_keys_and_all_custom_headers() {
         let settings: StoredSettings = serde_json::from_value(serde_json::json!({
             "workspace_root": "/test/workspace",
+            "brave_search_key": "private-brave-key",
             "providers": [{
                 "id": "provider-1", "name": "Test", "kind": "ollama",
                 "base_url": "http://localhost:11434/v1",
@@ -717,9 +736,11 @@ mod tests {
         assert!(!contents.contains("private-api-key"));
         assert!(!contents.contains("private-header-token"));
         assert!(!contents.contains("private-custom-value"));
+        assert!(!contents.contains("private-brave-key"));
         let exported: serde_json::Value = serde_json::from_str(&contents).unwrap();
         assert_eq!(exported["providers"][0]["headers"], serde_json::json!({}));
         assert_eq!(exported["providers"][0]["has_api_key"], true);
+        assert_eq!(exported["has_brave_search_key"], true);
     }
 
     fn connection() -> ProviderConnection {
