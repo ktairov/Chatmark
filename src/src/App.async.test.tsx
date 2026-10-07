@@ -13,7 +13,7 @@ import type { Conversation, ConversationMeta } from "./model";
 import type { ModelCatalog } from "./api";
 
 const menuHarness=vi.hoisted(()=>({handler:null as ((action:string)=>void)|null}));
-const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void)|null}));
+const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})=>void)|null}));
 
 vi.mock("./api", () => ({
   api: {
@@ -64,7 +64,7 @@ vi.mock("./api", () => ({
     menu: async (handler:(action:string)=>void) => {menuHarness.handler=handler;return()=>{if(menuHarness.handler===handler)menuHarness.handler=null}},
     closeRequested: async () => () => {},
     exitRequested: async () => () => {},
-    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"reasoning";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
+    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
     toolActivity: async () => () => {},
   },
 }));
@@ -1133,6 +1133,9 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".messages")?.textContent).not.toContain("First stream");
     await clickConversation("First conversation");
     expect(host.querySelector(".messages")?.textContent).toContain("First stream");
+    await act(async()=>{generationHarness.handler?.({conversation_id:"first",kind:"content-reset",delta:""});generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"Completed answer"})});
+    expect(host.querySelector(".messages")?.textContent).toContain("Completed answer");
+    expect(host.querySelector(".messages")?.textContent).not.toContain("First stream");
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop generation"]')!.click());
     expect(api.stop).toHaveBeenCalledWith("first");
     expect(api.stop).not.toHaveBeenCalledWith("second");

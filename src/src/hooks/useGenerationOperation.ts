@@ -78,6 +78,7 @@ export function useGenerationOperation(
       if (operation.startedAt === null) operation.startedAt = performance.now();
       operation.characters += [...event.delta].length;
       if (event.kind === "reasoning") operation.reasoning += event.delta;
+      else if (event.kind === "content-reset") operation.text = event.delta;
       else operation.text += event.delta;
       notify();
     });
