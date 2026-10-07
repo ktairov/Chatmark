@@ -4,6 +4,7 @@ import { App } from "./App";
 import "katex/dist/katex.min.css";
 import "./theme.css";
 import "./styles.css";
+import "./toast.css";
 import "./sidebar-menu.css";
 import "./folder-drag.css";
 import "./markdown.css";

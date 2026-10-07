@@ -1127,6 +1127,18 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".messages")?.textContent).toContain("Partial answer");
     expect(api.load).toHaveBeenCalledWith("first");
   });
+  it("keeps a long provider error available in a dismissible alert", async () => {
+    const detail=`HTTP 404: ${"model-not-found/".repeat(80)}`;
+    vi.mocked(api.generate).mockRejectedValue(new Error(detail));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent==="Continue reply")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    const alert=host.querySelector<HTMLElement>('.toast[role="alert"]')!;
+    expect(alert.textContent).toContain(detail);
+    await act(async()=>alert.querySelector<HTMLButtonElement>('[aria-label="Dismiss error"]')!.click());
+    expect(host.querySelector('.toast[role="alert"]')).toBeNull();
+  });
   it("keeps Compact running when another chat is selected", async () => {
     const source=structuredClone(first);
     source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Response"});
