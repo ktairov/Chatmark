@@ -1270,6 +1270,8 @@ describe("asynchronous application state", () => {
     await mount();
     const filter = [...host.querySelectorAll<HTMLButtonElement>(".tag-filter")].find(button => button.textContent?.includes("Research"))!;
     await act(async () => filter.click());
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("tag:Research");
+    expect(filter.classList.contains("active")).toBe(true);
     expect(host.querySelector(".conversation-tree")?.textContent).toContain("First conversation");
     expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Second conversation");
     await act(async () => host.querySelector<HTMLButtonElement>(".tag-section-header button")!.click());
@@ -1296,8 +1298,21 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".pinned-section")?.textContent).toContain("Pinned research");
     await act(async()=>host.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
     expect(visibleFolders()).toEqual(["Projects","Research"]);
+    await search("TAG:research");
+    expect(filter.classList.contains("active")).toBe(true);
+    expect(visibleFolders()).toEqual(["Projects","Research"]);
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Other chat");
+    expect(api.search).not.toHaveBeenCalled();
+    await search("tag:missing");
+    expect(host.querySelector(".folder-row")).toBeNull();
+    expect(host.querySelector(".folder-root:not(.pinned-root)")).toBeNull();
+    expect(host.querySelector(".empty-list")?.textContent).toBe("Nothing found");
     await act(async()=>filter.click());
-    expect(visibleFolders()).toEqual(["Empty","Other","Pinned only","Projects","Research"]);
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("tag:Research");
+    expect(filter.classList.contains("active")).toBe(true);
+    await act(async()=>filter.click());
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("");
+    expect(visibleFolders()).toEqual(["Empty","Other","Pinned only","Projects"]);
   });
   it("does not attach a draft tag when the tag editor is cancelled", async () => {
     await mount();

@@ -3,6 +3,10 @@ import { Plus, Tag, X } from "lucide-react";
 import "./tags.css";
 
 export function tagKey(value: string) { return value.trim().toLowerCase(); }
+export function tagSearchValue(query: string): string | null {
+  const trimmed = query.trim();
+  return trimmed.slice(0, 4).toLowerCase() === "tag:" ? trimmed.slice(4).trim() : null;
+}
 
 export function tagCatalog(items: { tags: string[] }[]) {
   const counts = new Map<string, { name: string; count: number }>();

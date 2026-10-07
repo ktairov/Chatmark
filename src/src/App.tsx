@@ -10,7 +10,7 @@ import { buildConversationTree, createConversationDraft, draftHasChanges, errorM
 import { mergeModelCatalogs } from "./services/providerModels";
 import { useConversationSearch } from "./hooks/useConversationSearch";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
-import { TagEditor, tagCatalog, tagKey } from "./TagEditor";
+import { TagEditor, tagCatalog, tagKey, tagSearchValue } from "./TagEditor";
 import { buildFolderTree, remapFolderPath } from "./SidebarTree";
 import { Sidebar } from "./Sidebar";
 import { ContextPanel } from "./ContextPanel";
@@ -55,7 +55,10 @@ export function App(){
   const messagesRef=useRef<HTMLDivElement>(null);
   const pendingMessageJump=useRef<{conversationId:string;messageId:string}|null>(null);
   const [search,setSearch]=useState(""); const searchRef=useRef<HTMLInputElement>(null);
-  const [selectedTag,setSelectedTag]=useState<string|null>(null);const [tagsOpen,setTagsOpen]=useState(false);
+  const [tagsOpen,setTagsOpen]=useState(false);
+  const allTags=useMemo(()=>tagCatalog(items),[items]);
+  const tagSearch=tagSearchValue(search);
+  const selectedTag=tagSearch===null?null:allTags.find(item=>tagKey(item.name)===tagKey(tagSearch))?.name||null;
   const [archiveView,setArchiveView]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
   const [workspaceDialogOpen,setWorkspaceDialogOpen]=useState(false);
   const [encryptDialogOpen,setEncryptDialogOpen]=useState(false);
@@ -83,7 +86,7 @@ export function App(){
   const draftInitialRef=useRef<Conversation|null>(null);
   const materializingDraftRef=useRef<Promise<Conversation>|null>(null);
   const {activeOperation,streamText,setStreamText,streamReasoning,setStreamReasoning,streamCharacters,streamStartedAt,generatingId,setGeneratingId,compacting,setCompacting,resetStreamMetrics,operationIsCurrent,beginOperation,invalidateOperation,finishOperation}=useGenerationOperation(workspaceVersion,activeIdRef,setBusy);
-  const searchMatches=useConversationSearch(search,settings?.workspace_root,error=>setError(errorMessage(error)));
+  const searchMatches=useConversationSearch(tagSearch===null?search:"",settings?.workspace_root,error=>setError(errorMessage(error)));
   useEffect(()=>{activeIdRef.current=activeId},[activeId]);
 
   useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
@@ -180,7 +183,7 @@ export function App(){
   const openTagDialog=async(id?:string)=>{try{const target=id&&id!==conversation?.id?await api.load(id):conversation;if(!target||target.archived)return;setTagsDialogTarget(target);setDetailTags([...target.tags]);setTagsDialogOpen(true)}catch(e){setError(errorMessage(e))}};
   const archiveFromMenu=async(id:string)=>{const item=items.find(value=>value.id===id);if(!item)return;try{await api.archive(id,!item.archived);const wasActive=conversation?.id===id;if(wasActive){if(conversation.encrypted)await api.lock(id);setConversation(null);setActiveId("")}await refresh(wasActive?null:activeId)}catch(e){setError(errorMessage(e))}finally{setSidebarMenu(null)}};
   const confirmTrash=async()=>{if(!trashTarget)return;setBusy(true);try{if(trashTarget.kind==="conversation"){if(draftIdRef.current===trashTarget.path){draftIdRef.current=null;draftInitialRef.current=null}else await api.delete(trashTarget.path);if(conversation?.id===trashTarget.path){setConversation(null);setActiveId("")}}else{const removed=await api.deleteFolder(trashTarget.path);setSelectedFolder(current=>current===trashTarget.path||current.startsWith(`${trashTarget.path}/`)?"":current);if(conversation&&removed.includes(conversation.id)){setConversation(null);setActiveId("")}}setTrashTarget(null);await refresh()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
-const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” from every conversation in this workspace? Conversation text will not be deleted.`))return;setBusy(true);try{const changed=await api.deleteTag(tag);const byId=new Map(changed.map(item=>[item.id,item]));setItems(current=>current.map(item=>byId.get(item.id)||item));setConversation(current=>{const meta=current&&byId.get(current.id);return current&&meta?{...current,tags:meta.tags,updated_at:meta.updated_at}:current});if(selectedTag&&tagKey(selectedTag)===tagKey(tag))setSelectedTag(null);setSearch("")}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
+const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” from every conversation in this workspace? Conversation text will not be deleted.`))return;setBusy(true);try{const changed=await api.deleteTag(tag);const byId=new Map(changed.map(item=>[item.id,item]));setItems(current=>current.map(item=>byId.get(item.id)||item));setConversation(current=>{const meta=current&&byId.get(current.id);return current&&meta?{...current,tags:meta.tags,updated_at:meta.updated_at}:current});setSearch("")}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const finishWorkspaceSwitch=async(next:AppSettings)=>{
     const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);
     const saved=readWorkspaceState(next.workspace_root);
@@ -189,7 +192,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
     invalidateOperation();workspaceVersion.current++;loadSequence.current++;listSequence.current++;
     activeIdRef.current=target?.id||"";
     draftIdRef.current=null;draftInitialRef.current=null;
-    setSettings(next);setAvailableModels({});setItems(list);setFolders(nextFolders);setConversation(loaded?withPreferredThinkingMode(loaded):null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget(target?.encrypted?{id:target.id,title:target.title}:null);setActiveId(target?.id||"");setSelectedFolder(nextFolders.some(folder=>folder.path===saved.folder)?saved.folder:"");setSelectedTag(null);setArchiveView(saved.archive);setSearch("");setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);externalConsent.current.clear();
+    setSettings(next);setAvailableModels({});setItems(list);setFolders(nextFolders);setConversation(loaded?withPreferredThinkingMode(loaded):null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget(target?.encrypted?{id:target.id,title:target.title}:null);setActiveId(target?.id||"");setSelectedFolder(nextFolders.some(folder=>folder.path===saved.folder)?saved.folder:"");setArchiveView(saved.archive);setSearch("");setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);externalConsent.current.clear();
     if(target)localStorage.setItem("chatmark-active-conversation",target.id);else localStorage.removeItem("chatmark-active-conversation");
     setWorkspaceDialogOpen(false);
   };
@@ -260,15 +263,14 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
   useLayoutEffect(()=>{const messages=messagesRef.current;if(!messages||!conversation)return;const jump=pendingMessageJump.current;if(jump?.conversationId===conversation.id){pendingMessageJump.current=null;const target=Array.from(messages.querySelectorAll<HTMLElement>("[data-message-id]")).find(element=>element.dataset.messageId===jump.messageId);if(target){messages.scrollTop+=target.getBoundingClientRect().top-messages.getBoundingClientRect().top-16;return}}messages.scrollTop=messages.scrollHeight},[conversation?.id]);
   useEffect(()=>{const container=messagesRef.current;if(!container)return;if(generatingId){container.scrollTop=container.scrollHeight;return}if(!compacting)return;const preview=container.querySelector<HTMLElement>('[data-message-id="compact-stream"]');if(!preview)return;const viewport=container.getBoundingClientRect(),card=preview.getBoundingClientRect();if(card.bottom>viewport.bottom)container.scrollTop+=card.bottom-viewport.bottom+16;else if(card.top<viewport.top)container.scrollTop+=card.top-viewport.top-16},[streamText,streamReasoning,generatingId,compacting]);
 
-  const allTags=useMemo(()=>tagCatalog(items),[items]);
   const parents=useMemo(()=>new Map(items.map(item=>[item.id,item])),[items]);
-  const openParent=(parent:ConversationMeta,messageId:string|null)=>{setSearch("");setSelectedTag(null);setArchiveView(parent.archived);setSelectedFolder(parent.folder);void select(parent.id,messageId)};
-  const filtered=useMemo(()=>[...(searchMatches||items).filter(item=>item.archived===archiveView&&(!selectedTag||item.tags.some(tag=>tagKey(tag)===tagKey(selectedTag))))].sort((a,b)=>(archiveView?0:Number(b.pinned)-Number(a.pinned))||(sortMode==="title"?a.title.localeCompare(b.title):sortMode==="created"?b.created_at.localeCompare(a.created_at):b.updated_at.localeCompare(a.updated_at))),[items,searchMatches,archiveView,sortMode,selectedTag]);
+  const openParent=(parent:ConversationMeta,messageId:string|null)=>{setSearch("");setArchiveView(parent.archived);setSelectedFolder(parent.folder);void select(parent.id,messageId)};
+  const filtered=useMemo(()=>[...(tagSearch===null?searchMatches||items:items.filter(item=>!!tagSearch&&item.tags.some(tag=>tagKey(tag)===tagKey(tagSearch)))).filter(item=>item.archived===archiveView)].sort((a,b)=>(archiveView?0:Number(b.pinned)-Number(a.pinned))||(sortMode==="title"?a.title.localeCompare(b.title):sortMode==="created"?b.created_at.localeCompare(a.created_at):b.updated_at.localeCompare(a.updated_at))),[items,searchMatches,archiveView,sortMode,tagSearch]);
   const pinnedItems=useMemo(()=>archiveView?[]:filtered.filter(item=>item.pinned),[filtered,archiveView]);
   const regularItems=useMemo(()=>archiveView?filtered:filtered.filter(item=>!item.pinned),[filtered,archiveView]);
   const tree=useMemo(()=>archiveView?regularItems.map(item=>({...item,children:[]})):buildConversationTree(regularItems.filter(item=>!item.folder),sortMode),[regularItems,archiveView,sortMode]);
   const folderTree=useMemo(()=>{
-    if(!selectedTag)return buildFolderTree(folders);
+    if(tagSearch===null)return buildFolderTree(folders);
     const matchingPaths=new Set<string>();
     for(const item of regularItems){
       if(!item.folder)continue;
@@ -276,7 +278,7 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
       for(let depth=1;depth<=parts.length;depth++)matchingPaths.add(parts.slice(0,depth).join("/"));
     }
     return buildFolderTree(folders.filter(folder=>matchingPaths.has(folder.path)));
-  },[folders,regularItems,selectedTag]);
+  },[folders,regularItems,tagSearch]);
   const messages=conversation?visibleMessages(conversation):[];
   const unlockedId=conversation?.encrypted?conversation.id:null;
   const lastConversationalMessage=[...messages].reverse().find(message=>message.role==="user"||message.role==="assistant");
@@ -323,12 +325,12 @@ const deleteTag=async(tag:string)=>{if(!window.confirm(`Delete tag “${tag}” 
       regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} unlockedId={unlockedId}
       parents={parents} allTags={allTags} onSettings={() => setSettingsOpen(true)}
       onNewFolder={() => setFolderDialogOpen(true)} onNewConversation={() => void create()}
-      onSearchChange={value => { setSearch(value); if (value.trim().toLowerCase().startsWith("tag:")) setSelectedTag(null); }}
+      onSearchChange={setSearch}
       onArchiveChange={setArchiveView} onSortChange={setSortMode} onSelectFolder={setSelectedFolder}
       onSelect={id => void select(id)} onConversationMenu={showConversationMenu} onFolderMenu={showFolderMenu}
       onRootMenu={showRootMenu} onOpenParent={openParent}
       onDropConversation={(id, folder) => void moveByDrop(id, folder)} onDropFolder={(path, parent) => void moveFolderByDrop(path, parent)}
-      onManageTags={() => setTagsOpen(true)} onTagSelect={tag => setSelectedTag(current => current && tagKey(current) === tagKey(tag) ? null : tag)}
+      onManageTags={() => setTagsOpen(true)} onTagSelect={tag => setSearch(current => {const active=tagSearchValue(current);return active!==null&&tagKey(active)===tagKey(tag)?"":`tag:${tag}`})}
       onSwitchWorkspace={path => void switchWorkspace(path)} onManageWorkspaces={() => setWorkspaceDialogOpen(true)}
       onImportConversation={() => void importChat()}
     />}
