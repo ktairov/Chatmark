@@ -3,7 +3,14 @@
 .markdown{white-space:normal;overflow-wrap:anywhere;word-break:normal}
 .markdown h1,.markdown h2,.markdown h3{color:var(--heading);line-height:1.25}
 .markdown pre{max-width:100%;white-space:pre;overflow-x:auto;overflow-wrap:normal}
-.markdown table{width:max-content;max-width:100%}
+.markdown-table-scroll{max-width:100%;overflow-x:auto}
+.markdown .markdown-table-scroll table{display:table;width:max-content;max-width:100%;overflow:visible}
+.markdown .markdown-table-scroll th,.markdown .markdown-table-scroll td{overflow-wrap:normal;word-break:normal}
+.markdown-code-block{position:relative;max-width:100%}
+.markdown .markdown-code-block pre{padding-top:34px}
+.markdown-code-copy{position:absolute;top:8px;right:8px;z-index:1;width:25px;height:25px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--muted);padding:0}
+.markdown-code-copy:hover,.markdown-code-copy:focus-visible{background:var(--hover);color:var(--text);outline:none}
+.markdown-code-copy svg{width:14px;height:14px}
 .markdown .katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:4px 0}
 .markdown .katex{overflow-wrap:normal;white-space:nowrap}
 .markdown .katex svg{width:100%;height:inherit;stroke-width:1}

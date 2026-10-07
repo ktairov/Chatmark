@@ -49,6 +49,19 @@ describe("message Markdown",()=>{
     expect(html).toContain("Outside &lt;br&gt; stays literal.");
     expect(html).toContain("<code>&lt;br&gt;</code>");
   });
+  it("preserves bold and italic formatting in short table cells",()=>{
+    const html=render("| Type | State |\n| --- | --- |\n| **Yes** | *No* |\n| ***Both*** | OK |");
+    expect(html).toContain('<div class="markdown-table-scroll"><table>');
+    expect(html).toContain("<td><strong>Yes</strong></td>");
+    expect(html).toContain("<td><em>No</em></td>");
+    expect(html).toContain("<td><em><strong>Both</strong></em></td>");
+  });
+  it("adds a copy control to fenced code, not inline code",()=>{
+    const html=render("`inline`\n\n```js\nconst answer = 42;\n```");
+    expect(html.match(/aria-label="Copy code"/g)).toHaveLength(1);
+    expect(html).toContain("<code>inline</code>");
+    expect(html).toContain('class="language-js"');
+  });
   it("does not render arbitrary HTML in table cells",()=>{
     const html=render("| Text |\n| --- |\n| Safe<br><img src=x onerror=alert(1)> | ");
     expect(html).toContain("Safe<br/>");
