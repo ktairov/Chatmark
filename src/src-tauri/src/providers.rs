@@ -311,6 +311,7 @@ struct ToolAccess<'a> {
 
 fn tool_allowed(name: &str, access: &ToolAccess<'_>) -> bool {
     match name {
+        "get_current_datetime" => access.files_enabled || access.web_enabled,
         "list_files" | "read_file" | "search_files" => access.files_enabled,
         "read_web_page" => access.web_enabled,
         "web_search" => access.web_enabled && !access.brave_key.is_empty(),
@@ -319,6 +320,7 @@ fn tool_allowed(name: &str, access: &ToolAccess<'_>) -> bool {
 }
 
 fn tool_target(name: &str, arguments: &Value) -> String {
+    if name == "get_current_datetime" { return "Computer clock".into(); }
     let field = match name {
         "list_files" | "read_file" => "path",
         "search_files" | "web_search" => "query",
@@ -349,7 +351,7 @@ fn text_tool_call(text: &str, web_search_available: bool) -> Option<ToolCall> {
     let name = object.get("tool_name")?.as_str()?;
     let arguments = object.get("arguments")?;
     if !arguments.is_object() { return None; }
-    let offered = matches!(name, "list_files" | "read_file" | "search_files" | "read_web_page")
+    let offered = matches!(name, "get_current_datetime" | "list_files" | "read_file" | "search_files" | "read_web_page")
         || (web_search_available && name == "web_search");
     offered.then(|| ToolCall {
         call_id: format!("call_{}", uuid::Uuid::new_v4().simple()),
@@ -1049,6 +1051,7 @@ mod tests {
         assert!(text_tool_call("{\"tool_name\":\"list_files\",\"arguments\":{},\"extra\":1}", false).is_none());
         assert!(text_tool_call("{\"tool_name\":\"web_search\",\"arguments\":{\"query\":\"test\"}}", false).is_none());
         assert!(text_tool_call("{\"tool_name\":\"web_search\",\"arguments\":{\"query\":\"test\"}}", true).is_some());
+        assert!(text_tool_call("{\"tool_name\":\"get_current_datetime\",\"arguments\":{}}", false).is_some());
     }
 
     #[test]
@@ -1056,14 +1059,19 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let files = ToolAccess { root: root.path(), brave_key: "", files_enabled: true, web_enabled: false };
         assert!(tool_allowed("read_file", &files));
+        assert!(tool_allowed("get_current_datetime", &files));
         assert!(!tool_allowed("read_web_page", &files));
         assert!(!tool_allowed("web_search", &files));
         let web = ToolAccess { root: root.path(), brave_key: "key", files_enabled: false, web_enabled: true };
         assert!(!tool_allowed("read_file", &web));
         assert!(tool_allowed("read_web_page", &web));
+        assert!(tool_allowed("get_current_datetime", &web));
         assert!(tool_allowed("web_search", &web));
+        let disabled = ToolAccess { root: root.path(), brave_key: "key", files_enabled: false, web_enabled: false };
+        assert!(!tool_allowed("get_current_datetime", &disabled));
         assert_eq!(tool_target("list_files", &serde_json::json!({})), "Workspace root");
         assert_eq!(tool_target("read_web_page", &serde_json::json!({"url":"https://example.com"})), "https://example.com");
+        assert_eq!(tool_target("get_current_datetime", &serde_json::json!({})), "Computer clock");
     }
 
     #[test]

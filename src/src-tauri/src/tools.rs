@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use genai::chat::Tool;
 use htmd::{element_handler::Handlers, Element, HtmlToMarkdown};
 use reqwest::{redirect::Policy, Client, Url};
@@ -34,6 +34,9 @@ pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
 
 pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_search: bool) -> Vec<Tool> {
     let mut tools = Vec::new();
+    if files_enabled || web_enabled {
+        tools.push(Tool::new("get_current_datetime").with_description("Get the current date and time from this computer, including local UTC offset and UTC time. Use for questions about today, now, or relative dates instead of guessing.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
+    }
     if files_enabled {
         tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})));
         tools.push(Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})));
@@ -64,6 +67,17 @@ fn bounded(value: &str) -> String {
 
 fn file_timestamp(value: std::io::Result<std::time::SystemTime>) -> String {
     value.map(|time| DateTime::<Utc>::from(time).to_rfc3339()).unwrap_or_else(|_| "-".into())
+}
+
+fn current_datetime() -> String {
+    let now = Local::now();
+    json!({
+        "local_date": now.format("%Y-%m-%d").to_string(),
+        "local_time": now.format("%H:%M:%S").to_string(),
+        "local_datetime": now.to_rfc3339(),
+        "utc_offset": now.format("%:z").to_string(),
+        "utc_datetime": now.with_timezone(&Utc).to_rfc3339(),
+    }).to_string()
 }
 
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -462,6 +476,7 @@ pub(crate) async fn execute(
     brave_key: &str,
 ) -> Result<String, String> {
     match name {
+        "get_current_datetime" => Ok(current_datetime()),
         "list_files" => list_files(root, args.get("path").and_then(Value::as_str).unwrap_or("")),
         "read_file" => read_file(root, argument(args, "path")?),
         "search_files" => search_files(root, argument(args, "query")?),
@@ -486,11 +501,30 @@ mod tests {
         assert_eq!(workspace_context(root.path()).unwrap(), DEFAULT_WORKSPACE_CONTEXT);
     }
     #[test]
-    fn web_search_is_only_offered_with_a_key() {
-        assert_eq!(definitions(true, false, true).len(), 3);
-        assert_eq!(definitions(false, true, false).len(), 1);
-        assert_eq!(definitions(false, true, true).len(), 2);
-        assert_eq!(definitions(true, true, true).len(), 5);
+    fn current_datetime_is_offered_with_either_tool_toggle() {
+        assert!(definitions(false, false, false).is_empty());
+        assert_eq!(definitions(true, false, true).len(), 4);
+        assert_eq!(definitions(false, true, false).len(), 2);
+        assert_eq!(definitions(false, true, true).len(), 3);
+        assert_eq!(definitions(true, true, true).len(), 6);
+        assert!(!definitions(false, true, false).iter().any(|tool| tool.name.as_str() == "web_search"));
+        assert!(definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "web_search"));
+        for (files, web) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(definitions(files, web, false).iter().filter(|tool| tool.name.as_str() == "get_current_datetime").count(), 1);
+        }
+    }
+    #[tokio::test]
+    async fn current_datetime_uses_the_computers_clock_and_local_offset() {
+        let before = Utc::now();
+        let result: Value = serde_json::from_str(&execute("get_current_datetime", &json!({}), Path::new("."), "").await.unwrap()).unwrap();
+        let after = Utc::now();
+        let local = DateTime::parse_from_rfc3339(result["local_datetime"].as_str().unwrap()).unwrap();
+        let utc = DateTime::parse_from_rfc3339(result["utc_datetime"].as_str().unwrap()).unwrap();
+        assert!(utc >= before && utc <= after);
+        assert_eq!(local.timestamp(), utc.timestamp());
+        assert_eq!(result["local_date"], local.format("%Y-%m-%d").to_string());
+        assert_eq!(result["local_time"], local.format("%H:%M:%S").to_string());
+        assert_eq!(result["utc_offset"], local.format("%:z").to_string());
     }
     #[test]
     fn file_tools_stay_in_workspace() {
