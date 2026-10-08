@@ -70,6 +70,9 @@
   color: var(--on-accent) !important;
 }
 
+.primary { background: var(--action-accent, var(--accent)) !important; }
+.send { background: var(--action-accent, var(--accent)); }
+
 /* Keep form controls in every settings section the same size, including native selects. */
 .settings-modal .settings-body input:not([type="checkbox"]):not([type="range"]),
 .settings-modal .settings-body select {

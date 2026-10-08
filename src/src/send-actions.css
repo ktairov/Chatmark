@@ -1,4 +1,4 @@
-.send-actions { position: relative; display: flex; flex: 0 0 auto; border-radius: 9px; background: var(--accent); }
+.send-actions { position: relative; display: flex; flex: 0 0 auto; border-radius: 9px; background: var(--action-accent, var(--accent)); }
 .composer-toolbar > .send-actions { gap: 0; }
 .composer .send-actions .send { border-radius: 0; }
 .composer .send-actions .send-primary { display:flex;align-items:center;justify-content:center;gap:6px;width:auto;min-width:0;height:32px;padding:0 10px;border-radius:9px 0 0 9px;font-size:12px;font-weight:650;white-space:nowrap; }

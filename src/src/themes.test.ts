@@ -1,6 +1,6 @@
 import { describe,expect,it } from "vitest";
 import { appearanceDefaults,fontOptions,resolvedMode } from "./appearance";
-import { accentTextColor,themeOptions,themeVariables,themes } from "./themes";
+import { actionAccentColor,themeOptions,themeVariables,themes } from "./themes";
 
 const luminance=(hex:string)=>{
   const channels=hex.match(/[\da-f]{2}/gi)!.map(value=>parseInt(value,16)/255).map(value=>value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4);
@@ -31,16 +31,17 @@ describe("appearance settings",()=>{
   });
   it("keeps text on primary controls readable in every palette",()=>{
     for(const theme of Object.values(themes))for(const mode of ["light","dark"] as const){
-      const accent=theme[mode].accent;
       const variables=themeVariables(theme.id,mode) as Record<string,string>;
-      expect(variables["--on-accent"]).toBe(accentTextColor(accent));
-      expect(contrast(accent,variables["--on-accent"])).toBeGreaterThanOrEqual(4.5);
+      expect(variables["--on-accent"]).toBe("#ffffff");
+      expect(variables["--action-accent"]).toBe(actionAccentColor(theme[mode].accent));
+      expect(contrast(variables["--action-accent"],variables["--on-accent"])).toBeGreaterThanOrEqual(4.5);
     }
   });
-  it("prefers white text on the Mariana day blue when contrast allows it",()=>{
-    const variables=themeVariables("mariana","light") as Record<string,string>;
-    expect(variables["--on-accent"]).toBe("#ffffff");
-    expect(contrast(variables["--accent"],variables["--on-accent"])).toBeGreaterThanOrEqual(4.5);
+  it("darkens a light blue button while retaining the theme accent elsewhere",()=>{
+    const variables=themeVariables("catppuccin","dark") as Record<string,string>;
+    expect(variables["--accent"]).toBe(themes.catppuccin.dark.accent);
+    expect(variables["--action-accent"]).not.toBe(variables["--accent"]);
+    expect(contrast(variables["--action-accent"],"#ffffff")).toBeGreaterThanOrEqual(4.5);
   });
   it("preserves Plainmark font choices and defaults",()=>{
     expect(fontOptions.map(font=>font.id)).toEqual(["system","humanist","serif","mono"]);

@@ -22,15 +22,19 @@ function relativeLuminance(hex:string):number{
   return 0.2126*linear[0]+0.7152*linear[1]+0.0722*linear[2];
 }
 
-export function accentTextColor(accent:string):string{
-  const luminance=relativeLuminance(accent);
-  const dark="#000000", light="#ffffff";
-  const darkContrast=(luminance+0.05)/(relativeLuminance(dark)+0.05);
-  const lightContrast=1.05/(luminance+0.05);
-  return lightContrast>=4.5?light:darkContrast>=4.5?dark:light;
+export function actionAccentColor(accent:string):string{
+  if(1.05/(relativeLuminance(accent)+0.05)>=4.5)return accent;
+  const channels=accent.match(/[\da-f]{2}/gi)?.map(value=>parseInt(value,16))||[0,0,0];
+  let low=0,high=1;
+  for(let step=0;step<16;step++){
+    const middle=(low+high)/2;
+    const candidate=`#${channels.map(value=>Math.floor(value*middle).toString(16).padStart(2,"0")).join("")}`;
+    if(1.05/(relativeLuminance(candidate)+0.05)>=4.5)low=middle;else high=middle;
+  }
+  return `#${channels.map(value=>Math.floor(value*low).toString(16).padStart(2,"0")).join("")}`;
 }
 
 export function themeVariables(id:ThemeId,mode:ThemeMode):CSSProperties{
   const value=themes[id]?.[mode]||themes[mode==="dark"?"mariana":"ayu"][mode];
-  return {"colorScheme":mode,"--bg":value.page,"--sidebar":value.control,"--panel":value.control,"--field":value.code,"--hover":value.accentSoft,"--selected":value.selected,"--line":value.border,"--line-strong":value.border,"--text":value.text,"--text-soft":value.textSecondary,"--muted":value.muted,"--accent":value.accent,"--on-accent":accentTextColor(value.accent),"--accent-soft":value.accentSoft,"--assistant":value.selected,"--assistant-text":value.text,"--heading":value.heading,"--gold":value.heading,"--gold-soft":value.accentSoft,"--danger":value.danger,"--code":value.code} as CSSProperties;
+  return {"colorScheme":mode,"--bg":value.page,"--sidebar":value.control,"--panel":value.control,"--field":value.code,"--hover":value.accentSoft,"--selected":value.selected,"--line":value.border,"--line-strong":value.border,"--text":value.text,"--text-soft":value.textSecondary,"--muted":value.muted,"--accent":value.accent,"--action-accent":actionAccentColor(value.accent),"--on-accent":"#ffffff","--accent-soft":value.accentSoft,"--assistant":value.selected,"--assistant-text":value.text,"--heading":value.heading,"--gold":value.heading,"--gold-soft":value.accentSoft,"--danger":value.danger,"--code":value.code} as CSSProperties;
 }
