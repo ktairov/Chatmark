@@ -12,7 +12,21 @@ function remarkTableBreaks(){
   return (tree:Root)=>{
     const walk=(node:Root|RootContent)=>{
       if(node.type==="table")for(const row of node.children)for(const cell of row.children){
-        cell.children=cell.children.map(child=>child.type==="html"&&/^<br\s*\/?\s*>$/i.test(child.value)?{type:"break" as const}:child);
+        let hasListItem=false;
+        cell.children=cell.children.flatMap(child=>{
+          if(child.type!=="html")return [child];
+          if(/^<br\s*\/?\s*>$/i.test(child.value))return [{type:"break" as const}];
+          if(!/^(?:\s*<\/?(?:ul|li)\s*>\s*)+$/i.test(child.value))return [child];
+          const nodes:typeof cell.children=[];
+          for(const tag of child.value.matchAll(/<\/?(?:ul|li)\s*>/gi)){
+            if(/^<li/i.test(tag[0])){
+              if(hasListItem)nodes.push({type:"break"});
+              nodes.push({type:"text",value:"• "});
+              hasListItem=true;
+            }
+          }
+          return nodes;
+        });
       }
       if("children" in node)for(const child of node.children)walk(child as RootContent);
     };

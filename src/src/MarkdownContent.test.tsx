@@ -49,6 +49,17 @@ describe("message Markdown",()=>{
     expect(html).toContain("Outside &lt;br&gt; stays literal.");
     expect(html).toContain("<code>&lt;br&gt;</code>");
   });
+  it("renders HTML list tags as bullet lines inside table cells only",()=>{
+    const html=render("| Models | Notes |\n| --- | --- |\n| Intel Core Ultra | <ul><li>Core Ultra X9 (16 CPU cores)</li><li>Core Ultra X7 (**faster GPU**)</li></ul> |\n\nOutside <ul><li>stays literal</li></ul>.");
+    expect(html).toMatch(/<td>• Core Ultra X9 \(16 CPU cores\)<br\/>\s*• Core Ultra X7 \(<strong>faster GPU<\/strong>\)<\/td>/);
+    expect(html).toContain("Outside &lt;ul&gt;&lt;li&gt;stays literal&lt;/li&gt;&lt;/ul&gt;.");
+  });
+  it("does not interpret unsupported HTML in table lists",()=>{
+    const html=render("| Notes |\n| --- |\n| <ul><li>Safe</li><script>alert(1)</script></ul> |");
+    expect(html).toContain("• Safe");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+  });
   it("preserves bold and italic formatting in short table cells",()=>{
     const html=render("| Type | State |\n| --- | --- |\n| **Yes** | *No* |\n| ***Both*** | OK |");
     expect(html).toContain('<div class="markdown-table-scroll"><table>');
