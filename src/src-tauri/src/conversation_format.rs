@@ -176,6 +176,47 @@ pub(crate) fn parse_meta(markdown: &str) -> Result<ConversationMeta, String> {
     Ok(meta)
 }
 
+fn marker_line<'a>(body: &'a str, marker: &str) -> Option<(usize, usize, &'a str)> {
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if text.starts_with(marker) {
+            return Some((offset, offset + line.len(), text));
+        }
+        offset += line.len();
+    }
+    None
+}
+
+fn fence_marker(line: &str) -> Option<(u8, usize, bool)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 { return None; }
+    let bytes = trimmed.as_bytes();
+    let marker = *bytes.first()?;
+    if marker != b'`' && marker != b'~' { return None; }
+    let width = bytes.iter().take_while(|&&byte| byte == marker).count();
+    (width >= 3).then_some((marker, width, trimmed[width..].trim().is_empty()))
+}
+
+fn message_end_line(body: &str) -> Option<(usize, usize)> {
+    let mut offset = 0;
+    let mut fence: Option<(u8, usize)> = None;
+    for line in body.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if let Some((marker, width, bare)) = fence_marker(text) {
+            match fence {
+                Some((open_marker, open_width)) if marker == open_marker && width >= open_width && bare => fence = None,
+                None => fence = Some((marker, width)),
+                _ => {},
+            }
+        } else if fence.is_none() && text == MESSAGE_END {
+            return Some((offset, offset + line.len()));
+        }
+        offset += line.len();
+    }
+    None
+}
+
 pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversation, String> {
     let system_prompt = body
         .find(SYSTEM_START)
@@ -195,20 +236,17 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
         .unwrap_or_default();
     let mut messages = vec![];
     let mut remaining = body;
-    while let Some(start) = remaining.find(MESSAGE_START) {
-        remaining = &remaining[start + MESSAGE_START.len()..];
-        let marker_end = remaining
-            .find(" -->")
+    while let Some((_, after_start, start_line)) = marker_line(remaining, MESSAGE_START) {
+        let metadata = start_line.strip_prefix(MESSAGE_START)
+            .and_then(|value| value.strip_suffix(" -->"))
             .ok_or("Invalid Chatmark message marker.")?;
-        let stored: StoredMessageMeta =
-            serde_json::from_str(&remaining[..marker_end]).map_err(|e| e.to_string())?;
-        remaining = &remaining[marker_end + 4..];
-        let end = remaining
-            .find(MESSAGE_END)
+        let stored: StoredMessageMeta = serde_json::from_str(metadata).map_err(|e| e.to_string())?;
+        remaining = &remaining[after_start..];
+        let (end, after_end) = message_end_line(remaining)
             .ok_or("Unclosed Chatmark message block.")?;
         let block = remaining[..end].trim();
         messages.push(stored.with_content(block.to_string()));
-        remaining = &remaining[end + MESSAGE_END.len()..];
+        remaining = &remaining[after_end..];
     }
     Ok(Conversation {
         meta,

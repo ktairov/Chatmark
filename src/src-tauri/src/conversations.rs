@@ -444,10 +444,6 @@ fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(result)
 }
 
-fn read_file(path: &Path) -> Result<Conversation, String> {
-    parse(&fs::read_to_string(path).map_err(|e| e.to_string())?)
-}
-
 pub(crate) fn raw_for_id(
     root: &Path,
     id: &str,
@@ -481,14 +477,13 @@ fn has_tag(meta: &ConversationMeta, tag: &str) -> bool {
 
 fn find(root: &Path, id: &str) -> Result<(PathBuf, Conversation), String> {
     for path in files(root)? {
-        if let Ok(mut conversation) = read_file(&path) {
-            if conversation.meta.id == id {
-                if !conversation.meta.archived {
-                    conversation.meta.folder = folder_for_path(root, &path);
-                }
-                return Ok((path, conversation));
-            }
+        let Ok(markdown) = fs::read_to_string(&path) else { continue };
+        if !parse_meta(&markdown).is_ok_and(|meta| meta.id == id) { continue; }
+        let mut conversation = parse(&markdown).map_err(|error| format!("Cannot read conversation {}: {error}", path.display()))?;
+        if !conversation.meta.archived {
+            conversation.meta.folder = folder_for_path(root, &path);
         }
+        return Ok((path, conversation));
     }
     Err("Conversation not found.".into())
 }
@@ -2185,6 +2180,29 @@ mod tests {
         conversation.messages[0].content = "## User\n\nThis is my heading.".into();
         let markdown = render(&conversation).unwrap();
         assert_eq!(parse(&markdown).unwrap(), conversation);
+    }
+
+    #[test]
+    fn quoted_conversation_markers_inside_a_message_remain_plain_content() {
+        let mut conversation = sample();
+        conversation.messages[0].content = concat!(
+            "Here is part of another conversation:\n\n",
+            "```md\n",
+            "<!-- chatmark:message {\"id\":\"quoted\"} -->\n",
+            "Quoted message\n",
+            "<!-- /chatmark:message -->\n",
+            "```\n\n",
+            "    <!-- chatmark:message {\"id\":\"indented\"} -->\n",
+            "    <!-- /chatmark:message -->"
+        ).into();
+        let second = conversation.messages[0].clone();
+        conversation.messages.push(Message { id:"second-message".into(), content:"This remains a separate message.".into(), ..second });
+        let markdown = render(&conversation).unwrap();
+        assert_eq!(parse(&markdown).unwrap(), conversation);
+        let root = tempfile::tempdir().unwrap();
+        ensure_layout(root.path()).unwrap();
+        fs::write(root.path().join("quoted.md"), markdown).unwrap();
+        assert_eq!(load_from_root(root.path(), &conversation.meta.id).unwrap(), conversation);
     }
 
     #[test]
