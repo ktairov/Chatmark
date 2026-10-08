@@ -16,6 +16,7 @@ use std::{
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_PAGE_BYTES: usize = 1_000_000;
+const MAX_WEB_PAGE_CHARS: usize = 12_000;
 const MAX_READ_LINES: usize = 100;
 const MAX_READ_CHARS: usize = 12_000;
 const MAX_SEARCH_FILES: usize = 10_000;
@@ -49,7 +50,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("search_conversations").with_description("Find Chatmark conversations by title, tags, and visible message content. Returns ranked conversations with exact workspace-relative Markdown paths and short message snippets. Archived paths cannot be opened with read_file. For encrypted conversations, searches only the public title, never tags or messages. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
     }
     if web_enabled {
-        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return readable Markdown with absolute links. Use a returned link URL in another read_web_page call to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})));
+        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) HTML or plain text page as readable Markdown with absolute links. Long pages are paged rather than truncated: call again with next_offset to continue. Use a returned link URL to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":12000,"description":"Maximum Markdown characters to return; defaults to 12000"}},"required":["url"],"additionalProperties":false})));
     }
     if web_enabled && include_web_search {
         tools.push(Tool::new("web_search").with_description("Search the public web using Brave Search. Returns up to five temporary results.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
@@ -456,7 +457,22 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn read_web_page(address: &str) -> Result<String, String> {
+fn web_page_result(url: &Url, markdown: &str, offset: usize, limit: usize) -> Result<String, String> {
+    let characters: Vec<char> = markdown.chars().collect();
+    let total_chars = characters.len();
+    if offset > total_chars { return Err("offset exceeds the length of the web page.".into()); }
+    let mut end = offset.saturating_add(limit).min(total_chars);
+    loop {
+        let content: String = characters[offset..end].iter().collect();
+        let next_offset = (end < total_chars).then_some(end);
+        let result = json!({"url":url.as_str(),"offset":offset,"total_chars":total_chars,"next_offset":next_offset,"content":content}).to_string();
+        if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
+        if end == offset { return Err("Web page metadata exceeds the output limit.".into()); }
+        end = end.saturating_sub(1024).max(offset);
+    }
+}
+
+async fn read_web_page(address: &str, offset: usize, limit: usize) -> Result<String, String> {
     let mut url = Url::parse(address).map_err(|_| "Invalid URL.".to_string())?;
     for _ in 0..=3 {
         if !matches!(url.scheme(), "http" | "https")
@@ -476,6 +492,7 @@ async fn read_web_page(address: &str) -> Result<String, String> {
         }
         let client = Client::builder()
             .no_proxy()
+            .user_agent("Chatmark/0.1")
             .redirect(Policy::none())
             .timeout(Duration::from_secs(15))
             .resolve(&host, addresses[0])
@@ -525,10 +542,8 @@ async fn read_web_page(address: &str) -> Result<String, String> {
             bytes.extend_from_slice(&chunk);
         }
         let html = String::from_utf8(bytes).map_err(|_| "Web page is not UTF-8.".to_string())?;
-        if mime.starts_with("text/plain") {
-            return Ok(bounded(&format!("Source: {url}\n\n{html}")));
-        }
-        return Ok(bounded(&format!("Source: {url}\n\n{}", html_to_markdown(&html, &url)?)));
+        let markdown = if mime.starts_with("text/plain") { html } else { html_to_markdown(&html, &url)? };
+        return web_page_result(&url, &markdown, offset, limit);
     }
     Err("Too many redirects.".into())
 }
@@ -600,7 +615,11 @@ pub(crate) async fn execute(
             crate::conversations::search_for_tool(root, argument(args, "query")?, offset, limit)
         },
         "web_search" => web_search(argument(args, "query")?, brave_key).await,
-        "read_web_page" => read_web_page(argument(args, "url")?).await,
+        "read_web_page" => {
+            let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
+            let limit = usize_argument(args, "limit", MAX_WEB_PAGE_CHARS, 1, MAX_WEB_PAGE_CHARS)?;
+            read_web_page(argument(args, "url")?, offset, limit).await
+        },
         _ => Err("Unknown tool.".into()),
     }
 }
@@ -800,8 +819,63 @@ mod tests {
     }
     #[tokio::test]
     async fn page_reader_rejects_local_and_non_http_urls() {
-        assert!(read_web_page("http://127.0.0.1/private").await.is_err());
-        assert!(read_web_page("file:///etc/passwd").await.is_err());
+        assert!(read_web_page("http://127.0.0.1/private", 0, MAX_WEB_PAGE_CHARS).await.is_err());
+        assert!(read_web_page("file:///etc/passwd", 0, MAX_WEB_PAGE_CHARS).await.is_err());
+    }
+    #[test]
+    fn web_page_results_can_be_read_without_losing_content() {
+        let url = Url::parse("https://example.com/long").unwrap();
+        let markdown = format!("{}\nEnd of page.", "A paragraph with a [link](<https://example.com/next>) and Unicode — text.\n".repeat(500));
+        let mut offset = 0;
+        let mut restored = String::new();
+        loop {
+            let result: Value = serde_json::from_str(&web_page_result(&url, &markdown, offset, MAX_WEB_PAGE_CHARS).unwrap()).unwrap();
+            assert_eq!(result["url"], url.as_str());
+            assert_eq!(result["total_chars"], markdown.chars().count());
+            assert!(result["content"].as_str().unwrap().chars().count() <= MAX_WEB_PAGE_CHARS);
+            restored.push_str(result["content"].as_str().unwrap());
+            let Some(next) = result["next_offset"].as_u64() else { break; };
+            assert!(next as usize > offset);
+            offset = next as usize;
+        }
+        assert_eq!(restored, markdown);
+        assert!(web_page_result(&url, &markdown, markdown.chars().count() + 1, 1).is_err());
+        let escaped = "\n".repeat(30_000);
+        let mut offset = 0;
+        let mut restored = String::new();
+        loop {
+            let raw = web_page_result(&url, &escaped, offset, MAX_WEB_PAGE_CHARS).unwrap();
+            assert!(raw.chars().count() <= MAX_RESULT_CHARS);
+            let result: Value = serde_json::from_str(&raw).unwrap();
+            restored.push_str(result["content"].as_str().unwrap());
+            let Some(next) = result["next_offset"].as_u64() else { break; };
+            offset = next as usize;
+        }
+        assert_eq!(restored, escaped);
+    }
+    #[tokio::test]
+    #[ignore = "Requires a public web request."]
+    async fn reads_the_1989_berkshire_letter_from_its_public_html_page() {
+        let url = "https://www.berkshirehathaway.com/letters/1989.html";
+        let mut offset = 0;
+        let mut full_text = String::new();
+        let mut pages = 0;
+        loop {
+            let result: Value = serde_json::from_str(&read_web_page(url, offset, MAX_WEB_PAGE_CHARS).await.unwrap()).unwrap();
+            assert_eq!(result["offset"], offset);
+            full_text.push_str(result["content"].as_str().unwrap());
+            pages += 1;
+            match result["next_offset"].as_u64() {
+                Some(next) => offset = next as usize,
+                None => {
+                    assert_eq!(full_text.chars().count(), result["total_chars"]);
+                    break;
+                },
+            }
+            assert!(pages < 20, "The letter should finish within 20 pages.");
+        }
+        assert!(pages > 1);
+        assert!(full_text.contains("To the Shareholders"));
     }
     #[test]
     fn web_page_markdown_preserves_structure_and_resolves_links() {
