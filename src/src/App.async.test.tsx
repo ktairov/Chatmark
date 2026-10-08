@@ -606,15 +606,20 @@ describe("asynchronous application state", () => {
     secondWithReply.messages.push({...secondWithReply.messages[0],id:"second-reply",role:"assistant",content:"Second reply"});
     vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="second"?secondWithReply:firstWithReply));
     await mount();
-    const file:ToolActivity={conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"first-reply",call_id:"file-1",name:"read_file",target:"Research/report.md",status:"started"};
+    const file:ToolActivity={conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"first-reply",call_id:"file-1",name:"read_file",target:"Research/report.md",status:"started",arguments:{path:"Research/report.md",start_line:1}};
     await act(async()=>toolHarness.handler?.(file));
     expect(host.querySelector('[data-message-id="first-reply"] .tool-activity-row')?.textContent).toContain("Research/report.md");
     expect(host.querySelector<HTMLDetailsElement>('[data-message-id="first-reply"] .tool-activity-panel')?.open).toBe(false);
     expect(host.querySelector(".composer-wrap .tool-activity-panel")).toBeNull();
     expect(host.querySelector('[aria-label="Running"]')).not.toBeNull();
-    await act(async()=>toolHarness.handler?.({...file,status:"completed"}));
+    await act(async()=>toolHarness.handler?.({...file,status:"completed",summary:"12 lines returned · 50 total"}));
     expect(host.querySelector('[aria-label="Completed"]')).not.toBeNull();
-    const page:ToolActivity={conversation_id:"second",workspace_root:settingsFixture.workspace_root,message_id:"second-reply",call_id:"page-1",name:"read_web_page",target:"https://example.com/article",status:"failed"};
+    const fileRow=host.querySelector<HTMLElement>('[data-message-id="first-reply"] .tool-activity-row')!;
+    expect(fileRow.children[1].getAttribute("aria-label")).toBe("Completed");
+    await act(async()=>fileRow.click());
+    expect(host.querySelector('[data-message-id="first-reply"] .tool-activity-details')?.textContent).toContain("Research/report.md");
+    expect(host.querySelector('[data-message-id="first-reply"] .tool-activity-details')?.textContent).toContain("12 lines returned");
+    const page:ToolActivity={conversation_id:"second",workspace_root:settingsFixture.workspace_root,message_id:"second-reply",call_id:"page-1",name:"read_web_page",target:"https://example.com/article",status:"failed",arguments:{url:"https://example.com/article"},error:"Web page returned HTTP 403."};
     await act(async()=>toolHarness.handler?.(page));
     expect(host.querySelector(".tool-activity-panel")?.textContent).not.toContain("example.com");
     await clickConversation("Second conversation");
@@ -624,6 +629,8 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[aria-label="Failed"]')).not.toBeNull();
     await act(async()=>host.querySelector<HTMLElement>('[data-message-id="second-reply"] .tool-activity-panel summary')!.click());
     expect(host.querySelector<HTMLDetailsElement>('[data-message-id="second-reply"] .tool-activity-panel')?.open).toBe(true);
+    await act(async()=>host.querySelector<HTMLElement>('[data-message-id="second-reply"] .tool-activity-row')!.click());
+    expect(host.querySelector('[data-message-id="second-reply"] .tool-activity-error')?.textContent).toBe("Web page returned HTTP 403.");
   });
   it("shows file tool activity below a streaming reply and keeps it with the completed reply", async () => {
     const pending=deferred<Conversation>();

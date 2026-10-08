@@ -17,11 +17,19 @@ export function ToolActivityList({items,active=false}:{items:ToolActivity[];acti
   const running=active&&items.some(item=>item.status==="started");
   return <details className="tool-activity-panel" aria-label="Tool activity" open={active}>
     <summary><Wrench/><span>Tools</span><span className="tool-activity-count">{items.length}</span>{running&&<LoaderCircle className="tool-activity-spinner" aria-label="Running"/>}</summary>
-    <div className="tool-activity-list" aria-live="polite">{items.map(item => <div className="tool-activity-row" key={item.call_id} title={`${item.name}: ${item.target} (${item.status})`}>
-      {item.name === "get_current_datetime" ? <Clock3/> : item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" || item.name === "search_conversations" ? <Search/> : <FileText/>}
-      <span className="tool-activity-name">{toolLabels[item.name]||item.name.replaceAll("_", " ")}</span>
-      <span className="tool-activity-target" title={item.target}>{item.target}</span>
-      {item.status === "started" ? <LoaderCircle className="tool-activity-spinner" aria-label="Running"/> : item.status === "failed" ? <CircleAlert aria-label="Failed"/> : item.status === "stopped" ? <X aria-label="Stopped"/> : <Check aria-label="Completed"/>}
-    </div>)}</div>
+    <div className="tool-activity-list" aria-live="polite">{items.map(item => <details className="tool-activity-item" key={item.call_id}>
+      <summary className="tool-activity-row" title={`${item.name}: ${item.target} (${item.status})`}>
+        {item.name === "get_current_datetime" ? <Clock3/> : item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" || item.name === "search_conversations" ? <Search/> : <FileText/>}
+        {item.status === "started" ? <LoaderCircle className="tool-activity-spinner" aria-label="Running"/> : item.status === "failed" ? <CircleAlert aria-label="Failed"/> : item.status === "stopped" ? <X aria-label="Stopped"/> : <Check aria-label="Completed"/>}
+        <span className="tool-activity-name">{toolLabels[item.name]||item.name.replaceAll("_", " ")}</span>
+        <span className="tool-activity-target" title={item.target}>{item.target}</span>
+      </summary>
+      <div className="tool-activity-details">
+        {Object.entries(item.arguments||{}).map(([key,value])=><div key={key}><span>{key.replaceAll("_", " ")}</span><code>{String(value)}</code></div>)}
+        {item.summary&&<p>{item.summary}</p>}
+        {item.error&&<p className="tool-activity-error">{item.error}</p>}
+        {!item.summary&&!item.error&&item.status==="started"&&<p>Running…</p>}
+      </div>
+    </details>)}</div>
   </details>;
 }

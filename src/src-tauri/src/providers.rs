@@ -101,6 +101,9 @@ struct ToolActivity {
     name: String,
     target: String,
     status: String,
+    arguments: Value,
+    summary: Option<String>,
+    error: Option<String>,
 }
 
 struct CompletionResult {
@@ -321,6 +324,9 @@ fn tool_allowed(name: &str, access: &ToolAccess<'_>) -> bool {
 
 fn tool_target(name: &str, arguments: &Value) -> String {
     if name == "get_current_datetime" { return "Computer clock".into(); }
+    if name == "read_web_page" {
+        return arguments.get("url").and_then(Value::as_str).map(display_web_url).unwrap_or_else(|| "Unknown target".into());
+    }
     if name == "list_files" {
         let path = arguments.get("path").and_then(Value::as_str).filter(|value| !value.is_empty()).unwrap_or("Workspace root");
         return match arguments.get("pattern").and_then(Value::as_str).filter(|value| !value.is_empty()) {
@@ -331,11 +337,71 @@ fn tool_target(name: &str, arguments: &Value) -> String {
     let field = match name {
         "read_file" => "path",
         "search_files" | "search_conversations" | "web_search" => "query",
-        "read_web_page" => "url",
         _ => return String::new(),
     };
     arguments.get(field).and_then(Value::as_str).filter(|value| !value.is_empty())
         .unwrap_or("Unknown target").to_owned()
+}
+
+fn display_tool_arguments(name: &str, arguments: &Value) -> Value {
+    let fields: &[&str] = match name {
+        "list_files" => &["path", "pattern", "offset", "limit"],
+        "read_file" => &["path", "start_line", "end_line", "start_column"],
+        "search_files" => &["query", "path", "offset", "limit"],
+        "search_conversations" => &["query", "offset", "limit"],
+        "web_search" => &["query"],
+        "read_web_page" => &["url", "offset", "limit"],
+        _ => &[],
+    };
+    let mut visible = serde_json::Map::new();
+    for field in fields {
+        let Some(value) = arguments.get(*field) else { continue; };
+        let safe = match value {
+            Value::String(value) => {
+                let value = if *field == "url" { display_web_url(value) } else { value.clone() };
+                Value::String(short_display_text(&value, 200))
+            },
+            Value::Number(_) | Value::Bool(_) => value.clone(),
+            _ => continue,
+        };
+        visible.insert((*field).to_owned(), safe);
+    }
+    Value::Object(visible)
+}
+
+fn short_display_text(value: &str, limit: usize) -> String {
+    let single_line = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut result: String = single_line.chars().take(limit).collect();
+    if single_line.chars().count() > limit { result.push('…'); }
+    result
+}
+
+fn display_web_url(value: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(value) else { return "Invalid URL".into(); };
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    url.set_fragment(None);
+    url.to_string()
+}
+
+fn tool_result_summary(name: &str, result: &str) -> String {
+    let parsed: Value = match serde_json::from_str(result) { Ok(parsed) => parsed, Err(_) => {
+        return if name == "web_search" {
+            let count = result.split("\n\n").filter(|item| !item.trim().is_empty()).count();
+            format!("{count} web results")
+        } else { "Completed".into() };
+    } };
+    let number = |field: &str| parsed.get(field).and_then(Value::as_u64).unwrap_or(0);
+    match name {
+        "get_current_datetime" => parsed.get("local_datetime").and_then(Value::as_str).map(|value| format!("Local time: {}", short_display_text(value, 60))).unwrap_or_else(|| "Current time retrieved".into()),
+        "list_files" => format!("{} of {} matching entries{}", number("returned"), number("total_matches"), if parsed["next_offset"].is_null() { "" } else { " · more available" }),
+        "read_file" => format!("{} lines returned · {} total{}", parsed["lines"].as_array().map_or(0, Vec::len), number("total_lines"), if parsed["next_line"].is_null() { "" } else { " · more available" }),
+        "search_files" => format!("{} matches · {} shown{}", number("total_matches"), number("returned"), if parsed["next_offset"].is_null() { "" } else { " · more available" }),
+        "search_conversations" => format!("{} conversations · {} shown{}", number("total_conversations"), number("returned"), if parsed["next_offset"].is_null() { "" } else { " · more available" }),
+        "read_web_page" => format!("{} of {} characters{}", parsed["content"].as_str().map_or(0, |value| value.chars().count()), number("total_chars"), if parsed["next_offset"].is_null() { "" } else { " · more available" }),
+        _ => "Completed".into(),
+    }
 }
 
 // Some models print a tool invocation as JSON instead of emitting a native tool call.
@@ -605,19 +671,24 @@ async fn stream_completion<R: tauri::Runtime>(
         request = request.append_message(assistant_tool_turn.unwrap_or_else(|| ChatMessage::from(calls.clone())));
         for call in calls {
             let target = tool_target(&call.fn_name, &call.fn_arguments);
-            let activity = |status: &str| ToolActivity { conversation_id: event_id.into(), workspace_root: access.root.to_string_lossy().into_owned(), message_id: message_id.into(), call_id: call.call_id.clone(), name: call.fn_name.clone(), target: target.clone(), status: status.into() };
-            let _ = app.emit("tool-activity", activity("started"));
+            let arguments = display_tool_arguments(&call.fn_name, &call.fn_arguments);
+            let activity = |status: &str, summary: Option<String>, error: Option<String>| ToolActivity { conversation_id: event_id.into(), workspace_root: access.root.to_string_lossy().into_owned(), message_id: message_id.into(), call_id: call.call_id.clone(), name: call.fn_name.clone(), target: target.clone(), status: status.into(), arguments: arguments.clone(), summary, error };
+            let _ = app.emit("tool-activity", activity("started", None, None));
             let result = tokio::select! {
                 result = async {
                     if !tool_allowed(&call.fn_name, access) { Err("This tool is disabled for this chat.".into()) }
                     else { tools::execute(&call.fn_name, &call.fn_arguments, access.root, access.brave_key).await }
                 } => result,
                 _ = stop.changed() => {
-                    let _ = app.emit("tool-activity", activity("stopped"));
+                    let _ = app.emit("tool-activity", activity("stopped", None, Some("Stopped by the user.".into())));
                     return Err("Generation stopped while using a tool.".into());
                 },
             };
-            let _ = app.emit("tool-activity", activity(if result.is_ok() { "completed" } else { "failed" }));
+            let (status, summary, error) = match &result {
+                Ok(value) => ("completed", Some(tool_result_summary(&call.fn_name, value)), None),
+                Err(value) => ("failed", None, Some(short_display_text(value, 400))),
+            };
+            let _ = app.emit("tool-activity", activity(status, summary, error));
             let value = match result { Ok(text) => text, Err(error) => serde_json::json!({"error":error}).to_string() };
             let value = value.chars().take(remaining_tool_chars).collect::<String>();
             remaining_tool_chars -= value.chars().count();
@@ -1082,9 +1153,28 @@ mod tests {
         assert!(!tool_allowed("get_current_datetime", &disabled));
         assert_eq!(tool_target("list_files", &serde_json::json!({})), "Workspace root");
         assert_eq!(tool_target("list_files", &serde_json::json!({"path":"Research","pattern":"*.md"})), "Research · *.md");
-        assert_eq!(tool_target("read_web_page", &serde_json::json!({"url":"https://example.com"})), "https://example.com");
+        assert_eq!(tool_target("read_web_page", &serde_json::json!({"url":"https://example.com"})), "https://example.com/");
         assert_eq!(tool_target("get_current_datetime", &serde_json::json!({})), "Computer clock");
         assert_eq!(tool_target("search_conversations", &serde_json::json!({"query":"Buffett"})), "Buffett");
+        assert_eq!(tool_target("read_web_page", &serde_json::json!({"url":"https://user:secret@example.com/private?token=hidden#part"})), "https://example.com/private");
+    }
+    #[test]
+    fn tool_activity_arguments_are_allowlisted_and_bounded() {
+        let visible = display_tool_arguments("web_search", &serde_json::json!({"query":"Buffett letters","api_key":"private"}));
+        assert_eq!(visible, serde_json::json!({"query":"Buffett letters"}));
+        let page = display_tool_arguments("read_web_page", &serde_json::json!({"url":"https://user:secret@example.com/private?token=hidden#part","offset":12000,"unused":"private"}));
+        assert_eq!(page, serde_json::json!({"url":"https://example.com/private","offset":12000}));
+        let long = display_tool_arguments("search_files", &serde_json::json!({"query":"x".repeat(500)}));
+        assert!(long["query"].as_str().unwrap().chars().count() <= 201);
+    }
+    #[test]
+    fn tool_activity_summaries_report_counts_without_raw_content() {
+        let files = serde_json::json!({"returned":2,"total_matches":5,"next_offset":2,"entries":[{"path":"private.md"}]}).to_string();
+        assert_eq!(tool_result_summary("list_files", &files), "2 of 5 matching entries · more available");
+        let page = serde_json::json!({"content":"long private content","total_chars":100,"next_offset":20}).to_string();
+        assert_eq!(tool_result_summary("read_web_page", &page), "20 of 100 characters · more available");
+        assert!(!tool_result_summary("read_web_page", &page).contains("private content"));
+        assert_eq!(tool_result_summary("web_search", "Title\nhttps://example.com\nSnippet"), "1 web results");
     }
 
     #[test]
