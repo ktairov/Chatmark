@@ -15,8 +15,9 @@ use std::{
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
+const MAX_WEB_RESULT_CHARS: usize = 48_000;
 const MAX_PAGE_BYTES: usize = 1_000_000;
-const MAX_WEB_PAGE_CHARS: usize = 12_000;
+const MAX_WEB_PAGE_CHARS: usize = 32_000;
 const MAX_READ_LINES: usize = 100;
 const MAX_READ_CHARS: usize = 12_000;
 const MAX_SEARCH_FILES: usize = 10_000;
@@ -53,7 +54,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("delete_file").with_description("Delete one file only under the isolated outputs/ folder. Does not delete folders or any other workspace files.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Virtual path starting with outputs/"}},"required":["path"],"additionalProperties":false})));
     }
     if web_enabled {
-        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) HTML or plain text page as readable Markdown with absolute links. Long pages are paged rather than truncated: call again with next_offset to continue. Use a returned link URL to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":12000,"description":"Maximum Markdown characters to return; defaults to 12000"}},"required":["url"],"additionalProperties":false})));
+        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) HTML or plain text page as readable Markdown with absolute links. Long pages are paged rather than truncated: call again with next_offset to continue. Use a returned link URL to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
     }
     if web_enabled && include_web_search {
         tools.push(Tool::new("web_search").with_description("Search the public web using Brave Search. Returns up to five temporary results.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
@@ -562,7 +563,7 @@ fn web_page_result(url: &Url, markdown: &str, offset: usize, limit: usize) -> Re
         let content: String = characters[offset..end].iter().collect();
         let next_offset = (end < total_chars).then_some(end);
         let result = json!({"url":url.as_str(),"offset":offset,"total_chars":total_chars,"next_offset":next_offset,"content":content}).to_string();
-        if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
+        if result.chars().count() <= MAX_WEB_RESULT_CHARS { return Ok(result); }
         if end == offset { return Err("Web page metadata exceeds the output limit.".into()); }
         end = end.saturating_sub(1024).max(offset);
     }
@@ -991,13 +992,34 @@ mod tests {
         let mut restored = String::new();
         loop {
             let raw = web_page_result(&url, &escaped, offset, MAX_WEB_PAGE_CHARS).unwrap();
-            assert!(raw.chars().count() <= MAX_RESULT_CHARS);
+            assert!(raw.chars().count() <= MAX_WEB_RESULT_CHARS);
             let result: Value = serde_json::from_str(&raw).unwrap();
             restored.push_str(result["content"].as_str().unwrap());
             let Some(next) = result["next_offset"].as_u64() else { break; };
             offset = next as usize;
         }
         assert_eq!(restored, escaped);
+    }
+    #[test]
+    fn a_long_web_page_fits_in_three_default_sized_results() {
+        let url = Url::parse("https://example.com/long").unwrap();
+        let markdown = "A".repeat(95_019);
+        let mut offset = 0;
+        let mut pages = 0;
+        let mut restored = String::new();
+        loop {
+            let raw = web_page_result(&url, &markdown, offset, MAX_WEB_PAGE_CHARS).unwrap();
+            assert!(raw.chars().count() <= MAX_WEB_RESULT_CHARS);
+            let result: Value = serde_json::from_str(&raw).unwrap();
+            restored.push_str(result["content"].as_str().unwrap());
+            pages += 1;
+            match result["next_offset"].as_u64() {
+                Some(next) => offset = next as usize,
+                None => break,
+            }
+        }
+        assert_eq!(pages, 3);
+        assert_eq!(restored, markdown);
     }
     #[tokio::test]
     #[ignore = "Requires a public web request."]
