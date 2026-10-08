@@ -22,6 +22,7 @@ const MAX_READ_CHARS: usize = 12_000;
 const MAX_SEARCH_FILES: usize = 10_000;
 const MAX_SEARCH_BYTES: u64 = 64_000_000;
 const MAX_LIST_ENTRIES: usize = 50_000;
+const OUTPUTS_PREFIX: &str = "outputs";
 const DEFAULT_WORKSPACE_CONTEXT: &str = include_str!("../prompts/chatmark.md");
 
 pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
@@ -44,10 +45,12 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("get_current_datetime").with_description("Get the current date and time from this computer, including local UTC offset and UTC time. Use for questions about today, now, or relative dates instead of guessing.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
-        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with sizes and computer-local creation/modification dates (YYYY-MM-DD HH:MM:SS with UTC offset). Optional case-insensitive glob pattern filters workspace-relative paths before paging; * and ? match within one path segment, ** crosses folders. A pattern without / matches names in any folder. Results are sorted by path, not size. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
+        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with sizes and computer-local dates. Use path outputs to list generated files in the isolated output folder. Optional case-insensitive glob pattern filters paths before paging; * and ? match within one path segment, ** crosses folders. A pattern without / matches names in any folder. Results are sorted by path, not size. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs for generated files"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
         tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace. Defaults to the first 100 lines. Use next_line and next_column from the result to continue; start_column also resumes a very long line.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
         tools.push(Tool::new("search_files").with_description("Search for a literal case-insensitive string in workspace UTF-8 files. Returns an exact total match count and a page of path/line/snippet results. Continue with next_offset; use path to narrow a large workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("search_conversations").with_description("Find Chatmark conversations by title, tags, and visible message content. Returns ranked conversations with exact workspace-relative Markdown paths and short message snippets. Archived paths cannot be opened with read_file. For encrypted conversations, searches only the public title, never tags or messages. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("write_file").with_description("Create or overwrite a UTF-8 text file only under the isolated outputs/ folder. Nested output folders are created automatically. Cannot write conversations or other .chatmark internal files. Returns the written path and byte count.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Virtual path starting with outputs/, e.g. outputs/research/article.md"},"content":{"type":"string","description":"Complete UTF-8 file content; replaces any existing file"}},"required":["path","content"],"additionalProperties":false})));
+        tools.push(Tool::new("delete_file").with_description("Delete one file only under the isolated outputs/ folder. Does not delete folders or any other workspace files.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Virtual path starting with outputs/"}},"required":["path"],"additionalProperties":false})));
     }
     if web_enabled {
         tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) HTML or plain text page as readable Markdown with absolute links. Long pages are paged rather than truncated: call again with next_offset to continue. Use a returned link URL to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":12000,"description":"Maximum Markdown characters to return; defaults to 12000"}},"required":["url"],"additionalProperties":false})));
@@ -99,7 +102,77 @@ fn current_datetime() -> String {
     }).to_string()
 }
 
+fn outputs_root(root: &Path, create: bool) -> Result<PathBuf, String> {
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let mut current = canonical_root.clone();
+    for name in [".chatmark", OUTPUTS_PREFIX] {
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {},
+            Ok(_) => return Err("The outputs folder must not be a symlink or file.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
+                fs::create_dir(&current).map_err(|error| error.to_string())?;
+            },
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    let canonical = current.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&canonical_root) { return Err("Output path escapes the workspace.".into()); }
+    Ok(canonical)
+}
+
+fn outputs_missing(root: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(root.join(".chatmark").join(OUTPUTS_PREFIX)) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn output_path(root: &Path, relative: &str, create_parents: bool) -> Result<PathBuf, String> {
+    if relative.len() > 512 { return Err("Output path is too long.".into()); }
+    let mut components = Path::new(relative).components();
+    if components.next() != Some(Component::Normal(std::ffi::OsStr::new(OUTPUTS_PREFIX))) {
+        return Err("Use a path inside outputs/.".into());
+    }
+    let parts: Vec<_> = components.collect();
+    if parts.len() > 8 || parts.iter().any(|part| !matches!(part, Component::Normal(name) if !name.to_string_lossy().starts_with('.'))) {
+        return Err("Use a non-hidden relative path inside outputs/.".into());
+    }
+    let output_root = outputs_root(root, create_parents)?;
+    let mut current = output_root.clone();
+    for (index, part) in parts.iter().enumerate() {
+        let Component::Normal(name) = part else { unreachable!() };
+        current.push(name);
+        let is_last = index + 1 == parts.len();
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Err("Symlinks are not available to output tools.".into()),
+            Ok(metadata) if !is_last && !metadata.is_dir() => return Err("An output path component is not a folder.".into()),
+            Ok(_) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create_parents => {
+                if !is_last { fs::create_dir(&current).map_err(|error| error.to_string())?; }
+            },
+            Err(error) => return Err(error.to_string()),
+        }
+        if current.exists() && !current.canonicalize().map_err(|error| error.to_string())?.starts_with(&output_root) {
+            return Err("Output path escapes the outputs folder.".into());
+        }
+    }
+    Ok(current)
+}
+
+fn visible_path(root: &Path, path: &Path) -> Result<String, String> {
+    let output = root.join(".chatmark").join(OUTPUTS_PREFIX);
+    if let Ok(relative) = path.strip_prefix(&output) {
+        return Ok(Path::new(OUTPUTS_PREFIX).join(relative).to_string_lossy().into_owned());
+    }
+    path.strip_prefix(root).map(|relative| relative.to_string_lossy().into_owned()).map_err(|error| error.to_string())
+}
+
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    if relative == OUTPUTS_PREFIX || relative.starts_with("outputs/") {
+        return output_path(root, relative, false);
+    }
     let path = Path::new(relative);
     if path
         .components()
@@ -136,6 +209,24 @@ fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
+fn write_file(root: &Path, path: &str, content: &str) -> Result<String, String> {
+    if content.len() > MAX_FILE_BYTES as usize { return Err("Output file exceeds the 1 MB limit.".into()); }
+    let target = output_path(root, path, true)?;
+    if target == outputs_root(root, false)? || target.is_dir() { return Err("Provide an output file path, not a folder.".into()); }
+    let overwritten = target.exists();
+    crate::conversations::atomic_write(&target, content)?;
+    Ok(json!({"path":path,"bytes_written":content.len(),"overwritten":overwritten}).to_string())
+}
+
+fn delete_file(root: &Path, path: &str) -> Result<String, String> {
+    let target = output_path(root, path, false)?;
+    if !fs::symlink_metadata(&target).map_err(|error| error.to_string())?.is_file() {
+        return Err("Only output files can be deleted.".into());
+    }
+    fs::remove_file(&target).map_err(|error| error.to_string())?;
+    Ok(json!({"path":path,"deleted":true}).to_string())
+}
+
 fn glob_pattern(pattern: Option<&str>) -> Result<Option<(Regex, bool)>, String> {
     let Some(pattern) = pattern.filter(|pattern| !pattern.is_empty()) else { return Ok(None); };
     if pattern.chars().count() > 200 || pattern.starts_with('/') {
@@ -166,11 +257,14 @@ fn glob_pattern(pattern: Option<&str>) -> Result<Option<(Regex, bool)>, String> 
 }
 
 fn list_files(root: &Path, path: &str, pattern: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+    let matcher = glob_pattern(pattern)?;
+    if path == OUTPUTS_PREFIX && outputs_missing(root)? {
+        return Ok(json!({"path":path,"pattern":pattern,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"entries":[]}).to_string());
+    }
     let directory = safe_path(root, path)?;
     if !directory.is_dir() {
         return Err("Path is not a folder.".into());
     }
-    let matcher = glob_pattern(pattern)?;
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut entries = Vec::new();
     let mut pending = vec![directory];
@@ -181,16 +275,15 @@ fn list_files(root: &Path, path: &str, pattern: Option<&str>, offset: usize, lim
             let path = entry.path();
             let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
             if metadata.file_type().is_symlink() { continue; }
-            let relative = path.strip_prefix(&canonical_root).map_err(|error| error.to_string())?;
-            let label = relative.to_string_lossy();
+            let label = visible_path(&canonical_root, &path)?;
             let name = entry.file_name();
-            let candidate = if matcher.as_ref().is_some_and(|(_, full_path)| *full_path) { label.as_ref() } else { name.to_str().unwrap_or_default() };
+            let candidate = if matcher.as_ref().is_some_and(|(_, full_path)| *full_path) { label.as_str() } else { name.to_str().unwrap_or_default() };
             let matches = matcher.as_ref().is_none_or(|(pattern, _)| pattern.is_match(candidate));
             if metadata.is_dir() {
-                if matches { entries.push((label.to_string(), json!({"type":"folder","path":format!("{label}/"),"size_bytes":null,"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
+                if matches { entries.push((label.clone(), json!({"type":"folder","path":format!("{label}/"),"size_bytes":null,"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
                 pending.push(path);
             } else if metadata.is_file() {
-                if matches { entries.push((label.to_string(), json!({"type":"file","path":label,"size_bytes":metadata.len(),"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
+                if matches { entries.push((label.clone(), json!({"type":"file","path":label,"size_bytes":metadata.len(),"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
             }
             if entries.len() > MAX_LIST_ENTRIES { return Err(format!("Listing exceeds {MAX_LIST_ENTRIES} matching entries. Narrow path or pattern and retry.")); }
         }
@@ -287,6 +380,9 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
     if query.is_empty() || query.len() > 200 {
         return Err("Search query must contain 1–200 characters.".into());
     }
+    if scope == OUTPUTS_PREFIX && outputs_missing(root)? {
+        return Ok(json!({"query":query,"path":scope,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"searched_files":0,"skipped_large_files":0,"skipped_non_utf8_files":0,"skipped_encrypted_files":0,"complete":true,"matches":[]}).to_string());
+    }
     let scope_path = safe_path(root, scope)?;
     let mut stack = if scope_path.is_dir() { vec![scope_path] } else if scope_path.is_file() { vec![] } else { return Err("Search path must be a file or folder.".into()) };
     let mut files = if stack.is_empty() { vec![safe_path(root, scope)?] } else { Vec::new() };
@@ -340,13 +436,13 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
                 let folded = line.to_lowercase();
                 if let Some(match_byte) = folded.find(&needle) {
                     if total_matches >= offset && matches.len() < limit {
-                        let relative = path.strip_prefix(&canonical_root).map_err(|error| error.to_string())?;
+                        let relative = visible_path(&canonical_root, &path)?;
                         let match_character = folded[..match_byte].chars().count();
                         let snippet_start = match_character.saturating_sub(20);
                         let mut snippet: String = line.chars().skip(snippet_start).take(240).collect();
                         if snippet_start > 0 { snippet.insert(0, '…'); }
                         if line.chars().count() > snippet_start + 240 { snippet.push('…'); }
-                        matches.push(json!({"path":relative.to_string_lossy(),"line":index + 1,"snippet":snippet}));
+                        matches.push(json!({"path":relative,"line":index + 1,"snippet":snippet}));
                     }
                     total_matches += 1;
                 }
@@ -614,6 +710,8 @@ pub(crate) async fn execute(
             let limit = usize_argument(args, "limit", 10, 1, 20)?;
             crate::conversations::search_for_tool(root, argument(args, "query")?, offset, limit)
         },
+        "write_file" => write_file(root, argument(args, "path")?, argument(args, "content")?),
+        "delete_file" => delete_file(root, argument(args, "path")?),
         "web_search" => web_search(argument(args, "query")?, brave_key).await,
         "read_web_page" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
@@ -641,10 +739,10 @@ mod tests {
     #[test]
     fn current_datetime_is_offered_with_either_tool_toggle() {
         assert!(definitions(false, false, false).is_empty());
-        assert_eq!(definitions(true, false, true).len(), 5);
+        assert_eq!(definitions(true, false, true).len(), 7);
         assert_eq!(definitions(false, true, false).len(), 2);
         assert_eq!(definitions(false, true, true).len(), 3);
-        assert_eq!(definitions(true, true, true).len(), 7);
+        assert_eq!(definitions(true, true, true).len(), 9);
         assert!(!definitions(false, true, false).iter().any(|tool| tool.name.as_str() == "web_search"));
         assert!(definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "web_search"));
         for (files, web) in [(true, false), (false, true), (true, true)] {
@@ -683,6 +781,54 @@ mod tests {
         let search: Value = serde_json::from_str(&search_files(root.path(), "two", "", 0, 20).unwrap()).unwrap();
         assert_eq!(search["matches"][0]["path"], "note.md");
         assert_eq!(search["matches"][0]["line"], 2);
+    }
+    #[test]
+    fn output_tools_create_nested_files_overwrite_and_delete_only_inside_outputs() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("conversation.md"), "conversation").unwrap();
+        let empty_listing: Value = serde_json::from_str(&list_files(root.path(), "outputs", None, 0, 20).unwrap()).unwrap();
+        assert_eq!(empty_listing["total_matches"], 0);
+        let empty_search: Value = serde_json::from_str(&search_files(root.path(), "missing", "outputs", 0, 20).unwrap()).unwrap();
+        assert_eq!(empty_search["total_matches"], 0);
+        assert!(!root.path().join(".chatmark/outputs").exists());
+        let first: Value = serde_json::from_str(&write_file(root.path(), "outputs/research/article.md", "First draft").unwrap()).unwrap();
+        assert_eq!(first["overwritten"], false);
+        assert_eq!(first["bytes_written"], 11);
+        assert_eq!(fs::read_to_string(root.path().join(".chatmark/outputs/research/article.md")).unwrap(), "First draft");
+        let second: Value = serde_json::from_str(&write_file(root.path(), "outputs/research/article.md", "Revised article").unwrap()).unwrap();
+        assert_eq!(second["overwritten"], true);
+        let listing: Value = serde_json::from_str(&list_files(root.path(), "outputs", Some("*.md"), 0, 20).unwrap()).unwrap();
+        assert_eq!(listing["total_matches"], 1);
+        assert_eq!(listing["entries"][0]["path"], "outputs/research/article.md");
+        let found: Value = serde_json::from_str(&search_files(root.path(), "Revised", "outputs", 0, 20).unwrap()).unwrap();
+        assert_eq!(found["matches"][0]["path"], "outputs/research/article.md");
+        let read: Value = serde_json::from_str(&read_file(root.path(), "outputs/research/article.md", 1, None, 1).unwrap()).unwrap();
+        assert_eq!(read["lines"][0]["text"], "Revised article");
+        assert!(write_file(root.path(), "conversation.md", "changed").is_err());
+        assert!(write_file(root.path(), "outputs/../conversation.md", "changed").is_err());
+        assert!(write_file(root.path(), ".chatmark/chatmark.md", "changed").is_err());
+        assert!(write_file(root.path(), "outputs/.hidden.md", "changed").is_err());
+        assert!(delete_file(root.path(), "conversation.md").is_err());
+        assert!(delete_file(root.path(), "outputs/research").is_err());
+        assert_eq!(fs::read_to_string(root.path().join("conversation.md")).unwrap(), "conversation");
+        let deleted: Value = serde_json::from_str(&delete_file(root.path(), "outputs/research/article.md").unwrap()).unwrap();
+        assert_eq!(deleted["deleted"], true);
+        assert!(!root.path().join(".chatmark/outputs/research/article.md").exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn output_tools_reject_symlinked_folders_and_files() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write_file(root.path(), "outputs/safe.md", "safe").unwrap();
+        fs::write(outside.path().join("outside.md"), "outside").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join(".chatmark/outputs/escape")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("outside.md"), root.path().join(".chatmark/outputs/link.md")).unwrap();
+        assert!(write_file(root.path(), "outputs/escape/new.md", "bad").is_err());
+        assert!(write_file(root.path(), "outputs/link.md", "bad").is_err());
+        assert!(delete_file(root.path(), "outputs/link.md").is_err());
+        assert!(read_file(root.path(), "outputs/link.md", 1, None, 1).is_err());
+        assert_eq!(fs::read_to_string(outside.path().join("outside.md")).unwrap(), "outside");
     }
     #[test]
     fn search_files_pages_all_matching_lines_after_the_old_limits() {

@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Clock3, FileText, Globe2, LoaderCircle, Search, Wrench, X } from "lucide-react";
+import { Check, CircleAlert, Clock3, FileText, Globe2, LoaderCircle, Pencil, Search, Trash2, Wrench, X } from "lucide-react";
 import type { ToolActivity } from "./api";
 import "./tool-activity.css";
 
@@ -10,6 +10,8 @@ const toolLabels:Record<string,string>={
   search_conversations:"Search conversations",
   web_search:"Web search",
   read_web_page:"Read page",
+  write_file:"Write file",
+  delete_file:"Delete file",
 };
 
 export function ToolActivityList({items,active=false}:{items:ToolActivity[];active?:boolean}) {
@@ -19,7 +21,7 @@ export function ToolActivityList({items,active=false}:{items:ToolActivity[];acti
     <summary><Wrench/><span>Tools</span><span className="tool-activity-count">{items.length}</span>{running&&<LoaderCircle className="tool-activity-spinner" aria-label="Running"/>}</summary>
     <div className="tool-activity-list" aria-live="polite">{items.map(item => <details className="tool-activity-item" key={item.call_id}>
       <summary className="tool-activity-row" title={`${item.name}: ${item.target} (${item.status})`}>
-        {item.name === "get_current_datetime" ? <Clock3/> : item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" || item.name === "search_conversations" ? <Search/> : <FileText/>}
+        {item.name === "get_current_datetime" ? <Clock3/> : item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" || item.name === "search_conversations" ? <Search/> : item.name === "write_file" ? <Pencil/> : item.name === "delete_file" ? <Trash2/> : <FileText/>}
         {item.status === "started" ? <LoaderCircle className="tool-activity-spinner" aria-label="Running"/> : item.status === "failed" ? <CircleAlert aria-label="Failed"/> : item.status === "stopped" ? <X aria-label="Stopped"/> : <Check aria-label="Completed"/>}
         <span className="tool-activity-name">{toolLabels[item.name]||item.name.replaceAll("_", " ")}</span>
         <span className="tool-activity-target" title={item.target}>{item.target}</span>
