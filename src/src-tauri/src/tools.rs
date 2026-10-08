@@ -44,6 +44,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})));
         tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace. Defaults to the first 100 lines. Use next_line and next_column from the result to continue; start_column also resumes a very long line.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
         tools.push(Tool::new("search_files").with_description("Search for a literal case-insensitive string in workspace UTF-8 files. Returns an exact total match count and a page of path/line/snippet results. Continue with next_offset; use path to narrow a large workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("search_conversations").with_description("Find Chatmark conversations by title, tags, and visible message content. Returns ranked conversations with exact workspace-relative Markdown paths and short message snippets. Archived paths cannot be opened with read_file. For encrypted conversations, searches only the public title, never tags or messages. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
     }
     if web_enabled {
         tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return readable Markdown with absolute links. Use a returned link URL in another read_web_page call to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})));
@@ -185,6 +186,9 @@ fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>
     }
     let text =
         fs::read_to_string(file).map_err(|_| "Only UTF-8 text files can be read.".to_string())?;
+    if crate::conversations::parse_meta(&text).is_ok_and(|meta| meta.encrypted) {
+        return Err("Encrypted conversations cannot be read by file tools. Search their public title with search_conversations.".into());
+    }
     let source_lines: Vec<_> = text.lines().collect();
     let total_lines = source_lines.len();
     let mut lines = Vec::new();
@@ -276,6 +280,7 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
     let mut searched_files = 0;
     let mut skipped_large_files = 0;
     let mut skipped_non_utf8_files = 0;
+    let mut skipped_encrypted_files = 0;
     let mut matches = Vec::new();
     for path in files {
             let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
@@ -288,6 +293,10 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
                 skipped_non_utf8_files += 1;
                 continue;
             };
+            if crate::conversations::parse_meta(&content).is_ok_and(|meta| meta.encrypted) {
+                skipped_encrypted_files += 1;
+                continue;
+            }
             searched_files += 1;
             for (index, line) in content.lines().enumerate() {
                 let folded = line.to_lowercase();
@@ -307,7 +316,7 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
     }
     loop {
         let next_offset = (offset + matches.len() < total_matches).then_some(offset + matches.len());
-        let result = json!({"query":query,"path":scope,"offset":offset,"returned":matches.len(),"total_matches":total_matches,"next_offset":next_offset,"searched_files":searched_files,"skipped_large_files":skipped_large_files,"skipped_non_utf8_files":skipped_non_utf8_files,"complete":skipped_large_files==0&&skipped_non_utf8_files==0,"matches":matches}).to_string();
+        let result = json!({"query":query,"path":scope,"offset":offset,"returned":matches.len(),"total_matches":total_matches,"next_offset":next_offset,"searched_files":searched_files,"skipped_large_files":skipped_large_files,"skipped_non_utf8_files":skipped_non_utf8_files,"skipped_encrypted_files":skipped_encrypted_files,"complete":skipped_large_files==0&&skipped_non_utf8_files==0&&skipped_encrypted_files==0,"matches":matches}).to_string();
         if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
         if matches.pop().is_none() { return Err("Search result metadata exceeds the output limit.".into()); }
     }
@@ -543,6 +552,11 @@ pub(crate) async fn execute(
             let limit = usize_argument(args, "limit", 20, 1, 40)?;
             search_files(root, argument(args, "query")?, args.get("path").and_then(Value::as_str).unwrap_or(""), offset, limit)
         },
+        "search_conversations" => {
+            let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
+            let limit = usize_argument(args, "limit", 10, 1, 20)?;
+            crate::conversations::search_for_tool(root, argument(args, "query")?, offset, limit)
+        },
         "web_search" => web_search(argument(args, "query")?, brave_key).await,
         "read_web_page" => read_web_page(argument(args, "url")?).await,
         _ => Err("Unknown tool.".into()),
@@ -566,10 +580,10 @@ mod tests {
     #[test]
     fn current_datetime_is_offered_with_either_tool_toggle() {
         assert!(definitions(false, false, false).is_empty());
-        assert_eq!(definitions(true, false, true).len(), 4);
+        assert_eq!(definitions(true, false, true).len(), 5);
         assert_eq!(definitions(false, true, false).len(), 2);
         assert_eq!(definitions(false, true, true).len(), 3);
-        assert_eq!(definitions(true, true, true).len(), 6);
+        assert_eq!(definitions(true, true, true).len(), 7);
         assert!(!definitions(false, true, false).iter().any(|tool| tool.name.as_str() == "web_search"));
         assert!(definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "web_search"));
         for (files, web) in [(true, false), (false, true), (true, true)] {
@@ -654,6 +668,17 @@ mod tests {
         let result: Value = serde_json::from_str(&search_files(root.path(), "needle", "", 0, 20).unwrap()).unwrap();
         assert_eq!(result["total_matches"], 1);
         assert!(result["matches"][0]["snippet"].as_str().unwrap().contains("needle"));
+    }
+    #[test]
+    fn raw_file_tools_do_not_expose_encrypted_conversation_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let markdown = "---\nchatmark_version: 1\nid: encrypted-chat\ntitle: Public title\ncreated_at: 2026-10-01T09:00:00Z\nupdated_at: 2026-10-01T09:00:00Z\nencrypted: true\ntags:\n  - private-keyword\n---\nciphertext";
+        fs::write(root.path().join("encrypted.md"), markdown).unwrap();
+        assert!(read_file(root.path(), "encrypted.md", 1, None, 1).is_err());
+        let result: Value = serde_json::from_str(&search_files(root.path(), "private-keyword", "", 0, 20).unwrap()).unwrap();
+        assert_eq!(result["total_matches"], 0);
+        assert_eq!(result["skipped_encrypted_files"], 1);
+        assert_eq!(result["complete"], false);
     }
     #[test]
     fn file_listing_keeps_path_order_and_exposes_size_and_timestamps() {

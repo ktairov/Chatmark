@@ -1,9 +1,10 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     fs,
-    io::Write,
+    io::{BufRead, Write},
     path::{Path, PathBuf},
 };
 use tauri::State;
@@ -406,6 +407,7 @@ fn collect_markdown_files(directory: &Path, result: &mut Vec<PathBuf>) -> Result
     }
     for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
+        if path.symlink_metadata().map_err(|e| e.to_string())?.file_type().is_symlink() { continue; }
         if path.is_dir() {
             collect_markdown_files(&path, result)?;
         } else if path.extension().and_then(|value| value.to_str()) == Some("md") {
@@ -947,6 +949,99 @@ pub(crate) fn search_conversations(
     }
     result.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     Ok(result)
+}
+
+fn tool_search_snippet(content: &str, needle: &str) -> Option<String> {
+    let folded = content.to_lowercase();
+    let match_byte = folded.find(needle)?;
+    let match_character = folded[..match_byte].chars().count();
+    let start = match_character.saturating_sub(40);
+    let mut snippet = content.chars().skip(start).take(240).collect::<String>();
+    snippet = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+    if start > 0 { snippet.insert(0, '…'); }
+    if content.chars().count() > start + 240 { snippet.push('…'); }
+    Some(snippet)
+}
+
+fn tool_search_metadata(path: &Path) -> Result<Option<ConversationMeta>, String> {
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut frontmatter = String::new();
+    for line_number in 0..200 {
+        let mut line = String::new();
+        let read = match reader.read_line(&mut line) { Ok(read) => read, Err(_) => return Ok(None) };
+        if read == 0 { break; }
+        frontmatter.push_str(&line);
+        if frontmatter.len() > 64_000 { break; }
+        if line_number > 0 && line.trim_end() == "---" {
+            return Ok(parse_meta(&frontmatter).ok());
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn search_for_tool(root: &Path, query: &str, offset: usize, limit: usize) -> Result<String, String> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 200 {
+        return Err("Search query must contain 1–200 characters.".into());
+    }
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let needle = query.to_lowercase();
+    let mut results: Vec<(u8, String, Value)> = Vec::new();
+    let mut scanned_conversations = 0;
+    let mut skipped_malformed_bodies = 0;
+    let mut scanned_bytes = 0_u64;
+    for path in files(root)? {
+        if path.symlink_metadata().map_err(|error| error.to_string())?.file_type().is_symlink() { continue; }
+        let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+        if !canonical.starts_with(&canonical_root) { continue; }
+        let Some(meta) = tool_search_metadata(&path)? else { continue; };
+        scanned_conversations += 1;
+        let title_match = meta.title.to_lowercase().contains(&needle);
+        let matched_tags: Vec<_> = if meta.encrypted { Vec::new() } else { meta.tags.iter().filter(|tag| tag.to_lowercase().contains(&needle)).cloned().collect() };
+        let mut message_match_count = 0;
+        let mut message_matches = Vec::new();
+        if !meta.encrypted {
+            let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+            scanned_bytes += size;
+            if scanned_bytes > 100_000_000 { return Err("Conversation search exceeds 100 MB of readable chats. Reduce the workspace and retry.".into()); }
+            let markdown = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+            if let Ok((_, body)) = split_frontmatter(&markdown) {
+                if let Ok(conversation) = parse_body(meta.clone(), body) {
+                    for message in conversation.messages.iter().filter(|message| message.state == MessageState::Active) {
+                        if let Some(snippet) = tool_search_snippet(&message.content, &needle) {
+                            message_match_count += 1;
+                            if message_matches.len() < 3 {
+                                message_matches.push(json!({"message_id":message.id,"role":message.role,"snippet":snippet}));
+                            }
+                        }
+                    }
+                } else { skipped_malformed_bodies += 1; }
+            } else { skipped_malformed_bodies += 1; }
+        }
+        if !title_match && matched_tags.is_empty() && message_match_count == 0 { continue; }
+        let relative = path.strip_prefix(root).map_err(|error| error.to_string())?.to_string_lossy().replace('\\', "/");
+        let mut matched_fields = Vec::new();
+        if title_match { matched_fields.push("title"); }
+        if !matched_tags.is_empty() { matched_fields.push("tags"); }
+        if message_match_count > 0 { matched_fields.push("messages"); }
+        let rank = if title_match { 0 } else if !matched_tags.is_empty() { 1 } else { 2 };
+        let value = if meta.encrypted {
+            json!({"id":meta.id,"path":relative,"title":meta.title,"encrypted":true,"archived":meta.archived,"matched_fields":["title"]})
+        } else {
+            json!({"id":meta.id,"path":relative,"title":meta.title,"encrypted":false,"archived":meta.archived,"matched_fields":matched_fields,"matched_tags":matched_tags,"message_match_count":message_match_count,"message_matches":message_matches})
+        };
+        results.push((rank, relative, value));
+    }
+    results.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    let total_conversations = results.len();
+    let mut page: Vec<_> = results.into_iter().skip(offset).take(limit).map(|(_, _, value)| value).collect();
+    loop {
+        let next_offset = (offset + page.len() < total_conversations).then_some(offset + page.len());
+        let result = json!({"query":query,"offset":offset,"returned":page.len(),"total_conversations":total_conversations,"next_offset":next_offset,"scanned_conversations":scanned_conversations,"skipped_malformed_bodies":skipped_malformed_bodies,"complete":skipped_malformed_bodies==0,"results":page}).to_string();
+        if result.chars().count() <= 24_000 { return Ok(result); }
+        if page.pop().is_none() { return Err("Conversation search metadata exceeds the output limit.".into()); }
+    }
 }
 
 fn delete_tag_from_root(root: &Path, tag: &str) -> Result<Vec<ConversationMeta>, String> {
@@ -1947,6 +2042,74 @@ mod tests {
             }],
             context: ContextSettings::default(),
         }
+    }
+
+    #[test]
+    fn tool_search_finds_conversation_fields_and_paths_without_exposing_encrypted_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Investment")).unwrap();
+        fs::create_dir_all(root.path().join(".chatmark/archive")).unwrap();
+
+        let mut by_title = sample();
+        by_title.meta.id = "title-chat".into();
+        by_title.meta.title = "Warren Buffett notes".into();
+        by_title.meta.tags = vec!["investing".into()];
+        fs::write(root.path().join("Investment/title.md"), render(&by_title).unwrap()).unwrap();
+
+        let mut by_tag = sample();
+        by_tag.meta.id = "tag-chat".into();
+        by_tag.meta.title = "Portfolio notes".into();
+        by_tag.meta.tags = vec!["Buffett".into()];
+        fs::write(root.path().join("tag.md"), render(&by_tag).unwrap()).unwrap();
+
+        let mut by_message = sample();
+        by_message.meta.id = "message-chat".into();
+        by_message.meta.title = "Investment discussion".into();
+        by_message.meta.archived = true;
+        by_message.messages[0].content = format!("{}Buffett emphasizes a margin of safety.", "preface ".repeat(50));
+        fs::write(root.path().join(".chatmark/archive/message.md"), render(&by_message).unwrap()).unwrap();
+
+        let mut encrypted = sample();
+        encrypted.meta.id = "encrypted-chat".into();
+        encrypted.meta.title = "Buffett private chat".into();
+        encrypted.meta.encrypted = true;
+        encrypted.meta.tags = vec!["secret tag".into()];
+        let mut encrypted_file = render_frontmatter(&encrypted.meta).unwrap().into_bytes();
+        encrypted_file.extend_from_slice(&[0xff, 0xfe]);
+        fs::write(root.path().join("encrypted.md"), encrypted_file).unwrap();
+
+        let mut encrypted_tag = encrypted.clone();
+        encrypted_tag.meta.id = "encrypted-tag-chat".into();
+        encrypted_tag.meta.title = "Unrelated title".into();
+        encrypted_tag.meta.tags = vec!["Buffett private tag".into()];
+        fs::write(root.path().join("encrypted-tag.md"), format!("{}ciphertext", render_frontmatter(&encrypted_tag.meta).unwrap())).unwrap();
+
+        let mut deleted_message = sample();
+        deleted_message.meta.id = "deleted-message-chat".into();
+        deleted_message.meta.title = "Old conversation".into();
+        deleted_message.messages[0].content = "Buffett was mentioned in a deleted message".into();
+        deleted_message.messages[0].state = MessageState::Deleted;
+        fs::write(root.path().join("deleted-message.md"), render(&deleted_message).unwrap()).unwrap();
+        fs::write(root.path().join("unrelated.md"), [0xff, 0xfe]).unwrap();
+
+        let first: Value = serde_json::from_str(&search_for_tool(root.path(), "Buffett", 0, 2).unwrap()).unwrap();
+        assert_eq!(first["total_conversations"], 4);
+        assert_eq!(first["returned"], 2);
+        assert_eq!(first["next_offset"], 2);
+        assert_eq!(first["results"][0]["path"], "Investment/title.md");
+        let encrypted_result = first["results"].as_array().unwrap().iter().find(|result| result["encrypted"] == true).unwrap();
+        assert_eq!(encrypted_result["title"], "Buffett private chat");
+        assert!(encrypted_result.get("matched_tags").is_none());
+        assert!(encrypted_result.get("message_matches").is_none());
+
+        let second: Value = serde_json::from_str(&search_for_tool(root.path(), "Buffett", 2, 2).unwrap()).unwrap();
+        assert_eq!(second["results"][0]["matched_tags"][0], "Buffett");
+        assert_eq!(second["results"][1]["path"], ".chatmark/archive/message.md");
+        assert_eq!(second["results"][1]["message_matches"][0]["message_id"], "msg-1");
+        assert!(second["results"][1]["message_matches"][0]["snippet"].as_str().unwrap().contains("Buffett"));
+        assert!(second["next_offset"].is_null());
+        assert_eq!(serde_json::from_str::<Value>(&search_for_tool(root.path(), "Buffett private tag", 0, 10).unwrap()).unwrap()["total_conversations"], 0);
+        assert_eq!(serde_json::from_str::<Value>(&search_for_tool(root.path(), "secret tag", 0, 10).unwrap()).unwrap()["total_conversations"], 0);
     }
 
     #[test]
