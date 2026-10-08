@@ -22,6 +22,31 @@
   align-self: flex-start;
 }
 
+.toast.undo-toast {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+  gap: 10px;
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.undo-toast > button:not(.icon) {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--text);
+  padding: 6px 9px;
+  font-weight: 600;
+}
+
+.undo-toast > .icon {
+  align-self: center;
+  color: var(--muted);
+}
+
 .error-toast {
   width: min(420px, calc(100vw - 36px));
   max-width: none;

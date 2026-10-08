@@ -8,5 +8,3 @@
 .conversation-toolbox-menu button.danger svg{color:currentColor}
 .conversation-toolbox-separator{height:1px;margin:4px 5px;background:var(--line)}
 .conversation-toolbox-meta{margin:5px 5px 2px;padding:7px 4px 1px;border-top:1px solid var(--line);color:var(--muted);font-size:10px;white-space:nowrap}
-.undo-toast{border-color:var(--line-strong);color:var(--text)}
-.undo-toast>button:not(.icon){border:0;border-radius:6px;background:var(--accent-soft);color:var(--text);padding:6px 9px;font-weight:600}
