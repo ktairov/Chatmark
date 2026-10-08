@@ -23,13 +23,14 @@
 }
 
 .toast.undo-toast {
-  right: auto;
-  left: 50%;
-  transform: translateX(-50%);
   align-items: center;
   gap: 10px;
   border-color: var(--line-strong);
   color: var(--text);
+}
+
+.undo-toast > span {
+  text-align: center;
 }
 
 .undo-toast > button:not(.icon) {
