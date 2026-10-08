@@ -2206,6 +2206,14 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_code_fence_does_not_hide_the_message_boundary() {
+        let mut conversation = sample();
+        conversation.messages[0].content = "The answer is still streaming:\n\n```md\npartial code".into();
+        let markdown = render(&conversation).unwrap();
+        assert_eq!(parse(&markdown).unwrap(), conversation);
+    }
+
+    #[test]
     fn markdown_rejects_other_format_versions() {
         let markdown = render(&sample()).unwrap().replace("chatmark_version: 1", "chatmark_version: 2");
         assert!(parse(&markdown).unwrap_err().contains("Unsupported Chatmark format version 2"));

@@ -201,8 +201,12 @@ fn fence_marker(line: &str) -> Option<(u8, usize, bool)> {
 fn message_end_line(body: &str) -> Option<(usize, usize)> {
     let mut offset = 0;
     let mut fence: Option<(u8, usize)> = None;
+    let mut last_end = None;
     for line in body.split_inclusive('\n') {
         let text = line.trim_end_matches(['\r', '\n']);
+        if text == MESSAGE_END {
+            last_end = Some((offset, offset + line.len()));
+        }
         if let Some((marker, width, bare)) = fence_marker(text) {
             match fence {
                 Some((open_marker, open_width)) if marker == open_marker && width >= open_width && bare => fence = None,
@@ -214,7 +218,9 @@ fn message_end_line(body: &str) -> Option<(usize, usize)> {
         }
         offset += line.len();
     }
-    None
+    // An interrupted stream may leave a Markdown fence open. Its final marker
+    // is still the last standalone closing line written by render_body.
+    last_end
 }
 
 pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversation, String> {
