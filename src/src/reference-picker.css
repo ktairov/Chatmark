@@ -1,0 +1,14 @@
+.reference-picker-anchor{position:relative}
+.composer:has(.reference-picker-menu){overflow:visible}
+.reference-picker-anchor svg{width:14px;height:14px}
+.reference-picker-menu{position:absolute;bottom:calc(100% + 7px);left:0;z-index:80;width:min(390px,80vw);max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:9px;background:var(--panel);box-shadow:0 12px 30px #0003;padding:5px}
+.reference-picker-menu p{margin:0;padding:8px;color:var(--muted);font-size:12px}
+.reference-picker-row{display:flex;align-items:center}
+.reference-picker-row button,.reference-picker-message{border:0;border-radius:6px;background:transparent;padding:7px;text-align:left}
+.reference-picker-row button:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reference-picker-row button:hover,.reference-picker-message:hover,.reference-picker-menu [aria-selected="true"]{background:var(--hover)}
+.reference-picker-expand svg{transition:transform .15s}
+.reference-picker-expand svg.expanded{transform:rotate(90deg)}
+.reference-picker-message{display:block;width:100%;padding-left:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
+.attachments button.reference-link{cursor:pointer;color:var(--accent);font-size:inherit}
+.attachments button.reference-link:hover{text-decoration:underline}

@@ -33,6 +33,7 @@ type ConversationViewProps = {
   onDelete: (message: Message) => void;
   onFork: (id: string) => void;
   onOpenLinkError: (error: unknown) => void;
+  onOpenReference: (conversationId: string, messageId: string | null) => void;
   children?: ReactNode;
 };
 
@@ -40,7 +41,7 @@ export function ConversationView({
   conversation, messages, messagesRef, systemOpen, compacting, compactSelection, streamingMessage, toolActivity, streamingToolMessageId, activeToolMessageId,
   generating, editingMessage, busy, onParentClick, onToggleSystem, onSystemChange, onSystemSave,
   onEditingChange, onEditingSave, onEditingCancel, onSelectCompact, onRestoreCompact, onContinue,
-  onRegenerate, onEdit, onDelete, onFork, onOpenLinkError, children,
+  onRegenerate, onEdit, onDelete, onFork, onOpenLinkError, onOpenReference, children,
 }: ConversationViewProps) {
   return <div className="conversation-pane">
     <div className="conversation-meta">
@@ -60,7 +61,7 @@ export function ConversationView({
           onRestore={message.role === "summary" ? () => onRestoreCompact(message.id) : undefined}
           onContinue={message.role === "assistant" && message.interrupted ? () => onContinue(message) : undefined}
           onRegenerate={message.role === "assistant" ? () => onRegenerate(message) : undefined}
-          onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)} onOpenLinkError={onOpenLinkError}/>;
+          onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)} onOpenLinkError={onOpenLinkError} onOpenReference={onOpenReference}/>;
       }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>Start a lasting conversation</h1><p>Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.</p></div>}
       {generating && <MessageCard streaming message={streamingMessage} toolActivity={toolActivity.filter(item=>item.message_id===streamingToolMessageId)} toolActivityActive onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
     </div>

@@ -16,7 +16,6 @@ import { Sidebar } from "./Sidebar";
 import { ContextPanel } from "./ContextPanel";
 import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
-import { ReferenceDialog, type ReferenceKind } from "./ReferenceDialog";
 import { ErrorToast } from "./ErrorToast";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
@@ -73,7 +72,6 @@ export function App(){
   const [toolActivityByChat,setToolActivityByChat]=useState<Record<string,ToolActivity[]>>({});
   const [pendingAttachments,setPendingAttachments]=useState<Attachment[]>([]);
   const [pendingImages,setPendingImages]=useState<PendingImage[]>([]);
-  const [referenceDialogOpen,setReferenceDialogOpen]=useState(false);
   const [contextOpen,setContextOpen]=useState(false); const [sidebarOpen,setSidebarOpen]=useState(loadSidebarVisible);const [sidebarWidth,setSidebarWidth]=useState(loadSidebarWidth);
   const [systemOpen,setSystemOpen]=useState(false);const [tagsDialogOpen,setTagsDialogOpen]=useState(false);const [tagsDialogTarget,setTagsDialogTarget]=useState<Conversation|null>(null);const [detailTags,setDetailTags]=useState<string[]>([]);
   const [compactSelection,setCompactSelection]=useState<string[]>([]);
@@ -266,7 +264,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   };
   const pasteImage=(event:React.ClipboardEvent<HTMLTextAreaElement>)=>{const files=Array.from(event.clipboardData.items).filter(item=>item.kind==="file"&&item.type.startsWith("image/")).map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(!files.length)return;event.preventDefault();const targetId=conversation?.id;const text=event.clipboardData.getData("text/plain");if(text)setComposer(current=>current+text);void Promise.all(files.map(readImage)).then(images=>{if(activeIdRef.current===targetId)setPendingImages(current=>[...current,...images])}).catch(error=>setError(errorMessage(error)))};
   const attach=async()=>{if(!conversation)return;try{const source=await api.chooseAttachment();if(source){const wasDraft=draftIdRef.current===conversation.id;const stored=wasDraft?await saveStored(conversation):conversation;const attachment=await api.attach(stored.id,source,true);setPendingAttachments(items=>[...items,attachment]);if(wasDraft)await refresh(stored.id)}}catch(e){setError(errorMessage(e))}};
-  const addReference=async(type:ReferenceKind,value:string)=>{if(!conversation)throw new Error("No conversation selected.");if(type==="file-link"){const attachment=await api.attach(conversation.id,value,false);setPendingAttachments(items=>[...items,attachment]);return}setPendingAttachments(items=>[...items,{id:crypto.randomUUID(),name:type==="text"?value.replace(/\s+/g," ").slice(0,40)||"Pasted text":value,kind:type,path:value,copied:false}])};
+  const addReference=(source:ConversationMeta,message?:Message)=>{setPendingAttachments(current=>[...current,{id:crypto.randomUUID(),name:message?`${source.title} · ${message.role}: ${message.content.replace(/\s+/g," ").slice(0,50)}`:source.title,kind:message?"message":"conversation",path:message?`${source.id}/${message.id}`:source.id,copied:false}])};
   const stop=async()=>{const operation=operationFor(activeIdRef.current);if(operation){operation.stopRequested=true;if(operation.backendStarted)await api.stop(operation.backendId)}};
   const selectedCompactOperation=conversation&&operationFor(conversation.id)?.kind==="compact"?operationFor(conversation.id):null;
   const visibleCompactSelection=selectedCompactOperation?.compactSelection||compactSelection;
@@ -402,6 +400,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       onContinue={message => void continueResponse(message)} onRegenerate={message => void regenerate(message)}
       onEdit={editMessage} onDelete={deleteMessage} onFork={id => void forkAt(id)}
       onOpenLinkError={error => setError(errorMessage(error))}
+      onOpenReference={(id,messageId)=>{const target=parents.get(id);if(!target){setError("Referenced conversation is unavailable.");return}openParent(target,messageId)}}
     >
       {!conversation.archived && <Composer
         conversation={conversation} settings={settings} text={composer} pendingAttachments={pendingAttachments} pendingImages={pendingImages}
@@ -412,7 +411,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         thinkingUnavailableReason={!thinkingReady ? "Checking model capabilities…" : currentThinkingOptions?.value.status === "unavailable" ? "Could not check model capabilities. Your choice is preserved; select Auto to generate now." : currentThinkingOptions?.value.status === "unknown" ? "Model capabilities are unknown; using provider default" : thinkingModes.length === 1 ? "This model does not expose thinking controls" : undefined}
         thinkingCanGenerate={thinkingCanGenerate} canContinue={canContinue} pendingResponse={lastConversationalMessage?.role === "user"}
         sendAction={sendAction} onTextChange={setComposer} onPaste={pasteImage}
-        skills={skills} permanentSkills={conversation.context.skill_ids||[]} nextSkills={nextSkillIds}
+        skills={skills} permanentSkills={conversation.context.skill_ids||[]} nextSkills={nextSkillIds} referenceItems={items}
         toolsEnabled={toolsEnabled} webToolsEnabled={webToolsEnabled}
         onToolsChange={enabled=>{setToolsEnabled(enabled);if(settings?.workspace_root)writeChatToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
         onWebToolsChange={enabled=>{setWebToolsEnabled(enabled);if(settings?.workspace_root)writeChatWebToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
@@ -421,7 +420,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         onToggleSkill={id=>{const permanent=conversation.context.skill_ids||[];const isPermanent=permanent.includes(id);const next={...conversation,context:{...conversation.context,skill_ids:isPermanent?permanent.filter(value=>value!==id):[...permanent,id]}};setConversation(next);setNextSkillIds(current=>isPermanent?[...current.filter(value=>value!==id),id]:current.filter(value=>value!==id));if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}
         onRemoveAttachment={id => setPendingAttachments(items => items.filter(item => item.id !== id))}
         onRemoveImage={id => setPendingImages(items => items.filter(item => item.id !== id))}
-        onAttach={() => void attach()} onAddReference={() => setReferenceDialogOpen(true)} onOpenModels={() => void refreshModels()}
+        onAttach={() => void attach()} onAddReference={addReference} onOpenModels={() => void refreshModels()}
         onCompactModelSelect={(providerId, model) => setCompactModelChoice({ conversationId: conversation.id, workspace: workspaceVersion.current, providerId, model })}
         onModelSelect={(default_provider, default_model) => setConversation(current => current?.id === conversation.id ? { ...current, default_provider, default_model, thinking_mode: preferredThinkingMode(default_provider, default_model) || "auto" } : current)}
         onPinModel={(providerId, model, pinned) => void pinModel(providerId, model, pinned)}
@@ -432,7 +431,6 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     </ConversationView>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} skills={skills} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
     {error&&<ErrorToast key={error} message={error} dismiss={()=>setError("")}/>}
     {undoSnapshot&&conversation&&undoSnapshot.id===conversation.id&&undoSnapshot.encrypted===conversation.encrypted&&!error&&<div className="toast undo-toast" role="status"><span>Conversation updated</span><button onClick={()=>void undoLastChange()}>Undo</button><button className="icon" aria-label="Dismiss" onClick={()=>setUndoSnapshot(null)}><X/></button></div>}
-    {referenceDialogOpen&&<ReferenceDialog add={addReference} skills={skills} onSkillSelect={id=>setNextSkillIds(current=>current.includes(id)||conversation?.context.skill_ids?.includes(id)?current:[...current,id])} close={()=>setReferenceDialogOpen(false)}/>}
     {encryptDialogOpen&&<ConversationPasswordDialog mode="encrypt" submit={encryptConversation} close={()=>setEncryptDialogOpen(false)}/>}
     {unlockTarget&&<ConversationPasswordDialog mode="unlock" submit={unlockConversation} close={()=>setUnlockTarget(null)}/>}
     {pendingBranch&&<EncryptedBranchDialog submit={(encrypted,password)=>createBranch(pendingBranch,encrypted,password)} close={()=>setPendingBranch(null)}/>}

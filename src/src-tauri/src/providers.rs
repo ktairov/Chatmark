@@ -29,7 +29,7 @@ use crate::{
         apply_compact, compact_positions, load_from_root, raw_for_id, require_editable, save_loaded, Conversation, Message, MessageRole,
         MessageState,
     },
-    crypto::UnlockedChats,
+    crypto::{load_unlocked, UnlockedChats},
     openai_thinking_registry,
     settings::{
         compact_prompt, provider, ProviderConnection, ProviderKind,
@@ -170,6 +170,32 @@ fn image_mime(name: &str) -> Option<&'static str> {
     }
 }
 
+fn reference_content(kind: &str, path: &str, root: &Path, unlocks: &UnlockedChats) -> Result<String, String> {
+    let (conversation_id, message_id) = if kind == "message" {
+        let (conversation_id, message_id) = path.split_once('/').ok_or("Invalid message reference.")?;
+        (conversation_id, Some(message_id))
+    } else {
+        (path, None)
+    };
+    let (_, metadata, _) = raw_for_id(root, conversation_id)?;
+    if metadata.encrypted { return Err("Encrypted conversations cannot be referenced yet.".into()); }
+    let source = load_unlocked(root, conversation_id, unlocks)?;
+    let visible = source.messages.iter().filter(|message| {
+        message.state == MessageState::Active
+            && !source.context.excluded_message_ids.contains(&message.id)
+            && message.role != MessageRole::Tool
+    });
+    let body = if let Some(message_id) = message_id {
+        let message = visible.into_iter().find(|message| message.id == message_id).ok_or("Referenced message is unavailable.")?;
+        format!("{}: {}", format!("{:?}", message.role).to_lowercase(), message.content)
+    } else {
+        visible.map(|message| format!("{}: {}", format!("{:?}", message.role).to_lowercase(), message.content)).collect::<Vec<_>>().join("\n\n")
+    };
+    let truncated = body.chars().count() > 60_000;
+    let body: String = body.chars().take(60_000).collect();
+    Ok(format!("Referenced {}: {}\n{}{}", kind, source.meta.title, body, if truncated { "\n[Reference truncated after 60,000 characters]" } else { "" }))
+}
+
 fn chat_request(conversation: &Conversation, root: &Path, unlocks: &UnlockedChats) -> Result<ChatRequest, String> {
     let messages = conversation
         .messages
@@ -194,6 +220,11 @@ fn chat_request(conversation: &Conversation, root: &Path, unlocks: &UnlockedChat
             if !message.attachments.is_empty() {
                 content.push_str("\n\nAttachments:\n");
                 for attachment in &message.attachments {
+                    if attachment.kind == "conversation" || attachment.kind == "message" {
+                        content.push_str(&reference_content(&attachment.kind, &attachment.path, root, unlocks)?);
+                        content.push('\n');
+                        continue;
+                    }
                     if message.role == MessageRole::User && attachment.copied {
                         if let Some(mime) = image_mime(&attachment.name) {
                             let path = crate::conversations::copied_asset_path(root, &conversation.meta.id, &attachment.path)?;
@@ -1423,6 +1454,41 @@ mod tests {
         assert!(json.contains("Explain with examples."));
         assert!(json.contains("What does this do?"));
         assert!(!json.contains("description: Explain code"));
+    }
+
+    #[test]
+    fn conversation_and_message_references_include_selected_content() {
+        let root = tempfile::tempdir().unwrap();
+        let source: Conversation = serde_json::from_value(serde_json::json!({
+            "chatmark_version":1,"id":"source","title":"Source chat",
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[
+                {"id":"question","role":"user","content":"How does this work?","created_at":"2026-10-01T09:00:00Z"},
+                {"id":"answer","role":"assistant","content":"The answer is 42.","created_at":"2026-10-01T09:00:01Z"}
+            ]
+        })).unwrap();
+        fs::write(root.path().join("source.md"), crate::conversation_format::render(&source).unwrap()).unwrap();
+        let conversation: Conversation = serde_json::from_value(serde_json::json!({
+            "chatmark_version":1,"id":"current","title":"Current chat",
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[{"id":"request","role":"user","content":"Explain these references","created_at":"2026-10-01T09:00:00Z",
+                "attachments":[
+                    {"id":"whole","name":"Source chat","kind":"conversation","path":"source","copied":false},
+                    {"id":"single","name":"Source chat answer","kind":"message","path":"source/answer","copied":false}
+                ]}]
+        })).unwrap();
+        let request = chat_request(&conversation, root.path(), &UnlockedChats::default()).unwrap();
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("Referenced conversation: Source chat"));
+        assert!(json.contains("user: How does this work?"));
+        assert!(json.contains("Referenced message: Source chat"));
+        assert!(json.contains("assistant: The answer is 42."));
+        assert!(reference_content("message", "source/missing", root.path(), &UnlockedChats::default()).is_err());
+        let mut encrypted = source.clone();
+        encrypted.meta.id = "encrypted".into();
+        encrypted.meta.encrypted = true;
+        fs::write(root.path().join("encrypted.md"), crate::conversation_format::render_frontmatter(&encrypted.meta).unwrap()).unwrap();
+        assert!(reference_content("conversation", "encrypted", root.path(), &UnlockedChats::default()).unwrap_err().contains("Encrypted conversations"));
     }
 
     #[test]

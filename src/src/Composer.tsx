@@ -1,11 +1,12 @@
-import type { ClipboardEvent } from "react";
+import { useRef, type ClipboardEvent } from "react";
 import { Globe2, Paperclip, Sparkles, Square, Wrench, X } from "lucide-react";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 import { SendActions, type SendAction } from "./SendActions";
 import { SkillChips, SkillPicker } from "./SkillPicker";
+import { ReferencePicker } from "./ReferencePicker";
 import type { Skill } from "./api";
-import type { AppSettings, Attachment, Conversation } from "./model";
+import type { AppSettings, Attachment, Conversation, ConversationMeta, Message } from "./model";
 
 export type PendingImage = { id: string; name: string; mimeType: string; data: string };
 
@@ -36,6 +37,7 @@ type ComposerProps = {
   skills: Skill[];
   permanentSkills: string[];
   nextSkills: string[];
+  referenceItems: ConversationMeta[];
   toolsEnabled: boolean;
   webToolsEnabled: boolean;
   onToolsChange: (enabled:boolean)=>void;
@@ -48,7 +50,7 @@ type ComposerProps = {
   onRemoveAttachment: (id: string) => void;
   onRemoveImage: (id: string) => void;
   onAttach: () => void;
-  onAddReference: () => void;
+  onAddReference: (conversation: ConversationMeta, message?: Message) => void;
   onOpenModels: () => void;
   onCompactModelSelect: (providerId: string, model: string) => void;
   onModelSelect: (providerId: string, model: string) => void;
@@ -68,9 +70,10 @@ export function Composer({
   thinkingCanGenerate, canContinue, pendingResponse, sendAction, onTextChange, onPaste,
   onRemoveAttachment, onRemoveImage, onAttach, onAddReference, onOpenModels, onCompactModelSelect,
   onModelSelect, onPinModel, onThinkingChange, onCancelCompact, onCompact, onSendActionChange,
-  onSend, onStop, skills, permanentSkills, nextSkills, onAddSkill, onRemoveSkill, onToggleSkill,
+  onSend, onStop, skills, permanentSkills, nextSkills, referenceItems, onAddSkill, onRemoveSkill, onToggleSkill,
   toolsEnabled, webToolsEnabled, onToolsChange, onWebToolsChange,
 }: ComposerProps) {
+  const inputRef=useRef<HTMLTextAreaElement>(null);
   return <div className={`composer-wrap ${compactCount ? "composer-wrap-compact" : ""}`}>
     <div className="composer">
       {compactCount ? <div className="composer-compact-summary" aria-live="polite"><strong>Compact</strong><span>{compactCount === 1 ? "Choose the other end of the range" : `${compactCount} messages · ~${compactEstimatedTokens.toLocaleString()} tokens`}</span></div> : <>
@@ -79,12 +82,12 @@ export function Composer({
           {pendingAttachments.map(item => <span className="chip" key={item.id}>{item.kind}: {item.name}<button onClick={() => onRemoveAttachment(item.id)}><X/></button></span>)}
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}
         </div>}
-        <textarea autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSend(); } }} placeholder="Message the model…" disabled={generating||busy}/>
+        <textarea ref={inputRef} autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSend(); } }} placeholder="Message the model…" disabled={generating||busy}/>
       </>}
       <div className="composer-toolbar"><div>
         {compactCount ? <ModelPicker providers={settings?.providers || []} providerId={compactProviderId} model={compactModel} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} ariaLabel="Compact model" disabled={compacting} onOpen={onOpenModels} onSelect={onCompactModelSelect}/> : <>
           <button className="attach-button" title="Attach a copy" disabled={busy} onClick={onAttach}><Paperclip/></button>
-          <button className="attach-button" title="Add reference" aria-label="Add reference" disabled={busy} onClick={onAddReference}>＋</button>
+          <ReferencePicker items={referenceItems} currentId={conversation.id} text={text} onTextChange={onTextChange} onAdd={onAddReference} inputRef={inputRef}/>
           <SkillPicker skills={skills} permanent={permanentSkills} once={nextSkills} text={text} onTextChange={onTextChange} onAdd={onAddSkill}/>
           <button type="button" className={`attach-button composer-tools-button ${toolsEnabled?"active":""}`} aria-label={toolsEnabled?"Disable file tools":"Enable file tools"} title={toolsEnabled?"Workspace file tools enabled for this chat":"Enable workspace file tools for this chat"} disabled={busy} onClick={()=>onToolsChange(!toolsEnabled)}><Wrench/></button>
           <button type="button" className={`attach-button composer-tools-button ${webToolsEnabled?"active":""}`} aria-label={webToolsEnabled?"Disable web tools":"Enable web tools"} title={settings?.has_brave_search_key?webToolsEnabled?"Web search and public page reading enabled for this chat":"Enable web search and public page reading for this chat":webToolsEnabled?"Public page reading enabled; add a Brave key in Settings for web search":"Enable public page reading; add a Brave key in Settings for web search"} disabled={busy} onClick={()=>onWebToolsChange(!webToolsEnabled)}><Globe2/></button>

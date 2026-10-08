@@ -248,19 +248,30 @@ describe("asynchronous application state", () => {
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button=>button.textContent==="Archive")!.click());
     expect(api.archive).toHaveBeenCalledWith("first",true);
   });
-  it("adds a reference through the in-app plus dialog", async () => {
+  it("references another conversation and one of its messages with @", async () => {
+    vi.mocked(api.append).mockImplementation(async (_id, input) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:input.content,attachments:input.attachments}]}));
     await mount();
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Add reference"]')!.click());
-    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="Add reference"]')!;
-    expect(dialog).not.toBeNull();
-    await act(async()=>{
-      const input=dialog.querySelector<HTMLInputElement>('input[placeholder="https://…"]')!;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"https://example.com");
-      input.dispatchEvent(new Event("input",{bubbles:true}));
-    });
-    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-    expect(host.querySelector(".pending-attachments")?.textContent).toContain("https://example.com");
-    expect(host.querySelector('[role="dialog"][aria-label="Add reference"]')).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("@");
+    expect(host.querySelector('.reference-picker-menu [role="option"]')?.textContent).toBe("Second conversation");
+    await act(async()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
+    expect(host.querySelector(".pending-attachments")?.textContent).toContain("Second conversation");
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("");
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Add reference"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show messages in Second conversation"]')!.click());
+    expect(host.querySelectorAll('.reference-picker-message')).toHaveLength(1);
+    await act(async()=>host.querySelector<HTMLButtonElement>('.reference-picker-message')!.click());
+    expect(host.querySelector(".pending-attachments")?.textContent).toContain("user:");
+    await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Add to chat"))!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({attachments:[
+      expect.objectContaining({kind:"conversation",path:"second"}),
+      expect.objectContaining({kind:"message",path:"second/second-message"}),
+    ]}));
+    await act(async()=>host.querySelector<HTMLButtonElement>('.attachments .reference-link')!.click());
+    expect(api.load).toHaveBeenCalledWith("second");
+    expect(host.querySelector(".messages")?.textContent).toContain("Body of Second conversation");
   });
   it("pastes an image and sends it without requiring message text", async () => {
     vi.useRealTimers();
@@ -650,7 +661,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[data-message-id="new-reply"] .tool-activity-panel')?.textContent).toContain("report");
     expect(host.querySelector<HTMLDetailsElement>('[data-message-id="new-reply"] .tool-activity-panel')?.open).toBe(false);
   });
-  it("closes the skill picker on outside click, including slash search", async () => {
+  it("closes the skill picker on outside click and selects a backslash skill with Enter", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
     await mount();
     const trigger=host.querySelector<HTMLButtonElement>(".skill-picker-button")!;
@@ -660,12 +671,20 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".skill-picker-menu")).toBeNull();
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"/ex");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"\\ex");
       input.dispatchEvent(new Event("input",{bubbles:true}));
     });
     expect(host.querySelector(".skill-picker-menu")).not.toBeNull();
     await act(async()=>document.body.dispatchEvent(new Event("pointerdown",{bubbles:true})));
     expect(host.querySelector(".skill-picker-menu")).toBeNull();
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"\\expl");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
+    expect(host.querySelector(".skill-chip")?.textContent).toContain("Explain Code");
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("");
   });
   it("continues the latest completed answer without sending the draft", async () => {
     const answered = structuredClone(first);
