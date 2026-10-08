@@ -4,7 +4,11 @@ import type { Skill } from "./api";
 import "./skills.css";
 
 export function skillShortcutQuery(text:string):string|null {
-  return text.match(/(?:^|\s)\\([^\\@\n]*)$/)?.[1]??null;
+  return text.match(/(?:^|\s)\/([^\/@\n]*)$/)?.[1]??null;
+}
+
+export function removeSkillShortcut(text:string):string {
+  return text.replace(/(^|\s)\/[^\/@\n]*$/, "$1");
 }
 
 export function matchingSkills(skills:Skill[],query:string):Skill[] {
@@ -42,7 +46,7 @@ export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd
   const filter=shortcut!==null?shortcut:query;
   const matches=matchingSkills(skills,filter);
   const selected=[...new Set([...permanent,...once])];
-  const choose=(id:string)=>{onAdd(id);if(shortcut!==null)onTextChange(text.replace(/(^|\s)\\[^\\\n]*$/, "$1"));setOpen(false);setQuery("")};
+  const choose=(id:string)=>{onAdd(id);if(shortcut!==null)onTextChange(removeSkillShortcut(text));setOpen(false);setQuery("")};
   const close=()=>{setOpen(false);if(shortcut!==null)setDismissedShortcutText(text)};
   useEffect(()=>{
     if(!visible)return;
@@ -59,7 +63,7 @@ export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd
     return()=>document.removeEventListener("keydown",keyboard,true);
   },[shortcut,visible,text]);
   return <div className="skill-picker-anchor" ref={root}>
-      <button type="button" className="attach-button skill-picker-button" aria-label="Skills" aria-haspopup="listbox" aria-expanded={visible} onClick={()=>visible?close():setOpen(true)} title="Select skills (\\)"><BookOpen/></button>
+      <button type="button" className="attach-button skill-picker-button" aria-label="Skills" aria-haspopup="listbox" aria-expanded={visible} onClick={()=>visible?close():setOpen(true)} title="Select skills (/)"><BookOpen/></button>
       {visible&&<div className="skill-picker-menu" role="listbox" aria-label="Skills">
         {shortcut===null&&<input autoFocus placeholder="Search skills" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Escape")close()}}/>}
         {matches.map(skill=><button type="button" role="option" aria-selected={selected.includes(skill.id)} key={skill.id} onClick={()=>choose(skill.id)}><strong>{skill.name}</strong><small>{skill.description}</small></button>)}

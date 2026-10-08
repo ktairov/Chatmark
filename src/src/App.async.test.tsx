@@ -661,7 +661,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[data-message-id="new-reply"] .tool-activity-panel')?.textContent).toContain("report");
     expect(host.querySelector<HTMLDetailsElement>('[data-message-id="new-reply"] .tool-activity-panel')?.open).toBe(false);
   });
-  it("closes the skill picker on outside click and selects a backslash skill with Enter", async () => {
+  it("closes the skill picker on outside click and selects a slash skill with Enter", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
     await mount();
     const trigger=host.querySelector<HTMLButtonElement>(".skill-picker-button")!;
@@ -671,7 +671,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".skill-picker-menu")).toBeNull();
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"\\ex");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"/ex");
       input.dispatchEvent(new Event("input",{bubbles:true}));
     });
     expect(host.querySelector(".skill-picker-menu")).not.toBeNull();
@@ -679,19 +679,19 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".skill-picker-menu")).toBeNull();
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"\\expl");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"/expl");
       input.dispatchEvent(new Event("input",{bubbles:true}));
     });
     await act(async()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
     expect(host.querySelector(".skill-chip")?.textContent).toContain("Explain Code");
     expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("");
   });
-  it("selects a skill when Enter immediately follows a typed backslash", async () => {
+  it("selects a skill when Enter immediately follows a typed slash", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
     await mount();
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"\\");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"/");
       input.dispatchEvent(new Event("input",{bubbles:true}));
       input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
     });

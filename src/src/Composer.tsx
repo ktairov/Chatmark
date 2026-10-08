@@ -3,7 +3,7 @@ import { Globe2, Paperclip, Sparkles, Square, Wrench, X } from "lucide-react";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 import { SendActions, type SendAction } from "./SendActions";
-import { SkillChips, SkillPicker, matchingSkills, skillShortcutQuery } from "./SkillPicker";
+import { SkillChips, SkillPicker, matchingSkills, removeSkillShortcut, skillShortcutQuery } from "./SkillPicker";
 import { ReferencePicker } from "./ReferencePicker";
 import type { Skill } from "./api";
 import type { AppSettings, Attachment, Conversation, ConversationMeta, Message } from "./model";
@@ -87,7 +87,7 @@ export function Composer({
           if(event.metaKey||event.ctrlKey){event.preventDefault();onSend();return}
           const query=skillShortcutQuery(event.currentTarget.value);
           const skill=query===null?null:matchingSkills(skills,query)[0];
-          if(skill){event.preventDefault();onAddSkill(skill.id);onTextChange(event.currentTarget.value.replace(/(^|\s)\\[^\\@\n]*$/, "$1"))}
+          if(skill){event.preventDefault();onAddSkill(skill.id);onTextChange(removeSkillShortcut(event.currentTarget.value))}
         }} placeholder="Message the model…" disabled={generating||busy}/>
       </>}
       <div className="composer-toolbar"><div>
