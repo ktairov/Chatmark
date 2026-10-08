@@ -5,7 +5,6 @@ use reqwest::{redirect::Policy, Client, Url};
 use scraper::{Html, Selector};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
     fs,
     io::Write,
     net::{IpAddr, SocketAddr},
@@ -16,6 +15,10 @@ use std::{
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_PAGE_BYTES: usize = 1_000_000;
+const MAX_READ_LINES: usize = 100;
+const MAX_READ_CHARS: usize = 12_000;
+const MAX_SEARCH_FILES: usize = 10_000;
+const MAX_SEARCH_BYTES: u64 = 64_000_000;
 const DEFAULT_WORKSPACE_CONTEXT: &str = include_str!("../prompts/chatmark.md");
 
 pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
@@ -39,8 +42,8 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
     }
     if files_enabled {
         tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})));
-        tools.push(Tool::new("read_file").with_description("Read a UTF-8 text file in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false})));
-        tools.push(Tool::new("search_files").with_description("Search for a literal text string in UTF-8 files in the current Chatmark workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace. Defaults to the first 100 lines. Use next_line and next_column from the result to continue; start_column also resumes a very long line.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
+        tools.push(Tool::new("search_files").with_description("Search for a literal case-insensitive string in workspace UTF-8 files. Returns an exact total match count and a page of path/line/snippet results. Continue with next_offset; use path to narrow a large workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
     }
     if web_enabled {
         tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) webpage and return readable Markdown with absolute links. Use a returned link URL in another read_web_page call to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false})));
@@ -55,6 +58,18 @@ fn argument<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
     args.get(name)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("Missing or invalid {name}."))
+}
+
+fn usize_argument(args: &Value, name: &str, default: usize, minimum: usize, maximum: usize) -> Result<usize, String> {
+    let value = match args.get(name) {
+        None => default,
+        Some(value) => value.as_u64().and_then(|number| usize::try_from(number).ok())
+            .ok_or_else(|| format!("{name} must be an integer from {minimum} to {maximum}."))?,
+    };
+    if !(minimum..=maximum).contains(&value) {
+        return Err(format!("{name} must be an integer from {minimum} to {maximum}."));
+    }
+    Ok(value)
 }
 
 fn bounded(value: &str) -> String {
@@ -152,7 +167,11 @@ fn list_files(root: &Path, path: &str) -> Result<String, String> {
     Ok(bounded(&lines.join("\n")))
 }
 
-fn read_file(root: &Path, path: &str) -> Result<String, String> {
+fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>, start_column: usize) -> Result<String, String> {
+    let end_line = end_line.unwrap_or_else(|| start_line.saturating_add(MAX_READ_LINES - 1));
+    if end_line < start_line || end_line - start_line >= MAX_READ_LINES {
+        return Err(format!("end_line must be between start_line and start_line + {}.", MAX_READ_LINES - 1));
+    }
     let file = safe_path(root, path)?;
     if !file.is_file() {
         return Err("Path is not a file.".into());
@@ -166,97 +185,132 @@ fn read_file(root: &Path, path: &str) -> Result<String, String> {
     }
     let text =
         fs::read_to_string(file).map_err(|_| "Only UTF-8 text files can be read.".to_string())?;
-    Ok(bounded(&text))
+    let source_lines: Vec<_> = text.lines().collect();
+    let total_lines = source_lines.len();
+    let mut lines = Vec::new();
+    let mut remaining = MAX_READ_CHARS;
+    let mut next_line = None;
+    let mut next_column = None;
+    for line_number in start_line..=end_line.min(total_lines) {
+        let line = source_lines[line_number - 1];
+        let column = if line_number == start_line { start_column } else { 1 };
+        let character_count = line.chars().count();
+        if column > character_count + 1 {
+            return Err(format!("start_column exceeds the length of line {line_number}."));
+        }
+        if remaining == 0 {
+            next_line = Some(line_number);
+            next_column = Some(column);
+            break;
+        }
+        let available = character_count + 1 - column;
+        let taken = available.min(remaining);
+        let content: String = line.chars().skip(column - 1).take(taken).collect();
+        lines.push(json!({"line":line_number,"start_column":column,"text":content}));
+        remaining -= taken;
+        if taken < available {
+            next_line = Some(line_number);
+            next_column = Some(column + taken);
+            break;
+        }
+    }
+    if next_line.is_none() && end_line.min(total_lines) < total_lines {
+        next_line = Some(end_line + 1);
+        next_column = Some(1);
+    }
+    loop {
+        let last_returned_line = lines.last().and_then(|line| line["line"].as_u64());
+        let result = json!({"path":path,"total_lines":total_lines,"start_line":start_line,"requested_end_line":end_line,"last_returned_line":last_returned_line,"lines":lines,"next_line":next_line,"next_column":next_column}).to_string();
+        if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
+        let Some(last) = lines.last_mut() else { return Err("File result metadata exceeds the output limit.".into()); };
+        let line_number = last["line"].as_u64().unwrap() as usize;
+        let column = last["start_column"].as_u64().unwrap() as usize;
+        let content = last["text"].as_str().unwrap();
+        let characters = content.chars().count();
+        if characters > 1 {
+            let keep = characters / 2;
+            last["text"] = json!(content.chars().take(keep).collect::<String>());
+            next_line = Some(line_number);
+            next_column = Some(column + keep);
+        } else {
+            lines.pop();
+            next_line = Some(line_number);
+            next_column = Some(column);
+        }
+    }
 }
 
-fn search_files(root: &Path, query: &str) -> Result<String, String> {
+fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usize) -> Result<String, String> {
     let query = query.trim();
     if query.is_empty() || query.len() > 200 {
         return Err("Search query must contain 1–200 characters.".into());
     }
-    let mut stack = vec![root.to_path_buf()];
-    let mut examined = 0;
-    let mut total_bytes = 0;
-    let mut matches = Vec::new();
-    let mut visited = HashSet::new();
+    let scope_path = safe_path(root, scope)?;
+    let mut stack = if scope_path.is_dir() { vec![scope_path] } else if scope_path.is_file() { vec![] } else { return Err("Search path must be a file or folder.".into()) };
+    let mut files = if stack.is_empty() { vec![safe_path(root, scope)?] } else { Vec::new() };
     let needle = query.to_lowercase();
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     while let Some(directory) = stack.pop() {
-        if !visited.insert(directory.clone()) {
-            continue;
-        }
         for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
             let entry = entry.map_err(|error| error.to_string())?;
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            if entry
-                .file_type()
-                .map_err(|error| error.to_string())?
-                .is_symlink()
-            {
-                continue;
-            }
-            let path = entry
-                .path()
-                .canonicalize()
-                .map_err(|error| error.to_string())?;
+            if entry.file_name().to_string_lossy().starts_with('.') { continue; }
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            if kind.is_symlink() { continue; }
+            let path = entry.path().canonicalize().map_err(|error| error.to_string())?;
             if !path.starts_with(&canonical_root) {
                 continue;
             }
-            if path.is_dir() {
+            if kind.is_dir() {
                 stack.push(path);
-                continue;
-            }
-            examined += 1;
-            if examined > 200 {
-                return Ok(bounded(&format!(
-                    "{}\n[Search stopped after 200 files]",
-                    matches.join("\n")
-                )));
-            }
-            let size = fs::metadata(&path)
-                .map_err(|error| error.to_string())?
-                .len();
-            if size > MAX_FILE_BYTES {
-                continue;
-            }
-            total_bytes += size;
-            if total_bytes > 16_000_000 {
-                return Ok(bounded(&format!(
-                    "{}\n[Search stopped after 16 MB]",
-                    matches.join("\n")
-                )));
-            }
-            let Ok(content) = fs::read_to_string(&path) else {
-                continue;
-            };
-            for (index, line) in content.lines().enumerate() {
-                if line.to_lowercase().contains(&needle) {
-                    let relative = path
-                        .strip_prefix(&canonical_root)
-                        .map_err(|error| error.to_string())?;
-                    matches.push(format!(
-                        "{}:{}: {}",
-                        relative.display(),
-                        index + 1,
-                        bounded(line)
-                    ));
-                    if matches.len() >= 40 {
-                        return Ok(bounded(&format!(
-                            "{}\n[Showing first 40 matches]",
-                            matches.join("\n")
-                        )));
-                    }
+            } else if kind.is_file() {
+                files.push(path);
+                if files.len() > MAX_SEARCH_FILES {
+                    return Err(format!("Search exceeds {MAX_SEARCH_FILES} files. Narrow the path and retry."));
                 }
             }
         }
     }
-    Ok(if matches.is_empty() {
-        "No matches.".into()
-    } else {
-        bounded(&matches.join("\n"))
-    })
+    files.sort();
+    let mut total_bytes = 0;
+    let mut total_matches = 0;
+    let mut searched_files = 0;
+    let mut skipped_large_files = 0;
+    let mut skipped_non_utf8_files = 0;
+    let mut matches = Vec::new();
+    for path in files {
+            let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+            if size > MAX_FILE_BYTES { skipped_large_files += 1; continue; }
+            total_bytes += size;
+            if total_bytes > MAX_SEARCH_BYTES {
+                return Err(format!("Search exceeds {} MB of readable files. Narrow the path and retry.", MAX_SEARCH_BYTES / 1_000_000));
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                skipped_non_utf8_files += 1;
+                continue;
+            };
+            searched_files += 1;
+            for (index, line) in content.lines().enumerate() {
+                let folded = line.to_lowercase();
+                if let Some(match_byte) = folded.find(&needle) {
+                    if total_matches >= offset && matches.len() < limit {
+                        let relative = path.strip_prefix(&canonical_root).map_err(|error| error.to_string())?;
+                        let match_character = folded[..match_byte].chars().count();
+                        let snippet_start = match_character.saturating_sub(20);
+                        let mut snippet: String = line.chars().skip(snippet_start).take(240).collect();
+                        if snippet_start > 0 { snippet.insert(0, '…'); }
+                        if line.chars().count() > snippet_start + 240 { snippet.push('…'); }
+                        matches.push(json!({"path":relative.to_string_lossy(),"line":index + 1,"snippet":snippet}));
+                    }
+                    total_matches += 1;
+                }
+            }
+    }
+    loop {
+        let next_offset = (offset + matches.len() < total_matches).then_some(offset + matches.len());
+        let result = json!({"query":query,"path":scope,"offset":offset,"returned":matches.len(),"total_matches":total_matches,"next_offset":next_offset,"searched_files":searched_files,"skipped_large_files":skipped_large_files,"skipped_non_utf8_files":skipped_non_utf8_files,"complete":skipped_large_files==0&&skipped_non_utf8_files==0,"matches":matches}).to_string();
+        if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
+        if matches.pop().is_none() { return Err("Search result metadata exceeds the output limit.".into()); }
+    }
 }
 
 async fn web_search(query: &str, key: &str) -> Result<String, String> {
@@ -478,8 +532,17 @@ pub(crate) async fn execute(
     match name {
         "get_current_datetime" => Ok(current_datetime()),
         "list_files" => list_files(root, args.get("path").and_then(Value::as_str).unwrap_or("")),
-        "read_file" => read_file(root, argument(args, "path")?),
-        "search_files" => search_files(root, argument(args, "query")?),
+        "read_file" => {
+            let start_line = usize_argument(args, "start_line", 1, 1, 1_000_000)?;
+            let end_line = args.get("end_line").map(|_| usize_argument(args, "end_line", start_line, 1, 1_000_000)).transpose()?;
+            let start_column = usize_argument(args, "start_column", 1, 1, 1_000_000)?;
+            read_file(root, argument(args, "path")?, start_line, end_line, start_column)
+        },
+        "search_files" => {
+            let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
+            let limit = usize_argument(args, "limit", 20, 1, 40)?;
+            search_files(root, argument(args, "query")?, args.get("path").and_then(Value::as_str).unwrap_or(""), offset, limit)
+        },
         "web_search" => web_search(argument(args, "query")?, brave_key).await,
         "read_web_page" => read_web_page(argument(args, "url")?).await,
         _ => Err("Unknown tool.".into()),
@@ -537,12 +600,60 @@ mod tests {
         assert!(list_files(root.path(), "").unwrap().contains("Folder/nested.md"));
         assert!(list_files(root.path(), "Folder").unwrap().contains("Folder/nested.md"));
         assert!(!list_files(root.path(), "").unwrap().contains(".chatmark"));
-        assert_eq!(read_file(root.path(), "note.md").unwrap(), "one\ntwo");
-        assert!(read_file(root.path(), "../note.md").is_err());
-        assert!(read_file(root.path(), ".chatmark/secret").is_err());
-        assert!(search_files(root.path(), "two")
-            .unwrap()
-            .contains("note.md:2"));
+        let read: Value = serde_json::from_str(&read_file(root.path(), "note.md", 1, None, 1).unwrap()).unwrap();
+        assert_eq!(read["lines"][0]["text"], "one");
+        assert_eq!(read["lines"][1]["text"], "two");
+        assert!(read_file(root.path(), "../note.md", 1, None, 1).is_err());
+        assert!(read_file(root.path(), ".chatmark/secret", 1, None, 1).is_err());
+        let search: Value = serde_json::from_str(&search_files(root.path(), "two", "", 0, 20).unwrap()).unwrap();
+        assert_eq!(search["matches"][0]["path"], "note.md");
+        assert_eq!(search["matches"][0]["line"], 2);
+    }
+    #[test]
+    fn search_files_pages_all_matching_lines_after_the_old_limits() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Folder")).unwrap();
+        for index in 0..210 {
+            fs::write(root.path().join("Folder").join(format!("note-{index:03}.md")), "needle\nneedle\n").unwrap();
+        }
+        let first: Value = serde_json::from_str(&search_files(root.path(), "needle", "Folder", 0, 40).unwrap()).unwrap();
+        assert_eq!(first["total_matches"], 420);
+        assert_eq!(first["returned"], 40);
+        assert_eq!(first["next_offset"], 40);
+        assert_eq!(first["matches"][0]["path"], "Folder/note-000.md");
+        assert_eq!(first["matches"][0]["line"], 1);
+        let last: Value = serde_json::from_str(&search_files(root.path(), "needle", "Folder", 419, 40).unwrap()).unwrap();
+        assert_eq!(last["total_matches"], 420);
+        assert_eq!(last["returned"], 1);
+        assert!(last["next_offset"].is_null());
+        assert_eq!(last["matches"][0]["path"], "Folder/note-209.md");
+        assert_eq!(last["matches"][0]["line"], 2);
+        let file: Value = serde_json::from_str(&search_files(root.path(), "needle", "Folder/note-005.md", 0, 20).unwrap()).unwrap();
+        assert_eq!(file["total_matches"], 2);
+    }
+    #[test]
+    fn read_file_resumes_line_ranges_and_oversized_lines() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("long.md"), format!("first\n{}\nlast\n", "x".repeat(MAX_READ_CHARS + 5))).unwrap();
+        let first: Value = serde_json::from_str(&read_file(root.path(), "long.md", 1, Some(2), 1).unwrap()).unwrap();
+        assert_eq!(first["total_lines"], 3);
+        assert_eq!(first["lines"][0]["text"], "first");
+        assert_eq!(first["next_line"], 2);
+        let column = first["next_column"].as_u64().unwrap() as usize;
+        assert!(column > 1);
+        let second: Value = serde_json::from_str(&read_file(root.path(), "long.md", 2, Some(3), column).unwrap()).unwrap();
+        assert_eq!(second["lines"][0]["text"], "x".repeat(MAX_READ_CHARS + 5 - (column - 1)));
+        assert_eq!(second["lines"][1]["text"], "last");
+        assert!(second["next_line"].is_null());
+        assert!(read_file(root.path(), "long.md", 1, Some(101), 1).is_err());
+    }
+    #[test]
+    fn search_file_snippet_contains_a_late_match() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("late.md"), format!("{}needle near the end", "x".repeat(400))).unwrap();
+        let result: Value = serde_json::from_str(&search_files(root.path(), "needle", "", 0, 20).unwrap()).unwrap();
+        assert_eq!(result["total_matches"], 1);
+        assert!(result["matches"][0]["snippet"].as_str().unwrap().contains("needle"));
     }
     #[test]
     fn file_listing_keeps_path_order_and_exposes_size_and_timestamps() {
@@ -575,13 +686,11 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.path().join("outside")).unwrap();
         std::os::unix::fs::symlink(root.path().join(".chatmark"), root.path().join("inside"))
             .unwrap();
-        assert!(read_file(root.path(), "outside/secret.txt").is_err());
-        assert!(read_file(root.path(), "inside/secret.txt").is_err());
+        assert!(read_file(root.path(), "outside/secret.txt", 1, None, 1).is_err());
+        assert!(read_file(root.path(), "inside/secret.txt", 1, None, 1).is_err());
         assert!(!list_files(root.path(), "").unwrap().contains("outside"));
         assert!(!list_files(root.path(), "").unwrap().contains("inside"));
-        assert!(!search_files(root.path(), "private")
-            .unwrap()
-            .contains("secret"));
+        assert_eq!(serde_json::from_str::<Value>(&search_files(root.path(), "private", "", 0, 20).unwrap()).unwrap()["total_matches"], 0);
     }
     #[test]
     fn blocks_local_web_addresses() {
