@@ -3,7 +3,7 @@ import "./generation-indicator.css";
 
 const rotationDuration = 850;
 
-export const GenerationIndicator = memo(function GenerationIndicator() {
+export const GenerationIndicator = memo(function GenerationIndicator({label="Generating response"}:{label?:string}) {
   const arcRef = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
@@ -22,7 +22,7 @@ export const GenerationIndicator = memo(function GenerationIndicator() {
     return () => animation.cancel();
   }, []);
 
-  return <span className="generation-indicator" role="img" aria-label="Generating response">
+  return <span className="generation-indicator" role="img" aria-label={label}>
     <span ref={arcRef} className="generation-indicator-arc" aria-hidden="true"/>
   </span>;
 });

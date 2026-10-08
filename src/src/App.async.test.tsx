@@ -611,7 +611,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[data-message-id="first-reply"] .tool-activity-row')?.textContent).toContain("Research/report.md");
     expect(host.querySelector<HTMLDetailsElement>('[data-message-id="first-reply"] .tool-activity-panel')?.open).toBe(false);
     expect(host.querySelector(".composer-wrap .tool-activity-panel")).toBeNull();
-    expect(host.querySelector('[aria-label="Running"]')).not.toBeNull();
+    expect(host.querySelector('[data-message-id="first-reply"] .tool-activity-row [aria-label="Running tool"]')).not.toBeNull();
     await act(async()=>toolHarness.handler?.({...file,status:"completed",summary:"12 lines returned · 50 total"}));
     expect(host.querySelector('[aria-label="Completed"]')).not.toBeNull();
     const fileRow=host.querySelector<HTMLElement>('[data-message-id="first-reply"] .tool-activity-row')!;

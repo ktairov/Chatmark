@@ -93,14 +93,15 @@
   color: var(--danger);
 }
 
-.tool-activity-spinner {
-  animation: tool-activity-spin 1s linear infinite;
+.tool-activity-panel .generation-indicator {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  flex: 0 0 13px;
+  border-width: 1.5px;
 }
 
-@keyframes tool-activity-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tool-activity-spinner { animation: none; }
+.tool-activity-panel .generation-indicator-arc {
+  inset: -1.5px;
+  border-width: 1.5px;
 }
