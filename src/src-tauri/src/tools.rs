@@ -1,6 +1,7 @@
 use chrono::{DateTime, Local, Utc};
 use genai::chat::Tool;
 use htmd::{element_handler::Handlers, Element, HtmlToMarkdown};
+use regex::{Regex, RegexBuilder};
 use reqwest::{redirect::Policy, Client, Url};
 use scraper::{Html, Selector};
 use serde_json::{json, Value};
@@ -19,6 +20,7 @@ const MAX_READ_LINES: usize = 100;
 const MAX_READ_CHARS: usize = 12_000;
 const MAX_SEARCH_FILES: usize = 10_000;
 const MAX_SEARCH_BYTES: u64 = 64_000_000;
+const MAX_LIST_ENTRIES: usize = 50_000;
 const DEFAULT_WORKSPACE_CONTEXT: &str = include_str!("../prompts/chatmark.md");
 
 pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
@@ -41,7 +43,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("get_current_datetime").with_description("Get the current date and time from this computer, including local UTC offset and UTC time. Use for questions about today, now, or relative dates instead of guessing.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
-        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with file sizes and creation/modification timestamps. Entries are sorted by path, not size. Use the exact path column for read_file. Omit path to inspect the entire workspace.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"}},"additionalProperties":false})));
+        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with sizes and computer-local creation/modification dates (YYYY-MM-DD HH:MM:SS with UTC offset). Optional case-insensitive glob pattern filters workspace-relative paths before paging; * and ? match within one path segment, ** crosses folders. A pattern without / matches names in any folder. Results are sorted by path, not size. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; omit for the entire workspace"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
         tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace. Defaults to the first 100 lines. Use next_line and next_column from the result to continue; start_column also resumes a very long line.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
         tools.push(Tool::new("search_files").with_description("Search for a literal case-insensitive string in workspace UTF-8 files. Returns an exact total match count and a page of path/line/snippet results. Continue with next_offset; use path to narrow a large workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("search_conversations").with_description("Find Chatmark conversations by title, tags, and visible message content. Returns ranked conversations with exact workspace-relative Markdown paths and short message snippets. Archived paths cannot be opened with read_file. For encrypted conversations, searches only the public title, never tags or messages. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
@@ -82,7 +84,7 @@ fn bounded(value: &str) -> String {
 }
 
 fn file_timestamp(value: std::io::Result<std::time::SystemTime>) -> String {
-    value.map(|time| DateTime::<Utc>::from(time).to_rfc3339()).unwrap_or_else(|_| "-".into())
+    value.map(|time| DateTime::<Local>::from(time).format("%Y-%m-%d %H:%M:%S %:z").to_string()).unwrap_or_else(|_| "-".into())
 }
 
 fn current_datetime() -> String {
@@ -133,11 +135,41 @@ fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-fn list_files(root: &Path, path: &str) -> Result<String, String> {
+fn glob_pattern(pattern: Option<&str>) -> Result<Option<(Regex, bool)>, String> {
+    let Some(pattern) = pattern.filter(|pattern| !pattern.is_empty()) else { return Ok(None); };
+    if pattern.chars().count() > 200 || pattern.starts_with('/') {
+        return Err("Pattern must be a relative glob of at most 200 characters.".into());
+    }
+    let full_path = pattern.contains('/');
+    let mut expression = String::from("^");
+    let mut chars = pattern.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+                if chars.peek() == Some(&'/') {
+                    chars.next();
+                    expression.push_str("(?:.*/)?");
+                } else {
+                    expression.push_str(".*");
+                }
+            },
+            '*' => expression.push_str("[^/]*"),
+            '?' => expression.push_str("[^/]"),
+            _ => expression.push_str(&regex::escape(&character.to_string())),
+        }
+    }
+    expression.push('$');
+    let compiled = RegexBuilder::new(&expression).case_insensitive(true).build().map_err(|error| format!("Invalid file pattern: {error}"))?;
+    Ok(Some((compiled, full_path)))
+}
+
+fn list_files(root: &Path, path: &str, pattern: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
     let directory = safe_path(root, path)?;
     if !directory.is_dir() {
         return Err("Path is not a folder.".into());
     }
+    let matcher = glob_pattern(pattern)?;
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut entries = Vec::new();
     let mut pending = vec![directory];
@@ -150,22 +182,27 @@ fn list_files(root: &Path, path: &str) -> Result<String, String> {
             if metadata.file_type().is_symlink() { continue; }
             let relative = path.strip_prefix(&canonical_root).map_err(|error| error.to_string())?;
             let label = relative.to_string_lossy();
+            let name = entry.file_name();
+            let candidate = if matcher.as_ref().is_some_and(|(_, full_path)| *full_path) { label.as_ref() } else { name.to_str().unwrap_or_default() };
+            let matches = matcher.as_ref().is_none_or(|(pattern, _)| pattern.is_match(candidate));
             if metadata.is_dir() {
-                entries.push((label.to_string(), format!("folder\t{label}/\t-\t{}\t{}", file_timestamp(metadata.created()), file_timestamp(metadata.modified()))));
+                if matches { entries.push((label.to_string(), json!({"type":"folder","path":format!("{label}/"),"size_bytes":null,"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
                 pending.push(path);
             } else if metadata.is_file() {
-                entries.push((label.to_string(), format!("file\t{label}\t{}\t{}\t{}", metadata.len(), file_timestamp(metadata.created()), file_timestamp(metadata.modified()))));
+                if matches { entries.push((label.to_string(), json!({"type":"file","path":label,"size_bytes":metadata.len(),"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
             }
+            if entries.len() > MAX_LIST_ENTRIES { return Err(format!("Listing exceeds {MAX_LIST_ENTRIES} matching entries. Narrow path or pattern and retry.")); }
         }
     }
     entries.sort_by(|(left, _), (right, _)| left.cmp(right));
-    let remaining = entries.len().saturating_sub(200);
-    let mut lines = vec!["type\tpath\tsize_bytes\tcreated_at\tmodified_at".to_owned()];
-    lines.extend(entries.into_iter().take(200).map(|(_, line)| line));
-    if remaining > 0 {
-        lines.push(format!("[{} more entries]", remaining));
+    let total_matches = entries.len();
+    let mut page: Vec<_> = entries.into_iter().skip(offset).take(limit).map(|(_, value)| value).collect();
+    loop {
+        let next_offset = (offset + page.len() < total_matches).then_some(offset + page.len());
+        let result = json!({"path":path,"pattern":pattern,"offset":offset,"returned":page.len(),"total_matches":total_matches,"next_offset":next_offset,"entries":page}).to_string();
+        if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
+        if page.pop().is_none() { return Err("Listing metadata exceeds the output limit.".into()); }
     }
-    Ok(bounded(&lines.join("\n")))
 }
 
 fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>, start_column: usize) -> Result<String, String> {
@@ -540,7 +577,12 @@ pub(crate) async fn execute(
 ) -> Result<String, String> {
     match name {
         "get_current_datetime" => Ok(current_datetime()),
-        "list_files" => list_files(root, args.get("path").and_then(Value::as_str).unwrap_or("")),
+        "list_files" => {
+            let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
+            let limit = usize_argument(args, "limit", 200, 1, 200)?;
+            let pattern = args.get("pattern").map(|value| value.as_str().ok_or("pattern must be a string.")).transpose()?;
+            list_files(root, args.get("path").and_then(Value::as_str).unwrap_or(""), pattern, offset, limit)
+        },
         "read_file" => {
             let start_line = usize_argument(args, "start_line", 1, 1, 1_000_000)?;
             let end_line = args.get("end_line").map(|_| usize_argument(args, "end_line", start_line, 1, 1_000_000)).transpose()?;
@@ -610,10 +652,10 @@ mod tests {
         fs::create_dir(root.path().join("Folder")).unwrap();
         fs::write(root.path().join("Folder/nested.md"), "nested").unwrap();
         fs::create_dir(root.path().join(".chatmark")).unwrap();
-        assert!(list_files(root.path(), "").unwrap().contains("note.md"));
-        assert!(list_files(root.path(), "").unwrap().contains("Folder/nested.md"));
-        assert!(list_files(root.path(), "Folder").unwrap().contains("Folder/nested.md"));
-        assert!(!list_files(root.path(), "").unwrap().contains(".chatmark"));
+        assert!(list_files(root.path(), "", None, 0, 200).unwrap().contains("note.md"));
+        assert!(list_files(root.path(), "", None, 0, 200).unwrap().contains("Folder/nested.md"));
+        assert!(list_files(root.path(), "Folder", None, 0, 200).unwrap().contains("Folder/nested.md"));
+        assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains(".chatmark"));
         let read: Value = serde_json::from_str(&read_file(root.path(), "note.md", 1, None, 1).unwrap()).unwrap();
         assert_eq!(read["lines"][0]["text"], "one");
         assert_eq!(read["lines"][1]["text"], "two");
@@ -686,19 +728,50 @@ mod tests {
         fs::write(root.path().join("a-small.md"), "one").unwrap();
         fs::create_dir(root.path().join("middle-folder")).unwrap();
         fs::write(root.path().join("z-large.md"), "longer text").unwrap();
-        let listing = list_files(root.path(), "").unwrap();
-        assert!(listing.starts_with("type\tpath\tsize_bytes\tcreated_at\tmodified_at\n"));
-        assert!(listing.contains("file\ta-small.md\t3\t"));
-        assert!(listing.contains("folder\tmiddle-folder/\t-\t"));
-        assert!(listing.contains("file\tz-large.md\t11\t"));
-        assert!(listing.find("a-small.md").unwrap() < listing.find("z-large.md").unwrap());
-        for line in listing.lines().skip(1) {
-            let columns: Vec<_> = line.split('\t').collect();
-            assert_eq!(columns.len(), 5);
-            for timestamp in &columns[3..] {
-                assert!(*timestamp == "-" || DateTime::parse_from_rfc3339(timestamp).is_ok());
+        let listing: Value = serde_json::from_str(&list_files(root.path(), "", None, 0, 200).unwrap()).unwrap();
+        assert_eq!(listing["total_matches"], 3);
+        assert!(listing["next_offset"].is_null());
+        let entries = listing["entries"].as_array().unwrap();
+        assert_eq!(entries[0]["path"], "a-small.md");
+        assert_eq!(entries[0]["type"], "file");
+        assert_eq!(entries[0]["size_bytes"], 3);
+        assert_eq!(entries[1]["path"], "middle-folder/");
+        assert_eq!(entries[1]["type"], "folder");
+        assert_eq!(entries[2]["path"], "z-large.md");
+        assert_eq!(entries[2]["size_bytes"], 11);
+        for entry in entries {
+            for field in ["created_at", "modified_at"] {
+                let timestamp = entry[field].as_str().unwrap();
+                assert!(timestamp == "-" || DateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S %:z").is_ok());
             }
         }
+    }
+    #[test]
+    fn file_listing_filters_paths_before_pagination() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Folder")).unwrap();
+        fs::create_dir(root.path().join("Folder/Deep")).unwrap();
+        fs::write(root.path().join("ROOT.MD"), "root").unwrap();
+        fs::write(root.path().join("Folder/Deep/nested.md"), "nested").unwrap();
+        fs::write(root.path().join("Folder/skip.txt"), "skip").unwrap();
+        for index in 0..205 {
+            fs::write(root.path().join("Folder").join(format!("note-{index:03}.md")), "note").unwrap();
+        }
+        let first: Value = serde_json::from_str(&list_files(root.path(), "", Some("*.md"), 0, 200).unwrap()).unwrap();
+        assert_eq!(first["total_matches"], 207);
+        assert!(first["returned"].as_u64().unwrap() <= 200);
+        assert_eq!(first["next_offset"], first["returned"]);
+        let last: Value = serde_json::from_str(&list_files(root.path(), "", Some("*.md"), 206, 200).unwrap()).unwrap();
+        assert_eq!(last["total_matches"], 207);
+        assert!(last["next_offset"].is_null());
+        assert!(last["entries"].as_array().unwrap().iter().any(|entry| entry["path"] == "ROOT.MD"));
+        let direct: Value = serde_json::from_str(&list_files(root.path(), "", Some("Folder/*.md"), 0, 200).unwrap()).unwrap();
+        assert_eq!(direct["total_matches"], 205);
+        let recursive: Value = serde_json::from_str(&list_files(root.path(), "", Some("Folder/**/*.md"), 0, 200).unwrap()).unwrap();
+        assert_eq!(recursive["total_matches"], 206);
+        let scoped: Value = serde_json::from_str(&list_files(root.path(), "Folder", Some("**/*.md"), 0, 200).unwrap()).unwrap();
+        assert_eq!(scoped["total_matches"], 206);
+        assert!(list_files(root.path(), "", Some("/*.md"), 0, 200).is_err());
     }
     #[cfg(unix)]
     #[test]
@@ -713,8 +786,8 @@ mod tests {
             .unwrap();
         assert!(read_file(root.path(), "outside/secret.txt", 1, None, 1).is_err());
         assert!(read_file(root.path(), "inside/secret.txt", 1, None, 1).is_err());
-        assert!(!list_files(root.path(), "").unwrap().contains("outside"));
-        assert!(!list_files(root.path(), "").unwrap().contains("inside"));
+        assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains("outside"));
+        assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains("inside"));
         assert_eq!(serde_json::from_str::<Value>(&search_files(root.path(), "private", "", 0, 20).unwrap()).unwrap()["total_matches"], 0);
     }
     #[test]

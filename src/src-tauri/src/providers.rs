@@ -321,14 +321,21 @@ fn tool_allowed(name: &str, access: &ToolAccess<'_>) -> bool {
 
 fn tool_target(name: &str, arguments: &Value) -> String {
     if name == "get_current_datetime" { return "Computer clock".into(); }
+    if name == "list_files" {
+        let path = arguments.get("path").and_then(Value::as_str).filter(|value| !value.is_empty()).unwrap_or("Workspace root");
+        return match arguments.get("pattern").and_then(Value::as_str).filter(|value| !value.is_empty()) {
+            Some(pattern) => format!("{path} · {pattern}"),
+            None => path.to_owned(),
+        };
+    }
     let field = match name {
-        "list_files" | "read_file" => "path",
+        "read_file" => "path",
         "search_files" | "search_conversations" | "web_search" => "query",
         "read_web_page" => "url",
         _ => return String::new(),
     };
     arguments.get(field).and_then(Value::as_str).filter(|value| !value.is_empty())
-        .unwrap_or(if name == "list_files" { "Workspace root" } else { "Unknown target" }).to_owned()
+        .unwrap_or("Unknown target").to_owned()
 }
 
 // Some models print a tool invocation as JSON instead of emitting a native tool call.
@@ -1073,6 +1080,7 @@ mod tests {
         let disabled = ToolAccess { root: root.path(), brave_key: "key", files_enabled: false, web_enabled: false };
         assert!(!tool_allowed("get_current_datetime", &disabled));
         assert_eq!(tool_target("list_files", &serde_json::json!({})), "Workspace root");
+        assert_eq!(tool_target("list_files", &serde_json::json!({"path":"Research","pattern":"*.md"})), "Research · *.md");
         assert_eq!(tool_target("read_web_page", &serde_json::json!({"url":"https://example.com"})), "https://example.com");
         assert_eq!(tool_target("get_current_datetime", &serde_json::json!({})), "Computer clock");
         assert_eq!(tool_target("search_conversations", &serde_json::json!({"query":"Buffett"})), "Buffett");
