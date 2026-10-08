@@ -3,9 +3,16 @@ import { Plus, Tag, X } from "lucide-react";
 import "./tags.css";
 
 export function tagKey(value: string) { return value.trim().toLowerCase(); }
-export function tagSearchValue(query: string): string | null {
+export function tagSearchValues(query: string): string[] | null {
   const trimmed = query.trim();
-  return trimmed.slice(0, 4).toLowerCase() === "tag:" ? trimmed.slice(4).trim() : null;
+  if(trimmed.slice(0,4).toLowerCase()!=="tag:")return null;
+  const seen=new Set<string>();
+  return trimmed.slice(4).split(",").map(value=>value.trim()).filter(value=>{
+    const key=tagKey(value);
+    if(!key||seen.has(key))return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function tagCatalog(items: { tags: string[] }[]) {

@@ -1534,6 +1534,34 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".tag-filter")?.textContent).toContain("Work");
     expect(host.querySelector(".conversation-tree")?.textContent).toContain("Second conversation");
   });
+  it("combines multiple selected tag buttons and keeps the search field in sync", async () => {
+    const research={...conversationFixture("research", "Research only"),tags:["Research"],folder:"Projects"};
+    const work={...conversationFixture("work", "Work only"),tags:["Work"],folder:"Work"};
+    const both={...conversationFixture("both", "Both tags"),tags:["Research","Work"],folder:"Projects"};
+    vi.mocked(api.list).mockResolvedValue([research,work,both]);
+    vi.mocked(api.folders).mockResolvedValue([{path:"Projects",name:"Projects"},{path:"Work",name:"Work"}]);
+    await mount();
+    const button=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>(".tag-filter")].find(item=>item.querySelector("span")?.textContent===name)!;
+    await act(async()=>button("Research").click());
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("tag:Research");
+    await act(async()=>button("Work").click());
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("tag:Research, Work");
+    expect(button("Research").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Work").getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelectorAll(".folder-row")).toHaveLength(1);
+    await act(async()=>host.querySelector<HTMLButtonElement>(".folder-row .disclosure")!.click());
+    expect(host.querySelector(".conversation-tree")?.textContent).toContain("Both tags");
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Research only");
+    expect(host.querySelector(".conversation-tree")?.textContent).not.toContain("Work only");
+    await act(async()=>button("Research").click());
+    expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("tag:Work");
+    expect(button("Research").getAttribute("aria-pressed")).toBe("false");
+    expect([...host.querySelectorAll(".folder-row")].map(row=>row.textContent?.trim())).toEqual(["Projects","Work"]);
+    await search("TAG:work, research");
+    expect(button("Research").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Work").getAttribute("aria-pressed")).toBe("true");
+    expect(api.search).not.toHaveBeenCalled();
+  });
   it("hides empty folders during tag filtering while keeping parents of matching chats", async () => {
     const nested = {...conversationFixture("nested", "Nested research"), folder:"Projects/Research", tags:["Research"]};
     const other = {...conversationFixture("other", "Other chat"), folder:"Other", tags:["Work"]};

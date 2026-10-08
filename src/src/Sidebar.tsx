@@ -12,7 +12,7 @@ type SidebarProps = {
   selectedFolder: string;
   search: string;
   searchRef: RefObject<HTMLInputElement | null>;
-  selectedTag: string | null;
+  selectedTags: string[];
   archiveView: boolean;
   sortMode: SortMode;
   pinnedItems: ConversationMeta[];
@@ -46,7 +46,7 @@ type SidebarProps = {
 };
 
 export function Sidebar({
-  settings, selectedFolder, search, searchRef, selectedTag, archiveView, sortMode, pinnedItems,
+  settings, selectedFolder, search, searchRef, selectedTags, archiveView, sortMode, pinnedItems,
   regularItems, tree, folderTree, activeId, runningIds, unlockedId, parents, allTags, onSettings, onNewFolder,
   onNewConversation, onSearchChange, onArchiveChange, onSortChange, onSelectFolder, onSelect,
   onConversationMenu, onFolderMenu, onRootMenu, onOpenParent, onDropConversation, onDropFolder,
@@ -76,7 +76,7 @@ export function Sidebar({
         <button className="sidebar-icon-button" title="New conversation" aria-label="New conversation" onClick={onNewConversation}><MessageSquarePlus/></button>
       </nav>
     </header>
-    <div className="search"><Search aria-hidden="true"/><input ref={searchRef} aria-label="Search conversations or tags" value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search or tag:name"/>{search ? <button type="button" className="search-clear" aria-label="Clear search" title="Clear search" onClick={() => { onSearchChange(""); searchRef.current?.focus(); }}><X/></button> : <kbd>⌘K</kbd>}</div>
+    <div className="search"><Search aria-hidden="true"/><input ref={searchRef} aria-label="Search conversations or tags" value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search or tag:name, name"/>{search ? <button type="button" className="search-clear" aria-label="Clear search" title="Clear search" onClick={() => { onSearchChange(""); searchRef.current?.focus(); }}><X/></button> : <kbd>⌘K</kbd>}</div>
     <nav className="sidebar-tabs">
       <button className={!archiveView ? "active" : ""} onClick={() => onArchiveChange(false)}>Conversations</button>
       <button className={archiveView ? "active" : ""} onClick={() => onArchiveChange(true)}>Archive</button>
@@ -88,12 +88,12 @@ export function Sidebar({
         {!archiveView && (!search.trim() || regularItems.length>0) && <ChatsRoot open={chatsOpen} selected={selectedFolder === ""} select={() => { onSelectFolder(""); setChatsOpen(value => !value); }} menu={onRootMenu}/>}
         {!archiveView && chatsOpen && folderTree.map(folder => <FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} runningIds={runningIds} activeDrag={activeDrag} selected={selectedFolder} select={onSelect} selectFolder={onSelectFolder} menuConversation={onConversationMenu} menuFolder={onFolderMenu} parents={parents} openParent={onOpenParent}/>)}
         {(archiveView || chatsOpen) && tree.map(node => <TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} runningIds={runningIds} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent} draggable={!archiveView}/>)}
-        {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTag ? "Nothing found" : archiveView ? "Archive is empty" : "Create your first conversation"}</p>}
+        {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTags.length ? "Nothing found" : archiveView ? "Archive is empty" : "Create your first conversation"}</p>}
       </div>
       <DragOverlay dropAnimation={null}>{activeDrag && <div className="conversation-drag-overlay">{activeDrag.kind === "folder" ? <Folder/> : <MessageSquarePlus/>}<span>{activeDrag.title}</span></div>}</DragOverlay>
     </DndContext>
     <div className="tag-section"><div className="tag-section-header"><Tag/><span>Tags</span><button onClick={onManageTags}>Manage</button></div><div className="tag-section-list">
-      {allTags.map(item => <button className={`tag-filter ${selectedTag && tagKey(selectedTag) === tagKey(item.name) ? "active" : ""}`} key={tagKey(item.name)} onClick={() => onTagSelect(item.name)} title={`Filter by ${item.name}`}><span>{item.name}</span><small>{item.count}</small></button>)}
+      {allTags.map(item => <button className={`tag-filter ${selectedTags.some(tag=>tagKey(tag)===tagKey(item.name)) ? "active" : ""}`} key={tagKey(item.name)} aria-pressed={selectedTags.some(tag=>tagKey(tag)===tagKey(item.name))} onClick={() => onTagSelect(item.name)} title={`Filter by ${item.name}`}><span>{item.name}</span><small>{item.count}</small></button>)}
       {!allTags.length && <p className="tag-section-empty">No tags yet</p>}
     </div></div>
     <footer className="workspace"><Square/><select aria-label="Workspace" title={settings?.workspace_root} value={settings?.workspace_root || ""} onChange={event => onSwitchWorkspace(event.target.value)}>
