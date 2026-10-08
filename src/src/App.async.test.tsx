@@ -686,6 +686,18 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".skill-chip")?.textContent).toContain("Explain Code");
     expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("");
   });
+  it("selects a skill when Enter immediately follows a typed backslash", async () => {
+    vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
+    await mount();
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"\\");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+      input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+    });
+    expect(host.querySelector(".skill-chip")?.textContent).toContain("Explain Code");
+    expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("");
+  });
   it("continues the latest completed answer without sending the draft", async () => {
     const answered = structuredClone(first);
     answered.messages.push({...answered.messages[0], id: "answer", role: "assistant", content: "Initial answer"});

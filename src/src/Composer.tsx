@@ -3,7 +3,7 @@ import { Globe2, Paperclip, Sparkles, Square, Wrench, X } from "lucide-react";
 import { ModelPicker } from "./ModelPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 import { SendActions, type SendAction } from "./SendActions";
-import { SkillChips, SkillPicker } from "./SkillPicker";
+import { SkillChips, SkillPicker, matchingSkills, skillShortcutQuery } from "./SkillPicker";
 import { ReferencePicker } from "./ReferencePicker";
 import type { Skill } from "./api";
 import type { AppSettings, Attachment, Conversation, ConversationMeta, Message } from "./model";
@@ -82,7 +82,13 @@ export function Composer({
           {pendingAttachments.map(item => <span className="chip" key={item.id}>{item.kind}: {item.name}<button onClick={() => onRemoveAttachment(item.id)}><X/></button></span>)}
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}
         </div>}
-        <textarea ref={inputRef} autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); onSend(); } }} placeholder="Message the model…" disabled={generating||busy}/>
+        <textarea ref={inputRef} autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => {
+          if(event.key!=="Enter")return;
+          if(event.metaKey||event.ctrlKey){event.preventDefault();onSend();return}
+          const query=skillShortcutQuery(event.currentTarget.value);
+          const skill=query===null?null:matchingSkills(skills,query)[0];
+          if(skill){event.preventDefault();onAddSkill(skill.id);onTextChange(event.currentTarget.value.replace(/(^|\s)\\[^\\@\n]*$/, "$1"))}
+        }} placeholder="Message the model…" disabled={generating||busy}/>
       </>}
       <div className="composer-toolbar"><div>
         {compactCount ? <ModelPicker providers={settings?.providers || []} providerId={compactProviderId} model={compactModel} defaultProviderId={settings?.default_provider} defaultModel={settings?.default_model} ariaLabel="Compact model" disabled={compacting} onOpen={onOpenModels} onSelect={onCompactModelSelect}/> : <>
