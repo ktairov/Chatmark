@@ -27,7 +27,7 @@ export function accentTextColor(accent:string):string{
   const dark="#000000", light="#ffffff";
   const darkContrast=(luminance+0.05)/(relativeLuminance(dark)+0.05);
   const lightContrast=1.05/(luminance+0.05);
-  return darkContrast>=lightContrast?dark:light;
+  return lightContrast>=4.5?light:darkContrast>=4.5?dark:light;
 }
 
 export function themeVariables(id:ThemeId,mode:ThemeMode):CSSProperties{

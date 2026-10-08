@@ -37,6 +37,11 @@ describe("appearance settings",()=>{
       expect(contrast(accent,variables["--on-accent"])).toBeGreaterThanOrEqual(4.5);
     }
   });
+  it("prefers white text on the Mariana day blue when contrast allows it",()=>{
+    const variables=themeVariables("mariana","light") as Record<string,string>;
+    expect(variables["--on-accent"]).toBe("#ffffff");
+    expect(contrast(variables["--accent"],variables["--on-accent"])).toBeGreaterThanOrEqual(4.5);
+  });
   it("preserves Plainmark font choices and defaults",()=>{
     expect(fontOptions.map(font=>font.id)).toEqual(["system","humanist","serif","mono"]);
     expect(appearanceDefaults.day_theme).toBe("ayu");
