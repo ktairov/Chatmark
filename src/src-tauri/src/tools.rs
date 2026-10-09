@@ -28,6 +28,62 @@ const MAX_LIST_ENTRIES: usize = 50_000;
 const OUTPUTS_PREFIX: &str = "outputs";
 const DEFAULT_WORKSPACE_CONTEXT: &str = include_str!("../prompts/chatmark.md");
 
+pub(crate) struct ToolAccess<'a> {
+    pub root: &'a Path,
+    pub brave_key: &'a str,
+    pub files_enabled: bool,
+    pub web_enabled: bool,
+}
+
+pub(crate) struct ToolOperationContext<'a, 'b> {
+    access: &'a ToolAccess<'b>,
+    conversation: &'a Conversation,
+}
+
+enum ToolKind { Shared, Files, Web, WebSearch }
+
+fn tool_kind(name: &str) -> Option<ToolKind> {
+    match name {
+        "get_current_datetime" => Some(ToolKind::Shared),
+        "run_python" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
+        "read_web_page" => Some(ToolKind::Web),
+        "web_search" => Some(ToolKind::WebSearch),
+        _ => None,
+    }
+}
+
+pub(crate) fn known_tool_name(name: &str) -> bool { tool_kind(name).is_some() }
+
+impl ToolAccess<'_> {
+    pub(crate) fn for_conversation<'a>(&'a self, conversation: &'a Conversation) -> ToolOperationContext<'a, 'a> {
+        ToolOperationContext { access: self, conversation }
+    }
+
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        match tool_kind(name) {
+            Some(ToolKind::Shared) => self.files_enabled || self.web_enabled,
+            Some(ToolKind::Files) => self.files_enabled,
+            Some(ToolKind::Web) => self.web_enabled,
+            Some(ToolKind::WebSearch) => self.web_enabled && !self.brave_key.is_empty(),
+            None => false,
+        }
+    }
+
+    pub(crate) fn definitions(&self) -> Vec<Tool> {
+        definitions(self.files_enabled, self.web_enabled, !self.brave_key.is_empty())
+            .into_iter().filter(|tool| self.allows(tool.name.as_str())).collect()
+    }
+}
+
+impl ToolOperationContext<'_, '_> {
+    pub(crate) fn allows(&self, name: &str) -> bool { self.access.allows(name) }
+
+    pub(crate) async fn execute(&self, name: &str, args: &Value) -> Result<String, String> {
+        if !self.allows(name) { return Err("This tool is disabled for this chat.".into()); }
+        execute(name, args, self.access.root, self.access.brave_key, Some(self.conversation)).await
+    }
+}
+
 pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
     let path = root.join(".chatmark/chatmark.md");
     fs::create_dir_all(path.parent().ok_or("Invalid workspace context path.")?)
@@ -833,6 +889,18 @@ mod tests {
         assert!(definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "web_search"));
         for (files, web) in [(true, false), (false, true), (true, true)] {
             assert_eq!(definitions(files, web, false).iter().filter(|tool| tool.name.as_str() == "get_current_datetime").count(), 1);
+        }
+        let root = Path::new(".");
+        for (files_enabled, web_enabled, brave_key) in [
+            (false, false, ""), (true, false, ""), (false, true, ""),
+            (false, true, "key"), (true, true, "key"),
+        ] {
+            let access = ToolAccess { root, brave_key, files_enabled, web_enabled };
+            let offered = access.definitions();
+            for name in ["get_current_datetime", "run_python", "list_files", "read_file", "search_files", "search_conversations", "write_file", "delete_file", "read_web_page", "web_search"] {
+                assert_eq!(offered.iter().any(|tool| tool.name.as_str() == name), access.allows(name), "{name}");
+            }
+            assert!(!access.allows("unknown_tool"));
         }
     }
     #[tokio::test]
