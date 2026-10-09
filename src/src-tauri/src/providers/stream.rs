@@ -1,0 +1,399 @@
+use super::checkpoint::StreamCheckpoint;
+use super::request::prepare_tool_request;
+use super::tool_session::{
+    execute_tool_round, finish_from_tool_results, malformed_provider_tool_call,
+    may_be_text_tool_call, text_tool_call, unfinished_tool_plan, ToolBudget,
+    MAX_TEXT_TOOL_CALL_BYTES,
+};
+use super::{chat_options, resolve_thinking_capabilities, service_target};
+use crate::{conversations::Conversation, settings::ProviderConnection, tools::ToolAccess};
+use futures_util::StreamExt;
+use genai::{
+    chat::{ChatMessage, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ToolCall},
+    Client as GenAiClient,
+};
+use reqwest::Client as HttpClient;
+use serde::Serialize;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::watch;
+
+#[derive(Clone, Serialize)]
+struct GenerationChunk {
+    conversation_id: String,
+    kind: String,
+    delta: String,
+}
+
+pub(super) struct CompletionResult {
+    pub(super) content: String,
+    pub(super) reasoning: String,
+    pub(super) interrupted: bool,
+    pub(super) failure: Option<String>,
+    pub(super) input_tokens: Option<u64>,
+    pub(super) output_tokens: Option<u64>,
+    pub(super) tokens_per_second: Option<f64>,
+}
+
+pub(super) struct StreamEnvironment<'a, R: tauri::Runtime> {
+    pub(super) app: &'a AppHandle<R>,
+    pub(super) event_id: &'a str,
+    pub(super) message_id: &'a str,
+    pub(super) stop: watch::Receiver<bool>,
+    pub(super) tools: Option<ToolAccess<'a>>,
+}
+
+pub(super) async fn stream_completion<R: tauri::Runtime>(
+    connection: &ProviderConnection,
+    conversation: &Conversation,
+    mut request: ChatRequest,
+    model: &str,
+    environment: StreamEnvironment<'_, R>,
+    mut checkpoint: Option<StreamCheckpoint<'_>>,
+) -> Result<CompletionResult, String> {
+    let StreamEnvironment {
+        app,
+        event_id,
+        message_id,
+        mut stop,
+        tools: tool_access,
+    } = environment;
+    if !connection.local && connection.api_key.is_empty() {
+        return Err("This provider requires an API key.".into());
+    }
+    let http_client = HttpClient::builder()
+        .timeout(Duration::from_secs(connection.timeout_seconds))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let client = GenAiClient::builder()
+        .with_reqwest(http_client)
+        .build()
+        .map_err(|error| error.to_string())?;
+    let capabilities = tokio::select! {
+        result = resolve_thinking_capabilities(connection, model) => result,
+        _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
+    };
+    capabilities.validate(&conversation.meta.thinking_mode)?;
+    let mut options = chat_options(connection, &conversation.meta.thinking_mode);
+    if let Some(access) = &tool_access {
+        request = prepare_tool_request(request, conversation, access)?;
+        options = options.with_capture_tool_calls(true);
+    }
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut stream_failure = None;
+    let mut first_token_at = None;
+    let mut input_tokens = None;
+    let mut output_tokens = None;
+    let mut tool_budget = ToolBudget::new(
+        tool_access
+            .as_ref()
+            .is_some_and(|access| access.web_enabled),
+    );
+    let mut empty_retry_used = false;
+    let mut plan_retry_used = false;
+    let mut tool_continuation_added = false;
+    let mut final_answer_only = false;
+    for _ in 0..=20 {
+        let round_content_start = content.len();
+        let response = tokio::select! {
+            response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response.map_err(|error| error.to_string()),
+            _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(error)
+                if tool_budget.rounds > 0
+                    && !final_answer_only
+                    && malformed_provider_tool_call(&error) =>
+            {
+                finish_from_tool_results(&mut request);
+                final_answer_only = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let mut stream = response.stream;
+        let mut calls: Vec<ToolCall> = Vec::new();
+        let mut assistant_tool_turn = None;
+        let mut pending_tool_text = String::new();
+        let mut buffering_tool_text = true;
+        loop {
+            let event = tokio::select! {
+                event = stream.next() => event,
+                _ = stop.changed() => break,
+            };
+            let Some(event) = event else { break };
+            let delta = match event {
+                Ok(ChatStreamEvent::Chunk(chunk)) if !chunk.content.is_empty() => {
+                    Some(("content", chunk.content))
+                }
+                Ok(ChatStreamEvent::ReasoningChunk(chunk)) if !chunk.content.is_empty() => {
+                    Some(("reasoning", chunk.content))
+                }
+                Ok(ChatStreamEvent::ToolCallChunk(chunk)) if tool_access.is_none() => {
+                    return Err(format!(
+                        "The model tried to call {}, but Tools are off. Enable Tools and retry.",
+                        chunk.tool_call.fn_name
+                    ));
+                }
+                Ok(ChatStreamEvent::End(end)) => {
+                    if let Some(usage) = end.captured_usage {
+                        if let Some(value) = usage
+                            .prompt_tokens
+                            .and_then(|value| u64::try_from(value).ok())
+                        {
+                            input_tokens = Some(input_tokens.unwrap_or(0) + value);
+                        }
+                        if let Some(value) = usage
+                            .completion_tokens
+                            .and_then(|value| u64::try_from(value).ok())
+                        {
+                            output_tokens = Some(output_tokens.unwrap_or(0) + value);
+                        }
+                    }
+                    if let Some(captured) = end.captured_content {
+                        let parts = captured.into_parts();
+                        calls.extend(parts.iter().filter_map(|part| match part {
+                            ContentPart::ToolCall(call) => Some(call.clone()),
+                            _ => None,
+                        }));
+                        if !calls.is_empty() {
+                            assistant_tool_turn =
+                                Some(ChatMessage::assistant(MessageContent::from_parts(parts)));
+                        }
+                    }
+                    None
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    let error = error.to_string();
+                    if tool_budget.rounds > 0
+                        && !final_answer_only
+                        && malformed_provider_tool_call(&error)
+                    {
+                        stream_failure = Some(error);
+                        break;
+                    }
+                    if content.is_empty() && reasoning.is_empty() {
+                        return Err(error);
+                    }
+                    stream_failure = Some(error);
+                    break;
+                }
+            };
+            let Some((kind, text)) = delta else {
+                continue;
+            };
+            first_token_at.get_or_insert_with(Instant::now);
+            if kind == "content" && buffering_tool_text {
+                pending_tool_text.push_str(&text);
+                if pending_tool_text.len() <= MAX_TEXT_TOOL_CALL_BYTES
+                    && may_be_text_tool_call(&pending_tool_text)
+                {
+                    continue;
+                }
+                buffering_tool_text = false;
+                let visible = std::mem::take(&mut pending_tool_text);
+                content.push_str(&visible);
+                if let Some(value) = checkpoint.as_mut() {
+                    value.save(&content, &reasoning, true)?
+                }
+                let _ = app.emit(
+                    "generation-chunk",
+                    GenerationChunk {
+                        conversation_id: event_id.into(),
+                        kind: "content".into(),
+                        delta: visible,
+                    },
+                );
+                continue;
+            }
+            if kind == "content" {
+                content.push_str(&text);
+            } else {
+                reasoning.push_str(&text);
+            }
+            if let Some(value) = checkpoint.as_mut() {
+                value.save(&content, &reasoning, true)?
+            }
+            let _ = app.emit(
+                "generation-chunk",
+                GenerationChunk {
+                    conversation_id: event_id.into(),
+                    kind: kind.into(),
+                    delta: text,
+                },
+            );
+        }
+        if !pending_tool_text.is_empty() {
+            let parsed = if calls.is_empty() && !*stop.borrow() && stream_failure.is_none() {
+                text_tool_call(
+                    &pending_tool_text,
+                    tool_access
+                        .as_ref()
+                        .is_some_and(|access| access.web_enabled && !access.brave_key.is_empty()),
+                )
+            } else {
+                None
+            };
+            if let Some(call) = parsed {
+                let Some(access) = &tool_access else {
+                    return Err(format!(
+                        "The model tried to call {}, but Tools are off. Enable Tools and retry.",
+                        call.fn_name
+                    ));
+                };
+                if call.fn_name == "web_search" && access.brave_key.is_empty() {
+                    return Err(
+                        "Web search requires a Brave Search API key in Tools settings.".into(),
+                    );
+                }
+                assistant_tool_turn = Some(ChatMessage::from(vec![call.clone()]));
+                calls.push(call);
+            } else {
+                content.push_str(&pending_tool_text);
+                if let Some(value) = checkpoint.as_mut() {
+                    value.save(&content, &reasoning, true)?
+                }
+                let _ = app.emit(
+                    "generation-chunk",
+                    GenerationChunk {
+                        conversation_id: event_id.into(),
+                        kind: "content".into(),
+                        delta: pending_tool_text,
+                    },
+                );
+            }
+        }
+        if stream_failure
+            .as_deref()
+            .is_some_and(malformed_provider_tool_call)
+            && tool_budget.rounds > 0
+            && !final_answer_only
+            && !*stop.borrow()
+        {
+            stream_failure = None;
+            finish_from_tool_results(&mut request);
+            final_answer_only = true;
+            continue;
+        }
+        if *stop.borrow() || stream_failure.is_some() {
+            break;
+        }
+        if final_answer_only && !calls.is_empty() {
+            return Err(
+                "The model tried to call another tool after tool use was disabled for recovery."
+                    .into(),
+            );
+        }
+        if calls.is_empty() {
+            if final_answer_only && content[round_content_start..].trim().is_empty() {
+                stream_failure = Some("The model could not answer from the available tool results after tool use ended.".into());
+                break;
+            }
+            if !final_answer_only
+                && tool_budget.rounds > 0
+                && !content[round_content_start..].trim().is_empty()
+                && unfinished_tool_plan(&content[round_content_start..])
+            {
+                if plan_retry_used {
+                    stream_failure = Some("The model described another tool action but did not call a tool, even after a retry.".into());
+                    break;
+                }
+                plan_retry_used = true;
+                request = request.append_message(ChatMessage::assistant(
+                    content[round_content_start..].to_owned(),
+                ));
+                content.truncate(round_content_start);
+                if let Some(value) = checkpoint.as_mut() {
+                    value.save(&content, &reasoning, true)?
+                }
+                let _ = app.emit(
+                    "generation-chunk",
+                    GenerationChunk {
+                        conversation_id: event_id.into(),
+                        kind: "content-reset".into(),
+                        delta: content.clone(),
+                    },
+                );
+                let existing_system = request.system.take().unwrap_or_default();
+                request = request.with_system(format!("{existing_system}\n\nYour last response only described a next tool action. Do not describe it again: call the appropriate offered tool now. If that action is impossible, explain why instead of promising to do it."));
+                continue;
+            }
+            if tool_access.is_some()
+                && !final_answer_only
+                && content[round_content_start..].trim().is_empty()
+                && !empty_retry_used
+            {
+                empty_retry_used = true;
+                let existing_system = request.system.take().unwrap_or_default();
+                request = request.with_system(format!("{existing_system}\n\nYour previous turn contained no visible answer and no tool call. If you need workspace or web data, emit an actual tool call now. Otherwise answer the user in normal text. Do not output only reasoning."));
+                continue;
+            }
+            if plan_retry_used && content[round_content_start..].trim().is_empty() {
+                stream_failure =
+                    Some("The model did not continue after describing another tool action.".into());
+            }
+            break;
+        }
+        let Some(access) = &tool_access else {
+            break;
+        };
+        if !execute_tool_round(
+            &mut request,
+            calls,
+            assistant_tool_turn,
+            &mut tool_budget,
+            access,
+            conversation,
+            app,
+            event_id,
+            message_id,
+            &mut stop,
+        )
+        .await?
+        {
+            final_answer_only = true;
+            continue;
+        }
+        empty_retry_used = false;
+        plan_retry_used = false;
+        if !tool_continuation_added {
+            let existing_system = request.system.take().unwrap_or_default();
+            request = request.with_system(format!("{existing_system}\n\nAfter each tool result, reconsider only the most recent user message before this tool session. If you still need facts for that request, call another offered tool; several tool calls may be needed in sequence. Do not switch to an earlier user request found in history or a file. A plan to use a tool is not a completed answer. Give a final visible answer only when you have enough information or explain what could not be obtained."));
+            tool_continuation_added = true;
+        }
+    }
+    let interrupted = *stop.borrow() || stream_failure.is_some();
+    if content.trim().is_empty() {
+        return Err(if let Some(error) = stream_failure {
+            error
+        } else if interrupted {
+            "Generation stopped before any response was received.".into()
+        } else if tool_access.is_some() {
+            "The model returned neither a visible answer nor a tool call, even after a retry. Try another model or disable Tools for this response.".into()
+        } else {
+            "Provider returned an empty response.".into()
+        });
+    }
+    if let Some(value) = checkpoint.as_mut() {
+        value.save(&content, &reasoning, interrupted)?
+    }
+    let measured_output_tokens = output_tokens.unwrap_or_else(|| {
+        ((content.chars().count() + reasoning.chars().count()) as u64).div_ceil(4)
+    });
+    let tokens_per_second = first_token_at.and_then(|started| {
+        let seconds = started.elapsed().as_secs_f64();
+        (seconds > 0.0).then_some(measured_output_tokens as f64 / seconds)
+    });
+    Ok(CompletionResult {
+        content,
+        reasoning,
+        interrupted,
+        failure: stream_failure,
+        input_tokens,
+        output_tokens: Some(measured_output_tokens),
+        tokens_per_second,
+    })
+}

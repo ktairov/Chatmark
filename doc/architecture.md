@@ -41,6 +41,10 @@ Markdown workspace, settings.json, API провайдеров
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
 | [conversations.rs](../src/src-tauri/src/conversations.rs), [conversation_format.rs](../src/src-tauri/src/conversation_format.rs) | Модель и операции с беседами; отдельно сериализация/парсинг Markdown и метаданных |
 | [providers.rs](../src/src-tauri/src/providers.rs), [provider_catalog.rs](../src/src-tauri/src/provider_catalog.rs) | Генерация, streaming, thinking и контекст модели; отдельно каталог доступных моделей провайдеров |
+| [providers/request.rs](../src/src-tauri/src/providers/request.rs) | Сборка сообщений, skills, изображений и ссылок в LLM-запрос; общий бюджет ссылок и tool-контекст |
+| [providers/stream.rs](../src/src-tauri/src/providers/stream.rs) | Поток ответа, отмена ожидания, промежуточные события и переход между раундами tools |
+| [providers/tool_session.rs](../src/src-tauri/src/providers/tool_session.rs) | Распознавание tool calls, бюджет и выполнение раунда, события аргументов/результата и восстановление после ошибок |
+| [providers/checkpoint.rs](../src/src-tauri/src/providers/checkpoint.rs) | Сохранение partial, окончательных метаданных и ошибки генерации |
 | [openai_thinking_registry.rs](../src/src-tauri/src/openai_thinking_registry.rs) | Локальные проверенные режимы reasoning для точных ID моделей OpenAI |
 | [settings.rs](../src/src-tauri/src/settings.rs) | Настройки, ключи, представление без секретов и переключение workspace |
 | [crypto.rs](../src/src-tauri/src/crypto.rs) | Пароли, ключи в памяти, шифрование тела и assets |
@@ -50,7 +54,7 @@ Markdown workspace, settings.json, API провайдеров
 | [skills.rs](../src/src-tauri/src/skills.rs) | Каталог стандартных папок skills, загрузка выбранных инструкций и предпочтения workspace |
 | [state.rs](../src/src-tauri/src/state.rs) | Активный корень workspace и разрешение выхода |
 
-App больше не содержит реализацию основных экранов sidebar, сообщений, composer и диалогов настроек/workspace/шифрования, но всё ещё содержит часть небольших диалогов и многие обработчики. Файловый repository, папки и импорт пока остаются в `conversations.rs`; построение LLM-запроса и orchestration — в `providers.rs`. Это завершённые границы первого пакета, не полное разделение всех модулей.
+App больше не содержит реализацию основных экранов sidebar, сообщений, composer и диалогов настроек/workspace/шифрования, но всё ещё содержит часть небольших диалогов и многие обработчики. Файловый repository, папки и импорт пока остаются в `conversations.rs`. `providers.rs` координирует команды генерации и проверяет модели; запрос, streaming, tool-сессия и сохранение вынесены в отдельные модули.
 
 ## Настройки и состояние
 
