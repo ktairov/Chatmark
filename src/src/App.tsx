@@ -6,9 +6,10 @@ import { ConversationView } from "./ConversationView";
 import { Archive, ArchiveRestore, FileText, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Sun, Tag, Trash2, X } from "lucide-react";
 import { api, events, type MenuAction, type ThinkingOptions, type Skill, type ToolActivity } from "./api";
 import { appearanceVariables, resolvedMode } from "./appearance";
-import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, withEditedMessage, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message } from "./model";
+import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message } from "./model";
 import { mergeModelCatalogs } from "./services/providerModels";
 import { useConversationSearch } from "./hooks/useConversationSearch";
+import { useConversationEdits } from "./hooks/useConversationEdits";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
 import { TagEditor, tagCatalog, tagKey, tagSearchValues } from "./TagEditor";
 import { buildFolderTree, remapFolderPath } from "./SidebarTree";
@@ -19,7 +20,8 @@ import { ConversationToolbox } from "./ConversationToolbox";
 import { ErrorToast } from "./ErrorToast";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
 import { createWorkspaceSnapshot, switchWorkspaceSnapshot, type WorkspaceSnapshot } from "./workspaceActions";
-import { appendOutgoingMessage, saveStoredConversation } from "./conversationActions";
+import { saveStoredConversation } from "./conversationActions";
+import { createGenerationActions } from "./generationActions";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
 import "./chat-header-tags.css";
 
@@ -70,6 +72,7 @@ export function App(){
   const [folderDialogOpen,setFolderDialogOpen]=useState(false);const [folderBusy,setFolderBusy]=useState(false);
   const [sidebarMenu,setSidebarMenu]=useState<SidebarMenuTarget|null>(null);const [sidebarForm,setSidebarForm]=useState<SidebarForm|null>(null);const [trashTarget,setTrashTarget]=useState<TrashTarget|null>(null);
   const [composer,setComposer]=useState(""); const [sendAction,setSendAction]=useState<SendAction>("send"); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
+  const reportError=useCallback((error:unknown)=>setError(errorMessage(error)),[]);
   const [toolsEnabled,setToolsEnabled]=useState(false); const [webToolsEnabled,setWebToolsEnabled]=useState(false);
   const [toolActivityByChat,setToolActivityByChat]=useState<Record<string,ToolActivity[]>>({});
   const [pendingAttachments,setPendingAttachments]=useState<Attachment[]>([]);
@@ -78,9 +81,8 @@ export function App(){
   const [systemOpen,setSystemOpen]=useState(false);const [tagsDialogOpen,setTagsDialogOpen]=useState(false);const [tagsDialogTarget,setTagsDialogTarget]=useState<Conversation|null>(null);const [detailTags,setDetailTags]=useState<string[]>([]);
   const [compactSelection,setCompactSelection]=useState<string[]>([]);
   const [compactModelChoice,setCompactModelChoice]=useState<{conversationId:string;workspace:number;providerId:string;model:string}|null>(null);
-  const [undoSnapshot,setUndoSnapshot]=useState<Conversation|null>(null);const [sortMode,setSortMode]=useState<"updated"|"created"|"title">("updated");
-  useEffect(()=>{if(!undoSnapshot)return;const timer=window.setTimeout(()=>setUndoSnapshot(null),8000);return()=>window.clearTimeout(timer)},[undoSnapshot]);
-  const [editingMessage,setEditingMessage]=useState<Pick<Message,"id"|"content"|"role">|null>(null);
+  const [sortMode,setSortMode]=useState<"updated"|"created"|"title">("updated");
+  const {undoSnapshot,setUndoSnapshot,editingMessage,setEditingMessage,editMessage,saveEditedMessage,deleteMessage,undoLastChange,restoreHidden,toggleContextMessage}=useConversationEdits(conversation,next=>persist(next),setError);
   const externalConsent=useRef(new Set<string>());
   const refreshingModels=useRef(false);const lastModelRefresh=useRef(0);
   const workspaceVersion=useRef(0);const loadSequence=useRef(0);const listSequence=useRef(0);
@@ -88,7 +90,8 @@ export function App(){
   const draftIdRef=useRef<string|null>(null);
   const draftInitialRef=useRef<Conversation|null>(null);
   const materializingDraftRef=useRef(new Map<string,Promise<Conversation>>());
-  const {runningIds,hasEncryptedOperation,operationFor,streamText,streamReasoning,streamCharacters,streamStartedAt,generatingId,compacting,operationIsCurrent,operationIsVisible,beginOperation,renameOperation,invalidateOperation,finishOperation}=useGenerationOperation(workspaceVersion,activeId,activeIdRef);
+  const generation=useGenerationOperation(workspaceVersion,activeId,activeIdRef);
+  const {runningIds,hasEncryptedOperation,operationFor,streamText,streamReasoning,streamCharacters,streamStartedAt,generatingId,compacting,operationIsVisible,invalidateOperation}=generation;
   const backgroundLocks=useRef(new Map<string,Promise<void>>());
   const pendingSelectionRef=useRef<string|null>(null);
   const operationVisible=(operation:GenerationOperation)=>operationIsVisible(operation)&&(!pendingSelectionRef.current||pendingSelectionRef.current===operation.conversationId);
@@ -124,17 +127,6 @@ export function App(){
     const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);
     if(workspace===workspaceVersion.current&&sequence===listSequence.current){setItems(list);setFolders(nextFolders)}
   },[]);
-  const finishChatOperation=async(operation:GenerationOperation)=>{
-    const lock=operationIsCurrent(operation)&&operation.encrypted&&!operationVisible(operation);
-    finishOperation(operation);
-    if(lock){
-      clearToolActivity(operation.conversationId);
-      const pending=api.lock(operation.conversationId);
-      backgroundLocks.current.set(operation.conversationId,pending);
-      try{await pending}catch(error){setError(errorMessage(error))}
-      finally{if(backgroundLocks.current.get(operation.conversationId)===pending)backgroundLocks.current.delete(operation.conversationId)}
-    }
-  };
   const refreshModels=useCallback(async(source:AppSettings|null=settings)=>{
     if(!source||refreshingModels.current||Date.now()-lastModelRefresh.current<5_000)return;
     refreshingModels.current=true;
@@ -226,35 +218,23 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const showWorkspace=async(path:string)=>{try{await api.showWorkspace(path)}catch(e){setError(errorMessage(e))}};
   const persist=async(next:Conversation)=>{if(!chatIsEditable(next.id))return false;if(draftIdRef.current===next.id&&draftInitialRef.current&&!draftHasChanges(draftInitialRef.current,next)){setConversation(next);return true}setBusy(true);try{const saved=await saveStored(next);if(activeIdRef.current===saved.id)setConversation(saved);await refresh(activeIdRef.current===saved.id?saved.id:activeIdRef.current);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
   const allowExternal=(target:Conversation,providerId=target.default_provider)=>{const destination=settings?.providers.find(item=>item.id===providerId);if(!target.encrypted||!destination||destination.local)return true;const key=JSON.stringify([settings?.workspace_root,target.id,destination.id]);if(externalConsent.current.has(key))return true;const allowed=window.confirm(`This encrypted conversation will be decrypted in memory and its active context sent to ${destination.name}. Continue?`);if(allowed)externalConsent.current.add(key);return allowed};
-  const showOperationResult=async(operation:GenerationOperation,updated:Conversation)=>{
-    if(!operationIsCurrent(operation))return;
-    if(operationVisible(operation))setConversation(withPreferredThinkingMode(updated));
-    await refreshList(operation.workspace);
-  };
-  const reloadPartial=async(operation:GenerationOperation)=>{if(!operation.backendStarted||!operationIsCurrent(operation))return;try{const saved=await api.load(operation.conversationId);await showOperationResult(operation,saved)}catch{/* Keep the visible conversation if the checkpoint cannot be loaded. */}};
-  const send=async(generate=true)=>{
-    if(!conversation||(!composer.trim()&&!pendingImages.length&&!pendingAttachments.length)||busy||operationFor(conversation.id)||(generate&&conversation.default_provider&&conversation.default_model&&!allowExternal(conversation)))return;
-    const source=conversation;const text=composer.trim();const attachments=pendingAttachments;const images=pendingImages;const selectedSkills=nextSkillIds;let appended=false;
-    const operation=beginOperation(source.id,generate?"reply":"preparing",source.encrypted);if(!operation)return;
-    if(generate)clearToolActivity(source.id);
-    setComposer("");setPendingAttachments([]);setPendingImages([]);
-    try{
-      const configured=await saveStored(source);
-      if(configured.id!==operation.conversationId)renameOperation(operation,configured.id);
-      if(!operationIsCurrent(operation))return;
-      let updated=await appendOutgoingMessage(configured,{text,attachments,images,skillIds:selectedSkills},()=>operationIsCurrent(operation),()=>{appended=true;if(operationVisible(operation))setNextSkillIds([])});
-      if(!updated)return;
-      if(!operationIsCurrent(operation))return;
-      if(operationVisible(operation))setConversation(updated);
-      if(generate&&updated.default_provider&&updated.default_model&&!operation.stopRequested){operation.initialMessageIds=updated.messages.map(message=>message.id);operation.backendStarted=true;updated=toolsEnabled||webToolsEnabled?await api.generate(updated.id,toolsEnabled,webToolsEnabled):await api.generate(updated.id);if(!operationIsCurrent(operation))return;if(operationVisible(operation))setConversation(updated)}
-      if(operationIsCurrent(operation))await showOperationResult(operation,updated);
-    }catch(e){if(operationIsCurrent(operation)){if(!appended&&operationVisible(operation)){setComposer(text);setPendingAttachments(attachments);setPendingImages(images)}await reloadPartial(operation);if(operationIsCurrent(operation)&&!operation.stopRequested)setError(errorMessage(e))}}
-    finally{await finishChatOperation(operation)}
-  };
+  const generationActions=createGenerationActions({
+    conversation,busy,outgoing:{text:composer,attachments:pendingAttachments,images:pendingImages,skillIds:nextSkillIds},
+    tools:{files:toolsEnabled,web:webToolsEnabled},operations:generation,allowExternal,saveStored,refreshList,
+    backgroundLocks:backgroundLocks.current,
+    view:{
+      activeId:()=>activeIdRef.current,isVisible:operationVisible,showConversation:setConversation,
+      clearDraft:()=>{setComposer("");setPendingAttachments([]);setPendingImages([])},
+      restoreDraft:draft=>{setComposer(draft.text);setPendingAttachments(draft.attachments);setPendingImages(draft.images)},
+      clearOneOffSkills:()=>setNextSkillIds([]),
+      resetCompact:()=>{setCompactSelection([]);setCompactModelChoice(null)},
+      clearToolActivity,showError:setError,
+    },
+  });
+  const {send,generateFor,continueResponse,stop}=generationActions;
   const pasteImage=(event:React.ClipboardEvent<HTMLTextAreaElement>)=>{const files=Array.from(event.clipboardData.items).filter(item=>item.kind==="file"&&item.type.startsWith("image/")).map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(!files.length)return;event.preventDefault();const targetId=conversation?.id;const text=event.clipboardData.getData("text/plain");if(text)setComposer(current=>current+text);void Promise.all(files.map(readImage)).then(images=>{if(activeIdRef.current===targetId)setPendingImages(current=>[...current,...images])}).catch(error=>setError(errorMessage(error)))};
   const attach=async()=>{if(!conversation)return;try{const source=await api.chooseAttachment();if(source){const wasDraft=draftIdRef.current===conversation.id;const stored=wasDraft?await saveStored(conversation):conversation;const attachment=await api.attach(stored.id,source,true);setPendingAttachments(items=>[...items,attachment]);if(wasDraft)await refresh(stored.id)}}catch(e){setError(errorMessage(e))}};
   const addReference=(source:ConversationMeta,message?:Message)=>{setPendingAttachments(current=>[...current,{id:crypto.randomUUID(),name:message?`${source.title} · ${message.role}: ${message.content.replace(/\s+/g," ").slice(0,50)}`:source.title,kind:message?"message":"conversation",path:message?`${source.id}/${message.id}`:source.id,copied:false}])};
-  const stop=async()=>{const operation=operationFor(activeIdRef.current);if(operation){operation.stopRequested=true;if(operation.backendStarted)await api.stop(operation.backendId)}};
   const selectedCompactOperation=conversation&&operationFor(conversation.id)?.kind==="compact"?operationFor(conversation.id):null;
   const visibleCompactSelection=selectedCompactOperation?.compactSelection||compactSelection;
   const selectedCompactChoice=compactModelChoice?.conversationId===conversation?.id&&compactModelChoice?.workspace===workspaceVersion.current?compactModelChoice:null;
@@ -264,21 +244,13 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const compactSelectedMessages=conversation?conversation.messages.filter(message=>visibleCompactSelection.includes(message.id)):[];
   const compactEstimatedTokens=Math.ceil(compactSelectedMessages.reduce((total,message)=>total+message.content.length,0)/4);
   const selectForCompact=(id:string)=>{if(compacting)return;if(compactSelection.length!==1)setCompactModelChoice(null);const active=conversation?visibleMessages(conversation):[];setCompactSelection(current=>{if(current.length!==1)return[id];const from=active.findIndex(message=>message.id===current[0]);const to=active.findIndex(message=>message.id===id);if(from<0||to<0)return[id];const [start,end]=from<to?[from,to]:[to,from];return active.slice(start,end+1).map(message=>message.id)})};
-  const compact=async()=>{if(!conversation||busy||operationFor(conversation.id)||compactSelection.length<2||!compactProviderId||!compactModel||!compactThinkingReady||!allowExternal(conversation,compactProviderId))return;const source=conversation;const ids=[...compactSelection];const providerId=compactProviderId;const model=compactModel;const operation=beginOperation(source.id,"compact",source.encrypted);if(!operation)return;operation.compactSelection=ids;operation.providerId=providerId;operation.model=model;try{await api.save(source);if(!operationIsCurrent(operation)||operation.stopRequested)return;operation.backendStarted=true;const updated=await api.compact(source.id,ids,providerId,model);if(!operationIsCurrent(operation))return;if(operationVisible(operation)){setCompactSelection([]);setCompactModelChoice(null)}await showOperationResult(operation,updated)}catch(e){if(operationIsCurrent(operation)&&!operation.stopRequested)setError(errorMessage(e))}finally{await finishChatOperation(operation)}};
+  const compact=()=>generationActions.compact({ids:compactSelection,providerId:compactProviderId,model:compactModel,ready:compactThinkingReady});
   const createBranch=async(messageId:string,encrypted:boolean,password:string|null)=>{if(!conversation)throw new Error("No conversation selected.");if(!chatIsEditable(conversation.id))return;const source=conversation;const fork=await api.fork(source.id,messageId,password,encrypted);setPendingBranch(null);try{if(source.encrypted)await api.lock(source.id);await refresh(fork.id)}catch(e){setError(errorMessage(e))}};
   const forkAt=(messageId:string)=>{if(!conversation)return;if(conversation.encrypted){setPendingBranch(messageId);return}void createBranch(messageId,false,null).catch(e=>setError(errorMessage(e)))};
-  const generateFor=async(target:Conversation)=>{if(!allowExternal(target))return;const operation=beginOperation(target.id,"reply",target.encrypted);if(!operation)return;clearToolActivity(target.id);operation.initialMessageIds=target.messages.map(message=>message.id);try{const configured=await saveStored(target);if(configured.id!==operation.conversationId)renameOperation(operation,configured.id);if(!operationIsCurrent(operation)||operation.stopRequested)return;operation.backendStarted=true;const updated=toolsEnabled||webToolsEnabled?await api.generate(configured.id,toolsEnabled,webToolsEnabled):await api.generate(configured.id);await showOperationResult(operation,updated)}catch(e){if(operationIsCurrent(operation)){await reloadPartial(operation);if(operationIsCurrent(operation)&&!operation.stopRequested)setError(errorMessage(e))}}finally{await finishChatOperation(operation)}};
-  const continueResponse=async(message:Message)=>{if(!conversation||busy||operationFor(conversation.id)||!allowExternal(conversation))return;const source=conversation;const operation=beginOperation(source.id,"reply",source.encrypted);if(!operation)return;clearToolActivity(source.id);operation.continuationMessageId=message.id;operation.continuationContent=message.content;operation.continuationReasoning=message.reasoning;try{const configured=await api.save(source);if(!operationIsCurrent(operation)||operation.stopRequested)return;operation.backendStarted=true;const updated=toolsEnabled||webToolsEnabled?await api.continueReply(configured.id,message.id,toolsEnabled,webToolsEnabled):await api.continueReply(configured.id,message.id);await showOperationResult(operation,updated)}catch(e){if(operationIsCurrent(operation)){await reloadPartial(operation);if(operationIsCurrent(operation)&&!operation.stopRequested)setError(errorMessage(e))}}finally{await finishChatOperation(operation)}};
   const activateSendAction=()=>{if(!conversation||busy||operationFor(conversation.id))return;if(sendAction==="send-only"){void send(false);return}if(!thinkingCanGenerate)return;if(sendAction==="send"){void send();return}if(!conversation.default_provider||!conversation.default_model)return;const latest=[...visibleMessages(conversation)].reverse().find(message=>message.role==="user"||message.role==="assistant");if(!latest)return;if(latest.role==="user")void generateFor(conversation);else void continueResponse(latest)};
   const regenerate=async(message:Message)=>{if(!conversation||busy||!chatIsEditable(conversation.id)||!allowExternal(conversation))return;const source=conversation;const workspace=workspaceVersion.current;const selection=loadSequence.current;const next={...source,messages:source.messages.map(item=>item.id===message.id?{...item,state:"excluded" as const}:item)};try{const saved=await api.save(next);if(workspace!==workspaceVersion.current||selection!==loadSequence.current||activeIdRef.current!==source.id)return;setConversation(saved);await generateFor(saved)}catch(e){if(workspace===workspaceVersion.current&&selection===loadSequence.current)setError(errorMessage(e))}};
-  const editMessage=(message:Message)=>setEditingMessage({id:message.id,content:message.content,role:message.role});
-  const saveEditedMessage=async()=>{if(!conversation||!editingMessage)return;const snapshot=structuredClone(conversation);const next=withEditedMessage(conversation,editingMessage.id,editingMessage.content,new Date().toISOString());if(!next){setError("The message no longer exists in this conversation.");setEditingMessage(null);return}if(await persist(next)){setUndoSnapshot(snapshot);setEditingMessage(null)}};
-  const deleteMessage=(message:Message)=>{if(!conversation)return;setUndoSnapshot(structuredClone(conversation));const index=conversation.messages.findIndex(item=>item.id===message.id);void persist({...conversation,messages:conversation.messages.map((item,i)=>i===index?{...item,state:"deleted" as const}:i>index?{...item,inconsistent:true}:item)})};
-  const undoLastChange=async()=>{if(!undoSnapshot||undoSnapshot.id!==conversation?.id)return;const snapshot=undoSnapshot;setUndoSnapshot(null);if(snapshot.encrypted!==conversation.encrypted)return;if(!await persist(snapshot))setUndoSnapshot(snapshot)};
   const changePassword=async()=>{if(!conversation||!chatIsEditable(conversation.id))return;const password=window.prompt("New conversation password");if(!password)return;const confirmation=window.prompt("Confirm the new password");if(password!==confirmation){setError("Passwords do not match.");return}try{await api.changePassword(conversation.id,password);setUndoSnapshot(null)}catch(e){setError(errorMessage(e))}};
   const removeEncryption=async()=>{if(!conversation||!chatIsEditable(conversation.id)||!window.confirm("Remove encryption from this conversation and its Markdown body?"))return;try{const updated=await api.removeEncryption(conversation.id);setUndoSnapshot(null);setConversation(updated);await refresh(updated.id)}catch(e){setError(errorMessage(e))}};
-  const restoreHidden=()=>{if(!conversation)return;void persist({...conversation,messages:conversation.messages.map(message=>message.state==="deleted"||message.state==="excluded"?{...message,state:"active" as const}:message)})};
-  const toggleContextMessage=(id:string)=>{if(!conversation)return;const excluded=new Set(conversation.context.excluded_message_ids);excluded.has(id)?excluded.delete(id):excluded.add(id);void persist({...conversation,context:{...conversation.context,excluded_message_ids:[...excluded]}})};
   const importChat=async()=>{try{const source=await api.chooseConversationFile();if(!source)return;const imported=await api.importConversation(source);await refresh(imported.id)}catch(e){setError(errorMessage(e))}};
   const exportChat=async()=>{if(!conversation){setError("Select a conversation to export.");return}if(conversation.archived){setError("Restore the conversation before exporting.");return}try{const directory=await api.chooseExportFolder();if(!directory)return;let decrypted=false;if(conversation.encrypted){decrypted=window.confirm("Export a decrypted Markdown copy? Cancel exports the encrypted file unchanged.")}const stored=draftIdRef.current===conversation.id?await saveStored(conversation):conversation;const destination=await api.exportConversation(stored.id,directory,decrypted);if(stored.id!==conversation.id)await refresh(stored.id);setError(`Exported to ${destination}`)}catch(e){setError(errorMessage(e))}};
   const archive=useCallback(async()=>{if(!conversation&&!lockedTarget){setError("Select a conversation to archive or restore.");return}if(conversation&&!chatIsEditable(conversation.id))return;if(conversation&&draftIdRef.current===conversation.id&&!conversation.messages.length){setError("Send a message before archiving this conversation.");return}try{const meta=lockedTarget?items.find(item=>item.id===lockedTarget.id):null;const stored=conversation?(draftIdRef.current===conversation.id?await saveStored(conversation):conversation):null;const id=stored?.id||lockedTarget!.id;await api.archive(id,!(stored?.archived??meta?.archived??false));if(stored?.encrypted)await api.lock(id);setConversation(null);setLockedTarget(null);setActiveId("");await refresh(null)}catch(e){setError(errorMessage(e))}},[conversation,lockedTarget,items,refresh,operationFor]);
@@ -388,7 +360,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       onRestoreCompact={id => { void (async () => { try { const updated = await api.restoreCompact(conversation.id, id); setConversation(updated); await refresh(updated.id); } catch (error) { setError(errorMessage(error)); } })(); }}
       onContinue={message => void continueResponse(message)} onRegenerate={message => void regenerate(message)}
       onEdit={editMessage} onDelete={deleteMessage} onFork={id => void forkAt(id)}
-      onOpenLinkError={error => setError(errorMessage(error))}
+      onOpenLinkError={reportError}
       onOpenReference={(id,messageId)=>{const target=parents.get(id);if(!target){setError("Referenced conversation is unavailable.");return}openParent(target,messageId)}}
     >
       {!conversation.archived && <Composer

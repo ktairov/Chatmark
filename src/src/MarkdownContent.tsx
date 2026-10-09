@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -57,7 +57,7 @@ function CodeBlock(props:ComponentProps<"pre">){
   </div>;
 }
 
-export function MarkdownContent({children,onOpenLinkError}:{children:string;onOpenLinkError?:(error:unknown)=>void}){
+export const MarkdownContent=memo(function MarkdownContent({children,onOpenLinkError}:{children:string;onOpenLinkError?:(error:unknown)=>void}){
   return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath,remarkTableBreaks]} rehypePlugins={[[rehypeKatex,{trust:false,strict:"ignore"}]]} components={{
     table:({node: _node,...props})=><div className="markdown-table-scroll"><table {...props}/></div>,
     pre:({node: _node,...props})=><CodeBlock {...props}/>,
@@ -71,4 +71,4 @@ export function MarkdownContent({children,onOpenLinkError}:{children:string;onOp
       void openUrl(href).catch(error=>onOpenLinkError?.(error));
     }}/>,
   }}>{normalizeMathMarkdown(children)}</ReactMarkdown>;
-}
+});
