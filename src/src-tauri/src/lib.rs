@@ -10,6 +10,7 @@ mod menu;
 mod providers;
 mod openai_thinking_registry;
 mod provider_catalog;
+mod python_tool;
 mod settings;
 mod skills;
 mod state;

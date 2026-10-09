@@ -15,6 +15,3 @@
 }
 .settings-modal .settings-header-action:hover:not(:disabled) { background: var(--hover); }
 .settings-modal .settings-header-action:disabled { opacity: .55; cursor: default; }
-.settings-modal .tool-key-label { display: grid; gap: 6px; max-width: 420px; color: var(--text-soft); font-size: 12px; }
-.settings-modal .tool-key-label input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--text); }
-.settings-modal .tool-remove-key { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; }

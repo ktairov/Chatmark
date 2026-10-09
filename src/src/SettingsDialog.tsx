@@ -7,6 +7,7 @@ import { themeOptions } from "./themes";
 import { ProviderSettings } from "./ProviderSettings";
 import { Modal } from "./AppDialogs";
 import { SkillSettings } from "./SkillSettings";
+import { ToolsSettings } from "./ToolsSettings";
 import "./settings-dialog.css";
 
 const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
@@ -37,7 +38,7 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     {section==="themes"&&<><div className="settings-title"><h3>Themes</h3><p>Original Plainmark palettes for Day and Night modes.</p></div>{([['day_theme','Day theme','light'],['night_theme','Night theme','dark']] as const).map(([key,label,mode])=><section className="theme-section" key={key}><div className="theme-section-heading"><h4>{label}</h4></div><div className="theme-grid">{themeOptions.map(option=><button key={option.id} className={`theme-card ${draft[key]===option.id?"selected":""}`} onClick={()=>{const next={...draft,[key]:option.id};setDraft(next);preview({...next,color_mode:mode})}}><span className="theme-swatches">{option[mode==="light"?"day":"night"].map(color=><i key={color} style={{background:color}}/>)}</span><strong>{option.label}</strong>{draft[key]===option.id&&<span>✓</span>}</button>)}</div></section>)}</>}
     {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
     {section==="skills"&&<SkillSettings onChanged={onSkillsChanged}/>}
-    {section==="tools"&&<><div className="settings-title"><h3>Tools</h3><p>Built-in workspace and web tools for model responses.</p></div><section><h3>Brave Search</h3><p>Workspace file tools and Read web page need no API key. Web search uses your Brave Search API key.</p><label className="tool-key-label">API key<input type="password" autoComplete="off" value={draft.brave_search_key||""} placeholder={value.has_brave_search_key&&!draft.remove_brave_search_key?"Saved key (leave blank to keep)":"Enter Brave Search API key"} onChange={event=>setDraft({...draft,brave_search_key:event.target.value,remove_brave_search_key:false})}/></label>{value.has_brave_search_key&&<label className="tool-remove-key"><input type="checkbox" checked={draft.remove_brave_search_key} onChange={event=>setDraft({...draft,remove_brave_search_key:event.target.checked,brave_search_key:""})}/>Remove saved key</label>}<p>The key stays in local app settings and is excluded from settings export.</p></section></>}
+    {section==="tools"&&<ToolsSettings draft={draft} saved={value} onChange={setDraft}/>}
     {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button className="settings-header-action" onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
   </div></div><footer className="modal-footer"><button onClick={close}>Cancel</button><button className="primary" onClick={()=>save(draft)}>Save settings</button></footer></Modal>;
 }

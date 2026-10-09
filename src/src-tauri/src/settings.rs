@@ -168,6 +168,8 @@ pub(crate) struct SettingsView {
     pub default_model: Option<String>,
     pub providers: Vec<ProviderView>,
     pub has_brave_search_key: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brave_search_key_hint: Option<String>,
     pub compact_prompt: String,
     pub color_mode: String,
     pub day_theme: String,
@@ -346,6 +348,7 @@ fn view(settings: &StoredSettings) -> SettingsView {
         default_model: settings.default_model.clone(),
         providers: settings.providers.iter().map(ProviderView::from).collect(),
         has_brave_search_key: !settings.brave_search_key.is_empty(),
+        brave_search_key_hint: brave_key_hint(&settings.brave_search_key),
         compact_prompt: settings.compact_prompt.clone(),
         color_mode: settings.color_mode.clone(),
         day_theme: settings.day_theme.clone(),
@@ -356,6 +359,15 @@ fn view(settings: &StoredSettings) -> SettingsView {
         content_font_size: settings.content_font_size,
         content_width: settings.content_width,
     }
+}
+
+fn brave_key_hint(key: &str) -> Option<String> {
+    if key.is_empty() { return None; }
+    let suffix: String = key.chars().rev().take(4).collect::<String>().chars().rev().collect();
+    if key.chars().count() < 8 || !suffix.chars().all(|character| character.is_ascii_alphanumeric()) {
+        return Some("••••".into());
+    }
+    Some(format!("••••{suffix}"))
 }
 
 pub(crate) fn initialize(app: &AppHandle) -> Result<PathBuf, String> {
@@ -449,6 +461,7 @@ fn write_settings_export(directory: &Path, settings: &StoredSettings) -> Result<
     }
     let path = directory.join("chatmark-settings.json");
     let mut exported = view(settings);
+    exported.brave_search_key_hint = None;
     for provider in &mut exported.providers {
         provider.headers.clear();
     }
@@ -741,6 +754,15 @@ mod tests {
         assert_eq!(exported["providers"][0]["headers"], serde_json::json!({}));
         assert_eq!(exported["providers"][0]["has_api_key"], true);
         assert_eq!(exported["has_brave_search_key"], true);
+        assert!(exported.get("brave_search_key_hint").is_none());
+    }
+
+    #[test]
+    fn brave_key_hint_reveals_only_a_safe_suffix() {
+        assert_eq!(brave_key_hint(""), None);
+        assert_eq!(brave_key_hint("short"), Some("••••".into()));
+        assert_eq!(brave_key_hint("private-brave-key1234"), Some("••••1234".into()));
+        assert_eq!(brave_key_hint("private-key\n!"), Some("••••".into()));
     }
 
     fn connection() -> ProviderConnection {

@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+use crate::conversations::{Conversation, Message, MessageState};
+
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_WEB_RESULT_CHARS: usize = 48_000;
@@ -46,8 +48,9 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("get_current_datetime").with_description("Get the current date and time from this computer, including local UTC offset and UTC time. Use for questions about today, now, or relative dates instead of guessing.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
-        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with sizes and computer-local dates. Use path outputs to list generated files in the isolated output folder. Optional case-insensitive glob pattern filters paths before paging; * and ? match within one path segment, ** crosses folders. A pattern without / matches names in any folder. Results are sorted by path, not size. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs for generated files"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
-        tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace. Defaults to the first 100 lines. Use next_line and next_column from the result to continue; start_column also resumes a very long line.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
+        tools.push(Tool::new("run_python").with_description("Run a short Python 3 program in a bundled WASI sandbox for calculations and text/data transformations. Print results. No workspace files, network, installed packages, or persistent state are available. Execution is limited to 10 seconds and 12,000 output bytes. Do not use for ordinary file reading or web requests; use the dedicated tools instead.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
+        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with sizes and computer-local dates. Use path outputs for generated files or .chatmark/assets/<conversation-id> for copied files in the current or a linked conversation. Optional case-insensitive glob pattern filters paths before paging; * and ? match within one path segment, ** crosses folders. Results are sorted by path, not size. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs or an authorized .chatmark/assets/<conversation-id> folder"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
+        tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace, including copied text files in this conversation's assets folder or a linked conversation's folder. Other .chatmark files remain private. Defaults to the first 100 lines. Use next_line and next_column to continue.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
         tools.push(Tool::new("search_files").with_description("Search for a literal case-insensitive string in workspace UTF-8 files. Returns an exact total match count and a page of path/line/snippet results. Continue with next_offset; use path to narrow a large workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("search_conversations").with_description("Find Chatmark conversations by title, tags, and visible message content. Returns ranked conversations with exact workspace-relative Markdown paths and short message snippets. Archived paths cannot be opened with read_file. For encrypted conversations, searches only the public title, never tags or messages. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("write_file").with_description("Create or overwrite a UTF-8 text file only under the isolated outputs/ folder. Nested output folders are created automatically. Cannot write conversations or other .chatmark internal files. Returns the written path and byte count.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Virtual path starting with outputs/, e.g. outputs/research/article.md"},"content":{"type":"string","description":"Complete UTF-8 file content; replaces any existing file"}},"required":["path","content"],"additionalProperties":false})));
@@ -257,12 +260,14 @@ fn glob_pattern(pattern: Option<&str>) -> Result<Option<(Regex, bool)>, String> 
     Ok(Some((compiled, full_path)))
 }
 
-fn list_files(root: &Path, path: &str, pattern: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+fn list_files_scoped(root: &Path, conversation: Option<&Conversation>, path: &str, pattern: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
     let matcher = glob_pattern(pattern)?;
     if path == OUTPUTS_PREFIX && outputs_missing(root)? {
         return Ok(json!({"path":path,"pattern":pattern,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"entries":[]}).to_string());
     }
-    let directory = safe_path(root, path)?;
+    let directory = if path.starts_with(".chatmark/assets/") {
+        internal_read_path(root, conversation.ok_or("This folder is not linked to a conversation.")?, path)?
+    } else { safe_path(root, path)? };
     if !directory.is_dir() {
         return Err("Path is not a folder.".into());
     }
@@ -300,12 +305,84 @@ fn list_files(root: &Path, path: &str, pattern: Option<&str>, offset: usize, lim
     }
 }
 
-fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>, start_column: usize) -> Result<String, String> {
+#[cfg(test)]
+fn list_files(root: &Path, path: &str, pattern: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+    list_files_scoped(root, None, path, pattern, offset, limit)
+}
+
+fn visible_messages(conversation: &Conversation) -> impl Iterator<Item = &Message> {
+    conversation.messages.iter().filter(|message| {
+        message.state == MessageState::Active
+            && !conversation.context.excluded_message_ids.contains(&message.id)
+    })
+}
+
+fn internal_read_path(root: &Path, conversation: &Conversation, relative: &str) -> Result<PathBuf, String> {
+    let path = Path::new(relative);
+    if !path.components().all(|part| matches!(part, Component::Normal(_))) {
+        return Err("Use a relative path inside the workspace.".into());
+    }
+    let assets = Path::new(".chatmark/assets");
+    let archive = Path::new(".chatmark/archive");
+    let allowed = if let Ok(asset_suffix) = path.strip_prefix(assets) {
+        let Some(Component::Normal(owner)) = asset_suffix.components().next() else {
+            return Err("Attachment path is incomplete.".into());
+        };
+        let owner = owner.to_string_lossy();
+        let in_current = owner == conversation.meta.id && !conversation.meta.encrypted;
+        let linked_chat = visible_messages(conversation).flat_map(|message| &message.attachments)
+            .filter(|attachment| attachment.kind == "conversation" && attachment.path == owner)
+            .any(|reference| crate::conversations::raw_for_id(root, &reference.path)
+                .is_ok_and(|(_, meta, _)| !meta.encrypted));
+        let in_message_reference = if in_current || linked_chat { false } else {
+            visible_messages(conversation).flat_map(|message| &message.attachments)
+                .filter(|attachment| attachment.kind == "message")
+                .any(|reference| {
+                    let Some((id, message_id)) = reference.path.split_once('/') else { return false; };
+                    if id != owner { return false; }
+                    let Ok(source) = crate::conversations::load_from_root(root, id) else { return false; };
+                    if source.meta.encrypted { return false; }
+                    let found = visible_messages(&source)
+                        .filter(|message| message.id == message_id)
+                        .flat_map(|message| &message.attachments)
+                        .any(|attachment| attachment.copied && attachment.path == relative);
+                    found
+                })
+        };
+        let folder = Path::new(".chatmark/assets").join(owner.as_ref());
+        (in_current || linked_chat || in_message_reference)
+            && (path == folder || crate::conversations::copied_asset_path(root, &owner, relative).is_ok())
+    } else if path.starts_with(archive) {
+        visible_messages(conversation).flat_map(|message| &message.attachments)
+            .filter(|attachment| attachment.kind == "conversation")
+            .any(|reference| {
+                let Ok((source_path, meta, _)) = crate::conversations::raw_for_id(root, &reference.path) else { return false; };
+                !meta.encrypted && source_path == root.join(path)
+            })
+    } else { false };
+    if !allowed { return Err("Only the current conversation's assets and explicitly linked conversations are available inside .chatmark.".into()); }
+
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let mut target = canonical_root.clone();
+    for part in path.components() {
+        target.push(part.as_os_str());
+        if fs::symlink_metadata(&target).map_err(|error| error.to_string())?.file_type().is_symlink() {
+            return Err("Symbolic links are not available to file tools.".into());
+        }
+    }
+    let canonical = target.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&canonical_root) { return Err("Path escapes the workspace.".into()); }
+    Ok(canonical)
+}
+
+fn read_file_scoped(root: &Path, conversation: Option<&Conversation>, path: &str, start_line: usize, end_line: Option<usize>, start_column: usize) -> Result<String, String> {
     let end_line = end_line.unwrap_or_else(|| start_line.saturating_add(MAX_READ_LINES - 1));
     if end_line < start_line || end_line - start_line >= MAX_READ_LINES {
         return Err(format!("end_line must be between start_line and start_line + {}.", MAX_READ_LINES - 1));
     }
-    let file = safe_path(root, path)?;
+    let file = if path.starts_with(".chatmark/") {
+        internal_read_path(root, conversation.ok_or("This file is not attached to a conversation.")?, path)?
+    } else { safe_path(root, path)? };
     if !file.is_file() {
         return Err("Path is not a file.".into());
     }
@@ -374,6 +451,11 @@ fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>
             next_column = Some(column);
         }
     }
+}
+
+#[cfg(test)]
+fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>, start_column: usize) -> Result<String, String> {
+    read_file_scoped(root, None, path, start_line, end_line, start_column)
 }
 
 fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usize) -> Result<String, String> {
@@ -686,6 +768,7 @@ pub(crate) async fn execute(
     args: &Value,
     root: &Path,
     brave_key: &str,
+    conversation: Option<&Conversation>,
 ) -> Result<String, String> {
     match name {
         "get_current_datetime" => Ok(current_datetime()),
@@ -693,13 +776,13 @@ pub(crate) async fn execute(
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
             let limit = usize_argument(args, "limit", 200, 1, 200)?;
             let pattern = args.get("pattern").map(|value| value.as_str().ok_or("pattern must be a string.")).transpose()?;
-            list_files(root, args.get("path").and_then(Value::as_str).unwrap_or(""), pattern, offset, limit)
+            list_files_scoped(root, conversation, args.get("path").and_then(Value::as_str).unwrap_or(""), pattern, offset, limit)
         },
         "read_file" => {
             let start_line = usize_argument(args, "start_line", 1, 1, 1_000_000)?;
             let end_line = args.get("end_line").map(|_| usize_argument(args, "end_line", start_line, 1, 1_000_000)).transpose()?;
             let start_column = usize_argument(args, "start_column", 1, 1, 1_000_000)?;
-            read_file(root, argument(args, "path")?, start_line, end_line, start_column)
+            read_file_scoped(root, conversation, argument(args, "path")?, start_line, end_line, start_column)
         },
         "search_files" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
@@ -740,10 +823,12 @@ mod tests {
     #[test]
     fn current_datetime_is_offered_with_either_tool_toggle() {
         assert!(definitions(false, false, false).is_empty());
-        assert_eq!(definitions(true, false, true).len(), 7);
+        assert_eq!(definitions(true, false, true).len(), 8);
         assert_eq!(definitions(false, true, false).len(), 2);
         assert_eq!(definitions(false, true, true).len(), 3);
-        assert_eq!(definitions(true, true, true).len(), 9);
+        assert_eq!(definitions(true, true, true).len(), 10);
+        assert!(definitions(true, false, false).iter().any(|tool| tool.name.as_str() == "run_python"));
+        assert!(!definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "run_python"));
         assert!(!definitions(false, true, false).iter().any(|tool| tool.name.as_str() == "web_search"));
         assert!(definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "web_search"));
         for (files, web) in [(true, false), (false, true), (true, true)] {
@@ -753,7 +838,7 @@ mod tests {
     #[tokio::test]
     async fn current_datetime_uses_the_computers_clock_and_local_offset() {
         let before = Utc::now();
-        let result: Value = serde_json::from_str(&execute("get_current_datetime", &json!({}), Path::new("."), "").await.unwrap()).unwrap();
+        let result: Value = serde_json::from_str(&execute("get_current_datetime", &json!({}), Path::new("."), "", None).await.unwrap()).unwrap();
         let after = Utc::now();
         let local = DateTime::parse_from_rfc3339(result["local_datetime"].as_str().unwrap()).unwrap();
         let utc = DateTime::parse_from_rfc3339(result["utc_datetime"].as_str().unwrap()).unwrap();
@@ -782,6 +867,82 @@ mod tests {
         let search: Value = serde_json::from_str(&search_files(root.path(), "two", "", 0, 20).unwrap()).unwrap();
         assert_eq!(search["matches"][0]["path"], "note.md");
         assert_eq!(search["matches"][0]["line"], 2);
+    }
+    #[test]
+    fn read_file_can_open_the_current_chats_copied_files_folder_only() {
+        let root = tempfile::tempdir().unwrap();
+        let assets = root.path().join(".chatmark/assets/current");
+        fs::create_dir_all(&assets).unwrap();
+        fs::write(assets.join("requirements.md"), "Project requirements").unwrap();
+        fs::write(assets.join("private.md"), "Private file").unwrap();
+        fs::create_dir_all(root.path().join(".chatmark/assets/other")).unwrap();
+        fs::write(root.path().join(".chatmark/assets/other/private.md"), "Other chat").unwrap();
+        fs::write(root.path().join(".chatmark/chatmark.md"), "Internal guidance").unwrap();
+        let chat: Conversation = serde_json::from_value(json!({
+            "chatmark_version":1,"id":"current","title":"Current chat",
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[{"id":"request","role":"user","content":"Read this file","created_at":"2026-10-01T09:00:00Z",
+                "attachments":[{"id":"file","name":"requirements.md","kind":"file","path":".chatmark/assets/current/requirements.md","copied":true}]}]
+        })).unwrap();
+        let path = ".chatmark/assets/current/requirements.md";
+        let result: Value = serde_json::from_str(&read_file_scoped(root.path(), Some(&chat), path, 1, None, 1).unwrap()).unwrap();
+        assert_eq!(result["lines"][0]["text"], "Project requirements");
+        let listing = list_files_scoped(root.path(), Some(&chat), ".chatmark/assets/current", None, 0, 20).unwrap();
+        assert!(listing.contains("private.md"));
+        assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/assets/current/private.md", 1, None, 1).unwrap().contains("Private file"));
+        assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/assets/other/private.md", 1, None, 1).is_err());
+        assert!(list_files_scoped(root.path(), Some(&chat), ".chatmark/assets/other", None, 0, 20).is_err());
+        assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/chatmark.md", 1, None, 1).is_err());
+        assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/assets/current/../other/private.md", 1, None, 1).is_err());
+        assert!(read_file_scoped(root.path(), None, path, 1, None, 1).is_err());
+    }
+    #[test]
+    fn linked_chat_allows_its_copied_files_and_archived_conversation_only() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join(".chatmark/archive");
+        let assets = root.path().join(".chatmark/assets/source");
+        fs::create_dir_all(&archive).unwrap();
+        fs::create_dir_all(&assets).unwrap();
+        fs::write(assets.join("design.md"), "Linked design").unwrap();
+        let source: Conversation = serde_json::from_value(json!({
+            "chatmark_version":1,"id":"source","title":"Source chat","archived":true,
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[{"id":"source-message","role":"user","content":"See design","created_at":"2026-10-01T09:00:00Z",
+                "attachments":[{"id":"design","name":"design.md","kind":"file","path":".chatmark/assets/source/design.md","copied":true}]}]
+        })).unwrap();
+        fs::write(archive.join("source.md"), crate::conversation_format::render(&source).unwrap()).unwrap();
+        let current: Conversation = serde_json::from_value(json!({
+            "chatmark_version":1,"id":"current","title":"Current chat",
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[{"id":"request","role":"user","content":"Review this chat","created_at":"2026-10-01T09:00:00Z",
+                "attachments":[{"id":"link","name":"Source chat","kind":"conversation","path":"source","copied":false}]}]
+        })).unwrap();
+        let attachment = read_file_scoped(root.path(), Some(&current), ".chatmark/assets/source/design.md", 1, None, 1).unwrap();
+        assert!(attachment.contains("Linked design"));
+        assert!(list_files_scoped(root.path(), Some(&current), ".chatmark/assets/source", None, 0, 20).unwrap().contains("design.md"));
+        let conversation = read_file_scoped(root.path(), Some(&current), ".chatmark/archive/source.md", 1, None, 1).unwrap();
+        assert!(conversation.contains("Source chat"));
+        let mut unlinked = current;
+        unlinked.messages[0].attachments.clear();
+        assert!(read_file_scoped(root.path(), Some(&unlinked), ".chatmark/assets/source/design.md", 1, None, 1).is_err());
+        assert!(read_file_scoped(root.path(), Some(&unlinked), ".chatmark/archive/source.md", 1, None, 1).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn attached_symlink_cannot_be_read_through_internal_path() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("private.md"), "Outside workspace").unwrap();
+        let assets = root.path().join(".chatmark/assets/current");
+        fs::create_dir_all(&assets).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("private.md"), assets.join("linked.md")).unwrap();
+        let chat: Conversation = serde_json::from_value(json!({
+            "chatmark_version":1,"id":"current","title":"Current chat",
+            "created_at":"2026-10-01T09:00:00Z","updated_at":"2026-10-01T09:00:00Z",
+            "messages":[{"id":"request","role":"user","content":"Read this file","created_at":"2026-10-01T09:00:00Z",
+                "attachments":[{"id":"file","name":"linked.md","kind":"file","path":".chatmark/assets/current/linked.md","copied":true}]}]
+        })).unwrap();
+        assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/assets/current/linked.md", 1, None, 1).is_err());
     }
     #[test]
     fn output_tools_create_nested_files_overwrite_and_delete_only_inside_outputs() {
