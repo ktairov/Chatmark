@@ -18,6 +18,8 @@ import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
 import { ErrorToast } from "./ErrorToast";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
+import { createWorkspaceSnapshot, switchWorkspaceSnapshot, type WorkspaceSnapshot } from "./workspaceActions";
+import { appendOutgoingMessage, saveStoredConversation } from "./conversationActions";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
 import "./chat-header-tags.css";
 
@@ -179,21 +181,15 @@ export function App(){
     }catch(e){if(current())setError(errorMessage(e))}finally{if(current()){pendingSelectionRef.current=null;setBusy(false)}}
   };
   const saveStored=async(next:Conversation):Promise<Conversation>=>{
-    if(draftIdRef.current!==next.id)return api.save(next);
-    const materializing=materializingDraftRef.current.get(next.id);
-    if(materializing){const stored=await materializing;return api.save({...next,id:stored.id,created_at:stored.created_at})}
+    if(draftIdRef.current!==next.id)return saveStoredConversation(next,draftIdRef.current,materializingDraftRef.current);
+    if(materializingDraftRef.current.has(next.id))return saveStoredConversation(next,draftIdRef.current,materializingDraftRef.current);
     const draftId=next.id;
-    const operation=(async()=>{
-      const created=await api.create({title:next.title,default_provider:next.default_provider,default_model:next.default_model,system_prompt:next.system_prompt,tags:next.tags,folder:next.folder});
-      const saved=await api.save({...next,id:created.id,created_at:created.created_at,updated_at:created.updated_at});
-      if(settings?.workspace_root&&toolsEnabled){writeChatToolsEnabled(settings.workspace_root,draftId,true)}
-      if(settings?.workspace_root&&webToolsEnabled){writeChatWebToolsEnabled(settings.workspace_root,draftId,true)}
-      if(settings?.workspace_root)moveChatToolsPreference(settings.workspace_root,draftId,saved.id);
-      if(draftIdRef.current===draftId){draftIdRef.current=null;draftInitialRef.current=null;if(activeIdRef.current===draftId){activeIdRef.current=saved.id;setActiveId(saved.id);setConversation(saved);localStorage.setItem("chatmark-active-conversation",saved.id)}}
-      return saved;
-    })();
-    materializingDraftRef.current.set(draftId,operation);
-    try{return await operation}finally{if(materializingDraftRef.current.get(draftId)===operation)materializingDraftRef.current.delete(draftId)}
+    const saved=await saveStoredConversation(next,draftId,materializingDraftRef.current);
+    if(settings?.workspace_root&&toolsEnabled){writeChatToolsEnabled(settings.workspace_root,draftId,true)}
+    if(settings?.workspace_root&&webToolsEnabled){writeChatWebToolsEnabled(settings.workspace_root,draftId,true)}
+    if(settings?.workspace_root)moveChatToolsPreference(settings.workspace_root,draftId,saved.id);
+    if(draftIdRef.current===draftId){draftIdRef.current=null;draftInitialRef.current=null;if(activeIdRef.current===draftId){activeIdRef.current=saved.id;setActiveId(saved.id);setConversation(saved);localStorage.setItem("chatmark-active-conversation",saved.id)}}
+    return saved;
   };
   const toggleEncryption=async()=>{if(!conversation)return;if(operationFor(conversation.id)){setError("Stop this conversation's generation before changing encryption.");return}if(conversation.encrypted){try{await api.lock(conversation.id);clearToolActivity(conversation.id);externalConsent.current.clear();setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setCompactSelection([]);setLockedTarget({id:conversation.id,title:conversation.title})}catch(e){setError(errorMessage(e))}return}setEncryptDialogOpen(true)};
   const encryptConversation=async(password:string)=>{if(!conversation)throw new Error("No conversation selected.");if(!chatIsEditable(conversation.id))return;const stored=await saveStored(conversation);const secured=await api.encrypt(stored.id,password);setUndoSnapshot(null);setConversation(secured);setLockedTarget(null);setEncryptDialogOpen(false);await refresh(secured.id)};
@@ -214,21 +210,18 @@ export function App(){
   const archiveFromMenu=async(id:string)=>{const item=items.find(value=>value.id===id);if(!item||!chatIsEditable(id))return;try{await api.archive(id,!item.archived);const wasActive=conversation?.id===id;if(wasActive){if(conversation.encrypted)await api.lock(id);setConversation(null);setActiveId("")}await refresh(wasActive?null:activeId)}catch(e){setError(errorMessage(e))}finally{setSidebarMenu(null)}};
   const confirmTrash=async()=>{if(!trashTarget)return;if(trashTarget.kind==="conversation"&&!chatIsEditable(trashTarget.path))return;if(trashTarget.kind==="folder"&&items.some(item=>(item.folder===trashTarget.path||item.folder.startsWith(`${trashTarget.path}/`))&&operationFor(item.id))){setError("Stop generation in this folder before deleting it.");return}setBusy(true);try{if(trashTarget.kind==="conversation"){if(draftIdRef.current===trashTarget.path){draftIdRef.current=null;draftInitialRef.current=null}else await api.delete(trashTarget.path);if(conversation?.id===trashTarget.path){setConversation(null);setActiveId("")}}else{const removed=await api.deleteFolder(trashTarget.path);setSelectedFolder(current=>current===trashTarget.path||current.startsWith(`${trashTarget.path}/`)?"":current);if(conversation&&removed.includes(conversation.id)){setConversation(null);setActiveId("")}}setTrashTarget(null);await refresh()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
 const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active generations before deleting a tag across the workspace.");return}if(!window.confirm(`Delete tag “${tag}” from every conversation in this workspace? Conversation text will not be deleted.`))return;setBusy(true);try{const changed=await api.deleteTag(tag);const byId=new Map(changed.map(item=>[item.id,item]));setItems(current=>current.map(item=>byId.get(item.id)||item));setConversation(current=>{const meta=current&&byId.get(current.id);return current&&meta?{...current,tags:meta.tags,updated_at:meta.updated_at}:current});setSearch("")}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
-  const finishWorkspaceSwitch=async(next:AppSettings)=>{
-    const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);
-    const saved=readWorkspaceState(next.workspace_root);
-    const target=list.find(item=>item.id===saved.activeId)||list.find(item=>!item.archived);
-    const loaded=target&&!target.encrypted?await api.load(target.id):null;
+  const finishWorkspaceSwitch=(snapshot:WorkspaceSnapshot)=>{
+    const {settings:next,conversations:list,folders:nextFolders,active:target,loaded,selectedFolder,archiveView:nextArchiveView}=snapshot;
     invalidateOperation();workspaceVersion.current++;loadSequence.current++;listSequence.current++;
     activeIdRef.current=target?.id||"";
     draftIdRef.current=null;draftInitialRef.current=null;
-    setSettings(next);setAvailableModels({});setItems(list);setFolders(nextFolders);setConversation(loaded?withPreferredThinkingMode(loaded):null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget(target?.encrypted?{id:target.id,title:target.title}:null);setActiveId(target?.id||"");setSelectedFolder(nextFolders.some(folder=>folder.path===saved.folder)?saved.folder:"");setArchiveView(saved.archive);setSearch("");setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);setToolActivityByChat({});externalConsent.current.clear();
+    setSettings(next);setAvailableModels({});setItems(list);setFolders(nextFolders);setConversation(loaded?withPreferredThinkingMode(loaded):null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget(target?.encrypted?{id:target.id,title:target.title}:null);setActiveId(target?.id||"");setSelectedFolder(selectedFolder);setArchiveView(nextArchiveView);setSearch("");setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);setToolActivityByChat({});externalConsent.current.clear();
     if(target)localStorage.setItem("chatmark-active-conversation",target.id);else localStorage.removeItem("chatmark-active-conversation");
     setWorkspaceDialogOpen(false);
   };
-  const switchWorkspace=async(path:string)=>{if(!path||path===settings?.workspace_root)return;invalidateOperation();setBusy(true);workspaceVersion.current++;loadSequence.current++;listSequence.current++;let changed=false;try{const next=await api.switchWorkspace(path);changed=true;await finishWorkspaceSwitch(next)}catch(e){if(changed&&settings)await api.switchWorkspace(settings.workspace_root).catch(()=>{});setError(errorMessage(e))}finally{setBusy(false)}};
+  const switchWorkspace=async(path:string)=>{if(!path||path===settings?.workspace_root)return;invalidateOperation();setBusy(true);workspaceVersion.current++;loadSequence.current++;listSequence.current++;try{finishWorkspaceSwitch(await switchWorkspaceSnapshot(path,settings?.workspace_root))}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const openWorkspace=async(path:string)=>{const chosen=path||await api.chooseWorkspace(settings?.workspace_root);if(chosen)await switchWorkspace(chosen)};
-  const createWorkspace=async(parent:string,name:string)=>{invalidateOperation();setBusy(true);workspaceVersion.current++;loadSequence.current++;listSequence.current++;let changed=false;try{const next=await api.createWorkspace(parent,name);changed=true;await finishWorkspaceSwitch(next)}catch(e){if(changed&&settings)await api.switchWorkspace(settings.workspace_root).catch(()=>{});setError(errorMessage(e))}finally{setBusy(false)}};
+  const createWorkspace=async(parent:string,name:string)=>{invalidateOperation();setBusy(true);workspaceVersion.current++;loadSequence.current++;listSequence.current++;try{finishWorkspaceSwitch(await createWorkspaceSnapshot(parent,name,settings?.workspace_root))}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const forgetWorkspace=async(path:string)=>{try{setSettings(await api.forgetWorkspace(path))}catch(e){setError(errorMessage(e))}};
   const showWorkspace=async(path:string)=>{try{await api.showWorkspace(path)}catch(e){setError(errorMessage(e))}};
   const persist=async(next:Conversation)=>{if(!chatIsEditable(next.id))return false;if(draftIdRef.current===next.id&&draftInitialRef.current&&!draftHasChanges(draftInitialRef.current,next)){setConversation(next);return true}setBusy(true);try{const saved=await saveStored(next);if(activeIdRef.current===saved.id)setConversation(saved);await refresh(activeIdRef.current===saved.id?saved.id:activeIdRef.current);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
@@ -249,12 +242,8 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       const configured=await saveStored(source);
       if(configured.id!==operation.conversationId)renameOperation(operation,configured.id);
       if(!operationIsCurrent(operation))return;
-      const imageAttachments=await Promise.all(images.map(image=>api.attachImage(configured.id,image.data,image.mimeType)));
-      if(!operationIsCurrent(operation))return;
-      let updated=await api.append(configured.id,{role:"user",content:text,attachments:[...attachments,...imageAttachments],skill_ids:selectedSkills});appended=true;
-      if(operationVisible(operation))setNextSkillIds([]);
-      if(!operationIsCurrent(operation))return;
-      if(updated.title==="New conversation"){updated.title=(text.replace(/\s+/g," ").slice(0,64)||((images.length||attachments.some(item=>item.kind==="image"))?"Image":"Attachment"));updated=await api.save(updated)}
+      let updated=await appendOutgoingMessage(configured,{text,attachments,images,skillIds:selectedSkills},()=>operationIsCurrent(operation),()=>{appended=true;if(operationVisible(operation))setNextSkillIds([])});
+      if(!updated)return;
       if(!operationIsCurrent(operation))return;
       if(operationVisible(operation))setConversation(updated);
       if(generate&&updated.default_provider&&updated.default_model&&!operation.stopRequested){operation.initialMessageIds=updated.messages.map(message=>message.id);operation.backendStarted=true;updated=toolsEnabled||webToolsEnabled?await api.generate(updated.id,toolsEnabled,webToolsEnabled):await api.generate(updated.id);if(!operationIsCurrent(operation))return;if(operationVisible(operation))setConversation(updated)}
