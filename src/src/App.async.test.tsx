@@ -1447,6 +1447,27 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".no-selection")).not.toBeNull();
     expect(localStorage.getItem("chatmark-active-conversation")).toBeNull();
   });
+  it("ignores a completed reply from the previous workspace", async () => {
+    const pending = deferred<Conversation>();
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    await mount();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Send options"]')!.click());
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')]
+      .find(button => button.querySelector("strong")?.textContent === "Continue reply")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.generate).toHaveBeenCalledWith("first");
+    vi.mocked(api.switchWorkspace).mockResolvedValue({ ...settingsFixture, workspace_root: "/workspace/two" });
+    vi.mocked(api.list).mockResolvedValue([]);
+    await act(async () => {
+      const picker = host.querySelector<HTMLSelectElement>('[aria-label="Workspace"]')!;
+      picker.value = "/workspace/two";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => pending.resolve({ ...first, title: "Late reply from old workspace" }));
+    expect(host.querySelector(".no-selection")).not.toBeNull();
+    expect(host.querySelector(".messages")).toBeNull();
+    expect(host.querySelectorAll('[aria-label="Generating response"]')).toHaveLength(0);
+  });
   it("keeps the current workspace and conversation when switching fails", async () => {
     await mount();
     vi.mocked(api.switchWorkspace).mockRejectedValue(new Error("Workspace folder is unavailable"));

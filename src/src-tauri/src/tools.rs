@@ -895,6 +895,10 @@ mod tests {
         assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/chatmark.md", 1, None, 1).is_err());
         assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/assets/current/../other/private.md", 1, None, 1).is_err());
         assert!(read_file_scoped(root.path(), None, path, 1, None, 1).is_err());
+        let mut deleted_message_chat = chat;
+        deleted_message_chat.messages[0].state = MessageState::Deleted;
+        assert!(read_file_scoped(root.path(), Some(&deleted_message_chat), path, 1, None, 1)
+            .unwrap().contains("Project requirements"));
     }
     #[test]
     fn linked_chat_allows_its_copied_files_and_archived_conversation_only() {
