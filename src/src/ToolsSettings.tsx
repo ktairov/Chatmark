@@ -1,4 +1,4 @@
-import { Clock3, Code2, FileText, Globe2, KeyRound, Search, Wrench } from "lucide-react";
+import { Clock3, Code2, FileText, Globe2, KeyRound, Search } from "lucide-react";
 import type { AppSettings, SettingsInput } from "./model";
 import "./tools-settings.css";
 
@@ -11,25 +11,20 @@ export function ToolsSettings({draft,saved,onChange}:{draft:SettingsInput;saved:
     <div className="settings-title"><h3>Tools</h3><p>Give the model access to tools only when you enable them in a chat.</p></div>
     <section className="tools-settings-overview">
       <h3>Available tools</h3>
-      <p>Use the wrench and globe buttons beside the message field. Tool calls appear under the assistant’s reply.</p>
+      <p>Use the globe button beside the message field to enable or disable all tools together. Tool calls appear under the assistant’s reply.</p>
       <div className="tools-settings-grid">
         <article className="tools-settings-card">
-          <div className="tools-settings-card-heading"><Wrench aria-hidden="true"/><div><h4>Workspace tools</h4><span>Wrench button · no API key</span></div></div>
+          <div className="tools-settings-card-heading"><Globe2 aria-hidden="true"/><div><h4>Built-in tools</h4><span>One switch · workspace, Python, and web</span></div></div>
           <ul>
             <li><FileText aria-hidden="true"/><span>List, read, and search workspace files and conversations.</span></li>
             <li><FileText aria-hidden="true"/><span>Create, replace, or delete files only in <code>outputs/</code>.</span></li>
             <li><Code2 aria-hidden="true"/><span>Run isolated Python for calculations and text processing.</span></li>
-          </ul>
-        </article>
-        <article className="tools-settings-card">
-          <div className="tools-settings-card-heading"><Globe2 aria-hidden="true"/><div><h4>Web tools</h4><span>Globe button</span></div></div>
-          <ul>
-            <li><FileText aria-hidden="true"/><span>Read public web pages as Markdown without a key.</span></li>
+            <li><Globe2 aria-hidden="true"/><span>Read public web pages as Markdown without a key.</span></li>
             <li><Search aria-hidden="true"/><span>Search the web with a Brave Search API key.</span></li>
           </ul>
         </article>
       </div>
-      <p className="tools-settings-note"><Clock3 aria-hidden="true"/>Current date and time are available with either button. Tool results are sent to the selected model.</p>
+      <p className="tools-settings-note"><Clock3 aria-hidden="true"/>Current date and time are available whenever tools are enabled. Tool results are sent to the selected model.</p>
     </section>
     <section className="tools-settings-key">
       <div className="tools-settings-section-heading"><div><KeyRound aria-hidden="true"/><h3>Brave Search</h3></div><span className={`tools-settings-key-status ${savedKey&&!removingKey&&!pendingKey?"configured":""}`}>{status}</span></div>

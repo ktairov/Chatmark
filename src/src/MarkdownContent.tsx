@@ -7,6 +7,8 @@ import { Check, Copy } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Root, RootContent } from "mdast";
 import { normalizeMathMarkdown } from "./math-markdown";
+import { rehypeCodeHighlight } from "./codeHighlight";
+import "./code-highlight.css";
 
 function remarkTableBreaks(){
   return (tree:Root)=>{
@@ -58,7 +60,7 @@ function CodeBlock(props:ComponentProps<"pre">){
 }
 
 export const MarkdownContent=memo(function MarkdownContent({children,onOpenLinkError}:{children:string;onOpenLinkError?:(error:unknown)=>void}){
-  return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath,remarkTableBreaks]} rehypePlugins={[[rehypeKatex,{trust:false,strict:"ignore"}]]} components={{
+  return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath,remarkTableBreaks]} rehypePlugins={[rehypeCodeHighlight,[rehypeKatex,{trust:false,strict:"ignore"}]]} components={{
     table:({node: _node,...props})=><div className="markdown-table-scroll"><table {...props}/></div>,
     pre:({node: _node,...props})=><CodeBlock {...props}/>,
     a:({node: _node,href,...props})=><a href={href} {...props} onClick={event=>{

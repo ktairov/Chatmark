@@ -21,6 +21,9 @@ describe("Tools settings",()=>{
       await act(async()=>root.render(<SettingsDialog value={settings} availableModels={{}} preview={vi.fn()} save={save} close={vi.fn()} manageWorkspaces={vi.fn()} onSkillsChanged={vi.fn()}/>));
       await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Tools")!.click());
       expect(host.textContent).toContain("Run isolated Python");
+      expect(host.querySelectorAll(".tools-settings-card")).toHaveLength(1);
+      expect(host.textContent).toContain("One switch");
+      expect(host.textContent).not.toContain("Globe button");
       expect(host.textContent).toContain("Search the web with a Brave Search API key");
       expect(host.textContent).toContain("••••1234");
       expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");

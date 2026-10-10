@@ -17,6 +17,8 @@ import { Sidebar } from "./Sidebar";
 import { ContextPanel } from "./ContextPanel";
 import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
+import { TaskDialog, TaskList } from "./ScheduledTasks";
+import type { ScheduledTask, TaskView } from "./api";
 import { ErrorToast } from "./ErrorToast";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
 import { createWorkspaceSnapshot, switchWorkspaceSnapshot, type WorkspaceSnapshot } from "./workspaceActions";
@@ -64,6 +66,14 @@ export function App(){
   const tagSearch=tagSearchValues(search);
   const selectedTags=tagSearch===null?[]:tagSearch.map(value=>allTags.find(item=>tagKey(item.name)===tagKey(value))?.name).filter((value):value is string=>!!value);
   const [archiveView,setArchiveView]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
+  const [tasksView,setTasksView]=useState(false);
+  const [tasks,setTasks]=useState<TaskView[]>([]);
+  const [taskDialog,setTaskDialog]=useState<ScheduledTask|null>(null);
+  const taskDirty=useRef(false);
+  const taskConversationRef=useRef(conversation);
+  taskConversationRef.current=conversation;
+  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false)},[settings?.workspace_root]);
+  useEffect(()=>{taskDirty.current=false},[conversation?.id]);
   const [workspaceDialogOpen,setWorkspaceDialogOpen]=useState(false);
   const [encryptDialogOpen,setEncryptDialogOpen]=useState(false);
   const [unlockTarget,setUnlockTarget]=useState<{id:string;title:string}|null>(null);
@@ -73,7 +83,8 @@ export function App(){
   const [sidebarMenu,setSidebarMenu]=useState<SidebarMenuTarget|null>(null);const [sidebarForm,setSidebarForm]=useState<SidebarForm|null>(null);const [trashTarget,setTrashTarget]=useState<TrashTarget|null>(null);
   const [composer,setComposer]=useState(""); const [sendAction,setSendAction]=useState<SendAction>("send"); const [busy,setBusy]=useState(false); const [error,setError]=useState("");
   const reportError=useCallback((error:unknown)=>setError(errorMessage(error)),[]);
-  const [toolsEnabled,setToolsEnabled]=useState(false); const [webToolsEnabled,setWebToolsEnabled]=useState(false);
+  const [toolsEnabled,setToolsEnabled]=useState(false);
+  const webToolsEnabled=toolsEnabled;
   const [toolActivityByChat,setToolActivityByChat]=useState<Record<string,ToolActivity[]>>({});
   const [pendingAttachments,setPendingAttachments]=useState<Attachment[]>([]);
   const [pendingImages,setPendingImages]=useState<PendingImage[]>([]);
@@ -104,8 +115,8 @@ export function App(){
   useEffect(()=>localStorage.setItem(sidebarWidthKey,String(sidebarWidth)),[sidebarWidth]);
   useEffect(()=>{if(!settings?.workspace_root)return;let cancelled=false;void api.skills().then(value=>{if(!cancelled)setSkills(value)}).catch(error=>{if(!cancelled)setError(errorMessage(error))});return()=>{cancelled=true}},[settings?.workspace_root,skillsRevision]);
   useEffect(()=>setNextSkillIds([]),[conversation?.id]);
-  useEffect(()=>{setToolsEnabled(settings?.workspace_root&&conversation?.id?readChatToolsEnabled(settings.workspace_root,conversation.id):false);setWebToolsEnabled(settings?.workspace_root&&conversation?.id?readChatWebToolsEnabled(settings.workspace_root,conversation.id):false)},[settings?.workspace_root,conversation?.id]);
-  useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.workspace_root!==settingsRef.current?.workspace_root)return;const operation=operationFor(event.conversation_id);if(operation)operation.toolMessageId=event.message_id;setToolActivityByChat(current=>{const previous=current[event.conversation_id]||[];const index=previous.findIndex(item=>item.call_id===event.call_id);const next=index<0?[...previous,event].slice(-20):previous.map((item,position)=>position===index?event:item);return {...current,[event.conversation_id]:next}})});return()=>{void unlisten.then(fn=>fn())}},[]);
+  useEffect(()=>{setToolsEnabled(settings?.workspace_root&&conversation?.id?(readChatToolsEnabled(settings.workspace_root,conversation.id)||readChatWebToolsEnabled(settings.workspace_root,conversation.id)):false)},[settings?.workspace_root,conversation?.id]);
+  useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.workspace_root!==settingsRef.current?.workspace_root)return;const operation=operationFor(event.conversation_id);if(operation)operation.toolMessageId=event.message_id;setToolActivityByChat(current=>{const previous=current[event.conversation_id]||[];const index=previous.findIndex(item=>item.call_id===event.call_id);const next=index<0?[...previous,event].slice(-25):previous.map((item,position)=>position===index?event:item);return {...current,[event.conversation_id]:next}})});return()=>{void unlisten.then(fn=>fn())}},[]);
   const clearToolActivity=(id:string)=>setToolActivityByChat(current=>({...current,[id]:[]}));
   useEffect(()=>{if(settings?.workspace_root)writeWorkspaceState(settings.workspace_root,{activeId,folder:selectedFolder,archive:archiveView})},[settings?.workspace_root,activeId,selectedFolder,archiveView]);
 
@@ -127,6 +138,37 @@ export function App(){
     const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);
     if(workspace===workspaceVersion.current&&sequence===listSequence.current){setItems(list);setFolders(nextFolders)}
   },[]);
+  const taskUpdateRef=useRef<(next:TaskView[],previous:TaskView[])=>void>(()=>{});
+  taskUpdateRef.current=(next,previous)=>{
+    const changed=next.some(task=>task.last_run?.finished_at&&previous.find(old=>old.id===task.id)?.last_run?.finished_at!==task.last_run.finished_at);
+    if(!changed)return;
+    const workspace=workspaceVersion.current;
+    void refreshList(workspace).catch(reportError);
+    const selected=taskConversationRef.current;
+    if(!selected||taskDirty.current||editingMessage||busy||operationFor(selected.id))return;
+    if(!next.some(task=>task.conversation_id===selected.id&&task.last_run?.finished_at&&previous.find(old=>old.id===task.id)?.last_run?.finished_at!==task.last_run.finished_at))return;
+    const selection=loadSequence.current;
+    void api.load(selected.id).then(loaded=>{if(workspace===workspaceVersion.current&&selection===loadSequence.current&&activeIdRef.current===selected.id&&taskConversationRef.current===selected&&!taskDirty.current&&!operationFor(selected.id))setConversation(withPreferredThinkingMode(loaded))}).catch(reportError);
+  };
+  const [taskRevision,setTaskRevision]=useState(0);
+  const taskPollHistory=useRef<{root:string;tasks:TaskView[]}|null>(null);
+  useEffect(()=>{
+    if(!settings?.workspace_root)return;
+    const root=settings.workspace_root;
+    let cancelled=false;let fetching=false;
+    const poll=async()=>{if(fetching)return;fetching=true;try{const next=await api.tasks();if(cancelled)return;const previous=taskPollHistory.current;if(previous?.root===root)taskUpdateRef.current(next,previous.tasks);taskPollHistory.current={root,tasks:next};setTasks(next)}catch(error){if(!cancelled)reportError(error)}finally{fetching=false}};
+    if(taskPollHistory.current?.root!==root)setTasks([]);void poll();const interval=window.setInterval(()=>void poll(),3000);window.addEventListener("focus",poll);
+    return()=>{cancelled=true;window.clearInterval(interval);window.removeEventListener("focus",poll)};
+  },[settings?.workspace_root,taskRevision]);
+  const scheduledBusy=tasks.some(task=>task.last_run?.status==="running");
+  const scheduleCurrent=async()=>{
+    if(!conversation||conversation.archived||conversation.encrypted||operationFor(conversation.id)||scheduledBusy)return;
+    if(!conversation.default_provider||!conversation.default_model){setError("Choose a provider and model before scheduling a task.");return}
+    const workspace=workspaceVersion.current;
+    try{const saved=await saveStored(conversation);if(workspace!==workspaceVersion.current||activeIdRef.current!==saved.id)return;taskDirty.current=false;setConversation(saved);void refreshList(workspace).catch(reportError);
+      setTaskDialog({id:crypto.randomUUID(),name:saved.title,conversation_id:saved.id,prompt:composer.trim()||[...saved.messages].reverse().find(message=>message.role==="user")?.content||"",provider_id:saved.default_provider!,model:saved.default_model!,thinking_mode:saved.thinking_mode,skill_ids:[...new Set([...(saved.context.skill_ids||[]),...nextSkillIds])],files_enabled:toolsEnabled,web_enabled:webToolsEnabled,enabled:true,schedule:{frequency:"daily",time:"09:00",days:[1,2,3,4,5]},created_at:"",updated_at:""});
+    }catch(error){reportError(error)}
+  };
   const refreshModels=useCallback(async(source:AppSettings|null=settings)=>{
     if(!source||refreshingModels.current||Date.now()-lastModelRefresh.current<5_000)return;
     refreshingModels.current=true;
@@ -216,7 +258,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const createWorkspace=async(parent:string,name:string)=>{invalidateOperation();setBusy(true);workspaceVersion.current++;loadSequence.current++;listSequence.current++;try{finishWorkspaceSwitch(await createWorkspaceSnapshot(parent,name,settings?.workspace_root))}catch(e){setError(errorMessage(e))}finally{setBusy(false)}};
   const forgetWorkspace=async(path:string)=>{try{setSettings(await api.forgetWorkspace(path))}catch(e){setError(errorMessage(e))}};
   const showWorkspace=async(path:string)=>{try{await api.showWorkspace(path)}catch(e){setError(errorMessage(e))}};
-  const persist=async(next:Conversation)=>{if(!chatIsEditable(next.id))return false;if(draftIdRef.current===next.id&&draftInitialRef.current&&!draftHasChanges(draftInitialRef.current,next)){setConversation(next);return true}setBusy(true);try{const saved=await saveStored(next);if(activeIdRef.current===saved.id)setConversation(saved);await refresh(activeIdRef.current===saved.id?saved.id:activeIdRef.current);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
+  const persist=async(next:Conversation)=>{if(!chatIsEditable(next.id))return false;if(draftIdRef.current===next.id&&draftInitialRef.current&&!draftHasChanges(draftInitialRef.current,next)){setConversation(next);return true}setBusy(true);try{const saved=await saveStored(next);taskDirty.current=false;if(activeIdRef.current===saved.id)setConversation(saved);await refresh(activeIdRef.current===saved.id?saved.id:activeIdRef.current);return true}catch(e){setError(errorMessage(e));return false}finally{setBusy(false)}};
   const allowExternal=(target:Conversation,providerId=target.default_provider)=>{const destination=settings?.providers.find(item=>item.id===providerId);if(!target.encrypted||!destination||destination.local)return true;const key=JSON.stringify([settings?.workspace_root,target.id,destination.id]);if(externalConsent.current.has(key))return true;const allowed=window.confirm(`This encrypted conversation will be decrypted in memory and its active context sent to ${destination.name}. Continue?`);if(allowed)externalConsent.current.add(key);return allowed};
   const generationActions=createGenerationActions({
     conversation,busy,outgoing:{text:composer,attachments:pendingAttachments,images:pendingImages,skillIds:nextSkillIds},
@@ -323,6 +365,8 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     {sidebarOpen && <Sidebar
       settings={settings} selectedFolder={selectedFolder} search={search} searchRef={searchRef}
       selectedTags={selectedTags} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
+      tasksView={tasksView} onTasksChange={setTasksView}
+      taskList={<TaskList tasks={tasks} activeId={activeId} onSelect={id=>void select(id)} onEdit={setTaskDialog} onChange={()=>setTaskRevision(value=>value+1)} onError={reportError}/>}
       regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} runningIds={runningIds} unlockedId={unlockedId}
       parents={parents} allTags={allTags} onSettings={() => setSettingsOpen(true)}
       onNewFolder={() => setFolderDialogOpen(true)} onNewConversation={() => void create()}
@@ -339,20 +383,20 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     <section className="content"><header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}</button>{conversation?<>
       <div className={`topbar-title-group ${conversation.tags.length ? "has-tags" : ""}`}>
         <div className="topbar-title-field">
-          {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={runningIds.has(conversation.id)} onChange={e=>setConversation({...conversation,title:e.target.value})} onBlur={()=>!runningIds.has(conversation.id)&&void persist(conversation)}/>}
+          {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={runningIds.has(conversation.id)} onChange={e=>{taskDirty.current=true;setConversation({...conversation,title:e.target.value})}} onBlur={()=>!runningIds.has(conversation.id)&&void persist(conversation)}/>}
           {conversation.tags.length>0&&<span className="topbar-title-measure" aria-hidden="true">{conversation.title || " "}</span>}
         </div>
         {conversation.tags.length>0&&<div className="topbar-tags" aria-label="Conversation tags">{conversation.tags.map(tag=><span className="topbar-tag" key={tagKey(tag)} title={tag}>{tag}</span>)}</div>}
       </div>
-      {conversation.archived?<div className="top-actions"><button className="icon" title="Restore conversation" aria-label="Restore conversation" onClick={archive}><ArchiveRestore/></button><button className="icon" title="Move to Trash" aria-label="Move to Trash" onClick={()=>setTrashTarget({kind:"conversation",path:conversation.id,name:conversation.title})}><Trash2/></button></div>:<div className="top-actions"><button className="icon" title="Rename conversation" aria-label="Rename conversation" onClick={()=>setSidebarForm({operation:"rename-conversation",path:conversation.id,value:conversation.title})}><Pencil/></button><button className="icon" title="Edit Tags" aria-label="Edit Tags" onClick={()=>void openTagDialog()}><Tag/></button><ConversationToolbox pinned={conversation.pinned} encrypted={conversation.encrypted} hasHidden={conversation.messages.some(message=>message.state==="deleted"||message.state==="excluded")} createdAt={conversation.created_at} updatedAt={conversation.updated_at} onMove={()=>setSidebarForm({operation:"move-conversation",path:conversation.id,value:conversation.folder})} onPin={()=>void toggleCurrentPinned()} onArchive={()=>void archive()} onToggleEncryption={()=>void toggleEncryption()} onExport={()=>void exportChat()} onRestoreHidden={restoreHidden} onChangePassword={()=>void changePassword()} onRemoveEncryption={()=>void removeEncryption()} onTrash={()=>setTrashTarget({kind:"conversation",path:conversation.id,name:conversation.title})}/><button onClick={()=>setContextOpen(value=>!value)}><FileText/>Context <span>{estimatedTokens(conversation).toLocaleString()} est.</span></button></div>}
+      {conversation.archived?<div className="top-actions"><button className="icon" title="Restore conversation" aria-label="Restore conversation" onClick={archive}><ArchiveRestore/></button><button className="icon" title="Move to Trash" aria-label="Move to Trash" onClick={()=>setTrashTarget({kind:"conversation",path:conversation.id,name:conversation.title})}><Trash2/></button></div>:<div className="top-actions"><button className="icon" title="Rename conversation" aria-label="Rename conversation" onClick={()=>setSidebarForm({operation:"rename-conversation",path:conversation.id,value:conversation.title})}><Pencil/></button><button className="icon" title="Edit Tags" aria-label="Edit Tags" onClick={()=>void openTagDialog()}><Tag/></button><ConversationToolbox pinned={conversation.pinned} encrypted={conversation.encrypted} hasHidden={conversation.messages.some(message=>message.state==="deleted"||message.state==="excluded")} createdAt={conversation.created_at} updatedAt={conversation.updated_at} onSchedule={()=>void scheduleCurrent()} onMove={()=>setSidebarForm({operation:"move-conversation",path:conversation.id,value:conversation.folder})} onPin={()=>void toggleCurrentPinned()} onArchive={()=>void archive()} onToggleEncryption={()=>void toggleEncryption()} onExport={()=>void exportChat()} onRestoreHidden={restoreHidden} onChangePassword={()=>void changePassword()} onRemoveEncryption={()=>void removeEncryption()} onTrash={()=>setTrashTarget({kind:"conversation",path:conversation.id,name:conversation.title})}/><button onClick={()=>setContextOpen(value=>!value)}><FileText/>Context <span>{estimatedTokens(conversation).toLocaleString()} est.</span></button></div>}
     </>:<strong>{lockedTarget?.title||"Chatmark"}</strong>}<button className="icon header-icon-button theme-toggle" type="button" title={colorMode==="dark"?"Day mode":"Night mode"} aria-label={colorMode==="dark"?"Switch to day mode":"Switch to night mode"} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button></header>
     {conversation ? <div className="conversation-layout"><ConversationView
       conversation={conversation} messages={messages} messagesRef={messagesRef} systemOpen={systemOpen}
       compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage} toolActivity={toolActivityByChat[conversation.id]||[]} streamingToolMessageId={selectedOperation?.toolMessageId} activeToolMessageId={selectedOperation?.toolMessageId}
-      generating={!!generatingId&&!selectedOperation?.continuationMessageId} editingMessage={editingMessage} busy={busy||runningIds.has(activeId)}
+      generating={!!generatingId&&!selectedOperation?.continuationMessageId} editingMessage={editingMessage} busy={busy||scheduledBusy||runningIds.has(activeId)}
       onParentClick={() => { const parent = parents.get(conversation.parent_conversation_id!); if (parent) openParent(parent, conversation.forked_from_message_id ?? null); else setError("Parent conversation is unavailable."); }}
       onToggleSystem={() => setSystemOpen(value => !value)}
-      onSystemChange={system_prompt => setConversation({ ...conversation, system_prompt })}
+      onSystemChange={system_prompt => {taskDirty.current=true;setConversation({ ...conversation, system_prompt })}}
       onSystemSave={() => void persist(conversation)}
       onEditingChange={(id, content) => setEditingMessage(current => current?.id === id ? { ...current, content } : current)}
       onEditingSave={() => void saveEditedMessage()} onEditingCancel={() => setEditingMessage(null)}
@@ -367,15 +411,14 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         conversation={conversation} settings={settings} text={composer} pendingAttachments={pendingAttachments} pendingImages={pendingImages}
         compactCount={visibleCompactSelection.length} compactEstimatedTokens={compactEstimatedTokens} compactProviderId={compactProviderId}
         compactModel={compactModel} compactProviderLocal={compactProvider?.local} providerLocal={provider?.local}
-        compacting={compacting} compactThinkingReady={compactThinkingReady} busy={busy||runningIds.has(activeId)} generating={!!generatingId}
+        compacting={compacting} compactThinkingReady={compactThinkingReady} busy={busy||scheduledBusy||runningIds.has(activeId)} generating={!!generatingId}
         modelPinning={modelPinning} thinkingModes={thinkingModes} thinkingReady={thinkingReady}
         thinkingUnavailableReason={!thinkingReady ? "Checking model capabilities…" : currentThinkingOptions?.value.status === "unavailable" ? "Could not check model capabilities. Your choice is preserved; select Auto to generate now." : currentThinkingOptions?.value.status === "unknown" ? "Model capabilities are unknown; using provider default" : thinkingModes.length === 1 ? "This model does not expose thinking controls" : undefined}
         thinkingCanGenerate={thinkingCanGenerate} canContinue={canContinue} pendingResponse={lastConversationalMessage?.role === "user"}
         sendAction={sendAction} onTextChange={setComposer} onPaste={pasteImage}
         skills={skills} permanentSkills={conversation.context.skill_ids||[]} nextSkills={nextSkillIds} referenceItems={items}
-        toolsEnabled={toolsEnabled} webToolsEnabled={webToolsEnabled}
-        onToolsChange={enabled=>{setToolsEnabled(enabled);if(settings?.workspace_root)writeChatToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
-        onWebToolsChange={enabled=>{setWebToolsEnabled(enabled);if(settings?.workspace_root)writeChatWebToolsEnabled(settings.workspace_root,conversation.id,enabled)}}
+        toolsEnabled={toolsEnabled}
+        onToolsChange={enabled=>{setToolsEnabled(enabled);if(settings?.workspace_root){writeChatToolsEnabled(settings.workspace_root,conversation.id,enabled);writeChatWebToolsEnabled(settings.workspace_root,conversation.id,enabled)}}}
         onAddSkill={id=>setNextSkillIds(current=>current.includes(id)||conversation.context.skill_ids?.includes(id)?current:[...current,id])}
         onRemoveSkill={id=>{setNextSkillIds(current=>current.filter(value=>value!==id));if(conversation.context.skill_ids?.includes(id)){const next={...conversation,context:{...conversation.context,skill_ids:conversation.context.skill_ids.filter(value=>value!==id)}};setConversation(next);if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}}
         onToggleSkill={id=>{const permanent=conversation.context.skill_ids||[];const isPermanent=permanent.includes(id);const next={...conversation,context:{...conversation.context,skill_ids:isPermanent?permanent.filter(value=>value!==id):[...permanent,id]}};setConversation(next);setNextSkillIds(current=>isPermanent?[...current.filter(value=>value!==id),id]:current.filter(value=>value!==id));if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}
@@ -383,9 +426,9 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         onRemoveImage={id => setPendingImages(items => items.filter(item => item.id !== id))}
         onAttach={() => void attach()} onAddReference={addReference} onOpenModels={() => void refreshModels()}
         onCompactModelSelect={(providerId, model) => setCompactModelChoice({ conversationId: conversation.id, workspace: workspaceVersion.current, providerId, model })}
-        onModelSelect={(default_provider, default_model) => setConversation(current => current?.id === conversation.id ? { ...current, default_provider, default_model, thinking_mode: preferredThinkingMode(default_provider, default_model) || "auto" } : current)}
+        onModelSelect={(default_provider, default_model) => {taskDirty.current=true;setConversation(current => current?.id === conversation.id ? { ...current, default_provider, default_model, thinking_mode: preferredThinkingMode(default_provider, default_model) || "auto" } : current)}}
         onPinModel={(providerId, model, pinned) => void pinModel(providerId, model, pinned)}
-        onThinkingChange={thinking_mode => { rememberThinkingMode(conversation.default_provider, conversation.default_model, thinking_mode); setConversation(current => current?.id === conversation.id ? { ...current, thinking_mode } : current); }}
+        onThinkingChange={thinking_mode => { taskDirty.current=true;rememberThinkingMode(conversation.default_provider, conversation.default_model, thinking_mode); setConversation(current => current?.id === conversation.id ? { ...current, thinking_mode } : current); }}
         onCancelCompact={() => { setCompactSelection([]); setCompactModelChoice(null); }} onCompact={() => void compact()}
         onSendActionChange={setSendAction} onSend={activateSendAction} onStop={() => void stop()}
       />}
@@ -397,6 +440,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     {pendingBranch&&<EncryptedBranchDialog submit={(encrypted,password)=>createBranch(pendingBranch,encrypted,password)} close={()=>setPendingBranch(null)}/>}
     {sidebarMenu&&<div className="context-menu" style={{left:sidebarMenu.x,top:sidebarMenu.y}} onClick={event=>event.stopPropagation()}>{sidebarMenu.kind!=="conversation"&&<><button onClick={()=>{const folder=sidebarMenu.path;setSidebarMenu(null);void createAtFolder(folder)}}><MessageSquarePlus/>New conversation</button><button onClick={()=>{setSelectedFolder(sidebarMenu.path);setSidebarMenu(null);setFolderDialogOpen(true)}}><FolderPlus/>New folder</button></>}{menuConversation&&<>{!menuConversation.archived&&<><button onClick={()=>{setSidebarForm({operation:"rename-conversation",path:menuConversation.id,value:menuConversation.title});setSidebarMenu(null)}}><Pencil/>Rename</button><button onClick={()=>{setSidebarForm({operation:"move-conversation",path:menuConversation.id,value:menuConversation.folder});setSidebarMenu(null)}}><FolderOpen/>Move to Folder</button><button onClick={()=>{setSidebarMenu(null);void openTagDialog(menuConversation.id)}}><Tag/>Edit Tags</button><button onClick={()=>void togglePinnedFromMenu(menuConversation.id)}><Pin/>{menuConversation.pinned?"Unpin":"Pin"}</button><div className="context-separator"/></>}<button onClick={()=>void archiveFromMenu(menuConversation.id)}>{menuConversation.archived?<ArchiveRestore/>:<Archive/>}{menuConversation.archived?"Restore":"Archive"}</button><div className="context-separator"/><button className="danger" onClick={()=>{setTrashTarget({kind:"conversation",path:menuConversation.id,name:menuConversation.title});setSidebarMenu(null)}}><Trash2/>Move to Trash…</button></>}{menuFolder&&<><div className="context-separator"/><button onClick={()=>{setSidebarForm({operation:"rename-folder",path:menuFolder.path,value:menuFolder.name});setSidebarMenu(null)}}><Pencil/>Rename folder</button><button className="danger" onClick={()=>{setTrashTarget({kind:"folder",path:menuFolder.path,name:menuFolder.name});setSidebarMenu(null)}}><Trash2/>Move to Trash</button></>}</div>}
     {folderDialogOpen&&<NewFolderDialog parent={selectedFolder} busy={folderBusy} submit={name=>void createFolder(name)} close={()=>!folderBusy&&setFolderDialogOpen(false)}/>}
+    {taskDialog&&<TaskDialog key={taskDialog.id} initial={taskDialog} settings={settings} onClose={()=>setTaskDialog(null)} onSaved={()=>{setTaskDialog(null);setTasksView(true);setTaskRevision(value=>value+1)}}/>}
     {sidebarForm&&<SidebarFormDialog state={sidebarForm} folders={folders} busy={busy} submit={value=>void submitSidebarForm(value)} close={()=>!busy&&setSidebarForm(null)}/>}
     {trashTarget&&<Modal title={draftIdRef.current===trashTarget.path?`Discard “${trashTarget.name}”?`:`Move “${trashTarget.name}” to Trash?`} close={()=>!busy&&setTrashTarget(null)}><div className="settings-body"><p>{draftIdRef.current===trashTarget.path?"This unsaved conversation will be discarded.":trashTarget.kind==="folder"?"The folder and all active conversations inside it will be moved to the system Trash.":"The conversation and its attachments will be moved to the system Trash."}</p></div><footer className="modal-footer"><button onClick={()=>setTrashTarget(null)} disabled={busy}>Cancel</button><button className="danger-button" onClick={()=>void confirmTrash()} disabled={busy}>{busy?"Moving…":draftIdRef.current===trashTarget.path?"Discard":"Move to Trash"}</button></footer></Modal>}
     {tagsOpen&&<Modal title="Manage tags" close={()=>!busy&&setTagsOpen(false)}><div className="settings-body"><p>Tags are stored with conversations in this workspace. Deleting a tag removes it from every conversation, including archived and encrypted ones.</p><div className="tag-manager-list">{allTags.map(item=><div className="tag-manager-row" key={tagKey(item.name)}><Tag/><span>{item.name}</span><small>{item.count} {item.count===1?"conversation":"conversations"}</small><button className="danger-link" disabled={busy} onClick={()=>void deleteTag(item.name)}><Trash2/>Delete</button></div>)}{!allTags.length&&<p>No tags yet. Open a conversation to add one.</p>}</div></div><footer className="modal-footer"><button onClick={()=>{setTagsOpen(false);openTagDialog()}} disabled={!conversation||conversation.archived}>Add to current conversation</button><button onClick={()=>setTagsOpen(false)}>Done</button></footer></Modal>}

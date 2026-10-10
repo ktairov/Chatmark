@@ -232,7 +232,7 @@ pub(crate) struct SettingsInput {
     pub content_width: u16,
 }
 
-fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -405,6 +405,14 @@ pub(crate) fn compact_prompt(app: &AppHandle) -> Result<String, String> {
 
 pub(crate) fn brave_search_key(app: &AppHandle) -> Result<String, String> {
     Ok(read(app)?.brave_search_key)
+}
+
+pub(crate) fn background_connection(path: &Path, id: &str) -> Result<(ProviderConnection, String), String> {
+    let contents = fs::read_to_string(path).map_err(|error| format!("Cannot read application settings: {error}"))?;
+    let settings: StoredSettings = serde_json::from_str(&contents).map_err(|_| "Application settings are invalid.".to_string())?;
+    let connection = settings.providers.into_iter().find(|connection| connection.id == id)
+        .ok_or("The task's provider connection no longer exists.")?;
+    Ok((connection, settings.brave_search_key))
 }
 
 #[tauri::command]

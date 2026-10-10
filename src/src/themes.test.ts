@@ -49,4 +49,12 @@ describe("appearance settings",()=>{
     expect(appearanceDefaults.night_theme).toBe("mariana");
     expect(resolvedMode("system",true)).toBe("dark");
   });
+  it("keeps every syntax token readable against its code background",()=>{
+    for(const theme of Object.values(themes))for(const mode of ["light","dark"] as const){
+      const variables=themeVariables(theme.id,mode) as Record<string,string>;
+      for(const token of ["keyword","string","number","function","comment","text"]){
+        expect(contrast(variables[`--syntax-${token}`],variables["--code"]),`${theme.id} ${mode} ${token}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });

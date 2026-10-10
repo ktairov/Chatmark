@@ -71,7 +71,39 @@ describe("message Markdown",()=>{
     const html=render("`inline`\n\n```js\nconst answer = 42;\n```");
     expect(html.match(/aria-label="Copy code"/g)).toHaveLength(1);
     expect(html).toContain("<code>inline</code>");
-    expect(html).toContain('class="language-js"');
+    expect(html).toMatch(/<code class="[^"]*language-js[^"]*"/);
+  });
+  it.each([
+    ["python", "def greet(name):\n    return 'Hello'\n"],
+    ["javascript", "const answer = 42;\n"],
+    ["typescript", "interface User { name: string; }\n"],
+    ["json", '{"answer": 42}\n'],
+    ["bash", 'echo "$HOME"\n'],
+    ["rust", "fn main() { let answer = 42; }\n"],
+    ["go", "package main\nfunc main() { return }\n"],
+    ["c", "#include <stdio.h>\nint main(void) { return 0; }\n"],
+    ["sql", "SELECT name FROM users WHERE active = TRUE;\n"],
+    ["html", '<div class="greeting">Hello</div>\n'],
+    ["css", ".greeting { color: red; }\n"],
+    ["yaml", "enabled: true\ncount: 42\n"],
+    ["py", "import math\nprint(math.pi)\n"],
+    ["golang", "package main\nfunc main() {}\n"],
+  ])("highlights explicitly labelled %s blocks",(language,code)=>{
+    const html=render(`\`\`\`${language}\n${code}\`\`\``);
+    expect(html).toContain(`language-${language}`);
+    expect(html).toMatch(/<span class="hljs-/);
+    expect(html).toContain('aria-label="Copy code"');
+  });
+  it("leaves inline, unlabelled, text and unknown code readable",()=>{
+    const html=render("`return 42`\n\n```\nreturn 42\n```\n\n```text\nreturn 42\n```\n\n```unknown-language\nreturn 42\n```");
+    expect(html).not.toMatch(/<span class="hljs-/);
+    expect(html.match(/return 42/g)).toHaveLength(4);
+  });
+  it("highlights an unfinished Python fence while keeping source text escaped",()=>{
+    const html=render("```python\ndef greet():\n    return '<script>alert(1)</script>'");
+    expect(html).toContain('class="hljs-keyword"');
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
   });
   it("does not render arbitrary HTML in table cells",()=>{
     const html=render("| Text |\n| --- |\n| Safe<br><img src=x onerror=alert(1)> | ");

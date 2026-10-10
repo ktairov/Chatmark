@@ -1,6 +1,5 @@
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock}, time::{Duration, Instant}};
-use tauri::{AppHandle, Manager};
 use wasmtime::{Cache, CacheConfig, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{p1::{self, WasiP1Ctx}, p2::pipe::MemoryOutputPipe, FsPerms, I32Exit, WasiCtxBuilder};
 
@@ -19,20 +18,11 @@ impl Drop for InterruptOnDrop {
     fn drop(&mut self) { self.0.store(true, Ordering::Relaxed); }
 }
 
-fn runtime_folder<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    app.path().resolve("python-wasi", tauri::path::BaseDirectory::Resource)
-        .map_err(|error| format!("Cannot locate bundled Python: {error}"))
-}
-
-pub(crate) async fn execute<R: tauri::Runtime>(app: &AppHandle<R>, args: &Value) -> Result<String, String> {
+pub(crate) async fn execute_in(args: &Value, folder: PathBuf, cache: PathBuf) -> Result<String, String> {
     let code = args.get("code").and_then(Value::as_str).ok_or("Missing or invalid code.")?;
     if code.is_empty() || code.len() > MAX_CODE_BYTES {
         return Err(format!("Python code must contain 1 to {MAX_CODE_BYTES} UTF-8 bytes."));
     }
-    let folder = runtime_folder(app)?;
-    let cache = app.path().app_cache_dir()
-        .map_err(|error| format!("Cannot locate app cache: {error}"))?
-        .join("python-wasm");
     run(code.to_owned(), folder, Some(cache)).await
 }
 
@@ -161,6 +151,15 @@ mod tests {
         let output: Value = serde_json::from_str(&run("raise ValueError('example')".into(), bundled_folder(), None).await.unwrap()).unwrap();
         assert_eq!(output["exit_code"], 1);
         assert!(output["stderr"].as_str().unwrap().contains("ValueError: example"));
+    }
+
+    #[tokio::test]
+    async fn third_party_packages_and_previous_call_state_are_unavailable() {
+        let first:Value=serde_json::from_str(&run("marker = 42\nprint(marker)".into(),bundled_folder(),None).await.unwrap()).unwrap();
+        assert_eq!(first["stdout"],"42\n");
+        let second:Value=serde_json::from_str(&run("import importlib.util\nprint('marker' in globals())\nprint(importlib.util.find_spec('pandas') is None)\nprint(importlib.util.find_spec('pip') is None)".into(),bundled_folder(),None).await.unwrap()).unwrap();
+        assert_eq!(second["exit_code"],0);
+        assert_eq!(second["stdout"],"False\nTrue\nTrue\n");
     }
 
     #[tokio::test]

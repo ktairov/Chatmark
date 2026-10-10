@@ -5,7 +5,7 @@ use crate::{
 use genai::chat::{ChatMessage, ChatRequest, ToolCall, ToolResponse};
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use crate::execution::ExecutionContext;
 use tokio::sync::watch;
 
 #[derive(Clone, Serialize)]
@@ -23,6 +23,11 @@ struct ToolActivity {
 }
 
 pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
+    if matches!(name, "write_file" | "delete_file") {
+        return arguments.get("path").and_then(Value::as_str)
+            .map(|path| tools::normalized_output_file_path(path).unwrap_or_else(|_| path.into()))
+            .unwrap_or_else(|| "Unknown target".into());
+    }
     if name == "get_current_datetime" {
         return "Computer clock".into();
     }
@@ -294,6 +299,8 @@ pub(super) fn finish_from_tool_results(request: &mut ChatRequest) {
     request.system = Some(format!("{existing_system}\n\nTool calls are unavailable for the rest of this response. Answer the most recent user message using only the tool results already present in this conversation. Do not resume earlier user requests, describe another tool call, or invent missing file contents; if the results are insufficient, say what remains unknown."));
 }
 
+pub(super) const MAX_TOOL_CALLS: usize = 25;
+
 pub(super) struct ToolBudget {
     pub(super) remaining_chars: usize,
     pub(super) remaining_calls: usize,
@@ -304,41 +311,36 @@ impl ToolBudget {
     pub(super) fn new(web_enabled: bool) -> Self {
         Self {
             remaining_chars: if web_enabled { 120_000 } else { 48_000 },
-            remaining_calls: 12,
+            remaining_calls: MAX_TOOL_CALLS,
             rounds: 0,
         }
     }
 
-    pub(super) fn can_run(&self, calls: usize) -> bool {
-        self.rounds < 8 && calls <= self.remaining_calls && self.remaining_chars > 0
+    pub(super) fn can_run(&self) -> bool {
+        self.remaining_calls > 0 && self.remaining_chars > 0
     }
 }
 
-pub(super) async fn execute_tool_round<R: tauri::Runtime>(
+pub(super) async fn execute_tool_round(
     request: &mut ChatRequest,
     calls: Vec<ToolCall>,
     assistant_tool_turn: Option<ChatMessage>,
     budget: &mut ToolBudget,
     access: &ToolAccess<'_>,
     conversation: &Conversation,
-    app: &AppHandle<R>,
+    execution: &ExecutionContext,
     event_id: &str,
     message_id: &str,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<bool, String> {
-    if calls.len() > 5 {
-        return Err("Model requested too many tools at once.".into());
-    }
-    let can_run = budget.can_run(calls.len());
-    if can_run {
+    if !calls.is_empty() && budget.can_run() {
         budget.rounds += 1;
-        budget.remaining_calls -= calls.len();
     }
     let current = std::mem::replace(request, ChatRequest::new(Vec::new()));
     *request = current
         .append_message(assistant_tool_turn.unwrap_or_else(|| ChatMessage::from(calls.clone())));
     for call in calls {
-        if !can_run {
+        if !budget.can_run() {
             let current = std::mem::replace(request, ChatRequest::new(Vec::new()));
             *request = current.append_message(
                 ToolResponse::new(
@@ -349,6 +351,7 @@ pub(super) async fn execute_tool_round<R: tauri::Runtime>(
             );
             continue;
         }
+        budget.remaining_calls -= 1;
         let target = tool_target(&call.fn_name, &call.fn_arguments);
         let arguments = display_tool_arguments(&call.fn_name, &call.fn_arguments);
         let activity =
@@ -364,16 +367,16 @@ pub(super) async fn execute_tool_round<R: tauri::Runtime>(
                 summary,
                 error,
             };
-        let _ = app.emit("tool-activity", activity("started", None, None));
+        execution.emit("tool-activity", activity("started", None, None));
         let context = access.for_conversation(conversation);
         let result = tokio::select! {
             result = async {
                 if !context.allows(&call.fn_name) { Err("This tool is disabled for this chat.".into()) }
-                else if call.fn_name == "run_python" { crate::python_tool::execute(app, &call.fn_arguments).await }
+                else if call.fn_name == "run_python" { execution.run_python(&call.fn_arguments).await }
                 else { context.execute(&call.fn_name, &call.fn_arguments).await }
             } => result,
             _ = stop.changed() => {
-                let _ = app.emit("tool-activity", activity("stopped", None, Some("Stopped by the user.".into())));
+                execution.emit("tool-activity", activity("stopped", None, Some("Stopped by the user.".into())));
                 return Err("Generation stopped while using a tool.".into());
             },
         };
@@ -385,7 +388,7 @@ pub(super) async fn execute_tool_round<R: tauri::Runtime>(
             ),
             Err(value) => ("failed", None, Some(short_display_text(value, 400))),
         };
-        let _ = app.emit("tool-activity", activity(status, summary, error));
+        execution.emit("tool-activity", activity(status, summary, error));
         let value = match result {
             Ok(text) => text,
             Err(error) => serde_json::json!({"error":error}).to_string(),
@@ -399,8 +402,54 @@ pub(super) async fn execute_tool_round<R: tauri::Runtime>(
         *request = current
             .append_message(ToolResponse::new(call.call_id, value).with_fn_name(call.fn_name));
     }
-    if !can_run {
+    let can_continue = budget.can_run();
+    if !can_continue {
         finish_from_tool_results(request);
     }
-    Ok(can_run)
+    Ok(can_continue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use genai::chat::ContentPart;
+    fn conversation()->Conversation {serde_json::from_value(serde_json::json!({"chatmark_version":1,"id":"chat","title":"Budget test","created_at":"2026-10-10T00:00:00Z","updated_at":"2026-10-10T00:00:00Z"})).unwrap()}
+    fn calls(count:usize)->Vec<ToolCall>{(0..count).map(|index|ToolCall{call_id:format!("call-{index}"),fn_name:"write_file".into(),fn_arguments:serde_json::json!({"path":format!("file-{index}.txt"),"content":format!("value-{index}")}),thought_signatures:None}).collect()}
+    fn responses(request:&ChatRequest)->Vec<ToolResponse>{request.messages.iter().flat_map(|message|message.content.clone().into_parts()).filter_map(|part|match part{ContentPart::ToolResponse(response)=>Some(response),_=>None}).collect()}
+    async fn run_batch(root:&std::path::Path,request:&mut ChatRequest,count:usize,budget:&mut ToolBudget)->bool{
+        let execution=ExecutionContext::headless(root.join("runtime"),root.join("cache"));let(_sender,mut stop)=watch::channel(false);
+        execute_tool_round(request,calls(count),None,budget,&ToolAccess{root,brave_key:"",files_enabled:true,web_enabled:false},&conversation(),&execution,"chat","response",&mut stop).await.unwrap()
+    }
+    #[tokio::test]
+    async fn batch_larger_than_five_executes_all_calls_within_the_total_budget(){
+        let root=tempfile::tempdir().unwrap();let mut request=ChatRequest::new(vec![]);let mut budget=ToolBudget::new(false);
+        assert!(run_batch(root.path(),&mut request,8,&mut budget).await);
+        assert_eq!(budget.remaining_calls,17);assert_eq!(responses(&request).len(),8);
+        for index in 0..8 {assert_eq!(std::fs::read_to_string(root.path().join(format!(".chatmark/outputs/file-{index}.txt"))).unwrap(),format!("value-{index}"));}
+    }
+    #[tokio::test]
+    async fn oversized_batch_executes_twenty_five_and_responds_to_every_call(){
+        let root=tempfile::tempdir().unwrap();let mut request=ChatRequest::new(vec![]);let mut budget=ToolBudget::new(false);
+        assert!(!run_batch(root.path(),&mut request,30,&mut budget).await);
+        let results=responses(&request);assert_eq!(results.len(),30);assert_eq!(budget.remaining_calls,0);assert!(request.tools.is_none());
+        for (index,result) in results.iter().enumerate(){assert_eq!(result.call_id,format!("call-{index}"));assert_eq!(result.fn_name.as_deref(),Some("write_file"));if index<25{assert!(root.path().join(format!(".chatmark/outputs/file-{index}.txt")).exists());assert!(serde_json::from_str::<Value>(&result.content).unwrap()["bytes_written"].as_u64().unwrap()>0);}else{assert!(!root.path().join(format!(".chatmark/outputs/file-{index}.txt")).exists());assert!(result.content.contains("Tool budget exhausted"));}}
+    }
+    #[tokio::test]
+    async fn partially_remaining_budget_does_not_discard_the_whole_batch(){
+        let root=tempfile::tempdir().unwrap();let mut request=ChatRequest::new(vec![]);let mut budget=ToolBudget::new(false);budget.remaining_calls=2;
+        assert!(!run_batch(root.path(),&mut request,8,&mut budget).await);assert_eq!(responses(&request).len(),8);
+        assert_eq!(std::fs::read_dir(root.path().join(".chatmark/outputs")).unwrap().count(),2);
+    }
+    #[tokio::test]
+    async fn result_text_exhaustion_prevents_further_execution_in_the_same_batch(){
+        let root=tempfile::tempdir().unwrap();let mut request=ChatRequest::new(vec![]);let mut budget=ToolBudget::new(false);budget.remaining_chars=1;
+        assert!(!run_batch(root.path(),&mut request,8,&mut budget).await);assert_eq!(budget.remaining_calls,24);assert_eq!(budget.remaining_chars,0);assert_eq!(responses(&request).len(),8);
+        assert_eq!(std::fs::read_dir(root.path().join(".chatmark/outputs")).unwrap().count(),1);
+    }
+    #[tokio::test]
+    async fn single_call_rounds_can_continue_beyond_eight_rounds(){
+        let root=tempfile::tempdir().unwrap();let mut request=ChatRequest::new(vec![]);let mut budget=ToolBudget::new(false);
+        for index in 0..25 {assert_eq!(run_batch(root.path(),&mut request,1,&mut budget).await,index<24);}
+        assert_eq!(budget.rounds,25);assert_eq!(responses(&request).len(),25);
+    }
 }

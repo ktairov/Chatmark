@@ -3,7 +3,7 @@ use super::request::prepare_tool_request;
 use super::tool_session::{
     execute_tool_round, finish_from_tool_results, malformed_provider_tool_call,
     may_be_text_tool_call, text_tool_call, unfinished_tool_plan, ToolBudget,
-    MAX_TEXT_TOOL_CALL_BYTES,
+    MAX_TEXT_TOOL_CALL_BYTES, MAX_TOOL_CALLS,
 };
 use super::{chat_options, resolve_thinking_capabilities, service_target};
 use crate::{conversations::Conversation, settings::ProviderConnection, tools::ToolAccess};
@@ -15,7 +15,7 @@ use genai::{
 use reqwest::Client as HttpClient;
 use serde::Serialize;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use crate::execution::ExecutionContext;
 use tokio::sync::watch;
 
 #[derive(Clone, Serialize)]
@@ -35,24 +35,24 @@ pub(super) struct CompletionResult {
     pub(super) tokens_per_second: Option<f64>,
 }
 
-pub(super) struct StreamEnvironment<'a, R: tauri::Runtime> {
-    pub(super) app: &'a AppHandle<R>,
+pub(super) struct StreamEnvironment<'a> {
+    pub(super) execution: &'a ExecutionContext,
     pub(super) event_id: &'a str,
     pub(super) message_id: &'a str,
     pub(super) stop: watch::Receiver<bool>,
     pub(super) tools: Option<ToolAccess<'a>>,
 }
 
-pub(super) async fn stream_completion<R: tauri::Runtime>(
+pub(super) async fn stream_completion(
     connection: &ProviderConnection,
     conversation: &Conversation,
     mut request: ChatRequest,
     model: &str,
-    environment: StreamEnvironment<'_, R>,
+    environment: StreamEnvironment<'_>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
     let StreamEnvironment {
-        app,
+        execution,
         event_id,
         message_id,
         mut stop,
@@ -94,7 +94,8 @@ pub(super) async fn stream_completion<R: tauri::Runtime>(
     let mut plan_retry_used = false;
     let mut tool_continuation_added = false;
     let mut final_answer_only = false;
-    for _ in 0..=20 {
+    // Allow single-call rounds, a plan retry for each, recovery, and the final answer.
+    for _ in 0..(MAX_TOOL_CALLS * 2 + 4) {
         let round_content_start = content.len();
         let response = tokio::select! {
             response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response.map_err(|error| error.to_string()),
@@ -199,7 +200,7 @@ pub(super) async fn stream_completion<R: tauri::Runtime>(
                 if let Some(value) = checkpoint.as_mut() {
                     value.save(&content, &reasoning, true)?
                 }
-                let _ = app.emit(
+                execution.emit(
                     "generation-chunk",
                     GenerationChunk {
                         conversation_id: event_id.into(),
@@ -217,7 +218,7 @@ pub(super) async fn stream_completion<R: tauri::Runtime>(
             if let Some(value) = checkpoint.as_mut() {
                 value.save(&content, &reasoning, true)?
             }
-            let _ = app.emit(
+            execution.emit(
                 "generation-chunk",
                 GenerationChunk {
                     conversation_id: event_id.into(),
@@ -256,7 +257,7 @@ pub(super) async fn stream_completion<R: tauri::Runtime>(
                 if let Some(value) = checkpoint.as_mut() {
                     value.save(&content, &reasoning, true)?
                 }
-                let _ = app.emit(
+                execution.emit(
                     "generation-chunk",
                     GenerationChunk {
                         conversation_id: event_id.into(),
@@ -309,7 +310,7 @@ pub(super) async fn stream_completion<R: tauri::Runtime>(
                 if let Some(value) = checkpoint.as_mut() {
                     value.save(&content, &reasoning, true)?
                 }
-                let _ = app.emit(
+                execution.emit(
                     "generation-chunk",
                     GenerationChunk {
                         conversation_id: event_id.into(),
@@ -347,7 +348,7 @@ pub(super) async fn stream_completion<R: tauri::Runtime>(
             &mut tool_budget,
             access,
             conversation,
-            app,
+            execution,
             event_id,
             message_id,
             &mut stop,

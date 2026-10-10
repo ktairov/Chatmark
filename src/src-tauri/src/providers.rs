@@ -5,6 +5,7 @@ mod tool_session;
 
 use checkpoint::{save_completion, save_failure, StreamCheckpoint};
 use request::chat_request;
+use crate::execution::ExecutionContext;
 use stream::{stream_completion, StreamEnvironment};
 #[cfg(test)]
 use request::{reference_content, MAX_REFERENCE_CONTEXT_CHARS};
@@ -24,12 +25,57 @@ use reqwest::{
 use serde::Serialize;
 use serde_json::Value;
 use std::{
+    path::Path,
     collections::HashMap,
     sync::{
         Mutex,
     },
     time::Duration,
 };
+
+pub(crate) async fn generate_scheduled_reply(
+    root: &Path,
+    mut conversation: Conversation,
+    task: &crate::tasks::ScheduledTask,
+    run_id: &str,
+    connection: &ProviderConnection,
+    brave_key: &str,
+    execution: &ExecutionContext,
+    stop: watch::Receiver<bool>,
+) -> Result<Conversation, String> {
+    let unlocks = UnlockedChats::default();
+    let mut request = conversation.clone();
+    request.meta.thinking_mode = task.thinking_mode.clone().unwrap_or_else(|| "auto".into());
+    request.context.skill_ids = task.skill_ids.clone();
+    let prepared = chat_request(&request, root, &unlocks)?;
+    let response: Message = serde_json::from_value(serde_json::json!({
+        "id":format!("task-{}-{run_id}-assistant", task.id),"role":"assistant","content":"",
+        "created_at":chrono::Utc::now().to_rfc3339(),"author":connection.name,
+        "provider":task.provider_id,"model":task.model,"thinking_mode":task.thinking_mode,
+        "interrupted":true,"skill_ids":task.skill_ids,
+    })).map_err(|error| error.to_string())?;
+    conversation.messages.push(response);
+    conversation.meta.updated_at=chrono::Utc::now().to_rfc3339();
+    let index = conversation.messages.len() - 1;
+    let response_id = conversation.messages[index].id.clone();
+    save_loaded(root, &conversation, &unlocks)?;
+    let completion = stream_completion(connection, &request, prepared, &task.model,
+        StreamEnvironment { execution, event_id: &task.conversation_id, message_id: &response_id, stop,
+            tools: (task.files_enabled || task.web_enabled).then_some(ToolAccess { root, brave_key,
+                files_enabled:task.files_enabled, web_enabled:task.web_enabled }) },
+        Some(StreamCheckpoint { root, conversation:&mut conversation, message_index:index, unlocks:&unlocks,
+            prefix:String::new(), reasoning_prefix:String::new() }),
+    ).await;
+    match completion {
+        Ok(completion) => {
+            save_completion(root, &mut conversation, index, &completion, &unlocks)?;
+            if let Some(error) = completion.failure { return Err(error); }
+            if completion.interrupted { return Err("Scheduled task was stopped; its partial answer was saved.".into()); }
+            Ok(conversation)
+        },
+        Err(error) => { save_failure(root, &mut conversation, index, &error, &unlocks)?; Err(error) },
+    }
+}
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::watch;
 #[cfg(test)]
@@ -261,12 +307,13 @@ pub(crate) async fn generate_reply(
     let message_index = conversation.messages.len() - 1;
     let response_id = conversation.messages[message_index].id.clone();
     save_loaded(&root, &conversation, &unlocks)?;
+    let execution = ExecutionContext::desktop(&app)?;
     let completion = stream_completion(
         &connection,
         &request,
         prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
+        StreamEnvironment { execution: &execution, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -418,12 +465,13 @@ pub(crate) async fn continue_reply(
     let reasoning_prefix = conversation.messages[index].reasoning.clone();
     let prepared = chat_request(&request, &root, &unlocks)?;
     let brave_key = if web_tools_enabled { crate::settings::brave_search_key(&app)? } else { String::new() };
+    let execution = ExecutionContext::desktop(&app)?;
     let completion = stream_completion(
         &connection,
         &request,
         prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
+        StreamEnvironment { execution: &execution, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
         Some(StreamCheckpoint {
             root: &root,
             conversation: &mut conversation,
@@ -502,12 +550,13 @@ pub(crate) async fn compact_range(
     let operation_id = format!("compact:{conversation_id}");
     let (mut operation, stop) = GenerationOperation::start(&generations, &app, operation_id.clone())?;
     let stop_status = stop.clone();
+    let execution = ExecutionContext::desktop(&app)?;
     let completion = stream_completion(
         &connection,
         &request,
         prepared,
         &model,
-        StreamEnvironment { app: &app, event_id: &operation_id, message_id: "", stop, tools: None },
+        StreamEnvironment { execution: &execution, event_id: &operation_id, message_id: "", stop, tools: None },
         None,
     )
     .await;
@@ -609,6 +658,8 @@ mod tests {
         assert!(!disabled.allows("get_current_datetime"));
         assert_eq!(tool_target("list_files", &serde_json::json!({})), "Workspace root");
         assert_eq!(tool_target("list_files", &serde_json::json!({"path":"Research","pattern":"*.md"})), "Research · *.md");
+        assert_eq!(tool_target("write_file", &serde_json::json!({"path":"value-investor/SKILL.md"})), "outputs/value-investor/SKILL.md");
+        assert_eq!(tool_target("delete_file", &serde_json::json!({"path":"outputs/article.md"})), "outputs/article.md");
         assert_eq!(tool_target("read_web_page", &serde_json::json!({"url":"https://example.com"})), "https://example.com/");
         assert_eq!(tool_target("get_current_datetime", &serde_json::json!({})), "Computer clock");
         assert_eq!(tool_target("search_conversations", &serde_json::json!({"query":"Buffett"})), "Buffett");
@@ -737,14 +788,15 @@ mod tests {
             "thinking_modes":["auto"], "local":true
         })).unwrap();
         let (_sender, stop) = watch::channel(false);
-        let completion = stream_completion(
+
+    let completion = stream_completion(
             &connection, &conversation, ChatRequest::from_messages(vec![
                 ChatMessage::user("Find the Buffett conversation."),
                 ChatMessage::assistant("Earlier task noted."),
                 ChatMessage::user("Find the T-34 conversation."),
             ]), "mock",
             StreamEnvironment {
-                app: app.handle(), event_id: "test", message_id: "test-message", stop,
+                execution: &ExecutionContext::headless(directory.path().join("runtime"), directory.path().join("cache")), event_id: "test", message_id: "test-message", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "", files_enabled: true, web_enabled: false }),
             }, None,
         ).await.unwrap();
@@ -940,17 +992,18 @@ mod tests {
     }
 
     #[test]
-    fn tool_budget_stops_before_exceeding_rounds_calls_or_result_size() {
+    fn tool_budget_limits_total_calls_and_result_size_not_batch_size() {
         let mut budget = ToolBudget::new(false);
-        assert!(budget.can_run(5));
-        budget.rounds = 8;
-        assert!(!budget.can_run(1));
-        budget.rounds = 7;
+        assert_eq!(budget.remaining_calls,25);
+        assert!(budget.can_run());
+        budget.rounds = 20;
         budget.remaining_calls = 1;
-        assert!(!budget.can_run(2));
-        budget.remaining_calls = 2;
+        assert!(budget.can_run());
+        budget.remaining_calls=0;
+        assert!(!budget.can_run());
+        budget.remaining_calls=1;
         budget.remaining_chars = 0;
-        assert!(!budget.can_run(1));
+        assert!(!budget.can_run());
         assert_eq!(ToolBudget::new(true).remaining_chars, 120_000);
     }
 
@@ -1173,7 +1226,8 @@ mod tests {
             "thinking_modes":["auto"], "local":true
         })).unwrap();
         let (_sender, stop) = watch::channel(false);
-        let completion = stream_completion(
+
+    let completion = stream_completion(
             &connection, &conversation,
             ChatRequest::from_messages(vec![
                 ChatMessage::user("Find the conversation about Warren Buffett."),
@@ -1182,7 +1236,7 @@ mod tests {
             ]),
             "gpt-oss:20b",
             StreamEnvironment {
-                app: app.handle(), event_id: "test", message_id: "test-message", stop,
+                execution: &ExecutionContext::headless(directory.path().join("runtime"), directory.path().join("cache")), event_id: "test", message_id: "test-message", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "", files_enabled: true, web_enabled: false }),
             }, None,
         ).await.unwrap();
@@ -1214,12 +1268,13 @@ mod tests {
             "thinking_modes":["auto"], "local":true
         })).unwrap();
         let (_sender, stop) = watch::channel(false);
-        let completion = stream_completion(
+
+    let completion = stream_completion(
             &connection, &conversation,
             ChatRequest::from_user("List workspace files, identify the two largest by byte size, read both, and reply with only the first marker word from each file. Do not quote any other file content."),
             "gpt-oss:20b",
             StreamEnvironment {
-                app: app.handle(), event_id: "test", message_id: "test-message", stop,
+                execution: &ExecutionContext::headless(directory.path().join("runtime"), directory.path().join("cache")), event_id: "test", message_id: "test-message", stop,
                 tools: Some(ToolAccess { root: directory.path(), brave_key: "", files_enabled: true, web_enabled: false }),
             }, None,
         ).await.unwrap();

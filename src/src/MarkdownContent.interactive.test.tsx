@@ -16,6 +16,7 @@ describe("code block copy button",()=>{
     const root=createRoot(host);
     try{
       await act(async()=>root.render(<MarkdownContent>{"Before `inline`\n\n```js\nconst answer = 42;\n```"}</MarkdownContent>));
+      expect(host.querySelector("pre .hljs-keyword")).not.toBeNull();
       await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!.click());
       expect(writeText).toHaveBeenCalledWith("const answer = 42;\n");
       expect(host.querySelector<HTMLButtonElement>('button[aria-label="Copied code"]')).not.toBeNull();
@@ -25,6 +26,23 @@ describe("code block copy button",()=>{
       else Reflect.deleteProperty(navigator,"clipboard");
     }
   });
+});
+
+it("preserves indentation and updates an unfinished highlighted Python block",async()=>{
+  const host=document.createElement("div");
+  const root=createRoot(host);
+  try{
+    await act(async()=>root.render(<MarkdownContent>{"```python\ndef greet():\n    return"}</MarkdownContent>));
+    expect(host.querySelector("pre code")?.textContent).toBe("def greet():\n    return\n");
+    await act(async()=>root.render(<MarkdownContent>{"```python\ndef greet():\n    return '<b>Hello</b>'\n```"}</MarkdownContent>));
+    expect(host.querySelector("pre code")?.textContent).toBe("def greet():\n    return '<b>Hello</b>'\n");
+    expect(host.querySelector("pre b")).toBeNull();
+    expect(host.querySelector("pre .hljs-string")).not.toBeNull();
+    const longCode=Array.from({length:500},(_,index)=>`value_${index} = ${index}  # generated value`).join("\n")+"\n";
+    await act(async()=>root.render(<MarkdownContent>{`\`\`\`python\n${longCode}\`\`\``}</MarkdownContent>));
+    expect(host.querySelector("pre code")?.textContent).toBe(longCode);
+    expect(host.querySelectorAll("pre .hljs-comment")).toHaveLength(500);
+  }finally{await act(async()=>root.unmount())}
 });
 
 describe("Markdown links",()=>{

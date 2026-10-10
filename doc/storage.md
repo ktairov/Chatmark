@@ -12,6 +12,10 @@ ChatmarkData/
 └── .chatmark/
     ├── archive/
     │   └── <slug>-or<id-suffix>.md
+    ├── tasks/
+    │   └── <task-id>/
+    │       ├── task.json
+    │       └── runs/<run-id>.json
     └── assets/
         └── <conversation-id>/
             └── attachment.ext

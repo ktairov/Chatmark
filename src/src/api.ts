@@ -5,6 +5,9 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, ProviderInput, ProviderModelOption, SettingsInput } from "./model";
 
 export type ModelCatalog = {provider_id:string;models:string[]};
+export type ScheduledTask = {id:string;name:string;conversation_id:string;prompt:string;provider_id:string;model:string;thinking_mode:string|null;skill_ids:string[];files_enabled:boolean;web_enabled:boolean;enabled:boolean;schedule:{frequency:"daily"|"weekly";time:string;days:number[]};created_at:string;updated_at:string};
+export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"running"|"completed"|"failed"|"skipped";error:string|null};
+export type TaskView = ScheduledTask & {next_run:string|null;last_run:TaskRun|null;scheduler_registered:boolean};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
@@ -15,6 +18,11 @@ export type NewConversation = { title?:string|null;parent_conversation_id?:strin
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
+  tasks:()=>invoke<TaskView[]>("list_tasks"),
+  saveTask:(task:ScheduledTask)=>invoke<void>("save_task",{task}),
+  enableTask:(id:string,enabled:boolean)=>invoke<void>("set_task_enabled",{id,enabled}),
+  deleteTask:(id:string)=>invoke<void>("delete_task",{id}),
+  runTask:(id:string)=>invoke<void>("run_task_now",{id}),
   settings:()=>invoke<AppSettings>("get_settings"),
   skills:()=>invoke<Skill[]>("list_skills"),
   openSkillsFolder:()=>invoke<void>("open_skills_folder"),

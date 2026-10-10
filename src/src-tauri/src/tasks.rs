@@ -1,0 +1,851 @@
+//! Calendar jobs and their journals live together in `.chatmark/tasks`.
+use crate::{
+    conversations::{atomic_write, load_from_root, require_editable, save_loaded},
+    crypto::UnlockedChats,
+    execution::ExecutionContext,
+    settings,
+    state::{task_workspace_lock, WorkspaceState},
+};
+use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    path::{Path, PathBuf},
+    process::Command,
+};
+use tauri::{AppHandle, Manager};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Schedule {
+    pub frequency: String,
+    pub time: String,
+    #[serde(default)]
+    pub days: Vec<u32>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ScheduledTask {
+    pub id: String,
+    pub name: String,
+    pub conversation_id: String,
+    pub prompt: String,
+    pub provider_id: String,
+    pub model: String,
+    pub thinking_mode: Option<String>,
+    #[serde(default)]
+    pub skill_ids: Vec<String>,
+    #[serde(default)]
+    pub files_enabled: bool,
+    #[serde(default)]
+    pub web_enabled: bool,
+    pub enabled: bool,
+    pub schedule: Schedule,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct TaskRun {
+    pub id: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
+}
+#[derive(Serialize)]
+pub(crate) struct TaskView {
+    #[serde(flatten)]
+    pub task: ScheduledTask,
+    pub next_run: Option<String>,
+    pub last_run: Option<TaskRun>,
+    pub scheduler_registered: bool,
+}
+
+fn task_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
+    uuid::Uuid::parse_str(id).map_err(|_| "Invalid task ID.")?;
+    let dir = root.join(".chatmark/tasks").join(id);
+    for ancestor in [
+        root.join(".chatmark"),
+        root.join(".chatmark/tasks"),
+        dir.clone(),
+    ] {
+        if fs::symlink_metadata(&ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("Task folders cannot be symbolic links.".into());
+        }
+    }
+    Ok(dir)
+}
+fn read_task(root: &Path, id: &str) -> Result<ScheduledTask, String> {
+    let path = task_dir(root, id)?.join("task.json");
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err("Task files cannot be symbolic links.".into());
+    }
+    let task: ScheduledTask =
+        serde_json::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    if task.id != id {
+        return Err("Task ID does not match its folder.".into());
+    }
+    Ok(task)
+}
+fn write_task(root: &Path, task: &ScheduledTask) -> Result<(), String> {
+    let dir = task_dir(root, &task.id)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    atomic_write(
+        &dir.join("task.json"),
+        &serde_json::to_string_pretty(task).map_err(|e| e.to_string())?,
+    )
+}
+fn run_lock(root: &Path, id: &str) -> Result<File, String> {
+    let dir = task_dir(root, id)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(".run.lock");
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err("Task locks cannot be symbolic links.".into());
+    }
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| e.to_string())
+}
+fn write_run(root: &Path, task: &ScheduledTask, run: &TaskRun) -> Result<(), String> {
+    let dir = task_dir(root, &task.id)?.join("runs");
+    if fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err("Run folders cannot be symbolic links.".into());
+    }
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    atomic_write(
+        &dir.join(format!("{}.json", run.id)),
+        &serde_json::to_string_pretty(run).map_err(|e| e.to_string())?,
+    )
+}
+fn validate_schedule(s: &Schedule) -> Result<(u32, u32), String> {
+    let (h, m) = s
+        .time
+        .split_once(':')
+        .ok_or("Choose a time in HH:MM format.")?;
+    let h = h.parse::<u32>().map_err(|_| "Invalid hour.")?;
+    let m = m.parse::<u32>().map_err(|_| "Invalid minute.")?;
+    if h > 23
+        || m > 59
+        || !matches!(s.frequency.as_str(), "daily" | "weekly")
+        || s.days.iter().any(|d| *d > 6)
+        || (s.frequency == "weekly" && s.days.is_empty())
+    {
+        return Err("Invalid calendar schedule.".into());
+    }
+    Ok((h, m))
+}
+fn calendar(s: &Schedule, now: DateTime<Local>, future: bool) -> Option<DateTime<Local>> {
+    let (h, m) = validate_schedule(s).ok()?;
+    let mut matches = vec![];
+    for offset in -8..=8 {
+        let date = now.date_naive() + Duration::days(offset);
+        if s.frequency == "weekly" && !s.days.contains(&date.weekday().num_days_from_sunday()) {
+            continue;
+        }
+        if let Some(slot) = Local
+            .with_ymd_and_hms(date.year(), date.month(), date.day(), h, m, 0)
+            .earliest()
+        {
+            if (future && slot > now) || (!future && slot <= now) {
+                matches.push(slot)
+            }
+        }
+    }
+    if future {
+        matches.into_iter().min()
+    } else {
+        matches.into_iter().max()
+    }
+}
+fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
+    let dir = task_dir(root, id).ok()?.join("runs");
+    let mut runs: Vec<TaskRun> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| serde_json::from_str(&fs::read_to_string(e.ok()?.path()).ok()?).ok())
+        .collect();
+    runs.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    let mut run = runs.pop()?;
+    if run.status == "running" {
+        if let Ok(lock) = run_lock(root, id) {
+            if lock.try_lock().is_ok() {
+                run.status = "failed".into();
+                run.error=Some("The task process stopped unexpectedly. Its saved partial response is preserved.".into())
+            }
+        }
+    }
+    Some(run)
+}
+
+#[derive(Clone)]
+struct LaunchPaths {
+    exe: PathBuf,
+    config: PathBuf,
+    resources: PathBuf,
+    cache: PathBuf,
+}
+fn launch_paths(app: &AppHandle) -> Result<LaunchPaths, String> {
+    Ok(LaunchPaths {
+        exe: std::env::current_exe().map_err(|e| e.to_string())?,
+        config: settings::settings_path(app)?,
+        resources: app
+            .path()
+            .resolve("python-wasi", tauri::path::BaseDirectory::Resource)
+            .map_err(|e| e.to_string())?,
+        cache: app
+            .path()
+            .app_cache_dir()
+            .map_err(|e| e.to_string())?
+            .join("python-wasm"),
+    })
+}
+fn arguments(root: &Path, id: &str, p: &LaunchPaths, scheduled: bool) -> Vec<String> {
+    let mut args = vec![
+        "run-task".into(),
+        "--workspace".into(),
+        root.to_string_lossy().into_owned(),
+        "--task".into(),
+        id.into(),
+        "--config".into(),
+        p.config.to_string_lossy().into_owned(),
+        "--resources".into(),
+        p.resources.to_string_lossy().into_owned(),
+        "--cache".into(),
+        p.cache.to_string_lossy().into_owned(),
+    ];
+    if scheduled {
+        args.push("--scheduled".into())
+    }
+    args
+}
+fn label(root: &Path, id: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut hash);
+    format!("com.chatmark.task.{:x}.{id}", hash.finish())
+}
+fn plist_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+    Ok(std::env::home_dir()
+        .ok_or("Home directory is unavailable.")?
+        .join("Library/LaunchAgents")
+        .join(format!("{}.plist", label(root, id))))
+}
+fn xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+fn plist(root: &Path, task: &ScheduledTask, p: &LaunchPaths) -> Result<String, String> {
+    let (h, m) = validate_schedule(&task.schedule)?;
+    let interval = |day: Option<u32>| {
+        format!("<dict><key>Hour</key><integer>{h}</integer><key>Minute</key><integer>{m}</integer>{}</dict>",day.map(|d|format!("<key>Weekday</key><integer>{d}</integer>")).unwrap_or_default())
+    };
+    let calendar = if task.schedule.frequency == "weekly" {
+        format!(
+            "<array>{}</array>",
+            task.schedule
+                .days
+                .iter()
+                .map(|d| interval(Some(*d)))
+                .collect::<String>()
+        )
+    } else {
+        interval(None)
+    };
+    let args = std::iter::once(p.exe.to_string_lossy().into_owned())
+        .chain(arguments(root, &task.id, p, true))
+        .map(|a| format!("<string>{}</string>", xml(&a)))
+        .collect::<String>();
+    Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array>{args}</array><key>StartCalendarInterval</key>{calendar}<key>ProcessType</key><string>Background</string><key>RunAtLoad</key><false/></dict></plist>",xml(&label(root,&task.id))))
+}
+fn domain() -> Result<String, String> {
+    let output = Command::new("id")
+        .arg("-u")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("Cannot determine the current user.".into());
+    }
+    Ok(format!(
+        "gui/{}",
+        String::from_utf8_lossy(&output.stdout).trim()
+    ))
+}
+fn launchctl(args: &[String]) -> Result<(), String> {
+    let output = Command::new("launchctl")
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Calendar registration failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+fn register(root: &Path, task: &ScheduledTask, p: &LaunchPaths) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Calendar scheduling currently supports macOS only. The run-task command can also be used with cron.".into());
+    }
+    let file = plist_path(root, &task.id)?;
+    let domain = domain()?;
+    let service = format!("{domain}/{}", label(root, &task.id));
+    if !task.enabled {
+        if file.exists() {
+            launchctl(&["disable".into(), service])?
+        }
+        return Ok(());
+    }
+    fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+    let _ = launchctl(&["bootout".into(), service.clone()]);
+    atomic_write(&file, &plist(root, task, p)?)?;
+    launchctl(&["enable".into(), service])?;
+    launchctl(&[
+        "bootstrap".into(),
+        domain,
+        file.to_string_lossy().into_owned(),
+    ])
+}
+
+#[tauri::command]
+pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<TaskView>, String> {
+    let root = state.read_root()?;
+    let dir = root.join(".chatmark/tasks");
+    if !dir.exists() {
+        return Ok(vec![]);
+    }
+    let mut tasks = vec![];
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if uuid::Uuid::parse_str(&id).is_err() {
+            continue;
+        }
+        if !task_dir(&root, &id)?.join("task.json").exists() {
+            continue;
+        }
+        let task = read_task(&root, &id)?;
+        tasks.push(TaskView {
+            next_run: task
+                .enabled
+                .then(|| calendar(&task.schedule, Local::now(), true).map(|d| d.to_rfc3339()))
+                .flatten(),
+            last_run: latest_run(&root, &id),
+            scheduler_registered: plist_path(&root, &id)?.exists(),
+            task,
+        })
+    }
+    tasks.sort_by(|a, b| a.task.name.cmp(&b.task.name));
+    Ok(tasks)
+}
+#[tauri::command]
+pub(crate) fn save_task(
+    mut task: ScheduledTask,
+    app: AppHandle,
+    state: tauri::State<WorkspaceState>,
+) -> Result<(), String> {
+    let root = state.read_root()?;
+    validate_schedule(&task.schedule)?;
+    if task.name.trim().is_empty()
+        || task.prompt.trim().is_empty()
+        || task.name.len() > 200
+        || task.prompt.len() > 60000
+    {
+        return Err("Provide a task name and prompt (up to 60,000 bytes).".into());
+    }
+    let lock = run_lock(&root, &task.id)?;
+    lock.try_lock()
+        .map_err(|_| "This task is running. Wait before editing its schedule.")?;
+    let chat = load_from_root(&root, &task.conversation_id)?;
+    require_editable(&chat.meta)?;
+    if chat.meta.encrypted {
+        return Err("Encrypted conversations cannot be scheduled.".into());
+    }
+    settings::background_connection(&settings::settings_path(&app)?, &task.provider_id)?;
+    if task.model.trim().is_empty() {
+        return Err("Choose a model.".into());
+    }
+    crate::skills::prompt_for(&root, &task.skill_ids, &[])?;
+    let old = read_task(&root, &task.id).ok();
+    let paths = launch_paths(&app)?;
+    task.created_at = old
+        .as_ref()
+        .map(|t| t.created_at.clone())
+        .unwrap_or_else(|| Utc::now().to_rfc3339());
+    task.updated_at = Utc::now().to_rfc3339();
+    write_task(&root, &task)?;
+    if let Err(error) = register(&root, &task, &paths) {
+        if let Some(old) = old {
+            write_task(&root, &old)?;
+            let _ = register(&root, &old, &paths);
+        } else {
+            let _ = fs::remove_file(task_dir(&root, &task.id)?.join("task.json"));
+            let _ = fs::remove_file(plist_path(&root, &task.id)?);
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+#[tauri::command]
+pub(crate) fn set_task_enabled(
+    id: String,
+    enabled: bool,
+    app: AppHandle,
+    state: tauri::State<WorkspaceState>,
+) -> Result<(), String> {
+    let root = state.read_root()?;
+    let mut task = read_task(&root, &id)?;
+    if enabled {
+        return {
+            task.enabled = true;
+            save_task(task, app, state)
+        };
+    }
+    let old = task.clone();
+    let paths = launch_paths(&app)?;
+    task.enabled = false;
+    task.updated_at = Utc::now().to_rfc3339();
+    write_task(&root, &task)?;
+    if let Err(error) = register(&root, &task, &paths) {
+        write_task(&root, &old)?;
+        return Err(error);
+    }
+    Ok(())
+}
+#[tauri::command]
+pub(crate) fn delete_task(id: String, state: tauri::State<WorkspaceState>) -> Result<(), String> {
+    let root = state.read_root()?;
+    let lock = run_lock(&root, &id)?;
+    lock.try_lock()
+        .map_err(|_| "This task is running. Wait before deleting it.")?;
+    read_task(&root, &id)?;
+    let file = plist_path(&root, &id)?;
+    if file.exists() {
+        let _ = launchctl(&[
+            "bootout".into(),
+            format!("{}/{}", domain()?, label(&root, &id)),
+        ]);
+        fs::remove_file(file).map_err(|e| e.to_string())?
+    }
+    trash::delete(task_dir(&root, &id)?).map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub(crate) fn run_task_now(
+    id: String,
+    app: AppHandle,
+    state: tauri::State<WorkspaceState>,
+) -> Result<(), String> {
+    let root = state.read_root()?;
+    read_task(&root, &id)?;
+    let p = launch_paths(&app)?;
+    let mut child = Command::new(&p.exe)
+        .args(arguments(&root, &id, &p, false))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+async fn execute(
+    root: &Path,
+    id: &str,
+    scheduled: bool,
+    p: &LaunchPaths,
+) -> Result<TaskRun, String> {
+    let lock = run_lock(root, id)?;
+    lock.try_lock()
+        .map_err(|_| "This task is already running.")?;
+    let task = read_task(root, id)?;
+    if scheduled && !task.enabled {
+        return Err("Task is paused.".into());
+    }
+    let run_id = if scheduled {
+        calendar(&task.schedule, Local::now(), false)
+            .ok_or("No calendar slot.")?
+            .format("%Y-%m-%d-%H%M")
+            .to_string()
+    } else {
+        uuid::Uuid::new_v4().to_string()
+    };
+    let run_path = task_dir(root, id)?
+        .join("runs")
+        .join(format!("{run_id}.json"));
+    if run_path.exists() {
+        let mut run: TaskRun =
+            serde_json::from_str(&fs::read_to_string(run_path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        if run.status == "running" {
+            run.status = "failed".into();
+            run.finished_at = Some(Utc::now().to_rfc3339());
+            run.error =
+                Some("Previous run stopped unexpectedly. Run now to retry explicitly.".into());
+            write_run(root, &task, &run)?;
+        }
+        return Ok(run);
+    }
+    let mut run = TaskRun {
+        id: run_id,
+        started_at: Utc::now().to_rfc3339(),
+        finished_at: None,
+        status: "running".into(),
+        error: None,
+    };
+    write_run(root, &task, &run)?;
+    let result=async {
+    let workspace_lock=task_workspace_lock(root)?;workspace_lock.try_lock().map_err(|_|"Workspace is busy; this task was skipped to protect active edits.")?;
+    let mut chat=load_from_root(root,&task.conversation_id)?;require_editable(&chat.meta)?;if chat.meta.encrypted{return Err("Encrypted conversations cannot be scheduled.".into())}
+    let(connection,key)=settings::background_connection(&p.config,&task.provider_id)?;
+    let message=serde_json::from_value(serde_json::json!({"id":format!("task-{}-{}-user",task.id,run.id),"role":"user","content":task.prompt,"created_at":Utc::now().to_rfc3339(),"author":format!("Scheduled task: {}",task.name),"skill_ids":task.skill_ids})).map_err(|e|e.to_string())?;
+        chat.messages.push(message);chat.meta.updated_at=Utc::now().to_rfc3339();save_loaded(root,&chat,&UnlockedChats::default())?;
+    let execution=ExecutionContext::headless(p.resources.clone(),p.cache.clone());let(tx,rx)=tokio::sync::watch::channel(false);
+    let future=crate::providers::generate_scheduled_reply(root,chat,&task,&run.id,&connection,&key,&execution,rx);tokio::pin!(future);
+    tokio::select! {result=&mut future=>result.map(|_|()),_=tokio::time::sleep(std::time::Duration::from_secs(600))=>{let _=tx.send(true);match tokio::time::timeout(std::time::Duration::from_secs(10),&mut future).await {Ok(result)=>result.map(|_|()),Err(_)=>Err("Scheduled task timed out; its partial response was saved.".into())}}}
+}.await;
+    run.finished_at = Some(Utc::now().to_rfc3339());
+    match result {
+        Ok(()) => run.status = "completed".into(),
+        Err(error) => {
+            run.status = if error.contains("Workspace is busy") {
+                "skipped"
+            } else {
+                "failed"
+            }
+            .into();
+            run.error = Some(error)
+        }
+    }
+    write_run(root, &task, &run)?;
+    Ok(run)
+}
+
+pub(crate) fn cli(args: &[String]) -> Result<(), String> {
+    if args == ["--help"] || args == ["run-task", "--help"] {
+        println!("Chatmark run-task --workspace PATH --task UUID [--scheduled] [--config PATH] [--resources PATH] [--cache PATH]\nRuns without opening a window; appends the request and response to the task's conversation.");
+        return Ok(());
+    }
+    if args.first().map(String::as_str) != Some("run-task") {
+        return Err("Unknown command. Use --help.".into());
+    }
+    let mut options = std::collections::HashMap::new();
+    let mut scheduled = false;
+    let mut index = 1;
+    while index < args.len() {
+        if args[index] == "--scheduled" {
+            scheduled = true;
+            index += 1;
+            continue;
+        }
+        let key = &args[index];
+        if ![
+            "--workspace",
+            "--task",
+            "--config",
+            "--resources",
+            "--cache",
+        ]
+        .contains(&key.as_str())
+        {
+            return Err(format!("Unknown option: {key}"));
+        }
+        let value = args.get(index + 1).ok_or("Missing option value.")?;
+        options.insert(key.as_str(), value.as_str());
+        index += 2
+    }
+    let root = PathBuf::from(
+        *options
+            .get("--workspace")
+            .ok_or("--workspace is required.")?,
+    )
+    .canonicalize()
+    .map_err(|e| e.to_string())?;
+    let id = *options.get("--task").ok_or("--task is required.")?;
+    let home = std::env::home_dir().ok_or("Home directory is unavailable.")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bundled = exe.parent().unwrap().join("../Resources/python-wasi");
+    let p = LaunchPaths {
+        exe,
+        config: options
+            .get("--config")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                home.join("Library/Application Support/com.chatmark.desktop/settings.json")
+            }),
+        resources: options
+            .get("--resources")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                if bundled.exists() {
+                    bundled
+                } else {
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/python-wasi")
+                }
+            }),
+        cache: options
+            .get("--cache")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("Library/Caches/com.chatmark.desktop/python-wasm")),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let run = runtime.block_on(execute(&root, id, scheduled, &p))?;
+    println!(
+        "{}",
+        serde_json::to_string(&run).map_err(|e| e.to_string())?
+    );
+    if run.status == "failed" {
+        return Err("Task failed. See its run journal for details.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversations::{
+        create_conversation, ensure_layout, save_conversation, NewConversation,
+    };
+    use chrono::Timelike;
+
+    fn fixture(root: &Path) -> (tauri::App<tauri::test::MockRuntime>, ScheduledTask) {
+        ensure_layout(root).unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(WorkspaceState::new(root.to_path_buf()));
+        app.manage(UnlockedChats::default());
+        let chat = create_conversation(
+            NewConversation {
+                title: Some("Scheduled example".into()),
+                parent_conversation_id: None,
+                forked_from_message_id: None,
+                default_provider: Some("mock".into()),
+                default_model: Some("mock-model".into()),
+                system_prompt: None,
+                folder: String::new(),
+                tags: vec![],
+            },
+            app.state(),
+        )
+        .unwrap();
+        let task = ScheduledTask {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "Daily example".into(),
+            conversation_id: chat.meta.id,
+            prompt: "Say hello".into(),
+            provider_id: "mock".into(),
+            model: "mock-model".into(),
+            thinking_mode: Some("auto".into()),
+            skill_ids: vec![],
+            files_enabled: false,
+            web_enabled: false,
+            enabled: true,
+            schedule: Schedule {
+                frequency: "daily".into(),
+                time: "09:00".into(),
+                days: vec![],
+            },
+            created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        write_task(root, &task).unwrap();
+        (app, task)
+    }
+    #[tokio::test]
+    async fn headless_run_appends_messages_and_does_not_repeat_a_calendar_slot() {
+        use std::io::{Read, Write};
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("workspace");
+        let (app, task) = fixture(&root);
+        let stale = load_from_root(&root, &task.conversation_id).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut header = vec![];
+            while !header.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+            }
+            let header = String::from_utf8(header).unwrap();
+            let size = header
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|n| n.trim().parse::<usize>().ok())
+                })
+                .unwrap();
+            let mut body = vec![0; size];
+            socket.read_exact(&mut body).unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(request["model"], "mock-model");
+            assert!(request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["content"] == "Say hello"));
+            let body="data: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"mock-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hello from a scheduled task.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"mock-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        });
+        let config = directory.path().join("settings.json");
+        fs::write(&config,serde_json::json!({"workspace_root":root,"providers":[{"id":"mock","name":"Mock provider","kind":"openai_compatible","base_url":format!("http://{address}/v1"),"local":true,"api_key":"test-key"}]}).to_string()).unwrap();
+        let p = LaunchPaths {
+            exe: "/tmp/chatmark".into(),
+            config,
+            resources: directory.path().join("runtime"),
+            cache: directory.path().join("cache"),
+        };
+        let run = execute(&root, &task.id, true, &p).await.unwrap();
+        assert_eq!(run.status, "completed", "{:?}", run.error);
+        server.join().unwrap();
+        let loaded = load_from_root(&root, &task.conversation_id).unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.messages[0].content, "Say hello");
+        assert_eq!(loaded.messages[1].content, "Hello from a scheduled task.");
+        assert!(!loaded.messages[1].interrupted);
+        assert_eq!(loaded.meta.default_model.as_deref(), Some("mock-model"));
+        assert!(save_conversation(stale, app.state(), app.state())
+            .unwrap_err()
+            .contains("changed on disk"));
+        let repeated = execute(&root, &task.id, true, &p).await.unwrap();
+        assert_eq!(repeated.id, run.id);
+        assert_eq!(
+            load_from_root(&root, &task.conversation_id)
+                .unwrap()
+                .messages
+                .len(),
+            2
+        );
+        assert!(task_dir(&root, &task.id).unwrap().join("runs").exists());
+        assert!(!root.join(".chatmark/task-runs").exists());
+    }
+    #[tokio::test]
+    async fn busy_workspace_skips_without_appending_or_contacting_a_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, task) = fixture(directory.path());
+        let guard = app.state::<WorkspaceState>();
+        let _gui = guard.root().unwrap();
+        let p = LaunchPaths {
+            exe: "/tmp/chatmark".into(),
+            config: "/missing/config".into(),
+            resources: "/missing/runtime".into(),
+            cache: "/missing/cache".into(),
+        };
+        let run = execute(directory.path(), &task.id, false, &p)
+            .await
+            .unwrap();
+        assert_eq!(run.status, "skipped");
+        assert!(load_from_root(directory.path(), &task.conversation_id)
+            .unwrap()
+            .messages
+            .is_empty());
+    }
+    #[tokio::test]
+    async fn archived_chat_is_not_modified() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, task) = fixture(directory.path());
+        crate::conversations::set_conversation_archived(
+            task.conversation_id.clone(),
+            true,
+            app.state(),
+        )
+        .unwrap();
+        let p = LaunchPaths {
+            exe: "/tmp/chatmark".into(),
+            config: "/missing/config".into(),
+            resources: "/missing/runtime".into(),
+            cache: "/missing/cache".into(),
+        };
+        let run = execute(directory.path(), &task.id, false, &p)
+            .await
+            .unwrap();
+        assert_eq!(run.status, "failed");
+        assert!(load_from_root(directory.path(), &task.conversation_id)
+            .unwrap()
+            .messages
+            .is_empty());
+    }
+    #[test]
+    fn validates_calendar() {
+        assert!(validate_schedule(&Schedule {
+            frequency: "weekly".into(),
+            time: "09:00".into(),
+            days: vec![]
+        })
+        .is_err());
+        assert!(validate_schedule(&Schedule {
+            frequency: "daily".into(),
+            time: "25:00".into(),
+            days: vec![]
+        })
+        .is_err());
+    }
+    #[test]
+    fn calculates_next_calendar_slot() {
+        let s = Schedule {
+            frequency: "daily".into(),
+            time: "09:00".into(),
+            days: vec![],
+        };
+        let now = Local.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).unwrap();
+        let next = calendar(&s, now, true).unwrap();
+        assert_eq!(next.day(), 10);
+        assert_eq!(next.hour(), 9);
+        assert_eq!(calendar(&s, now, false).unwrap().day(), 9);
+    }
+    #[test]
+    fn rejects_path_traversal() {
+        assert!(task_dir(Path::new("/tmp"), "../settings").is_err());
+    }
+    #[test]
+    fn escapes_launch_agent_arguments() {
+        let task = ScheduledTask {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "Example".into(),
+            conversation_id: "chat".into(),
+            prompt: "Prompt".into(),
+            provider_id: "provider".into(),
+            model: "model".into(),
+            thinking_mode: None,
+            skill_ids: vec![],
+            files_enabled: false,
+            web_enabled: false,
+            enabled: true,
+            schedule: Schedule {
+                frequency: "daily".into(),
+                time: "09:30".into(),
+                days: vec![],
+            },
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let p = LaunchPaths {
+            exe: "/Applications/Chat & Mark.app/binary".into(),
+            config: "/tmp/config".into(),
+            resources: "/tmp/resources".into(),
+            cache: "/tmp/cache".into(),
+        };
+        let xml = plist(Path::new("/tmp/workspace"), &task, &p).unwrap();
+        assert!(xml.contains("Chat &amp; Mark.app"));
+        assert!(xml.contains("--scheduled"));
+        assert!(!xml.contains("Prompt"));
+    }
+}

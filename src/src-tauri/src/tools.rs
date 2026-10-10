@@ -1,4 +1,6 @@
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local};
+#[cfg(test)]
+use chrono::Utc;
 use genai::chat::Tool;
 use htmd::{element_handler::Handlers, Element, HtmlToMarkdown};
 use regex::{Regex, RegexBuilder};
@@ -101,22 +103,22 @@ pub(crate) fn workspace_context(root: &Path) -> Result<String, String> {
 pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_search: bool) -> Vec<Tool> {
     let mut tools = Vec::new();
     if files_enabled || web_enabled {
-        tools.push(Tool::new("get_current_datetime").with_description("Get the current date and time from this computer, including local UTC offset and UTC time. Use for questions about today, now, or relative dates instead of guessing.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
+        tools.push(Tool::new("get_current_datetime").with_description("Refresh the computer clock when exact time or a changed date matters. Returns local_date, local_time, local_datetime, timezone (or null), utc_offset, and utc_datetime. Basic date/time context is already supplied with each request; do not call unnecessarily.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
-        tools.push(Tool::new("run_python").with_description("Run a short Python 3 program in a bundled WASI sandbox for calculations and text/data transformations. Print results. No workspace files, network, installed packages, or persistent state are available. Execution is limited to 10 seconds and 12,000 output bytes. Do not use for ordinary file reading or web requests; use the dedicated tools instead.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
-        tools.push(Tool::new("list_files").with_description("Recursively list workspace files and folders with sizes and computer-local dates. Use path outputs for generated files or .chatmark/assets/<conversation-id> for copied files in the current or a linked conversation. Optional case-insensitive glob pattern filters paths before paging; * and ? match within one path segment, ** crosses folders. Results are sorted by path, not size. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs or an authorized .chatmark/assets/<conversation-id> folder"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
-        tools.push(Tool::new("read_file").with_description("Read numbered lines of a UTF-8 text file in the current Chatmark workspace, including copied text files in this conversation's assets folder or a linked conversation's folder. Other .chatmark files remain private. Defaults to the first 100 lines. Use next_line and next_column to continue.").with_schema(json!({"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer","minimum":1},"end_line":{"type":"integer","minimum":1},"start_column":{"type":"integer","minimum":1}},"required":["path"],"additionalProperties":false})));
-        tools.push(Tool::new("search_files").with_description("Search for a literal case-insensitive string in workspace UTF-8 files. Returns an exact total match count and a page of path/line/snippet results. Continue with next_offset; use path to narrow a large workspace.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
-        tools.push(Tool::new("search_conversations").with_description("Find Chatmark conversations by title, tags, and visible message content. Returns ranked conversations with exact workspace-relative Markdown paths and short message snippets. Archived paths cannot be opened with read_file. For encrypted conversations, searches only the public title, never tags or messages. Continue with next_offset.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
-        tools.push(Tool::new("write_file").with_description("Create or overwrite a UTF-8 text file only under the isolated outputs/ folder. Nested output folders are created automatically. Cannot write conversations or other .chatmark internal files. Returns the written path and byte count.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Virtual path starting with outputs/, e.g. outputs/research/article.md"},"content":{"type":"string","description":"Complete UTF-8 file content; replaces any existing file"}},"required":["path","content"],"additionalProperties":false})));
-        tools.push(Tool::new("delete_file").with_description("Delete one file only under the isolated outputs/ folder. Does not delete folders or any other workspace files.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Virtual path starting with outputs/"}},"required":["path"],"additionalProperties":false})));
+        tools.push(Tool::new("run_python").with_description("Calculate or transform data already obtained using bundled Python 3.14 standard-library modules. Pass input data in code and print results; inspect stdout, stderr, and exit_code. No workspace/host files, network, pip/third-party packages, or persistent state between calls. Limits: 8,000 UTF-8 code bytes, 10 seconds, 256 MiB guest memory, and 12,000 bytes per output stream. Use dedicated file/web tools for input and write_file for requested saved output.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
+        tools.push(Tool::new("list_files").with_description("Discover workspace paths or filter filenames, not content. Recursively returns file/folder entries, size_bytes, created_at and modified_at in local time with UTC offset; unavailable dates are -. Results are sorted by path, not size: compare file sizes across relevant pages for largest-file questions. Case-insensitive glob pattern: * and ? stay in a path segment; ** crosses folders. Root scans omit hidden/internal data and outputs; explicitly set path outputs for generated files or .chatmark/assets/<conversation-id> for authorized copied attachments. Continue offset using next_offset. Up to 200 entries per call.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs or an authorized .chatmark/assets/<conversation-id> folder"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
+        tools.push(Tool::new("read_file").with_description("Read relevant numbered ranges of an existing UTF-8 file, using an exact returned workspace-relative path. Defaults to 100 lines; a call permits at most 100 lines and 12,000 text characters, from a file at most 1 MB. Use search_files first to locate a passage, then read nearby lines. Continue with start_line=next_line and start_column=next_column; a long line can span responses. outputs/ and authorized copied text attachments are readable; encrypted bodies and unrelated internal data are not.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Exact workspace-relative path returned by listing/search, including outputs/ for generated files"},"start_line":{"type":"integer","minimum":1,"description":"1-based first line; use next_line to continue"},"end_line":{"type":"integer","minimum":1,"description":"Inclusive last line, at most start_line + 99; defaults to start_line + 99"},"start_column":{"type":"integer","minimum":1,"description":"1-based character column within the first line; use next_column with next_line to continue"}},"required":["path"],"additionalProperties":false})));
+        tools.push(Tool::new("search_files").with_description("Locate a short literal, case-insensitive phrase in readable workspace UTF-8 files; not regex or semantic/multi-keyword search. query is at most 200 UTF-8 bytes; path can narrow to a folder or file (use outputs for generated files). Returns matching path/line/snippet entries, total_matches counting matched lines, complete, and skipped-file counts. Read nearby ranges with read_file when snippets are insufficient. Page with next_offset (up to 40 results); narrow scope if scan limits are exceeded. Internal assets are not searched.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("search_conversations").with_description("First choice for finding Chatmark chats about a topic/person or by title/tag. Literal case-insensitive matching (up to 200 query characters), not semantic search: try alternate names or language when needed. Returns ranked chats with exact Markdown paths, matched_fields, up to three matching message snippets per chat, total_conversations, skipped_malformed_bodies, and next_offset. Match snippets may suffice; read relevant bodies only if needed. Encrypted chats search only the public title; archived body reads require an explicit reference from the current chat. Up to 20 chats per call.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("write_file").with_description("Only for an explicitly requested output: create or completely replace one UTF-8 file under outputs/ (at most 1 MB). Paths without outputs/ are relative to it; nested folders are created. Not append or patch: provide the complete desired content, and read an existing file first when its content must be preserved. Cannot modify conversations or other internal data. Returns normalized outputs/... path and byte count; use that path for later reads.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix, e.g. research/article.md"},"content":{"type":"string","description":"Complete UTF-8 file content; replaces any existing file"}},"required":["path","content"],"additionalProperties":false})));
+        tools.push(Tool::new("delete_file").with_description("Only for an explicitly authorized deletion: permanently delete one existing file under outputs/. Paths without outputs/ are relative to it. This is not Trash/Undo; it cannot delete folders, conversations, or other workspace/internal files. Use an exact known output path. Returns the normalized outputs/... path.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix"}},"required":["path"],"additionalProperties":false})));
     }
     if web_enabled {
-        tools.push(Tool::new("read_web_page").with_description("Fetch a public HTTP(S) HTML or plain text page as readable Markdown with absolute links. Long pages are paged rather than truncated: call again with next_offset to continue. Use a returned link URL to follow it. Does not execute JavaScript or access private networks.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
+        tools.push(Tool::new("read_web_page").with_description("Read a supplied public URL or follow an absolute URL returned by web_search/a previous page. Fetches HTTP(S) HTML or plain text as Markdown with absolute links; no JavaScript, PDF decoding, private-network access, or authentication. Returns content, total_chars, and next_offset. Continue using that offset only if relevant content remains (maximum 32,000 characters per page); each call refetches the URL. Do not mistake blocked/unsupported content for an empty source.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
     }
     if web_enabled && include_web_search {
-        tools.push(Tool::new("web_search").with_description("Search the public web using Brave Search. Returns up to five temporary results.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("web_search").with_description("Discover public sources using Brave Search. Use a focused query and refine it with discovered terms or alternate names when coverage is incomplete; query accepts Brave operators such as site:domain and quoted phrases. Returns up to five titles, URLs, and snippets, not verified full pages or exhaustive coverage. Read promising URLs with read_web_page. query is at most 600 characters/75 words; no date, domain, freshness, or pagination arguments are supported. Requires a saved Brave API key.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
     }
     tools
 }
@@ -152,14 +154,7 @@ fn file_timestamp(value: std::io::Result<std::time::SystemTime>) -> String {
 }
 
 fn current_datetime() -> String {
-    let now = Local::now();
-    json!({
-        "local_date": now.format("%Y-%m-%d").to_string(),
-        "local_time": now.format("%H:%M:%S").to_string(),
-        "local_datetime": now.to_rfc3339(),
-        "utc_offset": now.format("%:z").to_string(),
-        "utc_datetime": now.with_timezone(&Utc).to_rfc3339(),
-    }).to_string()
+    serde_json::to_string(&crate::runtime_context::CurrentDateTime::now()).expect("Clock data is JSON serializable")
 }
 
 fn outputs_root(root: &Path, create: bool) -> Result<PathBuf, String> {
@@ -221,6 +216,15 @@ fn output_path(root: &Path, relative: &str, create_parents: bool) -> Result<Path
     Ok(current)
 }
 
+pub(crate) fn normalized_output_file_path(relative: &str) -> Result<String, String> {
+    let path = Path::new(relative);
+    if relative.is_empty() || path.components().any(|part| !matches!(part, Component::Normal(name) if !name.to_string_lossy().starts_with('.'))) {
+        return Err("Use a non-hidden relative file path inside outputs/.".into());
+    }
+    let path = if path.starts_with(OUTPUTS_PREFIX) { path.to_owned() } else { Path::new(OUTPUTS_PREFIX).join(path) };
+    Ok(path.to_string_lossy().into_owned())
+}
+
 fn visible_path(root: &Path, path: &Path) -> Result<String, String> {
     let output = root.join(".chatmark").join(OUTPUTS_PREFIX);
     if let Ok(relative) = path.strip_prefix(&output) {
@@ -271,7 +275,8 @@ fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
 
 fn write_file(root: &Path, path: &str, content: &str) -> Result<String, String> {
     if content.len() > MAX_FILE_BYTES as usize { return Err("Output file exceeds the 1 MB limit.".into()); }
-    let target = output_path(root, path, true)?;
+    let path = normalized_output_file_path(path)?;
+    let target = output_path(root, &path, true)?;
     if target == outputs_root(root, false)? || target.is_dir() { return Err("Provide an output file path, not a folder.".into()); }
     let overwritten = target.exists();
     crate::conversations::atomic_write(&target, content)?;
@@ -279,7 +284,8 @@ fn write_file(root: &Path, path: &str, content: &str) -> Result<String, String> 
 }
 
 fn delete_file(root: &Path, path: &str) -> Result<String, String> {
-    let target = output_path(root, path, false)?;
+    let path = normalized_output_file_path(path)?;
+    let target = output_path(root, &path, false)?;
     if !fs::symlink_metadata(&target).map_err(|error| error.to_string())?.is_file() {
         return Err("Only output files can be deleted.".into());
     }
@@ -1038,11 +1044,19 @@ mod tests {
         assert_eq!(found["matches"][0]["path"], "outputs/research/article.md");
         let read: Value = serde_json::from_str(&read_file(root.path(), "outputs/research/article.md", 1, None, 1).unwrap()).unwrap();
         assert_eq!(read["lines"][0]["text"], "Revised article");
-        assert!(write_file(root.path(), "conversation.md", "changed").is_err());
+        let relative: Value = serde_json::from_str(&write_file(root.path(), "value-investor/SKILL.md", "Skill instructions").unwrap()).unwrap();
+        assert_eq!(relative["path"], "outputs/value-investor/SKILL.md");
+        assert_eq!(fs::read_to_string(root.path().join(".chatmark/outputs/value-investor/SKILL.md")).unwrap(), "Skill instructions");
+        write_file(root.path(), "conversation.md", "Generated output").unwrap();
+        assert_eq!(fs::read_to_string(root.path().join("conversation.md")).unwrap(), "conversation");
         assert!(write_file(root.path(), "outputs/../conversation.md", "changed").is_err());
         assert!(write_file(root.path(), ".chatmark/chatmark.md", "changed").is_err());
         assert!(write_file(root.path(), "outputs/.hidden.md", "changed").is_err());
-        assert!(delete_file(root.path(), "conversation.md").is_err());
+        assert_eq!(serde_json::from_str::<Value>(&delete_file(root.path(), "conversation.md").unwrap()).unwrap()["path"], "outputs/conversation.md");
+        assert_eq!(fs::read_to_string(root.path().join("conversation.md")).unwrap(), "conversation");
+        assert!(write_file(root.path(), "../conversation.md", "changed").is_err());
+        assert!(write_file(root.path(), "/tmp/conversation.md", "changed").is_err());
+        assert!(write_file(root.path(), "", "changed").is_err());
         assert!(delete_file(root.path(), "outputs/research").is_err());
         assert_eq!(fs::read_to_string(root.path().join("conversation.md")).unwrap(), "conversation");
         let deleted: Value = serde_json::from_str(&delete_file(root.path(), "outputs/research/article.md").unwrap()).unwrap();

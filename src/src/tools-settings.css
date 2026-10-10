@@ -1,6 +1,6 @@
 .settings-modal .tools-settings-overview > p,
 .settings-modal .tools-settings-key > p { margin: 0 0 13px; line-height: 1.5; }
-.settings-modal .tools-settings-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.settings-modal .tools-settings-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
 .settings-modal .tools-settings-card { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--field); padding: 13px; }
 .settings-modal .tools-settings-card-heading { display: flex; align-items: flex-start; gap: 9px; }
 .settings-modal .tools-settings-card-heading > svg { width: 16px; height: 16px; color: var(--accent); flex: 0 0 auto; margin-top: 2px; }

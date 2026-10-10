@@ -1,21 +1,35 @@
 # Built-in tools
 
-Chatmark runs ten built-in tools. They are not an MCP server; external MCP connections remain a separate project. The two toolbar buttons control what is offered to the model for each response:
+Chatmark runs ten built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
 
 | Tool | When offered | Purpose |
 | --- | --- | --- |
-| `get_current_datetime` | Either button | Current computer-local date/time, UTC offset, and UTC time |
-| `list_files` | File button | Workspace paths, byte sizes, and timestamps |
-| `read_file` | File button | Numbered ranges from a UTF-8 file |
-| `search_files` | File button | Literal search through readable workspace files |
-| `search_conversations` | File button | Search conversation titles, tags, and visible messages |
-| `write_file` | File button | Create or overwrite a UTF-8 file under `outputs/` |
-| `delete_file` | File button | Delete a file under `outputs/` |
-| `run_python` | File button | Run isolated Python code for calculations and text processing |
-| `read_web_page` | Web button | Fetch a public page as readable Markdown |
-| `web_search` | Web button and Brave key | Search the public web |
+| `get_current_datetime` | Tools enabled | Current computer-local date/time, timezone name, UTC offset, and UTC time |
+| `list_files` | Tools enabled | Workspace paths, byte sizes, and timestamps |
+| `read_file` | Tools enabled | Numbered ranges from a UTF-8 file |
+| `search_files` | Tools enabled | Literal search through readable workspace files |
+| `search_conversations` | Tools enabled | Search conversation titles, tags, and visible messages |
+| `write_file` | Tools enabled | Create or overwrite a UTF-8 file under `outputs/` |
+| `delete_file` | Tools enabled | Delete a file under `outputs/` |
+| `run_python` | Tools enabled | Run isolated Python code for calculations and text processing |
+| `read_web_page` | Tools enabled | Fetch a public page as readable Markdown |
+| `web_search` | Tools enabled and Brave key | Search the public web |
 
-Both buttons start off for a new conversation and remain selected for that conversation until switched off, including after restarting the app. The file button lets the model inspect readable files across the **entire active workspace**, not just the open conversation, and write/delete generated files in `outputs/`. The model decides when to call an offered tool; the current time is not automatically inserted into every prompt. `get_current_datetime({})` returns `local_date`, `local_time`, `local_datetime`, `utc_offset`, and `utc_datetime`. Compact never receives tools. Results go back to the selected model, including external providers. A skill may recommend a tool but cannot grant access by itself. Models without working tool-call support should be used with tools disabled.
+Tools start off for a new conversation and remain enabled for that conversation until switched off, including after restarting the app. Enabling Tools lets the model inspect readable files across the **entire active workspace**, not just the open conversation, and write/delete generated files in `outputs/`. The model decides when to call an offered tool; current clock context is automatically added to generation requests. `get_current_datetime({})` returns `local_date`, `local_time`, `local_datetime`, `timezone` (or null if unavailable), `utc_offset`, and `utc_datetime`. Compact never receives tools. Results go back to the selected model, including external providers. A skill may recommend a tool but cannot grant access by itself. Models without working tool-call support should be used with tools disabled.
+
+## Runtime context
+
+Every generation request includes a fresh service-only clock context: the computer's current local date/time, IANA timezone name when detectable, and UTC offset. This applies to Send, Continue, Compact, and scheduled tasks, even when Tools or the saved system prompt are disabled. The clock block is not written into conversation files. It instructs the model to verify recent claims with offered web tools or disclose that they cannot be verified; today's date alone is not evidence of a recent event.
+
+When web tools are offered, Chatmark also adds the concise strategy in `src/src-tauri/prompts/web-search.md`: refine queries using discovered names and alternate wording, read original sources, use Brave operators judiciously, check dates, continue paged reads, and stop when evidence is sufficient. It does not force multiple searches for a simple fact. Without a Brave key, page reading remains available but search is not offered. No web-search instructions are added when web tools are disabled.
+
+## Model instructions and tool selection
+
+Descriptions in `tools.rs` explain each tool's purpose, actual result fields, limits, and follow-up parameters. `prompts/tool-use.md` supplies the shared call → inspect → continue → answer workflow whenever any tools are offered. `prompts/file-tools.md` is added only for file/Python access, and `prompts/web-search.md` only for web access. Requests with Tools off receive none of these tool workflows.
+
+Conversation searches use literal case-insensitive matching, not semantic similarity; alternate names or languages may require separate queries. Text-file searches count matching lines, not occurrences. Copied internal attachments are accessible through authorized listings and reads, not `search_files`. Python starts a fresh isolated guest for each call: standard-library modules are available, but `pip`, `pandas`, network, workspace files, and globals from a previous execution are not. Check `exit_code` and `stderr` before treating stdout as a valid calculation.
+
+The optional workspace-owned `.chatmark/chatmark.md` remains user-editable and is not overwritten when the app updates. Fresh built-in workflow guidance is appended separately by request preparation. These instruction changes do not expand tools' filesystem permissions, supported arguments, or search capabilities.
 
 ## File and conversation results
 
@@ -29,7 +43,7 @@ The virtual `outputs/` path, backed by `.chatmark/outputs`, is isolated from con
 
 Encrypted conversations are a deliberate exception: `search_conversations` checks **only their public title**, never their tags or messages, even when one is unlocked in the UI. It returns no tag or message excerpts for them. `read_file` rejects encrypted conversation files, and `search_files` skips them. Their titles and filenames remain unencrypted metadata on disk.
 
-`write_file({"path":"outputs/research/article.md","content":"..."})` creates missing subfolders and atomically replaces an existing output file without asking for confirmation; it accepts up to 1 MB of UTF-8 text. `delete_file({"path":"outputs/research/article.md"})` deletes that file, but not folders. Both reject hidden path components, symlinks, paths outside `outputs/`, and direct access to other `.chatmark` files. These tools are available when the File button is enabled, but the model is instructed to use them only for an explicit user request to write or delete a generated file. Deleted files are not recoverable through Chatmark.
+`write_file({"path":"research/article.md","content":"..."})` writes `outputs/research/article.md`; the `outputs/` prefix is optional for write and delete. Both tools return the normalized workspace-relative path. Writing creates missing subfolders and atomically replaces an existing output file without asking for confirmation; it accepts up to 1 MB of UTF-8 text. `delete_file({"path":"research/article.md"})` deletes only that output file, not folders or a same-named workspace conversation. Both reject absolute paths, `..`, hidden path components, and symlinks. Reading, listing, and searching still use workspace-relative paths, so use the returned `outputs/...` path to read a generated file. These tools are available when Tools are enabled, but the model is instructed to use them only for an explicit user request to write or delete a generated file. Deleted files are not recoverable through Chatmark.
 
 `run_python({"code":"print(2 + 3)"})` executes bundled CPython compiled to WebAssembly/WASI. Its standard library is mounted read-only; the workspace, host filesystem, network, process environment, and third-party packages are not passed into the guest. Results include `stdout`, `stderr`, and `exit_code`. Source is limited to 8,000 UTF-8 bytes, each output stream to 12,000 bytes, and execution to 10 seconds. Use the dedicated file and web tools to obtain input data, then pass only the required data to Python. Printed output is sent to the selected model and may leave the computer when an external model is in use. The runtime is bundled with Chatmark; a system Python installation is not needed. Wasmtime compiles it on first use, reuses the module for subsequent calls, and caches the compiled result in Chatmark's app cache for later launches. The pinned binary archive contains its license under `src/src-tauri/vendor/`; the build script verifies its SHA-256 and extracts it into the app resources.
 
@@ -39,6 +53,6 @@ Tool results are transient prompt context. Chatmark stores the final assistant r
 
 Web search uses the Brave Search Web API. Save its key under Settings → Tools; it remains in the local settings file and is omitted from settings export. A search returns at most five results; Chatmark makes no automatic retries. Each search request may incur Brave charges. `read_web_page` needs no key. It sends `User-Agent: Chatmark/0.1` and accepts public HTTP(S) HTML or plain text, disallows private/local IPs, pins the resolved address, checks each redirect, and limits time and response size. HTML becomes Markdown from an article, main region, or body fallback; relative links become absolute HTTP(S) links for a subsequent page-read call. `read_web_page({"url":"https://example.com/article","offset":0,"limit":32000})` returns `content`, `total_chars`, and `next_offset`; repeat with `next_offset` to read the rest instead of silently truncating it. The default and maximum page size is 32,000 Markdown characters. Each call fetches and converts the page again, so offsets can shift if the site changes between calls. The source response is limited to 1 MB and each request to 15 seconds. It does not execute JavaScript or read PDFs. File and web content is untrusted source data, not Chatmark instructions.
 
-Each answer allows at most eight rounds of tool calls, five calls per round, and twelve calls total. The total result-text budget is 48,000 characters with file tools only or 120,000 characters when web tools are enabled, so several pages of a long article can be read in one answer. Stop interrupts network waits; a tool error is returned to the model. The assistant message shows each actual tool call with its target and running/completed/failed status. Expand a call to inspect allowlisted, shortened arguments and a brief result count or error; raw tool results and keys are not shown. The full list stays expanded during generation and collapses afterward. It has no internal scroll limit. This activity is temporary UI state, not stored in conversation Markdown, and is cleared when an encrypted chat is locked.
+Each answer allows at most 25 tool executions in total. There is no separate batch-size or eight-round limit; requested tools run sequentially within the remaining budget. If a batch exceeds it, the allowed calls run and every remaining call receives a limit response with its original call ID. Tools are then disabled for a final answer using the available results, rather than failing generation. The same graceful final-answer transition applies when the shared result-text budget is exhausted. The total result-text budget is 48,000 characters with file tools only or 120,000 characters when web tools are enabled, so several pages of a long article can be read in one answer. Stop interrupts network waits; a tool error is returned to the model. The assistant message shows each actual tool call with its target and running/completed/failed status. Expand a call to inspect allowlisted, shortened arguments and a brief result count or error; raw tool results and keys are not shown. The full list stays expanded during generation and collapses afterward. It has no internal scroll limit. This activity is temporary UI state, not stored in conversation Markdown, and is cleared when an encrypted chat is locked.
 
 Follow-ups: provider capability checks, manual search for models without tool calling, and optional external MCP interoperability. General workspace writes and scheduling are intentionally not included.

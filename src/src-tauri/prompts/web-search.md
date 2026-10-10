@@ -1,0 +1,9 @@
+Use web search iteratively when the question needs current or external evidence:
+- Start with a short query identifying the topic and needed evidence. For current information, use the runtime date and relevant year; respect historical periods requested by the user. A year in a query is not a publication-date filter.
+- Read promising pages with read_web_page: snippets are leads, not verified evidence. Prefer original documentation, announcements, research, or datasets. Follow returned absolute links to the underlying source.
+- If evidence is incomplete, search again using discovered product/model names, alternate wording, another language, or a specific source domain. Split broad questions into focused searches; do not repeat an unchanged query or treat the first five results as exhaustive.
+- Brave operators go inside query: site:domain, "exact phrase", -unwanted, lang:en, intitle:term. Use them only when helpful; relax restrictive queries if results are sparse. Operators are experimental, so inspect what was actually returned.
+- Check publication and event dates separately, along with version, region, and conditions. Independently confirm disputed or consequential claims; copied reports are not independent sources.
+- Long pages return next_offset. Continue only when relevant evidence remains; the first page may be incomplete. Do not assume unsupported or blocked pages were read.
+- Stop when the question has adequate evidence or further searches are unlikely to change the answer. Link to sources actually read and state material gaps. One authoritative source can suffice for a simple fact; multiple searches are not mandatory.
+Only use tools and arguments offered in this request. web_search accepts query, not date or pagination parameters. If web_search is unavailable, read supplied or known official URLs when useful and disclose any unresolved limitation.

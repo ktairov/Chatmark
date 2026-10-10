@@ -47,7 +47,7 @@ fn defaults_in_root(root: &Path) -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub(crate) fn get_default_skills(state: State<WorkspaceState>) -> Result<Vec<String>, String> {
-    defaults_in_root(&state.root()?)
+    defaults_in_root(&state.read_root()?)
 }
 
 #[tauri::command]
@@ -153,7 +153,7 @@ pub(crate) fn prompt_for(root: &Path, persistent: &[String], once: &[String]) ->
 
 #[tauri::command]
 pub(crate) fn list_skills(state: State<WorkspaceState>) -> Result<Vec<Skill>, String> {
-    list_in_root(&state.root()?)
+    list_in_root(&state.read_root()?)
 }
 
 #[tauri::command]

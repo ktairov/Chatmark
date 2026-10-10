@@ -31,6 +31,9 @@ export function ReferencePicker({ items, currentId, text, onTextChange, onAdd, i
     { conversation: item, message: undefined as Message | undefined },
     ...(item.id === expandedId ? messages.map(message => ({ conversation: item, message })) : []),
   ]);
+  const activeIndex=Math.min(active,Math.max(0,options.length-1));
+  useEffect(()=>{++loadSequence.current;setActive(0);setExpandedId(null);setMessages([]);setError("")},[query,currentId,visible]);
+  useEffect(()=>{if(visible)root.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({block:"nearest"})},[activeIndex,visible,options.length]);
   const choose = (conversation: ConversationMeta, message?: Message) => {
     onAdd(conversation, message);
     onTextChange(text.replace(/(^|\s)@[^@\n]*$/, "$1"));
@@ -41,7 +44,8 @@ export function ReferencePicker({ items, currentId, text, onTextChange, onAdd, i
   };
   const expand = async (conversation: ConversationMeta) => {
     const request = ++loadSequence.current;
-    if (expandedId === conversation.id) { setExpandedId(null); setMessages([]); return; }
+    if (expandedId === conversation.id) { setExpandedId(null); setMessages([]);setActive(candidates.findIndex(item=>item.id===conversation.id)); return; }
+    setActive(options.findIndex(option=>option.conversation.id===conversation.id&&!option.message));
     setExpandedId(conversation.id);
     setMessages([]);
     setError("");
@@ -61,13 +65,15 @@ export function ReferencePicker({ items, currentId, text, onTextChange, onAdd, i
   useEffect(() => {
     if (!visible) return;
     const keyboard = (event: KeyboardEvent) => {
-      if (event.target !== inputRef.current) return;
-      if (event.key === "Escape") { event.preventDefault(); setDismissed(text); }
-      else if (event.key === "ArrowDown") { event.preventDefault(); setActive(index => Math.min(index + 1, options.length - 1)); }
-      else if (event.key === "ArrowUp") { event.preventDefault(); setActive(index => Math.max(index - 1, 0)); }
+      if (event.isComposing||event.metaKey||event.ctrlKey||event.altKey||(event.target !== inputRef.current&&!root.current?.contains(event.target as Node))) return;
+      if (event.key === "Escape") { event.preventDefault();event.stopPropagation(); setDismissed(text);inputRef.current?.focus(); }
+      else if (event.key === "ArrowDown"||event.key === "ArrowUp") { event.preventDefault();event.stopPropagation(); setActive(options.length?(activeIndex+(event.key==="ArrowDown"?1:-1)+options.length)%options.length:0); }
+      else if (event.key === "ArrowRight"&&options.length) {event.preventDefault();event.stopPropagation();const option=options[activeIndex];if(expandedId!==option.conversation.id)void expand(option.conversation);}
+      else if (event.key === "ArrowLeft"&&expanded) {event.preventDefault();event.stopPropagation();void expand(expanded);}
       else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && options.length) {
         event.preventDefault();
-        const option = options[Math.min(active, options.length - 1)];
+        event.stopPropagation();
+        const option = options[activeIndex];
         choose(option.conversation, option.message);
       }
     };
@@ -80,10 +86,10 @@ export function ReferencePicker({ items, currentId, text, onTextChange, onAdd, i
       <p className="reference-picker-heading">Reference a conversation or message</p>
       {candidates.map(item => <div key={item.id} className="reference-picker-group">
         <div className="reference-picker-row">
-          <button type="button" role="option" aria-selected={options[active]?.conversation.id === item.id && !options[active]?.message} onClick={() => choose(item)} title={item.title}>{item.title}</button>
+          <button type="button" role="option" aria-selected={options[activeIndex]?.conversation.id === item.id && !options[activeIndex]?.message} onMouseEnter={()=>setActive(options.findIndex(option=>option.conversation.id===item.id&&!option.message))} onClick={() => choose(item)} title={item.title}>{item.title}</button>
           <button type="button" className="reference-picker-expand" aria-label={`Show messages in ${item.title}`} onClick={() => void expand(item)}><ChevronRight className={expandedId === item.id ? "expanded" : ""}/></button>
         </div>
-        {expandedId === item.id && messages.map(message => <button type="button" role="option" className="reference-picker-message" aria-selected={options[active]?.message?.id === message.id} key={message.id} onClick={() => choose(item, message)}><strong>{message.role}</strong> {message.content.replace(/\s+/g, " ").slice(0, 110) || "Empty message"}</button>)}
+        {expandedId === item.id && messages.map(message => <button type="button" role="option" className="reference-picker-message" aria-selected={options[activeIndex]?.message?.id === message.id} key={message.id} onMouseEnter={()=>setActive(options.findIndex(option=>option.message?.id===message.id))} onClick={() => choose(item, message)}><strong>{message.role}</strong> {message.content.replace(/\s+/g, " ").slice(0, 110) || "Empty message"}</button>)}
       </div>)}
       {!candidates.length && <p>No matching conversations</p>}
       {expanded && !messages.length && !error && <p>No messages in this conversation</p>}

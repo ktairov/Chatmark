@@ -1,0 +1,47 @@
+# Scheduled tasks
+
+## Interface
+
+- Open an unencrypted, unarchived conversation, select its model, then choose **Schedule task…** from the conversation menu.
+- Enter a name and repeatable prompt, choose daily or weekly execution and a local time. Saving an enabled task registers a macOS user LaunchAgent.
+- **Tasks** sits beside **Archive** in the sidebar. It is a flat list, without folders. Selecting a task opens its conversation; multiple tasks can target the same conversation.
+- Task actions: **Run now**, **Schedule…**, **Pause / Resume**, **Delete task…**. Deleting a task moves its definition and journals to Trash, removes its calendar registration, and keeps the conversation.
+- The list shows the next run, running state, paused/uninstalled state, and the latest failure. Completion refreshes the conversation unless there are unsaved title/system-prompt edits or an active message edit/generation.
+
+## Execution
+
+The scheduled process calls the same provider, streaming, checkpoint, skill, and tool pipeline as interactive generation, without creating a Tauri window. It appends a user request and assistant response to the existing Markdown conversation; partial responses and errors are preserved. The user message's author records the task name, and message IDs identify the task/run.
+
+Provider, model, Thinking, selected skills, and file/web tool switches are copied at creation and pinned in the task. Current conversation messages, context inclusion settings, references, and system prompt are read at execution. Provider credentials remain in local application settings, never in task definitions or launch arguments. External providers receive the active conversation context just as in manual generation. No passwords are persisted: encrypted and archived conversations cannot run scheduled tasks.
+
+Each run has a ten-minute limit. One scheduled calendar slot runs at most once; failed or interrupted runs are not automatically retried and billed again. **Run now** creates an explicit new attempt. A busy workspace skips the run instead of writing over interactive work. OS file locks release if the process dies; a journal left running is shown as interrupted on the next refresh. Saved partial messages remain intact.
+
+## Storage
+
+```text
+.chatmark/tasks/
+  .workspace.lock
+  <task-uuid>/
+    task.json
+    .run.lock
+    runs/<run-id>.json
+```
+
+All task data lives here; there is no separate `task-runs` folder. Definitions contain no secrets. Journals record status, timestamps, and errors, not duplicate conversation content. The native LaunchAgent plist belongs in `~/Library/LaunchAgents/`, outside the workspace, because macOS requires this location.
+
+Advisory locks conservatively serialize background writes against all Chatmark mutations in the workspace. Reads remain available. Saving a stale UI conversation snapshot is rejected using its stored modification timestamp. Editors outside Chatmark do not honor these advisory locks; avoid editing the same conversation externally during a run.
+
+## CLI / cron
+
+```sh
+"/Applications/Chatmark.app/Contents/MacOS/chatmark" run-task \
+  --workspace "/path/to/workspace" --task "<task-uuid>"
+```
+
+Optional flags: `--scheduled` (calendar-slot deduplication and enabled check), `--config PATH`, `--resources PATH` (bundled Python WASI folder), `--cache PATH`. `--help` documents the command. CLI output is a JSON run status; failures return a nonzero exit code. No GUI is opened. Cron can call this executable too; the application currently manages calendars through macOS `launchd`, not crontabs.
+
+The schedule uses the Mac's local timezone. A sleeping Mac may execute one coalesced missed calendar trigger after waking. A powered-off Mac cannot execute tasks; the user must be logged into their GUI session. Ambiguous calendar times use their first occurrence; nonexistent daylight-saving times are skipped. Registered jobs refer to an explicit app executable path: after moving/replacing the app or moving a workspace, re-save or resume the schedule. Workspace copies do not automatically install their tasks on another machine.
+
+## Verification
+
+Tests use temporary workspaces and a local mock provider. They check message persistence, calendar-slot deduplication, stale-save rejection, locks, archive protection, plist escaping, and task controls without registering real LaunchAgents or accessing real providers.

@@ -202,7 +202,7 @@ pub(crate) fn read_image_attachment(
     workspace: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<String, String> {
-    let root = workspace.root()?;
+    let root = workspace.read_root()?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     let conversation = if meta.encrypted {
         crate::crypto::load_unlocked(&root, &conversation_id, &unlocks)?

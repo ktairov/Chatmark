@@ -24,6 +24,11 @@ vi.mock("react-markdown", async importOriginal => {
 
 vi.mock("./api", () => ({
   api: {
+    tasks: vi.fn(),
+    saveTask: vi.fn(),
+    runTask: vi.fn(),
+    enableTask: vi.fn(),
+    deleteTask: vi.fn(),
     settings: vi.fn(),
     skills: vi.fn(),
     defaultSkills: vi.fn(),
@@ -163,6 +168,7 @@ beforeEach(() => {
   }));
   vi.mocked(api.settings).mockResolvedValue(structuredClone(settingsFixture));
   vi.mocked(api.skills).mockResolvedValue([]);
+  vi.mocked(api.tasks).mockResolvedValue([]);
   vi.mocked(api.defaultSkills).mockResolvedValue([]);
   vi.mocked(api.list).mockResolvedValue([first, second]);
   vi.mocked(api.folders).mockResolvedValue([]);
@@ -264,7 +270,7 @@ describe("asynchronous application state", () => {
     expect(toolbarButtons[2].textContent).toContain("Context");
     await act(async()=>toolbar.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
     expect([...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].map(button=>button.textContent)).toEqual([
-      "Move to Folder","Pin","Archive","Encrypt conversation…","Export Conversation…","Move to Trash…",
+      "Move to Folder","Pin","Schedule task…","Archive","Encrypt conversation…","Export Conversation…","Move to Trash…",
     ]);
     await act(async()=>host.querySelector<HTMLElement>(".conversation-row")!.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true})));
     expect([...host.querySelectorAll<HTMLButtonElement>(".context-menu button")].map(button=>button.textContent)).toEqual([
@@ -424,7 +430,7 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".folder-row")?.textContent).toContain("Some");
     await act(async () => host.querySelector<HTMLButtonElement>(".pinned-root")!.click());
     expect(section.querySelector(".conversation-row")).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:nth-of-type(2)")!.click());
     expect(host.querySelector(".pinned-section")).toBeNull();
   });
   it("collapses Chats without hiding its drop target or the Archive", async () => {
@@ -440,7 +446,7 @@ describe("asynchronous application state", () => {
     expect(chats.textContent).toContain("Chats");
     expect(host.querySelector(".conversation-row")).toBeNull();
     expect(host.querySelector(".folder-row")).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:nth-of-type(2)")!.click());
     expect(host.querySelector(".chats-root")).toBeNull();
     expect(host.querySelector(".conversation-row")).not.toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:first-of-type")!.click());
@@ -521,7 +527,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.list).mockResolvedValue([archived, second]);
     vi.mocked(api.load).mockImplementation(async id => structuredClone(id === "first" ? archived : second));
     await mount();
-    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:last-of-type")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".sidebar-tabs button:nth-of-type(2)")!.click());
     await clickConversation("First conversation");
     const row = host.querySelector(".conversation-row")!;
     expect(row.querySelector(".lucide-pin")).toBeNull();
@@ -574,7 +580,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.append).mockImplementation(async (_id, message) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:message.content,skill_ids:message.skill_ids}]}));
     await mount();
     const toolbarButtons = [...host.querySelectorAll<HTMLButtonElement>(".composer-toolbar .attach-button")];
-    expect(toolbarButtons.map(button => button.getAttribute("aria-label") || button.getAttribute("title"))).toEqual(["Attach a copy", "Add reference", "Skills", "Enable file tools", "Enable web tools"]);
+    expect(toolbarButtons.map(button => button.getAttribute("aria-label") || button.getAttribute("title"))).toEqual(["Attach a copy", "Add reference", "Skills", "Tools"]);
     expect(toolbarButtons[2].textContent?.trim()).toBe("");
     await act(async()=>host.querySelector<HTMLButtonElement>(".skill-picker-button")!.click());
     expect(host.querySelector('.skill-picker-menu [role="option"]')?.textContent).toContain("Explain Code");
@@ -591,40 +597,32 @@ describe("asynchronous application state", () => {
     expect(api.append).toHaveBeenCalledWith("first",expect.objectContaining({content:"Explain this",skill_ids:["explain-code"]}));
     expect(host.querySelector(".skill-chip")).toBeNull();
   });
-  it("keeps file and web tools as separate chat permissions", async () => {
+  it("toggles all tools together and preserves the choice across chats and restarts", async () => {
     await mount();
-    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Enable file tools"]')!;
-    expect(toggle).not.toBeNull();
-    await act(async () => toggle.click());
-    expect(host.querySelector('[aria-label="Disable file tools"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="Enable web tools"]')).not.toBeNull();
-    expect(host.querySelector(".composer-hint")?.textContent).toContain("File tools enabled");
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
-    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button => button.textContent?.includes("Continue reply"))!.click());
-    await act(async () => host.querySelector<HTMLButtonElement>(".send-primary")!.click());
-    expect(api.generate).toHaveBeenCalledWith("first", true, false);
-    expect(host.querySelector('[aria-label="Disable file tools"]')).not.toBeNull();
-    await clickConversation("Second conversation");
-    expect(host.querySelector('[aria-label="Enable file tools"]')).not.toBeNull();
-    await clickConversation("First conversation");
-    expect(host.querySelector('[aria-label="Disable file tools"]')).not.toBeNull();
-    await act(async()=>root.unmount());
-    root=createRoot(host);
-    await mount();
-    expect(host.querySelector('[aria-label="Disable file tools"]')).not.toBeNull();
-    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Disable file tools"]')!.click());
-    expect(host.querySelector('[aria-label="Enable file tools"]')).not.toBeNull();
-    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Enable web tools"]')!.click());
-    expect(host.querySelector('[aria-label="Disable web tools"]')).not.toBeNull();
+    const enabled=()=>host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed");
+    expect(enabled()).toBe("false");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!.click());
+    expect(enabled()).toBe("true");
+    expect(host.querySelector(".composer-hint")?.textContent).toContain("Tools enabled");
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Continue reply"))!.click());
     await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
-    expect(api.generate).toHaveBeenLastCalledWith("first",false,true);
-    await act(async()=>root.unmount());
-    root=createRoot(host);
+    expect(api.generate).toHaveBeenCalledWith("first",true,true);
+    await clickConversation("Second conversation");
+    expect(enabled()).toBe("false");
+    await clickConversation("First conversation");
+    expect(enabled()).toBe("true");
+    await act(async()=>root.unmount());root=createRoot(host);await mount();
+    expect(enabled()).toBe("true");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!.click());
+    expect(enabled()).toBe("false");
+    await act(async()=>root.unmount());root=createRoot(host);await mount();
+    expect(enabled()).toBe("false");
+  });
+  it("restores an existing web-only preference as unified tools",async()=>{
+    localStorage.setItem(`chatmark-web-tools-enabled:${encodeURIComponent(settingsFixture.workspace_root)}:first`,"true");
     await mount();
-    expect(host.querySelector('[aria-label="Enable file tools"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="Disable web tools"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("true");
   });
   it("keeps Tools enabled when an unsaved chat gets its permanent ID", async () => {
     vi.mocked(api.append).mockImplementation(async(id,message)=>({
@@ -634,15 +632,15 @@ describe("asynchronous application state", () => {
     vi.mocked(api.generate).mockImplementation(async id=>conversationFixture(id));
     await mount();
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
-    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Enable file tools"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!.click());
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"List files");
       input.dispatchEvent(new Event("input",{bubbles:true}));
     });
     await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
-    expect(api.generate).toHaveBeenCalledWith("created",true,false);
-    expect(host.querySelector('[aria-label="Disable file tools"]')).not.toBeNull();
+    expect(api.generate).toHaveBeenCalledWith("created",true,true);
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem(`chatmark-tools-enabled:${encodeURIComponent(settingsFixture.workspace_root)}:created`)).toBe("true");
   });
   it("shows accessed files and pages without mixing activity between chats", async () => {
@@ -696,6 +694,13 @@ describe("asynchronous application state", () => {
     expect(host.querySelector('[data-message-id="new-reply"] .tool-activity-panel')?.textContent).toContain("report");
     expect(host.querySelector<HTMLDetailsElement>('[data-message-id="new-reply"] .tool-activity-panel')?.open).toBe(false);
   });
+  it("retains all twenty-five tool activities allowed for one answer",async()=>{
+    const loaded=structuredClone(first);loaded.messages.push({...loaded.messages[0],id:"budget-reply",role:"assistant",content:"Results"});
+    vi.mocked(api.load).mockResolvedValue(loaded);await mount();
+    await act(async()=>{for(let index=0;index<25;index++)toolHarness.handler?.({conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"budget-reply",call_id:`call-${index}`,name:"read_file",target:`file-${index}.txt`,status:"completed",summary:"Read file"})});
+    const rows=host.querySelectorAll('[data-message-id="budget-reply"] .tool-activity-row');
+    expect(rows).toHaveLength(25);expect(rows[0].textContent).toContain("file-0.txt");expect(rows[24].textContent).toContain("file-24.txt");
+  });
   it("closes the skill picker on outside click and selects a slash skill with Enter", async () => {
     vi.mocked(api.skills).mockResolvedValue([{id:"explain-code",name:"Explain Code",description:"Explain code",content:"---\nname: Explain Code\ndescription: Explain code\n---\nExplain clearly."}]);
     await mount();
@@ -732,6 +737,25 @@ describe("asynchronous application state", () => {
     });
     expect(host.querySelector(".skill-chip")?.textContent).toContain("Explain Code");
     expect(host.querySelector<HTMLTextAreaElement>(".composer textarea")?.value).toBe("");
+  });
+  it("adds multiple skills with repeated slash shortcuts",async()=>{
+    vi.mocked(api.skills).mockResolvedValue([
+      {id:"alpha",name:"Alpha",description:"First skill",content:"Instructions"},
+      {id:"beta",name:"Beta",description:"Second skill",content:"Instructions"},
+    ]);
+    await mount();
+    const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    const slash=async()=>{await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"/");input.dispatchEvent(new Event("input",{bubbles:true}))});expect(host.querySelector(".skill-picker-menu")).not.toBeNull()};
+    await slash();
+    await act(async()=>host.querySelector<HTMLButtonElement>('.skill-picker-menu [role="option"]')!.click());
+    expect(host.querySelector(".skill-chip")?.textContent).toContain("Alpha");
+    await slash();
+    await act(async()=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true})));
+    await act(async()=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
+    expect(host.querySelectorAll(".skill-chip")).toHaveLength(2);
+    expect(host.querySelectorAll(".skill-chip")[1].textContent).toContain("Beta");
+    expect(input.value).toBe("");
+    await slash();
   });
   it("continues the latest completed answer without sending the draft", async () => {
     const answered = structuredClone(first);

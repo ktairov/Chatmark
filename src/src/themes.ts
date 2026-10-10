@@ -16,10 +16,39 @@ export const themes:Record<ThemeId,Theme>={
 
 export const themeOptions=Object.values(themes).map(theme=>({id:theme.id,label:theme.label,day:[theme.light.page,theme.light.control,theme.light.text,theme.light.accent],night:[theme.dark.page,theme.dark.control,theme.dark.text,theme.dark.accent]}));
 
+type SyntaxPalette={keyword:string;string:string;number:string;function:string;comment:string};
+const syntaxPalettes:Record<ThemeId,Record<ThemeMode,SyntaxPalette>>={
+  solarized:{light:{keyword:"#859900",string:"#2aa198",number:"#d33682",function:"#268bd2",comment:"#657b83"},dark:{keyword:"#859900",string:"#2aa198",number:"#d33682",function:"#268bd2",comment:"#839496"}},
+  gruvbox:{light:{keyword:"#9d0006",string:"#79740e",number:"#8f3f71",function:"#076678",comment:"#665c54"},dark:{keyword:"#fb4934",string:"#b8bb26",number:"#d3869b",function:"#83a598",comment:"#a89984"}},
+  catppuccin:{light:{keyword:"#8839ef",string:"#40a02b",number:"#fe640b",function:"#1e66f5",comment:"#6c6f85"},dark:{keyword:"#cba6f7",string:"#a6e3a1",number:"#fab387",function:"#89b4fa",comment:"#7f849c"}},
+  ayu:{light:{keyword:"#a37acc",string:"#86b300",number:"#ff6f00",function:"#005f99",comment:"#6a737d"},dark:{keyword:"#ffa759",string:"#bae67e",number:"#d4bfff",function:"#73d0ff",comment:"#8595a8"}},
+  nord:{light:{keyword:"#5e81ac",string:"#416d3b",number:"#82537b",function:"#397a91",comment:"#5f6b7b"},dark:{keyword:"#81a1c1",string:"#a3be8c",number:"#b48ead",function:"#88c0d0",comment:"#8f9aaf"}},
+  mariana:{light:{keyword:"#8c4a94",string:"#397245",number:"#99540e",function:"#326f90",comment:"#65717c"},dark:{keyword:"#c695c6",string:"#99c794",number:"#f9ae58",function:"#66ccff",comment:"#8995a3"}},
+};
+
 function relativeLuminance(hex:string):number{
   const channels=hex.match(/[\da-f]{2}/gi)?.map(value=>parseInt(value,16)/255)||[];
   const linear=channels.map(value=>value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4);
   return 0.2126*linear[0]+0.7152*linear[1]+0.0722*linear[2];
+}
+
+function readableSyntaxColor(color:string,background:string,text:string):string{
+  const backgroundLuminance=relativeLuminance(background);
+  const contrast=(value:string)=>{
+    const luminance=relativeLuminance(value);
+    return (Math.max(luminance,backgroundLuminance)+0.05)/(Math.min(luminance,backgroundLuminance)+0.05);
+  };
+  if(contrast(color)>=4.5)return color;
+  const channels=(value:string)=>value.match(/[\da-f]{2}/gi)!.map(value=>parseInt(value,16));
+  const destination=contrast(text)>=4.5?text:contrast("#000000")>=contrast("#ffffff")?"#000000":"#ffffff";
+  const original=channels(color),target=channels(destination);
+  const mix=(amount:number)=>`#${original.map((channel,index)=>Math.round(channel+(target[index]-channel)*amount).toString(16).padStart(2,"0")).join("")}`;
+  let low=0,high=1;
+  for(let step=0;step<16;step++){
+    const middle=(low+high)/2;
+    if(contrast(mix(middle))>=4.5)high=middle;else low=middle;
+  }
+  return mix(high);
 }
 
 export function actionAccentColor(accent:string):string{
@@ -35,6 +64,8 @@ export function actionAccentColor(accent:string):string{
 }
 
 export function themeVariables(id:ThemeId,mode:ThemeMode):CSSProperties{
-  const value=themes[id]?.[mode]||themes[mode==="dark"?"mariana":"ayu"][mode];
-  return {"colorScheme":mode,"--bg":value.page,"--sidebar":value.control,"--panel":value.control,"--field":value.code,"--hover":value.accentSoft,"--selected":value.selected,"--line":value.border,"--line-strong":value.border,"--text":value.text,"--text-soft":value.textSecondary,"--muted":value.muted,"--accent":value.accent,"--action-accent":actionAccentColor(value.accent),"--on-accent":"#ffffff","--accent-soft":value.accentSoft,"--assistant":value.selected,"--assistant-text":value.text,"--heading":value.heading,"--gold":value.heading,"--gold-soft":value.accentSoft,"--danger":value.danger,"--code":value.code} as CSSProperties;
+  const resolvedId=themes[id]?id:mode==="dark"?"mariana":"ayu";
+  const value=themes[resolvedId][mode];
+  const syntax=Object.fromEntries(Object.entries({...syntaxPalettes[resolvedId][mode],text:value.text}).map(([name,color])=>[`--syntax-${name}`,readableSyntaxColor(color,value.code,value.text)]));
+  return {"colorScheme":mode,"--bg":value.page,"--sidebar":value.control,"--panel":value.control,"--field":value.code,"--hover":value.accentSoft,"--selected":value.selected,"--line":value.border,"--line-strong":value.border,"--text":value.text,"--text-soft":value.textSecondary,"--muted":value.muted,"--accent":value.accent,"--action-accent":actionAccentColor(value.accent),"--on-accent":"#ffffff","--accent-soft":value.accentSoft,"--assistant":value.selected,"--assistant-text":value.text,"--heading":value.heading,"--gold":value.heading,"--gold-soft":value.accentSoft,"--danger":value.danger,"--code":value.code,...syntax} as CSSProperties;
 }

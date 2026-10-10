@@ -1,0 +1,79 @@
+// Smoke-test the bundled executable without opening a window or installing a timer.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, mkdir, writeFile, readdir, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+const exec = promisify(execFile);
+const testToolBudget = process.argv.includes("--tool-budget");
+const binary = path.resolve(process.argv.slice(2).find(value=>value!=="--tool-budget") || "src-tauri/target/release/bundle/macos/Chatmark.app/Contents/MacOS/chatmark");
+const prompt = testToolBudget ? "Create 30 numbered text files in outputs and summarize the completed files." : "Say hello";
+const directory = await mkdtemp(path.join(tmpdir(), "chatmark-task-smoke-"));
+let requests = 0;
+const server = createServer(async (request, response) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  const payload = JSON.parse(body);
+  assert.equal(payload.model, "mock-model");
+  assert(payload.messages.some(message => message.content === prompt));
+  const system = payload.messages.filter(message => message.role === "system").map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
+  assert(system.includes("Current local date:"));
+  assert(system.includes("Timezone:"));
+  assert(system.includes("UTC offset:"));
+  requests++;
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  if(testToolBudget&&requests===1){
+    assert(payload.tools.some(tool=>tool.function.name==="write_file"));
+    const tool_calls=Array.from({length:30},(_,index)=>({index,id:`call-${index}`,type:"function",function:{name:"write_file",arguments:JSON.stringify({path:`file-${index}.txt`,content:`value-${index}`})}}));
+    const chunks=tool_calls.map(call=>`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{role:"assistant",tool_calls:[call]},finish_reason:null}]})}\n\n`).join("");
+    response.end(`${chunks}data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{},finish_reason:"tool_calls"}]})}\n\ndata: [DONE]\n\n`);
+    return;
+  }
+  if(testToolBudget){
+    assert.equal(requests,2);
+    assert(!payload.tools?.length);
+    const results=payload.messages.filter(message=>message.role==="tool");
+    assert.equal(results.length,30);
+    for(const [index,result] of results.entries()){
+      assert.equal(result.tool_call_id,`call-${index}`);
+      if(index<25)assert(JSON.parse(result.content).bytes_written>0);
+      else assert(result.content.includes("Tool budget exhausted"));
+    }
+  }
+  response.end(`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{role:"assistant",content:"Hello from the bundled CLI."},finish_reason:null}]})}\n\ndata: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{},finish_reason:"stop"}]})}\n\ndata: [DONE]\n\n`);
+});
+try {
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const root = path.join(directory, "workspace");
+  const id = randomUUID();
+  const conversation = randomUUID();
+  const taskDirectory = path.join(root, ".chatmark/tasks", id);
+  for (const folder of [taskDirectory,path.join(root,".chatmark/assets"),path.join(root,".chatmark/archive")]) await mkdir(folder,{recursive:true});
+  const timestamp = new Date().toISOString();
+  await writeFile(path.join(root,"example.md"),`---\nchatmark_version: 1\nid: ${conversation}\ntitle: CLI example\ncreated_at: '${timestamp}'\nupdated_at: '${timestamp}'\narchived: false\nencrypted: false\ndefault_provider: mock\ndefault_model: mock-model\n---\n\n<!-- chatmark:context {"include_system_prompt":true,"include_summaries":true,"excluded_message_ids":[],"skill_ids":[]} -->\n`);
+  await writeFile(path.join(taskDirectory,"task.json"),JSON.stringify({id,name:"CLI example",conversation_id:conversation,prompt,provider_id:"mock",model:"mock-model",thinking_mode:"auto",skill_ids:[],files_enabled:testToolBudget,web_enabled:false,enabled:true,schedule:{frequency:"daily",time:"09:00",days:[]},created_at:timestamp,updated_at:timestamp}));
+  const config = path.join(directory,"settings.json");
+  await writeFile(config,JSON.stringify({workspace_root:root,providers:[{id:"mock",name:"Mock",kind:"openai_compatible",base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:"test-key",local:true}]}));
+  const args = ["run-task","--workspace",root,"--task",id,"--config",config,"--scheduled"];
+  const first = JSON.parse((await exec(binary,args,{timeout:20000})).stdout);
+  assert.equal(first.status,"completed");
+  const repeated = JSON.parse((await exec(binary,args,{timeout:20000})).stdout);
+  assert.equal(repeated.id,first.id);
+  assert.equal(requests,testToolBudget?2:1);
+  if(testToolBudget)assert.equal((await readdir(path.join(root,".chatmark/outputs"))).length,25);
+  const files = (await readdir(root)).filter(file=>file.endsWith(".md"));
+  assert.equal(files.length,1);
+  const markdown = await readFile(path.join(root,files[0]),"utf8");
+  assert.equal(markdown.match(/<!-- chatmark:message /g)?.length,2);
+  assert(markdown.includes("Hello from the bundled CLI."));
+  assert(markdown.includes("Scheduled task: CLI example"));
+  assert.equal((await readdir(path.join(taskDirectory,"runs"))).length,1);
+  console.log(testToolBudget?"Bundled CLI tool-budget test passed: 30 requested calls, 25 executions, 5 limit responses, and a completed final answer.":"Bundled CLI smoke test passed: persisted response, no duplicate calendar run, no GUI or LaunchAgent.");
+} finally {
+  await new Promise(resolve=>server.close(resolve));
+  await rm(directory,{recursive:true,force:true});
+}

@@ -14,6 +14,9 @@ mod python_tool;
 mod settings;
 mod skills;
 mod state;
+mod execution;
+mod runtime_context;
+mod tasks;
 mod tools;
 
 use attachments::{attach_file, attach_image, read_image_attachment};
@@ -82,6 +85,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            tasks::list_tasks,
+            tasks::save_task,
+            tasks::set_task_enabled,
+            tasks::delete_task,
+            tasks::run_task_now,
             get_settings,
             list_skills,
             open_skills_folder,
@@ -173,3 +181,5 @@ pub fn run() {
             let _ = (&app, &event);
         });
 }
+
+pub fn run_cli(args: &[String]) -> Result<(), String> { tasks::cli(args) }

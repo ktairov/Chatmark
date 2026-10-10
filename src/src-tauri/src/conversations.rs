@@ -564,7 +564,7 @@ pub(crate) fn save_loaded(
 pub(crate) fn list_conversations(
     state: State<WorkspaceState>,
 ) -> Result<Vec<ConversationMeta>, String> {
-    let root = state.root()?;
+    let root = state.read_root()?;
     require_layout(&root)?;
     let mut result: Vec<_> = files(&root)?
         .into_iter()
@@ -620,7 +620,7 @@ fn collect_folders(
 pub(crate) fn list_conversation_folders(
     state: State<WorkspaceState>,
 ) -> Result<Vec<FolderEntry>, String> {
-    let root = state.root()?;
+    let root = state.read_root()?;
     require_layout(&root)?;
     let mut result = vec![];
     for folder in user_folder_roots(&root)? {
@@ -896,7 +896,7 @@ pub(crate) fn search_conversations(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Vec<ConversationMeta>, String> {
-    let root = state.root()?;
+    let root = state.read_root()?;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return list_conversations(state);
@@ -1078,7 +1078,7 @@ pub(crate) fn load_conversation(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.read_root()?;
     let (_, meta, _) = raw_for_id(&root, &id)?;
     if meta.encrypted {
         crate::crypto::load_unlocked(&root, &id, &unlocks)
@@ -1139,6 +1139,9 @@ pub(crate) fn save_conversation(
     let (path, stored, _) = raw_for_id(&root, &conversation.meta.id)?;
     require_editable(&stored)?;
     require_matching_encryption(&stored, &conversation.meta)?;
+    if conversation.meta.updated_at != stored.updated_at {
+        return Err("This conversation changed on disk. Reload it before saving your edits.".into());
+    }
     conversation.meta.archived = stored.archived;
     conversation.meta.created_at = stored.created_at;
     conversation.meta.updated_at = now();
