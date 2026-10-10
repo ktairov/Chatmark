@@ -122,6 +122,36 @@ describe("message Markdown",()=>{
     const html=render("Calculate $5 + 2 = 7$, $5x$, and $5 (x+1)$.");
     expect(html.match(/class="katex"/g)).toHaveLength(3);
   });
+  it("renders escaped dollar signs inside price formulas without breaking table cells",()=>{
+    const html=render(String.raw`| Item | Calculation | Cost |
+| --- | --- | --- |
+| Storage | $(500\text{ GB} - 10\text{ GB free}) \times \$0.015$ | **$\$7.35$** |
+| Writes | $(1\text{ million} - 1\text{ million free}) \times \$4.50/\text{million}$ | **$\$0.00$** |
+| Estimate | $500\text{ GB}\times \$0.00695$ (from $\$6.95/\text{TB}$) | **$\approx \$8.48$ / month** |`);
+    expect(html).not.toContain("katex-error");
+    expect(html.match(/class="katex"/g)).toHaveLength(7);
+    expect(html).toContain("7.35");
+    expect(html).toContain("8.48");
+  });
+  it("renders dollar symbols in bracket, display, and nested text formulas",()=>{
+    const html=render(String.raw`Inline: \(\$7.35\). Nested: $\text{Price: \$7.35}$.
+
+$$
+\text{Total} = \$7.35
+$$`);
+    expect(html).not.toContain("katex-error");
+    expect(html.match(/class="katex"/g)).toHaveLength(3);
+    expect(html).toContain('class="katex-display"');
+    expect(html).toContain("$");
+  });
+  it("preserves escaped currency outside math and literal formulas in code",()=>{
+    const html=render("A price: \\$7.35. Code: `$\\$7.35$`.\n\n~~~text\n$\\$7.35$\n~~~");
+    expect(html).not.toContain('class="katex"');
+    expect(html).toContain("A price: $7.35");
+    expect(html).toContain("$\\$7.35$");
+    expect(html).toContain("<code>$\\$7.35$</code>");
+    expect(html).not.toContain("textdollar");
+  });
   it("keeps currency amounts and code samples readable",()=>{
     const html=render("The price is $5 and the budget is $10. Code: `$5`.");
     expect(html).toContain("$5 and the budget is $10");

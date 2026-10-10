@@ -1,7 +1,36 @@
 // remark-math parses dollar delimiters, while models also commonly emit LaTeX
 // \(...\) and \[...\]. Convert only complete pairs outside Markdown code.
+function isEscaped(source:string,index:number):boolean {
+  let backslashes=0;
+  for(let previous=index-1;previous>=0&&source[previous]==="\\";previous--)backslashes++;
+  return backslashes%2===1;
+}
+
+function mathCurrency(source:string):string {
+  let result="";
+  for(let index=0;index<source.length;index++){
+    // micromark treats even an escaped dollar as a math delimiter. Keep the
+    // same TeX symbol using a text-mode command containing no dollar token.
+    if(source[index]==="\\"&&source[index+1]==="$"&&!isEscaped(source,index)){
+      result+="\\text{\\textdollar}";index++;
+    }else result+=source[index];
+  }
+  return result;
+}
+
+function dollarClose(source:string,start:number,width:number):number {
+  for(let index=start+width;index<source.length;){
+    if(source[index]!=="$"||isEscaped(source,index)){index++;continue;}
+    let end=index+1;
+    while(source[end]==="$")end++;
+    if(end-index===width)return index;
+    index=end;
+  }
+  return -1;
+}
+
 function isCurrencyDollar(source: string, index: number): boolean {
-  if (source[index - 1] === "\\" || source[index - 1] === "$") return false;
+  if (isEscaped(source,index) || source[index - 1] === "$") return false;
   const amount = /^\$\d[\d,.]*/.exec(source.slice(index));
   if (!amount) return false;
   const remainder = source.slice(index + amount[0].length);
@@ -35,12 +64,22 @@ function normalizeSegment(source: string): string {
       index++;
       continue;
     }
+    if(!codeTicks&&source[index]==="$"&&!isEscaped(source,index)){
+      let width=1;
+      while(source[index+width]==="$")width++;
+      const end=dollarClose(source,index,width);
+      if(end!==-1){
+        const delimiter="$".repeat(width);
+        result+=delimiter+mathCurrency(source.slice(index+width,end))+delimiter;
+        index=end+width;continue;
+      }
+    }
     const opener = source.slice(index, index + 2);
     if (!codeTicks && (opener === "\\(" || opener === "\\[") && source[index - 1] !== "\\") {
       const closer = opener === "\\(" ? "\\)" : "\\]";
       const end = source.indexOf(closer, index + 2);
       if (end !== -1) {
-        const formula = source.slice(index + 2, end).trim();
+        const formula = mathCurrency(source.slice(index + 2, end).trim());
         if (formula) {
           const before = source.slice(source.lastIndexOf("\n", index - 1) + 1, index);
           const nextLine = source.indexOf("\n", end + 2);
