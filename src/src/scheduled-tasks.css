@@ -19,3 +19,7 @@
 .task-context textarea { min-height: 40px; }
 .task-reference { display: flex; align-items: center; gap: 8px; }
 .task-reference span { flex: 1; overflow-wrap: anywhere; }
+.task-execution { display: grid; gap: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
+.task-execution p { margin: 0; font-size: 12px; color: var(--muted); }
+.task-skill-choices { display: grid; gap: 8px; }
+.task-execution .task-warning { color: var(--gold, var(--text-soft)); }
