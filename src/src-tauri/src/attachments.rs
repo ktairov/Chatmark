@@ -127,7 +127,7 @@ pub(crate) fn attach_file(
             copied: false,
         });
     }
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&conversation_id)?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
     let directory = assets_dir(&root).join(&conversation_id);
@@ -183,7 +183,7 @@ pub(crate) fn attach_image(
         _ => false,
     };
     if !valid { return Err("Image content does not match its file type.".into()); }
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&conversation_id)?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
     let directory = assets_dir(&root).join(&conversation_id);

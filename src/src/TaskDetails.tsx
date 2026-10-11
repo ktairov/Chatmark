@@ -27,7 +27,7 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
   },[task.id,task.conversation_id,task.last_run?.id,task.last_run?.status,task.last_run?.finished_at]);
   const run = runs.find(item=>item.id===selectedRun) || runs[0];
   const result = run && chat?.messages.find(message=>message.id===`task-${task.id}-${run.id}-assistant`);
-  const running = task.last_run?.status==="running";
+  const running = task.last_run?.status==="running"||task.last_run?.status==="queued";
   const action = async (execute:()=>Promise<void>) => {
     setPending(true);setError("");
     try {await execute();onChange();}catch(error){setError(String(error));}finally{setPending(false);}

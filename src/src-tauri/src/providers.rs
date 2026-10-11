@@ -265,7 +265,7 @@ pub(crate) async fn generate_reply(
     generations: State<'_, GenerationState>,
     unlocks: State<'_, UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&conversation_id)?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
@@ -411,7 +411,7 @@ pub(crate) async fn continue_reply(
     generations: State<'_, GenerationState>,
     unlocks: State<'_, UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&conversation_id)?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
@@ -519,7 +519,7 @@ pub(crate) async fn compact_range(
     generations: State<'_, GenerationState>,
     unlocks: State<'_, UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&conversation_id)?;
     let (_, meta, _) = raw_for_id(&root, &conversation_id)?;
     require_editable(&meta)?;
     let source = if meta.encrypted {

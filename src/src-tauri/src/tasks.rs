@@ -4,7 +4,7 @@ use crate::{
     crypto::UnlockedChats,
     execution::ExecutionContext,
     settings,
-    state::{task_workspace_lock, WorkspaceState},
+    state::{task_workspace_lock, task_conversation_lock, WorkspaceState},
 };
 use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -179,7 +179,7 @@ fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
         .collect();
     runs.sort_by(|a, b| a.started_at.cmp(&b.started_at));
     let mut run = runs.pop()?;
-    if run.status == "running" {
+    if matches!(run.status.as_str(), "running" | "queued") {
         if let Ok(lock) = run_lock(root, id) {
             if lock.try_lock().is_ok() {
                 run.status = "failed".into();
@@ -188,6 +188,21 @@ fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
         }
     }
     Some(run)
+}
+
+async fn wait_for_target(root: &Path, conversation_id: &str, timeout: std::time::Duration) -> Result<(File, File), String> {
+    let started = std::time::Instant::now();
+    loop {
+        {
+            let workspace = task_workspace_lock(root)?;
+            if workspace.try_lock_shared().is_ok() {
+                let chat = task_conversation_lock(root, conversation_id)?;
+                if chat.try_lock().is_ok() { return Ok((workspace, chat)); }
+            }
+        }
+        if started.elapsed() >= timeout { return Err("Task queue timed out after waiting for its conversation; no provider request was sent.".into()); }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
 }
 
 #[derive(Clone)]
@@ -557,7 +572,7 @@ async fn execute(
         let mut run: TaskRun =
             serde_json::from_str(&fs::read_to_string(run_path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        if run.status == "running" {
+        if matches!(run.status.as_str(), "running" | "queued") {
             run.status = "failed".into();
             run.finished_at = Some(Utc::now().to_rfc3339());
             run.error =
@@ -570,12 +585,14 @@ async fn execute(
         id: run_id,
         started_at: Utc::now().to_rfc3339(),
         finished_at: None,
-        status: "running".into(),
+        status: "queued".into(),
         error: None,
     };
     write_run(root, &task, &run)?;
     let result=async {
-    let workspace_lock=task_workspace_lock(root)?;workspace_lock.try_lock().map_err(|_|"Workspace is busy; this task was skipped to protect active edits.")?;
+    let _target_locks=wait_for_target(root,&task.conversation_id,std::time::Duration::from_secs(1800)).await?;
+    if scheduled && !read_task(root,id)?.enabled {return Err("Task was paused while queued.".into());}
+    run.status="running".into();write_run(root,&task,&run)?;
     let mut chat=load_from_root(root,&task.conversation_id)?;require_editable(&chat.meta)?;if chat.meta.encrypted{return Err("Encrypted conversations cannot be scheduled.".into())}
     let(connection,key)=settings::background_connection(&p.config,&task.provider_id)?;
     let message=serde_json::from_value(serde_json::json!({"id":format!("task-{}-{}-user",task.id,run.id),"role":"user","content":task.prompt,"created_at":Utc::now().to_rfc3339(),"author":format!("Scheduled task: {}",task.name),"skill_ids":task.skill_ids})).map_err(|e|e.to_string())?;
@@ -588,12 +605,7 @@ async fn execute(
     match result {
         Ok(changed) => run.status = if changed {"completed"} else {"unchanged"}.into(),
         Err(error) => {
-            run.status = if error.contains("Workspace is busy") {
-                "skipped"
-            } else {
-                "failed"
-            }
-            .into();
+            run.status = "failed".into();
             run.error = Some(error)
         }
     }
@@ -837,7 +849,15 @@ mod tests {
             resources: directory.path().join("runtime"),
             cache: directory.path().join("cache"),
         };
-        let run = execute(&root, &task.id, true, &p).await.unwrap();
+        let held = app.state::<WorkspaceState>().root_for_conversation(&task.conversation_id).unwrap();
+        let release = async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert_eq!(latest_run(&root, &task.id).unwrap().status, "queued");
+            assert!(load_from_root(&root, &task.conversation_id).unwrap().messages.is_empty());
+            drop(held);
+        };
+        let (run, _) = tokio::join!(execute(&root, &task.id, true, &p), release);
+        let run = run.unwrap();
         assert_eq!(run.status, "completed", "{:?}", run.error);
         server.join().unwrap();
         let loaded = load_from_root(&root, &task.conversation_id).unwrap();
@@ -862,21 +882,13 @@ mod tests {
         assert!(!root.join(".chatmark/task-runs").exists());
     }
     #[tokio::test]
-    async fn busy_workspace_skips_without_appending_or_contacting_a_provider() {
+    async fn queue_timeout_does_not_append_or_contact_a_provider() {
         let directory = tempfile::tempdir().unwrap();
         let (app, task) = fixture(directory.path());
         let guard = app.state::<WorkspaceState>();
         let _gui = guard.root().unwrap();
-        let p = LaunchPaths {
-            exe: "/tmp/chatmark".into(),
-            config: "/missing/config".into(),
-            resources: "/missing/runtime".into(),
-            cache: "/missing/cache".into(),
-        };
-        let run = execute(directory.path(), &task.id, false, &p)
-            .await
-            .unwrap();
-        assert_eq!(run.status, "skipped");
+        let result = wait_for_target(directory.path(), &task.conversation_id, std::time::Duration::from_millis(10)).await;
+        assert!(result.unwrap_err().contains("queue timed out"));
         assert!(load_from_root(directory.path(), &task.conversation_id)
             .unwrap()
             .messages

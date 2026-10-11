@@ -16,7 +16,7 @@ Provider, model, Thinking, selected skills, and Tools are copied at creation and
 
 Provider credentials remain in local application settings, never in task definitions or launch arguments. External providers receive the selected task context. No passwords are persisted: encrypted and archived conversations cannot run scheduled tasks.
 
-Each run has a ten-minute limit. One scheduled calendar slot runs at most once; failed or interrupted runs are not automatically retried and billed again. **Run now** creates an explicit new attempt. A busy workspace skips the run instead of writing over interactive work. OS file locks release if the process dies; a journal left running is shown as interrupted on the next refresh. Saved partial messages remain intact.
+Each execution has a ten-minute limit. A run first enters **Queued**, waiting up to 30 minutes for its conversation or a workspace-wide mutation. Waiting never contacts the provider. After acquiring its conversation lock, it reloads the latest saved chat and executes once. Other conversations and new chats remain usable. Workspace-wide mutations require an exclusive workspace lock. One scheduled calendar slot runs at most once; failed or interrupted runs are not automatically retried and billed again. **Run now** creates an explicit new attempt. OS locks release if the process dies; orphaned running/queued journals are shown as interrupted on refresh. Saved partial messages remain intact.
 
 ## Result modes
 
@@ -35,7 +35,7 @@ Each run has a ten-minute limit. One scheduled calendar slot runs at most once; 
 
 All task data lives here; there is no separate `task-runs` folder. Definitions contain no secrets. Journals record status, timestamps, and errors, not duplicate conversation content. The native LaunchAgent plist belongs in `~/Library/LaunchAgents/`, outside the workspace, because macOS requires this location.
 
-Advisory locks conservatively serialize background writes against all Chatmark mutations in the workspace. Reads remain available. Saving a stale UI conversation snapshot is rejected using its stored modification timestamp. Editors outside Chatmark do not honor these advisory locks; avoid editing the same conversation externally during a run.
+Conversation operations hold a shared workspace lock and an exclusive per-conversation lock under `.chatmark/tasks/.chat-locks/`. Folder moves/deletions and workspace-wide tag changes require the exclusive workspace lock. Reads remain available. Saving a stale UI conversation snapshot is rejected using its stored modification timestamp. Editors outside Chatmark do not honor these advisory locks; avoid editing the same conversation externally during a run.
 
 ## CLI / cron
 

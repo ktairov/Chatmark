@@ -226,7 +226,7 @@ pub(crate) fn encrypt_conversation(
     if password.is_empty() {
         return Err("Password cannot be empty.".into());
     }
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&id)?;
     let (path, meta, _) = raw_for_id(&root, &id)?;
     require_editable(&meta)?;
     let conversation = load_from_root(&root, &id)?;
@@ -281,7 +281,7 @@ pub(crate) fn unlock_conversation(
     workspace: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&id)?;
     let (_, meta, _) = raw_for_id(&root, &id)?;
     let crypto = meta
         .crypto
@@ -346,7 +346,7 @@ pub(crate) fn change_conversation_password(
     if password.is_empty() {
         return Err("Password cannot be empty.".into());
     }
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&id)?;
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
     require_editable(&meta)?;
     let content_key = unlocked_key(&unlocks, &id)?;
@@ -373,7 +373,7 @@ pub(crate) fn remove_conversation_encryption(
     workspace: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = workspace.root()?;
+    let root = workspace.root_for_conversation(&id)?;
     let (path, meta, _) = raw_for_id(&root, &id)?;
     require_editable(&meta)?;
     let mut conversation = load_unlocked(&root, &id, &unlocks)?;

@@ -820,7 +820,7 @@ pub(crate) fn rename_conversation(
     title: String,
     state: State<WorkspaceState>,
 ) -> Result<ConversationMeta, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let title = title.trim();
     if title.is_empty() {
         return Err("Conversation title cannot be empty.".into());
@@ -843,7 +843,7 @@ pub(crate) fn set_conversation_pinned(
     pinned: bool,
     state: State<WorkspaceState>,
 ) -> Result<ConversationMeta, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let (path, mut meta, body) = raw_for_id(&root, &id)?;
     require_editable(&meta)?;
     meta.pinned = pinned;
@@ -859,7 +859,7 @@ pub(crate) fn move_conversation_to_folder(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let folder = validate_folder_path(&folder)?
         .to_string_lossy()
         .replace('\\', "/");
@@ -1092,7 +1092,7 @@ pub(crate) fn create_conversation(
     input: NewConversation,
     state: State<WorkspaceState>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.shared_root()?;
     require_layout(&root)?;
     let timestamp = now();
     let conversation = Conversation {
@@ -1135,7 +1135,7 @@ pub(crate) fn save_conversation(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&conversation.meta.id)?;
     let (path, stored, _) = raw_for_id(&root, &conversation.meta.id)?;
     require_editable(&stored)?;
     require_matching_encryption(&stored, &conversation.meta)?;
@@ -1173,7 +1173,7 @@ pub(crate) fn append_message(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     append_with_unlock(&root, &id, input, &unlocks)
 }
 
@@ -1232,7 +1232,7 @@ pub(crate) fn set_conversation_archived(
     archived: bool,
     state: State<WorkspaceState>,
 ) -> Result<(), String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     set_archive_status_in_root(&root, &id, archived)
 }
 
@@ -1255,7 +1255,7 @@ fn apply_archive_status(meta: &mut ConversationMeta, archived: bool) {
 
 #[tauri::command]
 pub(crate) fn delete_conversation(id: String, state: State<WorkspaceState>) -> Result<(), String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let (path, _, _) = raw_for_id(&root, &id)?;
     trash::delete(path).map_err(|e| e.to_string())?;
     let assets = assets_dir(&root).join(id);
@@ -1289,7 +1289,7 @@ pub(crate) fn fork_conversation(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let (_, meta, _) = raw_for_id(&root, &id)?;
     require_editable(&meta)?;
     let parent = if meta.encrypted {
@@ -1355,7 +1355,7 @@ pub(crate) fn compact_messages(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    apply_compact(&state.root()?, &id, message_ids, summary, prompt, None, None, String::new(), None, None, &unlocks)
+    apply_compact(&state.root_for_conversation(&id)?, &id, message_ids, summary, prompt, None, None, String::new(), None, None, &unlocks)
 }
 
 pub(crate) fn compact_positions(conversation: &Conversation, message_ids: &[String]) -> Result<Vec<usize>, String> {
@@ -1467,7 +1467,7 @@ pub(crate) fn restore_compact(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let (path, meta, _) = raw_for_id(&root, &id)?;
     require_editable(&meta)?;
     let mut conversation = if meta.encrypted {
@@ -1593,7 +1593,7 @@ pub(crate) fn export_conversation(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<String, String> {
-    let root = state.root()?;
+    let root = state.root_for_conversation(&id)?;
     let (source, meta, _) = raw_for_id(&root, &id)?;
     let destination_root = PathBuf::from(directory);
     if !destination_root.is_dir() {

@@ -162,7 +162,8 @@ export function App(){
     if(taskPollHistory.current?.root!==root)setTasks([]);void poll();const interval=window.setInterval(()=>void poll(),3000);window.addEventListener("focus",poll);
     return()=>{cancelled=true;window.clearInterval(interval);window.removeEventListener("focus",poll)};
   },[settings?.workspace_root,taskRevision]);
-  const scheduledBusy=tasks.some(task=>task.last_run?.status==="running");
+  const scheduledBusy=tasks.some(task=>task.conversation_id===activeId&&task.last_run?.status==="running");
+  const allRunningIds=new Set([...runningIds,...tasks.filter(task=>task.last_run?.status==="running").map(task=>task.conversation_id)]);
   const scheduleCurrent=async()=>{
     if(!conversation||conversation.archived||conversation.encrypted||operationFor(conversation.id)||scheduledBusy)return;
     if(!conversation.default_provider||!conversation.default_model){setError("Choose a provider and model before scheduling a task.");return}
@@ -371,7 +372,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       selectedTags={selectedTags} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
       tasksView={tasksView} onTasksChange={setTasksView}
       taskList={<TaskList tasks={tasks} activeId={selectedTaskId||""} onSelect={setSelectedTaskId} onEdit={setTaskDialog} onChange={()=>setTaskRevision(value=>value+1)} onError={reportError}/>}
-      regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} runningIds={runningIds} unlockedId={unlockedId}
+      regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} runningIds={allRunningIds} unlockedId={unlockedId}
       parents={parents} allTags={allTags} onSettings={() => setSettingsOpen(true)}
       onNewFolder={() => setFolderDialogOpen(true)} onNewConversation={() => void create()}
       onSearchChange={setSearch}
@@ -389,7 +390,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     <header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}</button>{conversation?<>
       <div className={`topbar-title-group ${conversation.tags.length ? "has-tags" : ""}`}>
         <div className="topbar-title-field">
-          {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={runningIds.has(conversation.id)} onChange={e=>{taskDirty.current=true;setConversation({...conversation,title:e.target.value})}} onBlur={()=>!runningIds.has(conversation.id)&&void persist(conversation)}/>}
+          {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={allRunningIds.has(conversation.id)} onChange={e=>{taskDirty.current=true;setConversation({...conversation,title:e.target.value})}} onBlur={()=>!allRunningIds.has(conversation.id)&&void persist(conversation)}/>}
           {conversation.tags.length>0&&<span className="topbar-title-measure" aria-hidden="true">{conversation.title || " "}</span>}
         </div>
         {conversation.tags.length>0&&<div className="topbar-tags" aria-label="Conversation tags">{conversation.tags.map(tag=><span className="topbar-tag" key={tagKey(tag)} title={tag}>{tag}</span>)}</div>}
