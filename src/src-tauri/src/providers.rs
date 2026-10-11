@@ -697,6 +697,9 @@ mod tests {
         let page = serde_json::json!({"content":"long private content","total_chars":100,"next_offset":20}).to_string();
         assert_eq!(tool_result_summary("read_web_page", &page), "20 of 100 characters · more available");
         assert!(!tool_result_summary("read_web_page", &page).contains("private content"));
+        let excerpts = serde_json::json!({"selection_only":true,"returned_chars":500,"total_chars":200000,"matched_chunks":3,"content":"Private excerpt"}).to_string();
+        assert_eq!(tool_result_summary("read_web_page", &excerpts), "500 selected characters of 200000 · 3 matching chunks");
+        assert_eq!(display_tool_arguments("read_web_page", &serde_json::json!({"url":"https://example.com","query":"processor benchmark"}))["query"], "processor benchmark");
         assert_eq!(tool_result_summary("web_search", "Title\nhttps://example.com\nSnippet"), "1 web results");
         assert_eq!(tool_result_summary("write_file", &serde_json::json!({"bytes_written":5,"overwritten":true}).to_string()), "5 bytes overwritten");
         assert_eq!(tool_result_summary("delete_file", &serde_json::json!({"deleted":true}).to_string()), "File deleted");

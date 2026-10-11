@@ -77,7 +77,7 @@ pub(super) fn display_tool_arguments(name: &str, arguments: &Value) -> Value {
         "search_files" => &["query", "path", "offset", "limit"],
         "search_conversations" => &["query", "offset", "limit"],
         "web_search" => &["query"],
-        "read_web_page" => &["url", "offset", "limit"],
+        "read_web_page" => &["url", "query", "offset", "limit"],
         "run_python" => &["code"],
         _ => &[],
     };
@@ -184,6 +184,10 @@ pub(super) fn tool_result_summary(name: &str, result: &str) -> String {
             } else {
                 " · more available"
             }
+        ),
+        "read_web_page" if parsed["selection_only"] == true => format!(
+            "{} selected characters of {} · {} matching chunks",
+            number("returned_chars"), number("total_chars"), number("matched_chunks")
         ),
         "read_web_page" => format!(
             "{} of {} characters{}",

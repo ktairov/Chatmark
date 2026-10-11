@@ -16,11 +16,13 @@ use std::{
 };
 
 use crate::conversations::{Conversation, Message, MessageState};
+mod web_retrieval;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
 const MAX_WEB_RESULT_CHARS: usize = 48_000;
-const MAX_PAGE_BYTES: usize = 1_000_000;
+const MAX_SEARCH_RESPONSE_BYTES: usize = 1_000_000;
+const MAX_PAGE_BYTES: usize = 10_000_000;
 const MAX_WEB_PAGE_CHARS: usize = 32_000;
 const MAX_READ_LINES: usize = 100;
 const MAX_READ_CHARS: usize = 12_000;
@@ -115,7 +117,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("delete_file").with_description("Only for an explicitly authorized deletion: permanently delete one existing file under outputs/. Paths without outputs/ are relative to it. This is not Trash/Undo; it cannot delete folders, conversations, or other workspace/internal files. Use an exact known output path. Returns the normalized outputs/... path.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix"}},"required":["path"],"additionalProperties":false})));
     }
     if web_enabled {
-        tools.push(Tool::new("read_web_page").with_description("Read a supplied public URL or follow an absolute URL returned by web_search/a previous page. Fetches HTTP(S) HTML or plain text as Markdown with absolute links; no JavaScript, PDF decoding, private-network access, or authentication. Returns content, total_chars, and next_offset. Continue using that offset only if relevant content remains (maximum 32,000 characters per page); each call refetches the URL. Do not mistake blocked/unsupported content for an empty source.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"Character offset from a previous next_offset; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
+        tools.push(Tool::new("read_web_page").with_description("Read a public HTTP(S) URL as Markdown with absolute links. Supply query with focused search words in the page's language: short pages are returned whole; long pages use local BM25 ranking to return relevant excerpts with nearby context, source character ranges, and selection_only=true. This is lexical search, not embeddings: try alternate terms if matched_chunks is zero; excerpts are not exhaustive evidence. Fetches up to 10 MB with no persistent cache. Without query, use next_offset for sequential reading (up to 32,000 characters per call). query and nonzero offset cannot be combined. No JavaScript, PDF decoding, authentication or private-network access.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"query":{"type":"string","maxLength":600,"description":"Focused search words for the information needed, preferably in the page's language; optional"},"offset":{"type":"integer","minimum":0,"description":"Character offset for sequential reads without query; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
     }
     if web_enabled && include_web_search {
         tools.push(Tool::new("web_search").with_description("Discover public sources using Brave Search. Use a focused query and refine it with discovered terms or alternate names when coverage is incomplete; query accepts Brave operators such as site:domain and quoted phrases. Returns up to five titles, URLs, and snippets, not verified full pages or exhaustive coverage. Read promising URLs with read_web_page. query is at most 600 characters/75 words; no date, domain, freshness, or pagination arguments are supported. Requires a saved Brave API key.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
@@ -630,7 +632,7 @@ async fn web_search(query: &str, key: &str) -> Result<String, String> {
     }
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_PAGE_BYTES as u64)
+        .is_some_and(|length| length > MAX_SEARCH_RESPONSE_BYTES as u64)
     {
         return Err("Brave Search response exceeds 1 MB.".into());
     }
@@ -639,7 +641,7 @@ async fn web_search(query: &str, key: &str) -> Result<String, String> {
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|error| error.to_string())?;
-        if bytes.len() + chunk.len() > MAX_PAGE_BYTES {
+        if bytes.len() + chunk.len() > MAX_SEARCH_RESPONSE_BYTES {
             return Err("Brave Search response exceeds 1 MB.".into());
         }
         bytes.extend_from_slice(&chunk);
@@ -706,14 +708,35 @@ fn web_page_result(url: &Url, markdown: &str, offset: usize, limit: usize) -> Re
     loop {
         let content: String = characters[offset..end].iter().collect();
         let next_offset = (end < total_chars).then_some(end);
-        let result = json!({"url":url.as_str(),"offset":offset,"total_chars":total_chars,"next_offset":next_offset,"content":content}).to_string();
+        let result = json!({"url":url.as_str(),"offset":offset,"total_chars":total_chars,"returned_chars":content.chars().count(),"selection_only":false,"next_offset":next_offset,"content":content}).to_string();
         if result.chars().count() <= MAX_WEB_RESULT_CHARS { return Ok(result); }
         if end == offset { return Err("Web page metadata exceeds the output limit.".into()); }
         end = end.saturating_sub(1024).max(offset);
     }
 }
 
-async fn read_web_page(address: &str, offset: usize, limit: usize) -> Result<String, String> {
+fn page_content_result(url: &Url, markdown: &str, query: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+    let query = query.map(str::trim).filter(|query| !query.is_empty());
+    if let Some(query) = query {
+        if offset != 0 {return Err("Use query or a nonzero offset, not both.".into());}
+        if query.chars().count() > 600 {return Err("Page query exceeds 600 characters.".into());}
+        if markdown.chars().count() > limit {return web_retrieval::result(url, markdown, query, limit);}
+    }
+    web_page_result(url, markdown, offset, limit)
+}
+
+fn check_page_size(bytes: usize) -> Result<(), String> {
+    if bytes > MAX_PAGE_BYTES {Err("Web page exceeds 10 MB.".into())} else {Ok(())}
+}
+
+fn process_web_page(bytes: Vec<u8>, plain_text: bool, url: &Url, query: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+    check_page_size(bytes.len())?;
+    let text = String::from_utf8(bytes).map_err(|_| "Web page is not UTF-8.".to_string())?;
+    let markdown = if plain_text {text} else {html_to_markdown(&text, url)?};
+    page_content_result(url, &markdown, query, offset, limit)
+}
+
+async fn read_web_page(address: &str, offset: usize, limit: usize, query: Option<&str>) -> Result<String, String> {
     let mut url = Url::parse(address).map_err(|_| "Invalid URL.".to_string())?;
     for _ in 0..=3 {
         if !matches!(url.scheme(), "http" | "https")
@@ -735,7 +758,7 @@ async fn read_web_page(address: &str, offset: usize, limit: usize) -> Result<Str
             .no_proxy()
             .user_agent("Chatmark/0.1")
             .redirect(Policy::none())
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(30))
             .resolve(&host, addresses[0])
             .build()
             .map_err(|error| error.to_string())?;
@@ -770,21 +793,21 @@ async fn read_web_page(address: &str, offset: usize, limit: usize) -> Result<Str
             .content_length()
             .is_some_and(|length| length > MAX_PAGE_BYTES as u64)
         {
-            return Err("Web page exceeds 1 MB.".into());
+            return Err("Web page exceeds 10 MB.".into());
         }
         let mut stream = response.bytes_stream();
         let mut bytes = Vec::new();
         use futures_util::StreamExt;
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|error| error.to_string())?;
-            if bytes.len() + chunk.len() > MAX_PAGE_BYTES {
-                return Err("Web page exceeds 1 MB.".into());
-            }
+            check_page_size(bytes.len().saturating_add(chunk.len()))?;
             bytes.extend_from_slice(&chunk);
         }
-        let html = String::from_utf8(bytes).map_err(|_| "Web page is not UTF-8.".to_string())?;
-        let markdown = if mime.starts_with("text/plain") { html } else { html_to_markdown(&html, &url)? };
-        return web_page_result(&url, &markdown, offset, limit);
+        let plain_text = mime.starts_with("text/plain");
+        let query = query.map(str::to_owned);
+        // Large HTML parsing and ranking should not block an asynchronous runtime worker.
+        return tokio::task::spawn_blocking(move || process_web_page(bytes, plain_text, &url, query.as_deref(), offset, limit))
+            .await.map_err(|error| format!("Web page processing failed: {error}"))?;
     }
     Err("Too many redirects.".into())
 }
@@ -860,9 +883,15 @@ pub(crate) async fn execute(
         "delete_file" => delete_file(root, argument(args, "path")?),
         "web_search" => web_search(argument(args, "query")?, brave_key).await,
         "read_web_page" => {
-            let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
+            let offset = usize_argument(args, "offset", 0, 0, MAX_PAGE_BYTES)?;
             let limit = usize_argument(args, "limit", MAX_WEB_PAGE_CHARS, 1, MAX_WEB_PAGE_CHARS)?;
-            read_web_page(argument(args, "url")?, offset, limit).await
+            let query = match args.get("query") {
+                Some(Value::String(query)) => Some(query.as_str()),
+                Some(_) => return Err("query must be a string.".into()),
+                None => None,
+            };
+            if query.is_some_and(|query| query.chars().count() > 600 || offset != 0 && !query.trim().is_empty()) {return Err("Use a query of at most 600 characters without a nonzero offset.".into());}
+            read_web_page(argument(args, "url")?, offset, limit, query).await
         },
         _ => Err("Unknown tool.".into()),
     }
@@ -1204,6 +1233,48 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&search_files(root.path(), "private", "", 0, 20).unwrap()).unwrap()["total_matches"], 0);
     }
     #[test]
+    fn large_html_downloads_are_processed_without_sending_the_markup_to_the_model() {
+        let url = Url::parse("https://example.com/article").unwrap();
+        let html = format!("<html><body><script>{}</script><main><h1>Evidence</h1><p>The processor score is 98765.</p></main></body></html>", "var unused = 1;".repeat(100000));
+        assert!(html.len() > 1_000_000);
+        let result = process_web_page(html.into_bytes(), false, &url, Some("processor score"), 0, MAX_WEB_PAGE_CHARS).unwrap();
+        let value: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(value["selection_only"], false);
+        assert!(value["content"].as_str().unwrap().contains("98765"));
+        assert!(!value["content"].as_str().unwrap().contains("unused"));
+        assert!(check_page_size(10_000_000).is_ok());
+        assert!(check_page_size(10_000_001).is_err());
+        assert_eq!(MAX_SEARCH_RESPONSE_BYTES, 1_000_000);
+    }
+
+    #[test]
+    fn a_large_plain_text_page_returns_only_relevant_evidence() {
+        let url = Url::parse("https://example.com/report").unwrap();
+        let text = format!("{}\n\n# Final measurements\n\nRareprocessor score: 98765.", "Unrelated background information.\n\n".repeat(40000));
+        assert!(text.len() > 1_000_000);
+        let raw = process_web_page(text.into_bytes(), true, &url, Some("rareprocessor"), 0, MAX_WEB_PAGE_CHARS).unwrap();
+        let value: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(value["selection_only"], true);
+        assert!(value["content"].as_str().unwrap().contains("98765"));
+        assert!(value["returned_chars"].as_u64().unwrap() <= MAX_WEB_PAGE_CHARS as u64);
+        assert!(raw.chars().count() <= MAX_WEB_RESULT_CHARS);
+    }
+
+    #[test]
+    fn page_queries_select_large_text_but_keep_short_pages_and_legacy_reads() {
+        let url = Url::parse("https://example.com").unwrap();
+        let short = "A short article with all relevant details.";
+        let full: Value = serde_json::from_str(&page_content_result(&url, short, Some("details"), 0, MAX_WEB_PAGE_CHARS).unwrap()).unwrap();
+        assert_eq!(full["content"], short);assert_eq!(full["selection_only"], false);
+        let long = format!("{}\n\nRareprocessor benchmark evidence.", "Unrelated text.\n\n".repeat(3000));
+        let selected: Value = serde_json::from_str(&page_content_result(&url, &long, Some("rareprocessor"), 0, MAX_WEB_PAGE_CHARS).unwrap()).unwrap();
+        assert_eq!(selected["selection_only"], true);assert!(selected["content"].as_str().unwrap().contains("Rareprocessor"));
+        let sequential: Value = serde_json::from_str(&page_content_result(&url, &long, None, 0, MAX_WEB_PAGE_CHARS).unwrap()).unwrap();
+        assert_eq!(sequential["selection_only"], false);assert!(!sequential["next_offset"].is_null());
+        assert!(page_content_result(&url, &long, Some("benchmark"), 100, MAX_WEB_PAGE_CHARS).is_err());
+    }
+
+    #[test]
     fn blocks_local_web_addresses() {
         assert!(!public_ip("127.0.0.1".parse().unwrap()));
         assert!(!public_ip("10.0.0.1".parse().unwrap()));
@@ -1213,8 +1284,8 @@ mod tests {
     }
     #[tokio::test]
     async fn page_reader_rejects_local_and_non_http_urls() {
-        assert!(read_web_page("http://127.0.0.1/private", 0, MAX_WEB_PAGE_CHARS).await.is_err());
-        assert!(read_web_page("file:///etc/passwd", 0, MAX_WEB_PAGE_CHARS).await.is_err());
+        assert!(read_web_page("http://127.0.0.1/private", 0, MAX_WEB_PAGE_CHARS, None).await.is_err());
+        assert!(read_web_page("file:///etc/passwd", 0, MAX_WEB_PAGE_CHARS, None).await.is_err());
     }
     #[test]
     fn web_page_results_can_be_read_without_losing_content() {
@@ -1276,7 +1347,7 @@ mod tests {
         let mut full_text = String::new();
         let mut pages = 0;
         loop {
-            let result: Value = serde_json::from_str(&read_web_page(url, offset, MAX_WEB_PAGE_CHARS).await.unwrap()).unwrap();
+            let result: Value = serde_json::from_str(&read_web_page(url, offset, MAX_WEB_PAGE_CHARS, None).await.unwrap()).unwrap();
             assert_eq!(result["offset"], offset);
             full_text.push_str(result["content"].as_str().unwrap());
             pages += 1;
