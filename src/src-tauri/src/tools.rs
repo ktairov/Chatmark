@@ -17,6 +17,7 @@ use std::{
 
 use crate::conversations::{Conversation, Message, MessageState};
 mod web_retrieval;
+mod web_encoding;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
@@ -729,9 +730,10 @@ fn check_page_size(bytes: usize) -> Result<(), String> {
     if bytes > MAX_PAGE_BYTES {Err("Web page exceeds 10 MB.".into())} else {Ok(())}
 }
 
-fn process_web_page(bytes: Vec<u8>, plain_text: bool, url: &Url, query: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
+fn process_web_page(bytes: Vec<u8>, content_type: &str, url: &Url, query: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
     check_page_size(bytes.len())?;
-    let text = String::from_utf8(bytes).map_err(|_| "Web page is not UTF-8.".to_string())?;
+    let plain_text = content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/plain");
+    let text = web_encoding::decode(&bytes, content_type, plain_text)?;
     let markdown = if plain_text {text} else {html_to_markdown(&text, url)?};
     page_content_result(url, &markdown, query, offset, limit)
 }
@@ -786,7 +788,8 @@ async fn read_web_page(address: &str, offset: usize, limit: usize, query: Option
             .and_then(|value| value.to_str().ok())
             .unwrap_or("")
             .to_string();
-        if !mime.starts_with("text/html") && !mime.starts_with("text/plain") {
+        let media_type = mime.split(';').next().unwrap_or("").trim();
+        if !media_type.eq_ignore_ascii_case("text/html") && !media_type.eq_ignore_ascii_case("text/plain") {
             return Err("Only HTML and plain text pages are supported.".into());
         }
         if response
@@ -803,10 +806,9 @@ async fn read_web_page(address: &str, offset: usize, limit: usize, query: Option
             check_page_size(bytes.len().saturating_add(chunk.len()))?;
             bytes.extend_from_slice(&chunk);
         }
-        let plain_text = mime.starts_with("text/plain");
         let query = query.map(str::to_owned);
         // Large HTML parsing and ranking should not block an asynchronous runtime worker.
-        return tokio::task::spawn_blocking(move || process_web_page(bytes, plain_text, &url, query.as_deref(), offset, limit))
+        return tokio::task::spawn_blocking(move || process_web_page(bytes, &mime, &url, query.as_deref(), offset, limit))
             .await.map_err(|error| format!("Web page processing failed: {error}"))?;
     }
     Err("Too many redirects.".into())
@@ -1233,11 +1235,34 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&search_files(root.path(), "private", "", 0, 20).unwrap()).unwrap()["total_matches"], 0);
     }
     #[test]
+    fn windows_1252_html_is_decoded_before_markdown_conversion() {
+        let url = Url::parse("https://example.com/letters/index.html").unwrap();
+        let html = b"<html><head><meta http-equiv=Content-Type content=\"text/html; charset=windows-1252\"></head><body><main><h1>Shareholder Letters</h1><p>Shareholders\x92 letters \x97 archive.</p><a href='1989.html'>1989 letter</a></main></body></html>";
+        let raw = process_web_page(html.to_vec(), "text/html", &url, Some("letters"), 0, MAX_WEB_PAGE_CHARS).unwrap();
+        let result: Value = serde_json::from_str(&raw).unwrap();
+        let content = result["content"].as_str().unwrap();
+        assert!(content.contains("Shareholders\u{2019} letters \u{2014} archive."));
+        assert!(content.contains("https://example.com/letters/1989.html"));
+        assert!(!content.contains('\u{fffd}'));
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires a public web request."]
+    async fn reads_the_berkshire_shareholder_letters_index_with_its_declared_charset() {
+        let raw = read_web_page("https://www.berkshirehathaway.com/letters/letters.html", 0, MAX_WEB_PAGE_CHARS, None).await.unwrap();
+        let result: Value = serde_json::from_str(&raw).unwrap();
+        let content = result["content"].as_str().unwrap();
+        assert!(content.to_lowercase().contains("shareholder"));
+        assert!(content.contains("https://www.berkshirehathaway.com/letters/"));
+        assert!(!content.contains('\u{fffd}'));
+    }
+
+    #[test]
     fn large_html_downloads_are_processed_without_sending_the_markup_to_the_model() {
         let url = Url::parse("https://example.com/article").unwrap();
         let html = format!("<html><body><script>{}</script><main><h1>Evidence</h1><p>The processor score is 98765.</p></main></body></html>", "var unused = 1;".repeat(100000));
         assert!(html.len() > 1_000_000);
-        let result = process_web_page(html.into_bytes(), false, &url, Some("processor score"), 0, MAX_WEB_PAGE_CHARS).unwrap();
+        let result = process_web_page(html.into_bytes(), "text/html", &url, Some("processor score"), 0, MAX_WEB_PAGE_CHARS).unwrap();
         let value: Value = serde_json::from_str(&result).unwrap();
         assert_eq!(value["selection_only"], false);
         assert!(value["content"].as_str().unwrap().contains("98765"));
@@ -1252,7 +1277,7 @@ mod tests {
         let url = Url::parse("https://example.com/report").unwrap();
         let text = format!("{}\n\n# Final measurements\n\nRareprocessor score: 98765.", "Unrelated background information.\n\n".repeat(40000));
         assert!(text.len() > 1_000_000);
-        let raw = process_web_page(text.into_bytes(), true, &url, Some("rareprocessor"), 0, MAX_WEB_PAGE_CHARS).unwrap();
+        let raw = process_web_page(text.into_bytes(), "text/plain", &url, Some("rareprocessor"), 0, MAX_WEB_PAGE_CHARS).unwrap();
         let value: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(value["selection_only"], true);
         assert!(value["content"].as_str().unwrap().contains("98765"));
