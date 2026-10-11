@@ -21,6 +21,7 @@ it("shows streamed text and tools and stops the exact active run",async()=>{
   await act(async()=>root.render(<TaskDetails task={{...task,last_run:active}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
   expect(host.querySelector(".markdown")?.textContent).toBe("Partial research report");
   expect(host.textContent).toContain("Search files");
+  expect(host.querySelector(".generation-activity")?.textContent).toBe("Generating response…");
   expect(host.querySelector<HTMLButtonElement>('[aria-label="Pause"]')?.disabled).toBe(true);
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click());
   expect(api.stopTask).toHaveBeenCalledWith(task.id,run.id);
@@ -43,6 +44,17 @@ it("marks a completed unread result as seen without editing its task",async()=>{
   await act(async()=>root.render(<TaskDetails task={{...task,last_run:run,unread:true}} onEdit={vi.fn()} onChange={changed} onOpenConversation={vi.fn()}/>));
   expect(api.markTaskRead).toHaveBeenCalledWith(task.id,run.id);
   expect(changed).toHaveBeenCalled();
+});
+it("removes the activity indicator immediately when the task finishes",async()=>{
+  const active={...run,status:"running" as const,finished_at:null};
+  vi.mocked(api.taskRuns).mockResolvedValue([active]);
+  const props={onEdit:vi.fn(),onChange:vi.fn(),onOpenConversation:vi.fn()};
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:active}} {...props}/>));
+  expect(host.querySelector(".generation-activity")).not.toBeNull();
+  const history=deferred<typeof run[]>();vi.mocked(api.taskRuns).mockReturnValueOnce(history.promise);
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:run}} {...props}/>));
+  expect(host.querySelector(".generation-activity")).toBeNull();
+  await act(async()=>history.resolve([run]));
 });
 it("does not render the monitoring control marker as a report",async()=>{
   const unchanged={...run,status:"unchanged" as const};vi.mocked(api.taskRuns).mockResolvedValue([unchanged]);
