@@ -349,6 +349,9 @@ describe("asynchronous application state", () => {
     expect(sidebar.querySelector("svg")?.getAttribute("width")).toBe("18");
     expect(theme.querySelector("svg")?.getAttribute("width")).toBe("17");
     expect(theme.getAttribute("aria-label")).toBe("Switch to night mode");
+    expect(theme.classList.contains("header-icon-button")).toBe(false);
+    expect(theme.nextElementSibling).toBe(host.querySelector(".top-actions"));
+    expect(host.querySelector(".top-actions")?.firstElementChild?.getAttribute("aria-label")).toBe("Rename conversation");
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("light");
     await act(async () => theme.click());
     expect(theme.getAttribute("aria-label")).toBe("Switch to day mode");
