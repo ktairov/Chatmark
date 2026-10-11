@@ -9,6 +9,7 @@ type ConversationViewProps = {
   messages: Message[];
   messagesRef: RefObject<HTMLDivElement | null>;
   systemOpen: boolean;
+  documentActions?: ReactNode;
   compacting: boolean;
   compactSelection: string[];
   streamingMessage: Message;
@@ -38,7 +39,7 @@ type ConversationViewProps = {
 };
 
 export function ConversationView({
-  conversation, messages, messagesRef, systemOpen, compacting, compactSelection, streamingMessage, toolActivity, streamingToolMessageId, activeToolMessageId,
+  conversation, messages, messagesRef, systemOpen, documentActions, compacting, compactSelection, streamingMessage, toolActivity, streamingToolMessageId, activeToolMessageId,
   generating, editingMessage, busy, onParentClick, onToggleSystem, onSystemChange, onSystemSave,
   onEditingChange, onEditingSave, onEditingCancel, onSelectCompact, onRestoreCompact, onContinue,
   onRegenerate, onEdit, onDelete, onFork, onOpenLinkError, onOpenReference, children,
@@ -46,7 +47,10 @@ export function ConversationView({
   return <div className="conversation-pane">
     <div className="conversation-meta">
       {conversation.parent_conversation_id && <button title={`Forked at message ${conversation.forked_from_message_id || "unknown"}`} onClick={onParentClick}><GitBranch/>Parent conversation</button>}
-      <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>System prompt</button>
+      <div className="conversation-meta-row">
+        <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>System prompt</button>
+        {documentActions}
+      </div>
       {systemOpen && <textarea value={conversation.system_prompt} placeholder="Instructions applied to this conversation" readOnly={conversation.archived || busy} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && !busy && onSystemSave()}/>}
     </div>
     <div className="messages" ref={messagesRef}>

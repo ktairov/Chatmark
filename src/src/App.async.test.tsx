@@ -342,16 +342,16 @@ describe("asynchronous application state", () => {
     expect(api.readImageAttachment).toHaveBeenCalledWith("first","image-1");
     expect(host.querySelector<HTMLImageElement>(".message-image")?.src).toContain("data:image/png;base64,");
   });
-  it("shows Plainmark-sized header controls and switches day and night without saving settings", async () => {
+  it("places the unframed theme toggle on the system prompt row and switches themes without saving settings", async () => {
     await mount();
     const sidebar = host.querySelector<HTMLButtonElement>(".topbar .sidebar-toggle")!;
-    const theme = host.querySelector<HTMLButtonElement>(".topbar .theme-toggle")!;
+    const theme = host.querySelector<HTMLButtonElement>(".conversation-meta-row .theme-toggle")!;
     expect(sidebar.querySelector("svg")?.getAttribute("width")).toBe("18");
     expect(theme.querySelector("svg")?.getAttribute("width")).toBe("17");
     expect(theme.getAttribute("aria-label")).toBe("Switch to night mode");
     expect(theme.classList.contains("header-icon-button")).toBe(false);
-    expect(theme.nextElementSibling).toBe(host.querySelector(".top-actions"));
-    expect(host.querySelector(".top-actions")?.firstElementChild?.getAttribute("aria-label")).toBe("Rename conversation");
+    expect(host.querySelector(".topbar .theme-toggle")).toBeNull();
+    expect(theme.previousElementSibling?.textContent).toBe("System prompt");
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("light");
     await act(async () => theme.click());
     expect(theme.getAttribute("aria-label")).toBe("Switch to day mode");
