@@ -291,6 +291,7 @@ pub(crate) async fn generate_reply(
     let (mut operation, stop) = GenerationOperation::start(&generations, &app, conversation_id.clone())?;
     let stop_status = stop.clone();
     let response = Message {
+        task_id: None, run_id: None,
         id: uuid::Uuid::new_v4().to_string(),
         role: MessageRole::Assistant,
         content: String::new(),
@@ -448,6 +449,7 @@ pub(crate) async fn continue_reply(
         "Continue the immediately preceding assistant response with additional useful detail. Do not repeat existing text and do not add a preamble."
     };
     request.messages.push(crate::conversations::Message {
+        task_id: None, run_id: None,
         id: uuid::Uuid::new_v4().to_string(),
         role: MessageRole::User,
         content: continuation_prompt.into(),

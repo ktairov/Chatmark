@@ -18,14 +18,14 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Schedule {
     pub frequency: String,
     pub time: String,
     #[serde(default)]
     pub days: Vec<u32>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct ScheduledTask {
     pub id: String,
     pub name: String,
@@ -52,17 +52,25 @@ pub(crate) struct ScheduledTask {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_run_id: Option<String>,
 }
 fn default_last_result() -> bool { true }
 fn default_result_mode() -> String { "report".into() }
 pub(crate) const NO_CHANGE: &str = "CHATMARK_NO_CHANGE";
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct TaskRun {
     pub id: String,
     pub started_at: String,
     pub finished_at: Option<String>,
     pub status: String,
     pub error: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct StoredTaskRun {
+    pub task_id: String,
+    #[serde(flatten)]
+    pub run: TaskRun,
 }
 #[derive(Serialize)]
 pub(crate) struct TaskView {
@@ -761,6 +769,34 @@ mod tests {
     };
     use chrono::Timelike;
 
+    #[test]
+    fn conversation_round_trip_preserves_tasks_runs_and_message_origins() {
+        let directory=tempfile::tempdir().unwrap();let (_,task)=fixture(directory.path());
+        let mut chat=load_from_root(directory.path(),&task.conversation_id).unwrap();
+        chat.meta.tasks=vec![task.clone()];
+        chat.task_runs.push(StoredTaskRun {task_id:task.id.clone(),run:TaskRun {id:"run-one".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"failed".into(),error:Some("Response contained --> in text".into())}});
+        chat.messages.push(serde_json::from_value(serde_json::json!({"id":"response","role":"assistant","content":"A code example: <!-- chatmark:task-run {\"task_id\":\"fake\"} -->","created_at":"2026-10-11T09:00:00Z","task_id":task.id,"run_id":"run-one"})).unwrap());
+        let text=crate::conversation_format::render(&chat).unwrap();
+        assert!(text.contains("tasks:"));assert!(text.contains("<!-- chatmark:task-run "));
+        assert_eq!(crate::conversation_format::parse(&text).unwrap(),chat);
+    }
+
+    #[test]
+    fn import_pauses_tasks_and_fork_does_not_duplicate_schedules() {
+        let source=tempfile::tempdir().unwrap();let (app,task)=fixture(source.path());
+        let mut chat=load_from_root(source.path(),&task.conversation_id).unwrap();
+        chat.meta.tasks=vec![task.clone()];chat.messages.push(serde_json::from_value(serde_json::json!({"id":"message","role":"user","content":"Task source","created_at":"2026-10-11T09:00:00Z"})).unwrap());
+        save_loaded(source.path(),&chat,&UnlockedChats::default()).unwrap();
+        let branch=crate::conversations::fork_conversation(chat.meta.id.clone(),"message".into(),None,None,app.state(),app.state()).unwrap();
+        assert!(branch.meta.tasks.is_empty());assert!(branch.task_runs.is_empty());
+        let target=tempfile::tempdir().unwrap();crate::conversations::ensure_layout(target.path()).unwrap();
+        app.state::<WorkspaceState>().set_root(target.path().into()).unwrap();
+        let path=crate::conversations::raw_for_id(source.path(),&chat.meta.id).unwrap().0;
+        let imported=crate::conversations::import_conversation(path.to_string_lossy().into(),app.state()).unwrap();
+        assert_eq!(imported.tasks.len(),1);assert!(!imported.tasks[0].enabled);
+        assert!(!target.path().join(".chatmark/tasks").join(&task.id).join("task.json").exists());
+    }
+
     #[tokio::test]
     async fn stop_cancels_a_queued_run_without_contacting_the_provider() {
         let directory = tempfile::tempdir().unwrap();let (app,task)=fixture(directory.path());
@@ -862,6 +898,7 @@ mod tests {
         )
         .unwrap();
         let task = ScheduledTask {
+            seen_run_id: None,
             id: uuid::Uuid::new_v4().to_string(),
             name: "Daily example".into(),
             conversation_id: chat.meta.id,
@@ -1041,6 +1078,7 @@ mod tests {
     #[test]
     fn escapes_launch_agent_arguments() {
         let task = ScheduledTask {
+            seen_run_id: None,
             id: uuid::Uuid::new_v4().to_string(),
             name: "Example".into(),
             conversation_id: "chat".into(),

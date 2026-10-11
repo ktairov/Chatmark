@@ -228,6 +228,7 @@ pub(crate) fn encrypt_conversation(
     }
     let root = workspace.root_for_conversation(&id)?;
     let (path, meta, _) = raw_for_id(&root, &id)?;
+    if !meta.tasks.is_empty() {return Err("Delete scheduled tasks before encrypting this conversation.".into());}
     require_editable(&meta)?;
     let conversation = load_from_root(&root, &id)?;
     let encrypted = encrypt_new(&path, conversation, &password, &unlocks)?;
@@ -426,7 +427,9 @@ mod tests {
         crate::conversations::ensure_layout(temp.path()).unwrap();
         let path = temp.path().join("private.md");
         let conversation = Conversation {
+            task_runs: vec![],
             meta: ConversationMeta {
+                tasks: vec![],
                 chatmark_version: 1,
                 id: "secret-chat".into(),
                 title: "Visible title".into(),
@@ -447,6 +450,7 @@ mod tests {
             },
             system_prompt: "secret system".into(),
             messages: vec![Message {
+                task_id: None, run_id: None,
                 id: "m1".into(),
                 role: MessageRole::User,
                 content: "secret message".into(),

@@ -12,6 +12,7 @@ export type Message = {
   summary_edits?:{content:string;edited_at:string}[];
   inconsistent?:boolean;
   skill_ids?:string[];
+  task_id?:string|null; run_id?:string|null;
 };
 export type ConversationMeta = {
   chatmark_version:number; id:string; title:string; created_at:string; updated_at:string;
@@ -19,9 +20,11 @@ export type ConversationMeta = {
   forked_from_message_id?:string|null; default_provider?:string|null;
   default_model?:string|null; thinking_mode:string; tags:string[]; pinned:boolean;
   folder:string; attachment_count:number;
+  tasks?:ScheduledTask[];
   crypto?:{kdf:string;cipher:string;salt:string;wrap_nonce:string;wrapped_content_key:string}|null;
 };
 export type Conversation = ConversationMeta & {
+  task_runs?:(TaskRun & {task_id:string})[];
   system_prompt:string; messages:Message[];
   context:{include_system_prompt:boolean;include_summaries:boolean;excluded_message_ids:string[];skill_ids?:string[]};
 };
@@ -100,3 +103,4 @@ export function errorMessage(error:unknown):string{
   if(typeof error==="string")return error;
   return "Unexpected error";
 }
+import type { ScheduledTask, TaskRun } from "./api";

@@ -54,6 +54,10 @@ pub(crate) struct Attachment {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Message {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
     pub role: MessageRole,
     pub content: String,
     #[serde(default)]
@@ -166,6 +170,8 @@ pub(crate) struct ConversationMeta {
     pub folder: String,
     #[serde(default)]
     pub attachment_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<crate::tasks::ScheduledTask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crypto: Option<CryptoMetadata>,
 }
@@ -184,6 +190,8 @@ pub(crate) struct Conversation {
     pub messages: Vec<Message>,
     #[serde(default)]
     pub context: ContextSettings,
+    #[serde(default)]
+    pub task_runs: Vec<crate::tasks::StoredTaskRun>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -422,7 +430,7 @@ fn folder_for_path(root: &Path, path: &Path) -> String {
     parent.strip_prefix(root).map(|relative| relative.to_string_lossy().replace('\\', "/")).unwrap_or_default()
 }
 
-fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut result = vec![];
     for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -503,6 +511,7 @@ pub(crate) fn append_to_root(
     let (path, mut conversation) = find(root, id)?;
     require_editable(&conversation.meta)?;
     conversation.messages.push(Message {
+        task_id: None, run_id: None,
         id: Uuid::new_v4().to_string(),
         role: input.role,
         content: input.content,
@@ -1097,6 +1106,7 @@ pub(crate) fn create_conversation(
     let timestamp = now();
     let conversation = Conversation {
         meta: ConversationMeta {
+            tasks: vec![],
             chatmark_version: FORMAT_VERSION,
             id: Uuid::new_v4().to_string(),
             title: input
@@ -1123,6 +1133,7 @@ pub(crate) fn create_conversation(
         system_prompt: input.system_prompt.unwrap_or_default(),
         messages: vec![],
         context: ContextSettings::default(),
+        task_runs: vec![],
     };
     let path = destination_for_meta(&root, &conversation.meta, None)?;
     atomic_write(&path, &render(&conversation)?)?;
@@ -1143,6 +1154,8 @@ pub(crate) fn save_conversation(
         return Err("This conversation changed on disk. Reload it before saving your edits.".into());
     }
     conversation.meta.archived = stored.archived;
+    conversation.meta.tasks = stored.tasks.clone();
+    conversation.task_runs = if stored.encrypted {crate::crypto::load_unlocked(&root,&stored.id,&unlocks)?.task_runs} else {load_from_root(&root,&stored.id)?.task_runs};
     conversation.meta.created_at = stored.created_at;
     conversation.meta.updated_at = now();
     conversation.meta.attachment_count = conversation
@@ -1193,6 +1206,7 @@ pub(crate) fn append_with_unlock(
     }
     let mut conversation = crate::crypto::load_unlocked(root, id, unlocks)?;
     conversation.messages.push(Message {
+        task_id: None, run_id: None,
         id: Uuid::new_v4().to_string(),
         role: input.role,
         content: input.content,
@@ -1248,6 +1262,7 @@ fn set_archive_status_in_root(root: &Path, id: &str, archived: bool) -> Result<(
 }
 
 fn apply_archive_status(meta: &mut ConversationMeta, archived: bool) {
+    if archived { for task in &mut meta.tasks {task.enabled=false;} }
     meta.archived = archived;
     meta.pinned = false;
     meta.updated_at = now();
@@ -1305,6 +1320,8 @@ pub(crate) fn fork_conversation(
     let timestamp = now();
     let branch_encrypted = meta.encrypted && encrypted.unwrap_or(true);
     let mut fork = parent.clone();
+    fork.meta.tasks.clear();
+    fork.task_runs.clear();
     fork.meta.id = Uuid::new_v4().to_string();
     fork.meta.title = branch_title(&parent.messages[end].content, end + 1);
     fork.meta.created_at = timestamp.clone();
@@ -1427,6 +1444,7 @@ pub(crate) fn apply_compact(
         .div_ceil(4);
     let output_tokens = generated_tokens.unwrap_or_else(|| (summary.chars().count() as u64).div_ceil(4));
     let compact = Message {
+        task_id: None, run_id: None,
         id: Uuid::new_v4().to_string(),
         role: MessageRole::Summary,
         content: summary,
@@ -1507,7 +1525,16 @@ pub(crate) fn import_conversation(
     let root = state.root()?;
     require_layout(&root)?;
     let markdown = fs::read_to_string(&source).map_err(|e| e.to_string())?;
-    let meta = parse_meta(&markdown)?;
+    let mut meta = parse_meta(&markdown)?;
+    if meta.encrypted && !meta.tasks.is_empty() {return Err("Encrypted conversations cannot contain scheduled task definitions.".into());}
+    let existing_task_ids: HashSet<String> = files(&root)?.iter().filter_map(|file|fs::read_to_string(file).ok()).filter_map(|text|parse_meta(&text).ok()).flat_map(|meta|meta.tasks.into_iter().map(|task|task.id)).collect();
+    let mut imported_task_ids=HashSet::new();
+    for task in &mut meta.tasks {
+        Uuid::parse_str(&task.id).map_err(|_|"Invalid imported task ID.")?;
+        if existing_task_ids.contains(&task.id)||!imported_task_ids.insert(task.id.clone()) {return Err("A task with this ID already exists.".into());}
+        task.enabled=false;
+        task.conversation_id=meta.id.clone();
+    }
     if meta.id.trim().is_empty() || meta.id == "." || meta.id == ".." || meta.id.contains(['/', '\\']) {
         return Err("Imported conversation has an invalid ID.".into());
     }
@@ -1521,7 +1548,8 @@ pub(crate) fn import_conversation(
     }
     let source_path = Path::new(&source);
     let target = destination_for_meta(&root, &ConversationMeta { folder: String::new(), ..meta.clone() }, None)?;
-    atomic_write(&target, &markdown)?;
+    let (_,body)=split_frontmatter(&markdown)?;
+    atomic_write(&target, &format!("{}{}",render_frontmatter(&meta)?,body))?;
     if let Some(assets) = import_asset_directory(source_path, &meta.id) {
         copy_asset_directory(&assets, &assets_dir(&root).join(&meta.id), None)?
     }
@@ -1995,6 +2023,7 @@ mod tests {
     fn sample() -> Conversation {
         Conversation {
             meta: ConversationMeta {
+                tasks: vec![],
                 chatmark_version: FORMAT_VERSION,
                 id: "chat-1".into(),
                 title: "Project idea".into(),
@@ -2015,6 +2044,7 @@ mod tests {
             },
             system_prompt: "Be concise.".into(),
             messages: vec![Message {
+                task_id: None, run_id: None,
                 id: "msg-1".into(),
                 role: MessageRole::User,
                 content: "Hello **Markdown**.".into(),
@@ -2039,6 +2069,7 @@ mod tests {
                 skill_ids: vec![],
             }],
             context: ContextSettings::default(),
+            task_runs: vec![],
         }
     }
 
@@ -2347,6 +2378,7 @@ mod tests {
         ensure_layout(temp.path()).unwrap();
         let mut conversation = sample();
         conversation.messages.push(Message {
+            task_id: None, run_id: None,
             id: "msg-2".into(),
             role: MessageRole::Assistant,
             content: "World".into(),

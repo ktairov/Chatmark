@@ -11,6 +11,10 @@ const SYSTEM_END: &str = "<!-- /chatmark:system -->";
 #[derive(Serialize, Deserialize)]
 struct StoredMessageMeta {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run_id: Option<String>,
     role: MessageRole,
     created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -54,6 +58,7 @@ impl From<&Message> for StoredMessageMeta {
     fn from(value: &Message) -> Self {
         Self {
             id: value.id.clone(),
+            task_id: value.task_id.clone(), run_id: value.run_id.clone(),
             role: value.role.clone(),
             created_at: value.created_at.clone(),
             author: value.author.clone(),
@@ -82,6 +87,7 @@ impl StoredMessageMeta {
     fn with_content(self, content: String) -> Message {
         Message {
             id: self.id,
+            task_id: self.task_id, run_id: self.run_id,
             role: self.role,
             content,
             reasoning: self.reasoning,
@@ -116,6 +122,10 @@ pub(crate) fn render_frontmatter(meta: &ConversationMeta) -> Result<String, Stri
 
 pub(crate) fn render_body(conversation: &Conversation) -> Result<String, String> {
     let mut output = String::new();
+    for run in &conversation.task_runs {
+        let json = serde_json::to_string(run).map_err(|e|e.to_string())?.replace('<',"\\u003c").replace('>',"\\u003e");
+        output.push_str(&format!("<!-- chatmark:task-run {json} -->\n"));
+    }
     if !conversation.system_prompt.is_empty() {
         output.push_str(SYSTEM_START);
         output.push('\n');
@@ -224,6 +234,11 @@ fn message_end_line(body: &str) -> Option<(usize, usize)> {
 }
 
 pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversation, String> {
+    let prefix_end=[SYSTEM_START,"<!-- chatmark:context ",MESSAGE_START].iter().filter_map(|marker|body.find(marker)).min().unwrap_or(body.len());
+    let task_runs=body[..prefix_end].lines().filter_map(|line|line.strip_prefix("<!-- chatmark:task-run ")).map(|value| {
+        let json=value.strip_suffix(" -->").ok_or("Invalid task run marker.")?;
+        serde_json::from_str(json).map_err(|e|e.to_string())
+    }).collect::<Result<Vec<crate::tasks::StoredTaskRun>,String>>()?;
     let system_prompt = body
         .find(SYSTEM_START)
         .and_then(|start| {
@@ -255,6 +270,7 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
         remaining = &remaining[after_end..];
     }
     Ok(Conversation {
+        task_runs,
         meta,
         system_prompt,
         messages,
