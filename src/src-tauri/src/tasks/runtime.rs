@@ -58,6 +58,24 @@ pub(super) fn cleanup_run(root:&Path,id:&str,run_id:&str) -> Result<(),String> {
     for path in paths {match fs::remove_file(path) {Ok(())=>{},Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},Err(error)=>return Err(error.to_string())}}
     Ok(())
 }
+// Keep the lock inode stable while deleting only disposable execution state.
+pub(super) fn cleanup_task(root: &Path, id: &str) -> Result<(), String> {
+    let directory = task_dir(root, id)?;
+    for name in ["runtime", "progress"] {
+        let path = directory.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Err("Task runtime folders cannot be symbolic links.".into()),
+            Ok(_) => fs::remove_dir_all(&path).map_err(|error| error.to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    match fs::remove_file(directory.join("stop.json")) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
 impl ProgressRecorder {
     pub(super) fn new(root: &Path, id: &str, run_id: &str) -> Result<Self,String> {
         let path = progress_path(root,id,run_id)?;

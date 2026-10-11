@@ -539,6 +539,17 @@ pub(crate) fn delete_task(id: String, state: tauri::State<WorkspaceState>) -> Re
     let task=read_task(&root, &id)?;
     let root=state.root_for_conversation(&task.conversation_id)?;
     require_editable(&load_from_root(&root,&task.conversation_id)?.meta)?;
+    // Preserve pending final records before removing their temporary snapshots.
+    for mut run in runtime::active_records(&root, &id)? {
+        if run.finished_at.is_none() {
+            run.status = "failed".into();
+            run.finished_at = Some(Utc::now().to_rfc3339());
+            run.error = Some("The task process stopped unexpectedly; saved partial output is preserved.".into());
+            capture_progress(&root, &task, &mut run)?;
+        }
+        repository::persist_run(&root, &task, &run)?;
+    }
+    runtime::cleanup_task(&root, &id)?;
     let file = plist_path(&root, &id)?;
     if file.exists() {
         let _ = launchctl(&[
@@ -547,8 +558,7 @@ pub(crate) fn delete_task(id: String, state: tauri::State<WorkspaceState>) -> Re
         ]);
         fs::remove_file(file).map_err(|e| e.to_string())?
     }
-    repository::remove_task(&root,&task)?;
-    trash::delete(task_dir(&root, &id)?).map_err(|e| e.to_string())
+    repository::remove_task(&root,&task)
 }
 #[tauri::command]
 pub(crate) fn run_task_now(
@@ -738,6 +748,50 @@ mod tests {
         create_conversation, ensure_layout, save_conversation, NewConversation,
     };
     use chrono::Timelike;
+
+    #[test]
+    fn deleting_a_task_preserves_history_and_cleans_runtime_without_finder() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, task) = fixture(directory.path());
+        let run = TaskRun {id:"pending-run".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"completed".into(),error:None,progress:None};
+        runtime::write_active(directory.path(), &task.id, &run).unwrap();
+        let recorder = ProgressRecorder::new(directory.path(), &task.id, &run.id).unwrap();
+        recorder.event("generation-chunk", serde_json::json!({"kind":"content","delta":"Temporary progress"}));
+        let cache = task_dir(directory.path(), &task.id).unwrap();
+        fs::write(cache.join("stop.json"), "{}").unwrap();
+        delete_task(task.id.clone(), app.state()).unwrap();
+        let chat = load_from_root(directory.path(), &task.conversation_id).unwrap();
+        assert!(chat.meta.tasks.is_empty());
+        assert_eq!(chat.task_runs[0].run, run);
+        assert!(!cache.join("runtime").exists());
+        assert!(!cache.join("progress").exists());
+        assert!(!cache.join("stop.json").exists());
+        assert!(cache.join(".run.lock").exists());
+        assert!(list_tasks(app.state()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_an_active_task_keeps_its_definition() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, task) = fixture(directory.path());
+        let lock = run_lock(directory.path(), &task.id).unwrap();lock.try_lock().unwrap();
+        assert!(delete_task(task.id.clone(), app.state()).unwrap_err().contains("running"));
+        assert_eq!(read_task(directory.path(), &task.id).unwrap(), task);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_runtime_cleanup_does_not_remove_the_task_or_external_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let (app, task) = fixture(directory.path());
+        fs::create_dir_all(task_dir(directory.path(), &task.id).unwrap()).unwrap();
+        fs::write(external.path().join("keep.txt"), "External data").unwrap();
+        std::os::unix::fs::symlink(external.path(), task_dir(directory.path(), &task.id).unwrap().join("progress")).unwrap();
+        assert!(delete_task(task.id.clone(), app.state()).is_err());
+        assert_eq!(read_task(directory.path(), &task.id).unwrap(), task);
+        assert_eq!(fs::read_to_string(external.path().join("keep.txt")).unwrap(), "External data");
+    }
 
     #[test]
     fn ordinary_ui_saves_preserve_newer_task_settings_and_run_records() {
