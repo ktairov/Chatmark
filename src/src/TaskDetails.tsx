@@ -43,7 +43,7 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
         <label className="task-run-select">Run<select value={run?.id||""} onChange={event=>setSelectedRun(event.target.value)}>{runs.map(item=><option key={item.id} value={item.id}>{new Date(item.started_at).toLocaleString()} · {item.status}</option>)}</select></label>
         <div className="task-run-status" role="status">{run?.status}{run?.finished_at&&` · Finished ${new Date(run.finished_at).toLocaleString()}`}</div>
         {run?.error&&<p className="task-error" role="alert">{run.error}</p>}
-        <h2>Result</h2>{result?.content?<MarkdownContent onOpenLinkError={error=>setError(String(error))}>{result.content}</MarkdownContent>:<p>{run?.status==="running"?"Running in the background. Open the destination conversation to see saved progress.":"No response was saved for this run."}</p>}
+        <h2>Result</h2>{result?.content?<MarkdownContent onOpenLinkError={error=>setError(String(error))}>{result.content}</MarkdownContent>:<p>{run?.status==="unchanged"?"No significant changes. No messages were added to the conversation.":run?.status==="running"?"Running in the background. Open the destination conversation to see saved progress.":"No response was saved for this run."}</p>}
       </>}
     </div>
   </section>;

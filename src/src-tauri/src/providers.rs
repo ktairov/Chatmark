@@ -42,10 +42,15 @@ pub(crate) async fn generate_scheduled_reply(
     brave_key: &str,
     execution: &ExecutionContext,
     stop: watch::Receiver<bool>,
-) -> Result<Conversation, String> {
+) -> Result<bool, String> {
     let unlocks = UnlockedChats::default();
     let request = crate::tasks::execution_context(root, &conversation, task, run_id)?;
-    let prepared = chat_request(&request, root, &unlocks)?;
+    let baseline = task.include_last_result && request.messages[0].content != task.prompt;
+    let monitoring = task.result_mode == "monitor";
+    let mut prepared = chat_request(&request, root, &unlocks)?;
+    if monitoring {
+        prepared = prepared.append_message(genai::chat::ChatMessage::system(format!("This is a monitoring run. Compare findings with the previous successful result when available. If there are no significant changes and a baseline is available, reply with exactly {} and nothing else. Otherwise produce the updated report, preserving enough state to compare on the next run. Never declare no changes without performing the requested checks. A run without a baseline must produce an initial report.", crate::tasks::NO_CHANGE)));
+    }
     let response: Message = serde_json::from_value(serde_json::json!({
         "id":format!("task-{}-{run_id}-assistant", task.id),"role":"assistant","content":"",
         "created_at":chrono::Utc::now().to_rfc3339(),"author":connection.name,
@@ -56,20 +61,28 @@ pub(crate) async fn generate_scheduled_reply(
     conversation.meta.updated_at=chrono::Utc::now().to_rfc3339();
     let index = conversation.messages.len() - 1;
     let response_id = conversation.messages[index].id.clone();
-    save_loaded(root, &conversation, &unlocks)?;
+    if !monitoring {save_loaded(root, &conversation, &unlocks)?;}
     let completion = stream_completion(connection, &request, prepared, &task.model,
         StreamEnvironment { execution, event_id: &task.conversation_id, message_id: &response_id, stop,
             tools: (task.files_enabled || task.web_enabled).then_some(ToolAccess { root, brave_key,
                 files_enabled:task.files_enabled, web_enabled:task.web_enabled }) },
-        Some(StreamCheckpoint { root, conversation:&mut conversation, message_index:index, unlocks:&unlocks,
-            prefix:String::new(), reasoning_prefix:String::new() }),
+        if monitoring {None} else {Some(StreamCheckpoint { root, conversation:&mut conversation, message_index:index, unlocks:&unlocks,
+            prefix:String::new(), reasoning_prefix:String::new() })},
     ).await;
     match completion {
         Ok(completion) => {
+            if monitoring {
+                if completion.failure.is_none() && !completion.interrupted && completion.content.trim() == crate::tasks::NO_CHANGE {
+                    if !baseline {return Err("Monitoring needs an initial report before declaring no changes.".into());}
+                    return Ok(false);
+                }
+                conversation.messages[index].content = completion.content.clone();
+                conversation.messages[index].reasoning = completion.reasoning.clone();
+            }
             save_completion(root, &mut conversation, index, &completion, &unlocks)?;
             if let Some(error) = completion.failure { return Err(error); }
             if completion.interrupted { return Err("Scheduled task was stopped; its partial answer was saved.".into()); }
-            Ok(conversation)
+            Ok(true)
         },
         Err(error) => { save_failure(root, &mut conversation, index, &error, &unlocks)?; Err(error) },
     }

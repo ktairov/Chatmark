@@ -18,7 +18,11 @@ Provider credentials remain in local application settings, never in task definit
 
 Each run has a ten-minute limit. One scheduled calendar slot runs at most once; failed or interrupted runs are not automatically retried and billed again. **Run now** creates an explicit new attempt. A busy workspace skips the run instead of writing over interactive work. OS file locks release if the process dies; a journal left running is shown as interrupted on the next refresh. Saved partial messages remain intact.
 
-## Storage
+## Result modes
+
+**Report** appends every successful report. **Monitoring** produces an initial baseline, then asks the model to compare checked findings with the last successful report. An exact `CHATMARK_NO_CHANGE` response with an available baseline records an `unchanged` run without rewriting the destination or adding messages. Other responses are reports. No-change decisions are model judgments, not a guaranteed semantic diff; write the task instruction to define what counts as a significant change. No-change without a baseline is rejected. Monitoring holds streamed output until its outcome is known.
+
+## Storage layout
 
 ```text
 .chatmark/tasks/

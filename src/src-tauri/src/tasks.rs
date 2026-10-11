@@ -41,6 +41,8 @@ pub(crate) struct ScheduledTask {
     pub context_references: Vec<Attachment>,
     #[serde(default = "default_last_result")]
     pub include_last_result: bool,
+    #[serde(default = "default_result_mode")]
+    pub result_mode: String,
     pub enabled: bool,
     pub schedule: Schedule,
     #[serde(default)]
@@ -49,6 +51,8 @@ pub(crate) struct ScheduledTask {
     pub updated_at: String,
 }
 fn default_last_result() -> bool { true }
+fn default_result_mode() -> String { "report".into() }
+pub(crate) const NO_CHANGE: &str = "CHATMARK_NO_CHANGE";
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct TaskRun {
     pub id: String,
@@ -415,6 +419,7 @@ pub(crate) fn save_task(
     {
         return Err("Provide a task name and prompt (up to 60,000 bytes).".into());
     }
+    if !matches!(task.result_mode.as_str(), "report" | "monitor") { return Err("Choose Report or Monitoring.".into()); }
     let lock = run_lock(&root, &task.id)?;
     lock.try_lock()
         .map_err(|_| "This task is running. Wait before editing its schedule.")?;
@@ -574,14 +579,14 @@ async fn execute(
     let mut chat=load_from_root(root,&task.conversation_id)?;require_editable(&chat.meta)?;if chat.meta.encrypted{return Err("Encrypted conversations cannot be scheduled.".into())}
     let(connection,key)=settings::background_connection(&p.config,&task.provider_id)?;
     let message=serde_json::from_value(serde_json::json!({"id":format!("task-{}-{}-user",task.id,run.id),"role":"user","content":task.prompt,"created_at":Utc::now().to_rfc3339(),"author":format!("Scheduled task: {}",task.name),"skill_ids":task.skill_ids})).map_err(|e|e.to_string())?;
-        chat.messages.push(message);chat.meta.updated_at=Utc::now().to_rfc3339();save_loaded(root,&chat,&UnlockedChats::default())?;
+        chat.messages.push(message);chat.meta.updated_at=Utc::now().to_rfc3339();if task.result_mode != "monitor" {save_loaded(root,&chat,&UnlockedChats::default())?;}
     let execution=ExecutionContext::headless(p.resources.clone(),p.cache.clone());let(tx,rx)=tokio::sync::watch::channel(false);
     let future=crate::providers::generate_scheduled_reply(root,chat,&task,&run.id,&connection,&key,&execution,rx);tokio::pin!(future);
-    tokio::select! {result=&mut future=>result.map(|_|()),_=tokio::time::sleep(std::time::Duration::from_secs(600))=>{let _=tx.send(true);match tokio::time::timeout(std::time::Duration::from_secs(10),&mut future).await {Ok(result)=>result.map(|_|()),Err(_)=>Err("Scheduled task timed out; its partial response was saved.".into())}}}
+    tokio::select! {result=&mut future=>result,_=tokio::time::sleep(std::time::Duration::from_secs(600))=>{let _=tx.send(true);match tokio::time::timeout(std::time::Duration::from_secs(10),&mut future).await {Ok(result)=>result,Err(_)=>Err("Scheduled task timed out; its partial response was saved.".into())}}}
 }.await;
     run.finished_at = Some(Utc::now().to_rfc3339());
     match result {
-        Ok(()) => run.status = "completed".into(),
+        Ok(changed) => run.status = if changed {"completed"} else {"unchanged"}.into(),
         Err(error) => {
             run.status = if error.contains("Workspace is busy") {
                 "skipped"
@@ -770,6 +775,7 @@ mod tests {
             web_enabled: false,
             context_references: vec![],
             include_last_result: true,
+            result_mode: "report".into(),
             enabled: true,
             schedule: Schedule {
                 frequency: "daily".into(),
@@ -948,6 +954,7 @@ mod tests {
             web_enabled: false,
             context_references: vec![],
             include_last_result: true,
+            result_mode: "report".into(),
             enabled: true,
             schedule: Schedule {
                 frequency: "daily".into(),
