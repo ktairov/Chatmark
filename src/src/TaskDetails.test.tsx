@@ -21,10 +21,22 @@ it("shows streamed text and tools and stops the exact active run",async()=>{
   await act(async()=>root.render(<TaskDetails task={{...task,last_run:active}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
   expect(host.querySelector(".markdown")?.textContent).toBe("Partial research report");
   expect(host.textContent).toContain("Search files");
-  expect([...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Pause")?.disabled).toBe(true);
-  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Stop")!.click());
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Pause"]')?.disabled).toBe(true);
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop"]')!.click());
   expect(api.stopTask).toHaveBeenCalledWith(task.id,run.id);
-  expect(host.textContent).toContain("Stopping…");
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Stopping…"]')?.disabled).toBe(true);
+});
+it("uses labeled icon-only toolbar actions and status icons",async()=>{
+  const edit=vi.fn();vi.mocked(api.runTask).mockResolvedValue();vi.mocked(api.enableTask).mockResolvedValue();
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:run}} onEdit={edit} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
+  for(const label of ["Edit task","Run now","Pause"]){
+    const button=host.querySelector<HTMLButtonElement>(`.topbar button[aria-label="${label}"]`)!;
+    expect(button.textContent).toBe("");expect(button.querySelector("svg")).not.toBeNull();expect(button.title).not.toBe("");
+    await act(async()=>button.click());
+  }
+  expect(edit).toHaveBeenCalled();expect(api.runTask).toHaveBeenCalledWith(task.id);expect(api.enableTask).toHaveBeenCalledWith(task.id,false);
+  expect(host.querySelector('.topbar [aria-label="Completed"]')).not.toBeNull();
+  expect(host.querySelector('.task-run-status [aria-label="Completed"]')).not.toBeNull();
 });
 it("marks a completed unread result as seen without editing its task",async()=>{
   const changed=vi.fn();

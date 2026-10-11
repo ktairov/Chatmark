@@ -3,6 +3,8 @@ import { api, type ScheduledTask, type TaskRun, type TaskView, type TaskProgress
 import type { Conversation } from "./model";
 import { MarkdownContent } from "./MarkdownContent";
 import { ToolActivityList } from "./ToolActivityList";
+import { CalendarCheck, Pencil, Play, Pause, Square } from "lucide-react";
+import { TaskStatusIcon, taskStatus } from "./TaskStatusIcon";
 import "./scheduled-tasks.css";
 
 export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarToggle}: {
@@ -56,7 +58,12 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
     try {await execute();onChange();}catch(error){setError(String(error));}finally{setPending(false);}
   };
   return <section className="task-details" aria-label="Task details">
-    <header className="topbar">{sidebarToggle}<h1>{task.name}</h1><button disabled={running||pending} onClick={()=>onEdit(task)}>Edit task</button>{running?<button disabled={pending||stopPending} onClick={()=>void action(async()=>{await api.stopTask(task.id,task.last_run!.id);setStopPending(true);})}>{stopPending?"Stopping…":"Stop"}</button>:<button disabled={pending} onClick={()=>void action(()=>api.runTask(task.id))}>Run now</button>}<button disabled={pending||running} title={running?"Stop the active run before changing its schedule":undefined} onClick={()=>void action(()=>api.enableTask(task.id,!task.enabled))}>{task.enabled?"Pause":"Resume"}</button></header>
+    <header className="topbar">
+      {sidebarToggle}<TaskStatusIcon status={taskStatus(task)}/><h1>{task.name}</h1>
+      <button className="icon" aria-label="Edit task" title="Edit task" disabled={running||pending} onClick={()=>onEdit(task)}><Pencil aria-hidden="true"/></button>
+      {running?<button className="icon" aria-label={stopPending?"Stopping…":"Stop"} title={stopPending?"Stopping…":"Stop"} disabled={pending||stopPending} onClick={()=>void action(async()=>{await api.stopTask(task.id,task.last_run!.id);setStopPending(true);})}><Square aria-hidden="true"/></button>:<button className="icon" aria-label="Run now" title="Run now" disabled={pending} onClick={()=>void action(()=>api.runTask(task.id))}><Play aria-hidden="true"/></button>}
+      <button className="icon" aria-label={task.enabled?"Pause":"Resume"} disabled={pending||running} title={running?"Stop the active run before changing its schedule":task.enabled?"Pause schedule":"Resume schedule"} onClick={()=>void action(()=>api.enableTask(task.id,!task.enabled))}>{task.enabled?<Pause aria-hidden="true"/>:<CalendarCheck aria-hidden="true"/>}</button>
+    </header>
     <div className="task-details-body">
       <dl className="task-status"><div><dt>Schedule</dt><dd>{task.schedule.frequency} at {task.schedule.time} (local time){task.schedule.frequency==="weekly"&&` · ${task.schedule.days.map(day=>["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][day]).join(", ")}`}</dd></div><div><dt>Next run</dt><dd>{!task.enabled?"Paused":!task.scheduler_registered?"Schedule not installed":task.next_run?new Date(task.next_run).toLocaleString():"Not scheduled"}</dd></div><div><dt>Destination</dt><dd><button onClick={()=>onOpenConversation(task.conversation_id)}>{chat?.title||"Open conversation"}</button></dd></div></dl>
       <h2>Instruction</h2><p className="task-instruction">{task.prompt}</p>
@@ -64,7 +71,7 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
       <h2>Run history</h2>
       {loading?<p>Loading runs…</p>:!runs.length?<p>No runs yet.</p>:<>
         <label className="task-run-select">Run<select value={run?.id||""} onChange={event=>setSelectedRun(event.target.value)}>{runs.map(item=><option key={item.id} value={item.id}>{new Date(item.started_at).toLocaleString()} · {item.status}</option>)}</select></label>
-        <div className="task-run-status" role="status">{run?.status} · {duration}s{run?.finished_at&&` · Finished ${new Date(run.finished_at).toLocaleString()}`}</div>
+        <div className="task-run-status" role="status"><TaskStatusIcon status={run?.status||"scheduled"}/><span>{duration}s{run?.finished_at&&` · Finished ${new Date(run.finished_at).toLocaleString()}`}</span></div>
         {run?.error&&<p className="task-error" role="alert">{run.error}</p>}
         <h2>Result</h2>{run?.status==="unchanged"?<p>No significant changes. No messages were added to the conversation.</p>:result?.content||liveContent?<MarkdownContent onOpenLinkError={error=>setError(String(error))}>{running&&run?.id===task.last_run?.id?liveContent||result?.content||"":result?.content||liveContent||""}</MarkdownContent>:<p>{run?.status==="queued"?"Waiting for the conversation to become available. No provider request has been sent.":run?.status==="running"?"Waiting for model output…":"No response was saved for this run."}</p>}
         {!!scopedProgress?.tools.length&&<ToolActivityList items={scopedProgress.tools} active={running&&run?.id===task.last_run?.id}/>}
