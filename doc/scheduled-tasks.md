@@ -64,6 +64,8 @@ Optional flags: `--scheduled` (calendar-slot deduplication and enabled check), `
 
 The schedule uses the Mac's local timezone. A sleeping Mac may execute one coalesced missed calendar trigger after waking. A powered-off Mac cannot execute tasks; the user must be logged into their GUI session. Ambiguous calendar times use their first occurrence; nonexistent daylight-saving times are skipped. Registered jobs refer to an explicit app executable path: after moving/replacing the app or moving a workspace, re-save or resume the schedule. Workspace copies do not automatically install their tasks on another machine.
 
+Saving execution settings (instruction, name, model, Thinking, skills, tools or context) does not rewrite or reinstall an unchanged, loaded LaunchAgent. Registration is updated only when its calendar or launch paths change, or the job is missing/unloaded. Resuming a loaded unchanged job only enables it; edits to an already paused task do not touch launchd. macOS may still show its own background-activity notification when a job is first installed or reinstalled.
+
 ## Verification
 
 Tests use temporary workspaces and a local mock provider. They check message persistence, calendar-slot deduplication, stale-save rejection, locks, archive protection, plist escaping, and task controls without registering real LaunchAgents or accessing real providers.

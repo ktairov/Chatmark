@@ -343,28 +343,45 @@ fn launchctl(args: &[String]) -> Result<(), String> {
         ))
     }
 }
-fn register(root: &Path, task: &ScheduledTask, p: &LaunchPaths) -> Result<(), String> {
+fn sync_registration(
+    file: &Path,
+    domain: &str,
+    service: &str,
+    desired: Option<&str>,
+    previously_enabled: bool,
+    mut invoke: impl FnMut(&[String]) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(desired) = desired else {
+        if previously_enabled && file.exists() {invoke(&["disable".into(), service.into()])?;}
+        return Ok(());
+    };
+    let current = match fs::read_to_string(file) {
+        Ok(value) => Some(value),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    let unchanged = current.as_deref() == Some(desired);
+    if unchanged && invoke(&["print".into(), service.into()]).is_ok() {
+        // Resuming an installed job only clears its disabled flag; do not recreate it.
+        if !previously_enabled {invoke(&["enable".into(), service.into()])?;}
+        return Ok(());
+    }
+    fs::create_dir_all(file.parent().ok_or("Invalid calendar registration path.")?).map_err(|e| e.to_string())?;
+    let _ = invoke(&["bootout".into(), service.into()]);
+    if !unchanged {atomic_write(file, desired)?;}
+    invoke(&["enable".into(), service.into()])?;
+    invoke(&["bootstrap".into(), domain.into(), file.to_string_lossy().into_owned()])
+}
+
+fn register(root: &Path, task: &ScheduledTask, p: &LaunchPaths, previously_enabled: bool) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Err("Calendar scheduling currently supports macOS only. The run-task command can also be used with cron.".into());
     }
     let file = plist_path(root, &task.id)?;
     let domain = domain()?;
     let service = format!("{domain}/{}", label(root, &task.id));
-    if !task.enabled {
-        if file.exists() {
-            launchctl(&["disable".into(), service])?
-        }
-        return Ok(());
-    }
-    fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-    let _ = launchctl(&["bootout".into(), service.clone()]);
-    atomic_write(&file, &plist(root, task, p)?)?;
-    launchctl(&["enable".into(), service])?;
-    launchctl(&[
-        "bootstrap".into(),
-        domain,
-        file.to_string_lossy().into_owned(),
-    ])
+    let desired = if task.enabled {Some(plist(root, task, p)?)} else {None};
+    sync_registration(&file, &domain, &service, desired.as_deref(), previously_enabled, launchctl)
 }
 
 #[tauri::command]
@@ -489,10 +506,10 @@ pub(crate) fn save_task(
         .unwrap_or_else(|| Utc::now().to_rfc3339());
     task.updated_at = Utc::now().to_rfc3339();
     write_task(&root, &task)?;
-    if let Err(error) = register(&root, &task, &paths) {
+    if let Err(error) = register(&root, &task, &paths, old.as_ref().is_some_and(|old|old.enabled)) {
         if let Some(old) = old {
             write_task(&root, &old)?;
-            let _ = register(&root, &old, &paths);
+            let _ = register(&root, &old, &paths, task.enabled);
         } else {
             let _ = repository::remove_task(&root,&task);
             let _ = fs::remove_file(plist_path(&root, &task.id)?);
@@ -524,7 +541,7 @@ pub(crate) fn set_task_enabled(
     task.enabled = false;
     task.updated_at = Utc::now().to_rfc3339();
     write_task(&root, &task)?;
-    if let Err(error) = register(&root, &task, &paths) {
+    if let Err(error) = register(&root, &task, &paths, old.enabled) {
         write_task(&root, &old)?;
         return Err(error);
     }
@@ -748,6 +765,66 @@ mod tests {
         create_conversation, ensure_layout, save_conversation, NewConversation,
     };
     use chrono::Timelike;
+
+    #[test]
+    fn execution_setting_edits_do_not_reinstall_or_rewrite_the_calendar_job() {
+        let directory = tempfile::tempdir().unwrap();let (_, mut task) = fixture(directory.path());
+        let paths = LaunchPaths {exe:"/Applications/Chatmark.app/Contents/MacOS/chatmark".into(),config:"/config".into(),resources:"/resources".into(),cache:"/cache".into()};
+        let original = plist(directory.path(), &task, &paths).unwrap();
+        let file = directory.path().join("agent.plist");fs::write(&file, &original).unwrap();
+        let modified = fs::metadata(&file).unwrap().modified().unwrap();
+        task.name = "Updated task".into();task.prompt = "Find different sources".into();task.model = "new-model".into();
+        task.provider_id = "new-provider".into();task.skill_ids = vec!["research".into()];task.thinking_mode = Some("high".into());
+        task.files_enabled = true;task.web_enabled = true;task.result_mode = "monitor".into();task.include_last_result = false;
+        let desired = plist(directory.path(), &task, &paths).unwrap();assert_eq!(desired, original);
+        let mut commands = vec![];
+        sync_registration(&file, "gui/502", "gui/502/task", Some(&desired), true, |args| {commands.push(args.to_vec());Ok(())}).unwrap();
+        assert_eq!(commands, vec![vec!["print", "gui/502/task"]]);
+        assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    }
+
+    #[test]
+    fn changed_calendar_configuration_reinstalls_the_job() {
+        let directory = tempfile::tempdir().unwrap();let (_, mut task) = fixture(directory.path());
+        let mut paths = LaunchPaths {exe:"/original/chatmark".into(),config:"/config".into(),resources:"/resources".into(),cache:"/cache".into()};
+        let file = directory.path().join("agent.plist");let mut previous = plist(directory.path(), &task, &paths).unwrap();
+        for change in ["schedule", "executable", "resources"] {
+            fs::write(&file, &previous).unwrap();
+            match change {"schedule" => task.schedule.time = "10:00".into(), "executable" => paths.exe = "/updated/chatmark".into(), _ => paths.resources = "/updated/resources".into()}
+            let desired = plist(directory.path(), &task, &paths).unwrap();assert_ne!(desired, previous);
+            let mut commands = vec![];
+            sync_registration(&file, "gui/502", "gui/502/task", Some(&desired), true, |args| {commands.push(args[0].clone());Ok(())}).unwrap();
+            assert_eq!(commands, vec!["bootout", "enable", "bootstrap"]);
+            assert_eq!(fs::read_to_string(&file).unwrap(), desired);previous = desired;
+        }
+    }
+
+    #[test]
+    fn missing_or_unloaded_calendar_jobs_are_installed() {
+        for exists in [false, true] {
+            let directory = tempfile::tempdir().unwrap();let file = directory.path().join("agent.plist");
+            if exists {fs::write(&file, "desired configuration").unwrap();}
+            let mut commands = vec![];
+            sync_registration(&file, "gui/502", "gui/502/task", Some("desired configuration"), true, |args| {
+                commands.push(args[0].clone());if args[0] == "print" {Err("Service is not loaded".into())} else {Ok(())}
+            }).unwrap();
+            assert_eq!(commands, if exists {vec!["print", "bootout", "enable", "bootstrap"]} else {vec!["bootout", "enable", "bootstrap"]});
+            assert_eq!(fs::read_to_string(file).unwrap(), "desired configuration");
+        }
+    }
+
+    #[test]
+    fn resuming_a_loaded_calendar_job_only_enables_it() {
+        let directory = tempfile::tempdir().unwrap();let file = directory.path().join("agent.plist");fs::write(&file, "configuration").unwrap();
+        let mut commands = vec![];
+        sync_registration(&file, "gui/502", "gui/502/task", Some("configuration"), false, |args| {commands.push(args[0].clone());Ok(())}).unwrap();
+        assert_eq!(commands, vec!["print", "enable"]);
+        commands.clear();
+        sync_registration(&file, "gui/502", "gui/502/task", None, false, |args| {commands.push(args[0].clone());Ok(())}).unwrap();
+        assert!(commands.is_empty());
+        sync_registration(&file, "gui/502", "gui/502/task", None, true, |args| {commands.push(args[0].clone());Ok(())}).unwrap();
+        assert_eq!(commands, vec!["disable"]);
+    }
 
     #[test]
     fn deleting_a_task_preserves_history_and_cleans_runtime_without_finder() {
