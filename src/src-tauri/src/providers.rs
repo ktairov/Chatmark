@@ -44,9 +44,7 @@ pub(crate) async fn generate_scheduled_reply(
     stop: watch::Receiver<bool>,
 ) -> Result<Conversation, String> {
     let unlocks = UnlockedChats::default();
-    let mut request = conversation.clone();
-    request.meta.thinking_mode = task.thinking_mode.clone().unwrap_or_else(|| "auto".into());
-    request.context.skill_ids = task.skill_ids.clone();
+    let request = crate::tasks::execution_context(root, &conversation, task, run_id)?;
     let prepared = chat_request(&request, root, &unlocks)?;
     let response: Message = serde_json::from_value(serde_json::json!({
         "id":format!("task-{}-{run_id}-assistant", task.id),"role":"assistant","content":"",

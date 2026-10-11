@@ -14,3 +14,8 @@
 .task-status dd { margin: 0; overflow-wrap: anywhere; }
 .task-instruction { white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-run-select { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.task-context { position: relative; display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.task-context p { color: var(--muted); font-size: 12px; }
+.task-context textarea { min-height: 40px; }
+.task-reference { display: flex; align-items: center; gap: 8px; }
+.task-reference span { flex: 1; overflow-wrap: anywhere; }
