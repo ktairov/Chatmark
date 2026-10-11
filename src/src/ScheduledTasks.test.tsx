@@ -11,6 +11,13 @@ const task:ScheduledTask={id:"00000000-0000-4000-8000-000000000001",name:"Daily 
 let host:HTMLDivElement;let root:Root;
 beforeEach(()=>{vi.resetAllMocks();Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement("div");document.body.append(host);root=createRoot(host);vi.mocked(api.saveTask).mockResolvedValue();vi.mocked(api.runTask).mockResolvedValue();vi.mocked(api.enableTask).mockResolvedValue();vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","off"],status:"verified"})});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove()});
+it("preselects and saves skills inherited by a new scheduled task",async()=>{
+  const inherited={...task,skill_ids:["research"]};
+  await act(async()=>root.render(<TaskDialog initial={inherited} settings={settingsFixture} skills={[{id:"research",name:"Web Research",description:"Search and verify sources",content:""}]} onSaved={vi.fn()} onClose={vi.fn()}/>));
+  expect(host.querySelector<HTMLInputElement>(".task-skill-choices input")?.checked).toBe(true);
+  await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  expect(api.saveTask).toHaveBeenCalledWith(expect.objectContaining({skill_ids:["research"]}));
+});
 it("adds explicit task context through the reference picker and disables result carry-over",async()=>{
   const source=conversationFixture("source","Research notes");
   await act(async()=>root.render(<TaskDialog initial={task} settings={settingsFixture} conversations={[source]} onSaved={vi.fn()} onClose={vi.fn()}/>));

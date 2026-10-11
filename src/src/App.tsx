@@ -19,6 +19,7 @@ import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
 import { TaskDialog, TaskList } from "./ScheduledTasks";
 import { TaskDetails } from "./TaskDetails";
+import { scheduledTaskInstruction } from "./scheduledTaskInstruction";
 import type { ScheduledTask, TaskView } from "./api";
 import { ErrorToast } from "./ErrorToast";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
@@ -172,7 +173,7 @@ export function App(){
     if(!conversation.default_provider||!conversation.default_model){setError("Choose a provider and model before scheduling a task.");return}
     const workspace=workspaceVersion.current;
     try{const saved=await saveStored(conversation);if(workspace!==workspaceVersion.current||activeIdRef.current!==saved.id)return;taskDirty.current=false;setConversation(saved);void refreshList(workspace).catch(reportError);
-      setTaskDialog({id:crypto.randomUUID(),name:saved.title,conversation_id:saved.id,prompt:composer.trim()||[...saved.messages].reverse().find(message=>message.role==="user")?.content||"",provider_id:saved.default_provider!,model:saved.default_model!,thinking_mode:saved.thinking_mode,skill_ids:[...new Set([...(saved.context.skill_ids||[]),...nextSkillIds])],files_enabled:toolsEnabled,web_enabled:webToolsEnabled,enabled:true,schedule:{frequency:"daily",time:"09:00",days:[1,2,3,4,5]},created_at:"",updated_at:""});
+      setTaskDialog({id:crypto.randomUUID(),name:saved.title,conversation_id:saved.id,...scheduledTaskInstruction(saved,composer,nextSkillIds),provider_id:saved.default_provider!,model:saved.default_model!,thinking_mode:saved.thinking_mode,files_enabled:toolsEnabled,web_enabled:webToolsEnabled,enabled:true,schedule:{frequency:"daily",time:"09:00",days:[1,2,3,4,5]},created_at:"",updated_at:""});
     }catch(error){reportError(error)}
   };
   const refreshModels=useCallback(async(source:AppSettings|null=settings)=>{
