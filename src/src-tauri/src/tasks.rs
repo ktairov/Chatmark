@@ -1,4 +1,7 @@
 //! Calendar jobs and their journals live together in `.chatmark/tasks`.
+mod runtime;
+use runtime::ProgressRecorder;
+pub(crate) use runtime::TaskProgress;
 use crate::{
     conversations::{atomic_write, load_from_root, require_editable, save_loaded, Attachment, Conversation, MessageState},
     crypto::UnlockedChats,
@@ -68,6 +71,7 @@ pub(crate) struct TaskView {
     pub next_run: Option<String>,
     pub last_run: Option<TaskRun>,
     pub scheduler_registered: bool,
+    pub unread: bool,
 }
 
 fn task_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -183,16 +187,21 @@ fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
         if let Ok(lock) = run_lock(root, id) {
             if lock.try_lock().is_ok() {
                 run.status = "failed".into();
-                run.error=Some("The task process stopped unexpectedly. Its saved partial response is preserved.".into())
+                run.finished_at=Some(Utc::now().to_rfc3339());
+                run.error=Some("The task process stopped unexpectedly. Its saved partial response is preserved.".into());
+                if let Ok(task)=read_task(root,id) {let _=write_run(root,&task,&run);}
             }
         }
     }
     Some(run)
 }
 
-async fn wait_for_target(root: &Path, conversation_id: &str, timeout: std::time::Duration) -> Result<(File, File), String> {
+async fn wait_for_target(root: &Path, conversation_id: &str, timeout: std::time::Duration, control: Option<(&str,&str,bool)>) -> Result<(File, File), String> {
     let started = std::time::Instant::now();
     loop {
+        if let Some((id,run_id,scheduled))=control {
+            if stop_requested(root,id,run_id)? || (scheduled&&!read_task(root,id)?.enabled) {return Err("Task stopped while queued.".into());}
+        }
         {
             let workspace = task_workspace_lock(root)?;
             if workspace.try_lock_shared().is_ok() {
@@ -203,6 +212,41 @@ async fn wait_for_target(root: &Path, conversation_id: &str, timeout: std::time:
         if started.elapsed() >= timeout { return Err("Task queue timed out after waiting for its conversation; no provider request was sent.".into()); }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+}
+
+fn stop_requested(root: &Path, id: &str, run_id: &str) -> Result<bool,String> {
+    let path = task_dir(root,id)?.join("stop.json");
+    if !path.exists() {return Ok(false);}
+    if fs::symlink_metadata(&path).is_ok_and(|m|m.file_type().is_symlink()) {return Err("Task controls cannot be symbolic links.".into());}
+    Ok(serde_json::from_str::<String>(&fs::read_to_string(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())? == run_id)
+}
+
+#[tauri::command]
+pub(crate) fn stop_task_run(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<(),String> {
+    let root=state.read_root()?;
+    let runs=run_history(&root,&id)?;
+    if !runs.iter().any(|r|r.id==run_id&&matches!(r.status.as_str(),"running"|"queued")) {return Err("This run is no longer active.".into());}
+    atomic_write(&task_dir(&root,&id)?.join("stop.json"),&serde_json::to_string(&run_id).map_err(|e|e.to_string())?)
+}
+#[tauri::command]
+pub(crate) fn task_progress(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<Option<TaskProgress>,String> {
+    let root=state.read_root()?;
+    read_task(&root,&id)?;
+    runtime::read_progress(&root,&id,&run_id)
+}
+#[tauri::command]
+pub(crate) fn mark_task_read(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<(),String> {
+    let root=state.read_root()?;
+    let runs=run_history(&root,&id)?;
+    let seen=runs.iter().find(|r|r.id==run_id&&r.finished_at.is_some()).ok_or("Run not found.")?;
+    let relevant=runs.iter().find(|r|r.started_at<=seen.started_at&&matches!(r.status.as_str(),"completed"|"failed"));
+    atomic_write(&task_dir(&root,&id)?.join("seen.json"),&serde_json::to_string(&relevant.map(|r|r.id.as_str()).unwrap_or(&run_id)).map_err(|e|e.to_string())?)
+}
+fn is_unread(root:&Path,id:&str,run:Option<&TaskRun>) -> bool {
+    let relevant=run.filter(|r|matches!(r.status.as_str(),"completed"|"failed")).cloned().or_else(||run_history(root,id).ok()?.into_iter().find(|r|matches!(r.status.as_str(),"completed"|"failed")));
+    let Some(run)=relevant else {return false;};
+    let seen=task_dir(root,id).ok().and_then(|dir|fs::read_to_string(dir.join("seen.json")).ok()).and_then(|value|serde_json::from_str::<String>(&value).ok());
+    seen.as_deref()!=Some(run.id.as_str())
 }
 
 #[derive(Clone)]
@@ -358,13 +402,15 @@ pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<Task
             continue;
         }
         let task = read_task(&root, &id)?;
+        let last_run=latest_run(&root,&id);
         tasks.push(TaskView {
             next_run: task
                 .enabled
                 .then(|| calendar(&task.schedule, Local::now(), true).map(|d| d.to_rfc3339()))
                 .flatten(),
-            last_run: latest_run(&root, &id),
-            scheduler_registered: plist_path(&root, &id)?.exists(),
+            unread: is_unread(&root,&id,last_run.as_ref()),
+            last_run,
+            scheduler_registered: plist_path(&root, &id)?.exists() && launchctl(&["print".into(),format!("{}/{}",domain()?,label(&root,&id))]).is_ok(),
             task,
         })
     }
@@ -495,6 +541,8 @@ pub(crate) fn set_task_enabled(
         };
     }
     let old = task.clone();
+    let lock=run_lock(&root,&id)?;
+    lock.try_lock().map_err(|_|"Stop the active run before pausing its schedule.")?;
     let paths = launch_paths(&app)?;
     task.enabled = false;
     task.updated_at = Utc::now().to_rfc3339();
@@ -590,23 +638,33 @@ async fn execute(
     };
     write_run(root, &task, &run)?;
     let result=async {
-    let _target_locks=wait_for_target(root,&task.conversation_id,std::time::Duration::from_secs(1800)).await?;
+    let _target_locks=wait_for_target(root,&task.conversation_id,std::time::Duration::from_secs(1800),Some((id,&run.id,scheduled))).await?;
     if scheduled && !read_task(root,id)?.enabled {return Err("Task was paused while queued.".into());}
     run.status="running".into();write_run(root,&task,&run)?;
     let mut chat=load_from_root(root,&task.conversation_id)?;require_editable(&chat.meta)?;if chat.meta.encrypted{return Err("Encrypted conversations cannot be scheduled.".into())}
     let(connection,key)=settings::background_connection(&p.config,&task.provider_id)?;
     let message=serde_json::from_value(serde_json::json!({"id":format!("task-{}-{}-user",task.id,run.id),"role":"user","content":task.prompt,"created_at":Utc::now().to_rfc3339(),"author":format!("Scheduled task: {}",task.name),"skill_ids":task.skill_ids})).map_err(|e|e.to_string())?;
         chat.messages.push(message);chat.meta.updated_at=Utc::now().to_rfc3339();if task.result_mode != "monitor" {save_loaded(root,&chat,&UnlockedChats::default())?;}
-    let execution=ExecutionContext::headless(p.resources.clone(),p.cache.clone());let(tx,rx)=tokio::sync::watch::channel(false);
+    let progress=ProgressRecorder::new(root,id,&run.id)?;
+    let events=progress.clone();
+    let execution=ExecutionContext::headless_with_events(p.resources.clone(),p.cache.clone(),move |event,payload|events.event(event,payload));let(tx,rx)=tokio::sync::watch::channel(false);
     let future=crate::providers::generate_scheduled_reply(root,chat,&task,&run.id,&connection,&key,&execution,rx);tokio::pin!(future);
-    tokio::select! {result=&mut future=>result,_=tokio::time::sleep(std::time::Duration::from_secs(600))=>{let _=tx.send(true);match tokio::time::timeout(std::time::Duration::from_secs(10),&mut future).await {Ok(result)=>result,Err(_)=>Err("Scheduled task timed out; its partial response was saved.".into())}}}
+    let stopped=async {loop {if stop_requested(root,id,&run.id)? {return Ok::<(),String>(());}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};tokio::pin!(stopped);
+    let output=tokio::select! {
+        result=&mut future=>result,
+        control=&mut stopped=>{control?;let _=tx.send(true);match tokio::time::timeout(std::time::Duration::from_secs(10),&mut future).await {Ok(result)=>result,Err(_)=>Err("Task stopped; its saved partial progress is preserved.".into())}},
+        _=tokio::time::sleep(std::time::Duration::from_secs(600))=>{let _=tx.send(true);match tokio::time::timeout(std::time::Duration::from_secs(10),&mut future).await {Ok(result)=>result,Err(_)=>Err("Scheduled task timed out; its partial response was saved.".into())}}
+    };
+    progress.flush()?;
+    output
 }.await;
     run.finished_at = Some(Utc::now().to_rfc3339());
     match result {
         Ok(changed) => run.status = if changed {"completed"} else {"unchanged"}.into(),
         Err(error) => {
-            run.status = "failed".into();
-            run.error = Some(error)
+            let stopped=stop_requested(root,id,&run.id).unwrap_or(false)||error.contains("stopped while queued");
+            run.status = if stopped {"stopped"} else {"failed"}.into();
+            run.error = if stopped {None} else {Some(error)}
         }
     }
     write_run(root, &task, &run)?;
@@ -702,6 +760,35 @@ mod tests {
         create_conversation, ensure_layout, save_conversation, NewConversation,
     };
     use chrono::Timelike;
+
+    #[tokio::test]
+    async fn stop_cancels_a_queued_run_without_contacting_the_provider() {
+        let directory = tempfile::tempdir().unwrap();let (app,task)=fixture(directory.path());
+        let held=app.state::<WorkspaceState>().root_for_conversation(&task.conversation_id).unwrap();
+        let paths=LaunchPaths {exe:"/tmp/chatmark".into(),config:"/missing/config".into(),resources:"/missing/resources".into(),cache:"/missing/cache".into()};
+        let cancel=async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let run=latest_run(directory.path(),&task.id).unwrap();assert_eq!(run.status,"queued");
+            assert!(stop_task_run(task.id.clone(),"wrong-run".into(),app.state()).is_err());
+            stop_task_run(task.id.clone(),run.id.clone(),app.state()).unwrap();
+            assert!(!stop_requested(directory.path(),&task.id,"another-run").unwrap());
+        };
+        let (run,_)=tokio::join!(execute(directory.path(),&task.id,false,&paths),cancel);let run=run.unwrap();
+        assert_eq!(run.status,"stopped");assert!(run.error.is_none());
+        assert!(load_from_root(directory.path(),&task.conversation_id).unwrap().messages.is_empty());drop(held);
+    }
+
+    #[test]
+    fn unchanged_runs_do_not_hide_an_unread_report() {
+        let directory=tempfile::tempdir().unwrap();let (app,task)=fixture(directory.path());write_task(directory.path(),&task).unwrap();
+        for (id,status,date) in [("report","completed","2026-10-10T09:00:00Z"),("check","unchanged","2026-10-11T09:00:00Z")] {
+            write_run(directory.path(),&task,&TaskRun {id:id.into(),status:status.into(),started_at:date.into(),finished_at:Some(date.into()),error:None}).unwrap();
+        }
+        let last=latest_run(directory.path(),&task.id);
+        assert!(is_unread(directory.path(),&task.id,last.as_ref()));
+        mark_task_read(task.id.clone(),"check".into(),app.state()).unwrap();
+        assert!(!is_unread(directory.path(),&task.id,last.as_ref()));
+    }
 
     #[test]
     fn clean_context_uses_only_selected_sources_and_the_last_successful_task_result() {
@@ -887,7 +974,7 @@ mod tests {
         let (app, task) = fixture(directory.path());
         let guard = app.state::<WorkspaceState>();
         let _gui = guard.root().unwrap();
-        let result = wait_for_target(directory.path(), &task.conversation_id, std::time::Duration::from_millis(10)).await;
+        let result = wait_for_target(directory.path(), &task.conversation_id, std::time::Duration::from_millis(10),None).await;
         assert!(result.unwrap_err().contains("queue timed out"));
         assert!(load_from_root(directory.path(), &task.conversation_id)
             .unwrap()

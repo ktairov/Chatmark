@@ -1,0 +1,90 @@
+use super::{atomic_write, task_dir};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fs, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct TaskProgress {
+    pub run_id: String,
+    pub content: String,
+    pub reasoning: String,
+    pub tools: Vec<Value>,
+    pub started_at: String,
+    pub updated_at: String,
+}
+struct Snapshot { value: TaskProgress, flushed: Instant }
+#[derive(Clone)]
+pub(super) struct ProgressRecorder { path: PathBuf, snapshot: Arc<Mutex<Snapshot>> }
+
+fn progress_path(root: &Path, id: &str, run_id: &str) -> Result<PathBuf, String> {
+    if run_id.is_empty() || !run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("Invalid run ID.".into()); }
+    let folder = task_dir(root, id)?.join("progress");
+    if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_symlink()) { return Err("Progress folders cannot be symbolic links.".into()); }
+    Ok(folder.join(format!("{run_id}.json")))
+}
+pub(super) fn read_progress(root: &Path, id: &str, run_id: &str) -> Result<Option<TaskProgress>, String> {
+    let path = progress_path(root, id, run_id)?;
+    if !path.exists() {return Ok(None);}
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {return Err("Progress files cannot be symbolic links.".into());}
+    let value: TaskProgress = serde_json::from_str(&fs::read_to_string(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if value.run_id != run_id {return Err("Progress belongs to a different run.".into());}
+    Ok(Some(value))
+}
+impl ProgressRecorder {
+    pub(super) fn new(root: &Path, id: &str, run_id: &str) -> Result<Self,String> {
+        let path = progress_path(root,id,run_id)?;
+        fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let recorder = Self {path,snapshot:Arc::new(Mutex::new(Snapshot {value:TaskProgress {run_id:run_id.into(),content:String::new(),reasoning:String::new(),tools:vec![],started_at:now.clone(),updated_at:now},flushed:Instant::now()}))};
+        recorder.flush()?;
+        Ok(recorder)
+    }
+    pub(super) fn event(&self,event:&str,payload:Value) {
+        let Ok(mut state) = self.snapshot.lock() else {return;};
+        let first_text = state.value.content.is_empty() && state.value.reasoning.is_empty();
+        match event {
+            "generation-chunk" => {
+                let delta = payload["delta"].as_str().unwrap_or("");
+                match payload["kind"].as_str() {
+                    Some("content") => state.value.content.push_str(delta),
+                    Some("content-reset") => state.value.content = delta.into(),
+                    Some("reasoning") => state.value.reasoning.push_str(delta),
+                    _ => return,
+                }
+            },
+            "tool-activity" => {
+                if let Some(index) = state.value.tools.iter().position(|tool|tool["call_id"] == payload["call_id"]) {state.value.tools[index] = payload;}
+                else if state.value.tools.len() < 25 {state.value.tools.push(payload);}
+            },
+            _ => return,
+        }
+        state.value.updated_at = chrono::Utc::now().to_rfc3339();
+        if first_text || event == "tool-activity" || state.flushed.elapsed() >= Duration::from_millis(250) {
+            if let Ok(json) = serde_json::to_string(&state.value) {let _ = atomic_write(&self.path,&json);}
+            state.flushed = Instant::now();
+        }
+    }
+    pub(super) fn flush(&self) -> Result<(),String> {
+        let state = self.snapshot.lock().map_err(|_|"Task progress lock is unavailable.")?;
+        atomic_write(&self.path,&serde_json::to_string(&state.value).map_err(|e|e.to_string())?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn progress_preserves_partial_text_resets_and_tool_status_per_run() {
+        let temp = tempfile::tempdir().unwrap();let id = uuid::Uuid::new_v4().to_string();
+        let recorder = ProgressRecorder::new(temp.path(), &id, "run-one").unwrap();
+        recorder.event("generation-chunk",serde_json::json!({"kind":"content","delta":"Old draft"}));
+        recorder.event("generation-chunk",serde_json::json!({"kind":"content-reset","delta":"New draft"}));
+        recorder.event("tool-activity",serde_json::json!({"call_id":"call","status":"started"}));
+        recorder.event("tool-activity",serde_json::json!({"call_id":"call","status":"completed","summary":"3 results"}));
+        recorder.flush().unwrap();
+        let progress = read_progress(temp.path(), &id, "run-one").unwrap().unwrap();
+        assert_eq!(progress.content,"New draft");assert_eq!(progress.tools.len(),1);assert_eq!(progress.tools[0]["status"],"completed");
+        assert!(read_progress(temp.path(), &id, "run-two").unwrap().is_none());
+        assert!(read_progress(temp.path(), &id, "../outside").is_err());
+    }
+}

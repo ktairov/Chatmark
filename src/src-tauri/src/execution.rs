@@ -30,12 +30,17 @@ impl ExecutionContext {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn headless(python_folder: PathBuf, cache_folder: PathBuf) -> Self {
         Self {
             python_folder,
             cache_folder,
             emitter: None,
         }
+    }
+
+    pub(crate) fn headless_with_events(python_folder: PathBuf, cache_folder: PathBuf, callback: impl Fn(&str, Value) + Send + Sync + 'static) -> Self {
+        Self { python_folder, cache_folder, emitter: Some(Arc::new(callback)) }
     }
 
     pub(crate) fn emit<T: Serialize>(&self, event: &str, value: T) {

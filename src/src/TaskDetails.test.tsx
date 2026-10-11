@@ -6,13 +6,40 @@ import { TaskDetails } from "./TaskDetails";
 import { api, type TaskView } from "./api";
 import { conversationFixture, deferred } from "./test/fixtures";
 
-vi.mock("./api",()=>({api:{taskRuns:vi.fn(),load:vi.fn(),runTask:vi.fn(),enableTask:vi.fn()}}));
+vi.mock("./api",()=>({api:{taskRuns:vi.fn(),load:vi.fn(),runTask:vi.fn(),enableTask:vi.fn(),taskProgress:vi.fn(),markTaskRead:vi.fn(),stopTask:vi.fn()}}));
 vi.mock("./MarkdownContent",()=>({MarkdownContent:({children}:{children:string})=><div className="markdown">{children}</div>}));
 const task:TaskView={id:"task-one",name:"Daily research",conversation_id:"first",prompt:"Find new research",provider_id:"local",model:"test",thinking_mode:"auto",skill_ids:[],files_enabled:true,web_enabled:true,enabled:true,schedule:{frequency:"daily",time:"09:00",days:[]},created_at:"",updated_at:"",next_run:null,last_run:null,scheduler_registered:true};
 const run={id:"run-one",started_at:"2026-10-10T09:00:00Z",finished_at:"2026-10-10T09:01:00Z",status:"completed" as const,error:null};
 let host:HTMLDivElement;let root:Root;
 beforeEach(()=>{vi.resetAllMocks();Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement("div");document.body.append(host);root=createRoot(host);vi.mocked(api.taskRuns).mockResolvedValue([run]);vi.mocked(api.load).mockResolvedValue({...conversationFixture("first"),messages:[{...conversationFixture("first").messages[0],id:`task-${task.id}-${run.id}-assistant`,role:"assistant",content:"Only this task's result"}]});});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
+beforeEach(()=>{vi.mocked(api.taskProgress).mockResolvedValue(null);vi.mocked(api.markTaskRead).mockResolvedValue();vi.mocked(api.stopTask).mockResolvedValue();});
+it("shows streamed text and tools and stops the exact active run",async()=>{
+  const active={...run,status:"running" as const,finished_at:null};
+  vi.mocked(api.taskRuns).mockResolvedValue([active]);vi.mocked(api.load).mockResolvedValue({...conversationFixture("first"),messages:[]});
+  vi.mocked(api.taskProgress).mockResolvedValue({run_id:run.id,content:"Partial research report",reasoning:"",started_at:run.started_at,updated_at:run.started_at,tools:[{call_id:"call",conversation_id:"first",workspace_root:"/workspace",message_id:"message",name:"search_files",target:"research",status:"completed",summary:"3 matching files"}]});
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:active}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
+  expect(host.querySelector(".markdown")?.textContent).toBe("Partial research report");
+  expect(host.textContent).toContain("Search files");
+  expect([...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Pause")?.disabled).toBe(true);
+  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Stop")!.click());
+  expect(api.stopTask).toHaveBeenCalledWith(task.id,run.id);
+  expect(host.textContent).toContain("Stopping…");
+});
+it("marks a completed unread result as seen without editing its task",async()=>{
+  const changed=vi.fn();
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:run,unread:true}} onEdit={vi.fn()} onChange={changed} onOpenConversation={vi.fn()}/>));
+  expect(api.markTaskRead).toHaveBeenCalledWith(task.id,run.id);
+  expect(changed).toHaveBeenCalled();
+});
+it("does not render the monitoring control marker as a report",async()=>{
+  const unchanged={...run,status:"unchanged" as const};vi.mocked(api.taskRuns).mockResolvedValue([unchanged]);
+  vi.mocked(api.load).mockResolvedValue({...conversationFixture("first"),messages:[]});
+  vi.mocked(api.taskProgress).mockResolvedValue({run_id:run.id,content:"CHATMARK_NO_CHANGE",reasoning:"",tools:[],started_at:run.started_at,updated_at:run.started_at});
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:unchanged}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
+  expect(host.textContent).toContain("No significant changes");expect(host.textContent).not.toContain("CHATMARK_NO_CHANGE");
+  expect(api.markTaskRead).not.toHaveBeenCalled();
+});
 it("shows the exact run result and opens the destination only on request",async()=>{
   const open=vi.fn();await act(async()=>root.render(<TaskDetails task={task} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={open}/>));
   expect(api.taskRuns).toHaveBeenCalledWith(task.id);

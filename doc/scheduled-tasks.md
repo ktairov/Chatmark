@@ -22,6 +22,12 @@ Each execution has a ten-minute limit. A run first enters **Queued**, waiting up
 
 **Report** appends every successful report. **Monitoring** produces an initial baseline, then asks the model to compare checked findings with the last successful report. An exact `CHATMARK_NO_CHANGE` response with an available baseline records an `unchanged` run without rewriting the destination or adding messages. Other responses are reports. No-change decisions are model judgments, not a guaranteed semantic diff; write the task instruction to define what counts as a significant change. No-change without a baseline is rejected. Monitoring holds streamed output until its outcome is known.
 
+## Progress and notifications
+
+The task screen polls a run-scoped progress snapshot every second: streamed text, tool arguments/status/short results, duration and **Stop**. The runner records the first token immediately, coalesces text snapshots to 250 ms, records tool transitions immediately, and flushes the final snapshot. Stop signals one exact queued/running run without killing the app; waiting can be cancelled before a provider request, and running cancellation preserves saved partial output. Stopped runs have their own status rather than an error notification. Unexpected process death is journaled as failed on refresh; there is no automatic paid retry.
+
+New reports and failures get a persistent unread marker and an in-app notification while Chatmark is open. Opening the task marks its latest relevant result as read. Unchanged monitoring runs neither notify nor clear an earlier unread report. Native OS notifications while the app is closed are not implemented. The registration flag now checks `launchctl print`, not just the existence of a plist.
+
 ## Storage layout
 
 ```text
@@ -31,9 +37,12 @@ Each execution has a ten-minute limit. A run first enters **Queued**, waiting up
     task.json
     .run.lock
     runs/<run-id>.json
+    progress/<run-id>.json
+    stop.json
+    seen.json
 ```
 
-All task data lives here; there is no separate `task-runs` folder. Definitions contain no secrets. Journals record status, timestamps, and errors, not duplicate conversation content. The native LaunchAgent plist belongs in `~/Library/LaunchAgents/`, outside the workspace, because macOS requires this location.
+All task data lives here; there is no separate `task-runs` folder. Definitions contain no provider credentials. Run journals record status, timestamps and errors; progress snapshots also contain plaintext generated text, reasoning and tool activity for these unencrypted tasks. Treat the tasks folder as conversation data, not disposable public logs. The native LaunchAgent plist belongs in `~/Library/LaunchAgents/`, outside the workspace, because macOS requires this location.
 
 Conversation operations hold a shared workspace lock and an exclusive per-conversation lock under `.chatmark/tasks/.chat-locks/`. Folder moves/deletions and workspace-wide tag changes require the exclusive workspace lock. Reads remain available. Saving a stale UI conversation snapshot is rejected using its stored modification timestamp. Editors outside Chatmark do not honor these advisory locks; avoid editing the same conversation externally during a run.
 

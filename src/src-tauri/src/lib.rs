@@ -87,6 +87,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             tasks::list_tasks,
             tasks::task_runs,
+            tasks::task_progress,
+            tasks::stop_task_run,
+            tasks::mark_task_read,
             tasks::save_task,
             tasks::set_task_enabled,
             tasks::delete_task,

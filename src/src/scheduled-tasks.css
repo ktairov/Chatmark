@@ -23,3 +23,8 @@
 .task-execution p { margin: 0; font-size: 12px; color: var(--muted); }
 .task-skill-choices { display: grid; gap: 8px; }
 .task-execution .task-warning { color: var(--gold, var(--text-soft)); }
+.task-unread { display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--accent); }
+.toast.task-notice { color: var(--text); border-color: var(--line-strong); }
+.toast.task-notice-failed { border-color: var(--danger); }
+.task-notice span { min-width: 0; overflow-wrap: anywhere; }
+.task-notice button:not(.icon) { flex: 0 0 auto; border: 0; background: var(--field); border-radius: 6px; padding: 6px 8px; }

@@ -6,8 +6,9 @@ import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEnt
 
 export type ModelCatalog = {provider_id:string;models:string[]};
 export type ScheduledTask = {id:string;name:string;conversation_id:string;prompt:string;provider_id:string;model:string;thinking_mode:string|null;skill_ids:string[];files_enabled:boolean;web_enabled:boolean;context_references?:Attachment[];include_last_result?:boolean;result_mode?:"report"|"monitor";enabled:boolean;schedule:{frequency:"daily"|"weekly";time:string;days:number[]};created_at:string;updated_at:string};
-export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"queued"|"running"|"completed"|"failed"|"skipped"|"unchanged";error:string|null};
-export type TaskView = ScheduledTask & {next_run:string|null;last_run:TaskRun|null;scheduler_registered:boolean};
+export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"queued"|"running"|"completed"|"failed"|"skipped"|"unchanged"|"stopped";error:string|null};
+export type TaskView = ScheduledTask & {next_run:string|null;last_run:TaskRun|null;scheduler_registered:boolean;unread?:boolean};
+export type TaskProgress = {run_id:string;content:string;reasoning:string;tools:ToolActivity[];started_at:string;updated_at:string};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
@@ -20,6 +21,9 @@ export type NewMessage = { role:MessageRole;content:string;author?:string|null;p
 export const api={
   tasks:()=>invoke<TaskView[]>("list_tasks"),
   taskRuns:(id:string)=>invoke<TaskRun[]>("task_runs",{id}),
+  taskProgress:(id:string,runId:string)=>invoke<TaskProgress|null>("task_progress",{id,runId}),
+  stopTask:(id:string,runId:string)=>invoke<void>("stop_task_run",{id,runId}),
+  markTaskRead:(id:string,runId:string)=>invoke<void>("mark_task_read",{id,runId}),
   saveTask:(task:ScheduledTask)=>invoke<void>("save_task",{task}),
   enableTask:(id:string,enabled:boolean)=>invoke<void>("set_task_enabled",{id,enabled}),
   deleteTask:(id:string)=>invoke<void>("delete_task",{id}),

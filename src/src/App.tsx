@@ -69,12 +69,13 @@ export function App(){
   const [archiveView,setArchiveView]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
   const [tasksView,setTasksView]=useState(false);
   const [selectedTaskId,setSelectedTaskId]=useState<string|null>(null);
+  const [taskNotice,setTaskNotice]=useState<{id:string;name:string;failed:boolean}|null>(null);
   const [tasks,setTasks]=useState<TaskView[]>([]);
   const [taskDialog,setTaskDialog]=useState<ScheduledTask|null>(null);
   const taskDirty=useRef(false);
   const taskConversationRef=useRef(conversation);
   taskConversationRef.current=conversation;
-  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false);setSelectedTaskId(null)},[settings?.workspace_root]);
+  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false);setSelectedTaskId(null);setTaskNotice(null)},[settings?.workspace_root]);
   useEffect(()=>{taskDirty.current=false},[conversation?.id]);
   const [workspaceDialogOpen,setWorkspaceDialogOpen]=useState(false);
   const [encryptDialogOpen,setEncryptDialogOpen]=useState(false);
@@ -142,6 +143,8 @@ export function App(){
   },[]);
   const taskUpdateRef=useRef<(next:TaskView[],previous:TaskView[])=>void>(()=>{});
   taskUpdateRef.current=(next,previous)=>{
+    const notification=next.find(task=>task.last_run?.finished_at&&["completed","failed"].includes(task.last_run.status)&&previous.find(old=>old.id===task.id)?.last_run?.finished_at!==task.last_run.finished_at);
+    if(notification&&!(tasksView&&selectedTaskId===notification.id))setTaskNotice({id:notification.id,name:notification.name,failed:notification.last_run?.status==="failed"});
     const changed=next.some(task=>task.last_run?.finished_at&&previous.find(old=>old.id===task.id)?.last_run?.finished_at!==task.last_run.finished_at);
     if(!changed)return;
     const workspace=workspaceVersion.current;
@@ -440,6 +443,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         onSendActionChange={setSendAction} onSend={activateSendAction} onStop={() => void stop()}
       />}
     </ConversationView>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} skills={skills} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
+    {taskNotice&&!error&&<div className={`toast task-notice ${taskNotice.failed?"task-notice-failed":""}`} role="status"><span>{taskNotice.name}: {taskNotice.failed?"run failed":"new result"}</span><button onClick={()=>{setSelectedTaskId(taskNotice.id);setTasksView(true);setTaskNotice(null)}}>Open task</button><button className="icon" aria-label="Dismiss task notification" onClick={()=>setTaskNotice(null)}><X/></button></div>}
     {error&&<ErrorToast key={error} message={error} dismiss={()=>setError("")}/>}
     {undoSnapshot&&conversation&&undoSnapshot.id===conversation.id&&undoSnapshot.encrypted===conversation.encrypted&&!error&&<div className="toast undo-toast" role="status"><span>Conversation updated</span><button onClick={()=>void undoLastChange()}>Undo</button><button className="icon" aria-label="Dismiss" onClick={()=>setUndoSnapshot(null)}><X/></button></div>}
     {encryptDialogOpen&&<ConversationPasswordDialog mode="encrypt" submit={encryptConversation} close={()=>setEncryptDialogOpen(false)}/>}

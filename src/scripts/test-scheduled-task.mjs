@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 const exec = promisify(execFile);
 const testToolBudget = process.argv.includes("--tool-budget");
 const testMonitor = process.argv.includes("--monitor");
+const testStop = process.argv.includes("--stop");
 const binary = path.resolve(process.argv.slice(2).find(value=>!value.startsWith("--")) || "src-tauri/target/release/bundle/macos/Chatmark.app/Contents/MacOS/chatmark");
 const prompt = testToolBudget ? "Create 30 numbered text files in outputs and summarize the completed files." : "Say hello";
 const directory = await mkdtemp(path.join(tmpdir(), "chatmark-task-smoke-"));
@@ -26,6 +27,12 @@ const server = createServer(async (request, response) => {
   assert(system.includes("Timezone:"));
   assert(system.includes("UTC offset:"));
   requests++;
+  if(testStop){
+    response.writeHead(200,{"Content-Type":"text/event-stream"});
+    response.write(`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{role:"assistant",content:"Hello from the bundled CLI."},finish_reason:null}]})}\n\n`);
+    response.on("close",()=>response.destroy());
+    return;
+  }
   if(testMonitor&&requests===2){
     assert(payload.messages.some(message=>message.content?.includes("<previous-result>")));
     response.writeHead(200,{"Content-Type":"text/event-stream"});
@@ -66,8 +73,21 @@ try {
   const config = path.join(directory,"settings.json");
   await writeFile(config,JSON.stringify({workspace_root:root,providers:[{id:"mock",name:"Mock",kind:"openai_compatible",base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:"test-key",local:true}]}));
   const args = ["run-task","--workspace",root,"--task",id,"--config",config,"--scheduled"];
-  const first = JSON.parse((await exec(binary,args,{timeout:20000})).stdout);
-  assert.equal(first.status,"completed");
+  const attempt=exec(binary,args,{timeout:20000});
+  if(testStop){
+    const deadline=Date.now()+10000;let signalled=false;
+    while(Date.now()<deadline){
+      try{
+        const [file]=await readdir(path.join(taskDirectory,"progress"));
+        const progress=JSON.parse(await readFile(path.join(taskDirectory,"progress",file),"utf8"));
+        if(progress.content.includes("Hello")){await writeFile(path.join(taskDirectory,"stop.json"),JSON.stringify(progress.run_id));signalled=true;break;}
+      }catch{}
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    assert(signalled,"Streaming progress should be visible before stopping");
+  }
+  const first = JSON.parse((await attempt).stdout);
+  assert.equal(first.status,testStop?"stopped":"completed");
   if(testMonitor){
     const file=(await readdir(root)).find(file=>file.endsWith(".md"));
     const before=await readFile(path.join(root,file),"utf8");
@@ -87,6 +107,7 @@ try {
   assert(markdown.includes("Scheduled task: CLI example"));
   assert.equal((await readdir(path.join(taskDirectory,"runs"))).length,testMonitor?2:1);
   if(testMonitor)console.log("Monitoring test passed: initial report saved, unchanged run journaled, conversation unchanged byte-for-byte.");
+  if(testStop)console.log("Stop test passed: stalled stream cancelled promptly, partial output saved, no duplicate provider request.");
   console.log(testToolBudget?"Bundled CLI tool-budget test passed: 30 requested calls, 25 executions, 5 limit responses, and a completed final answer.":"Bundled CLI smoke test passed: persisted response, no duplicate calendar run, no GUI or LaunchAgent.");
 } finally {
   await new Promise(resolve=>server.close(resolve));
