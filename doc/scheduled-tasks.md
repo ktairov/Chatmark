@@ -4,7 +4,7 @@
 
 - Open an unencrypted, unarchived conversation, select its model, then choose **Schedule task…** from the conversation menu.
 - Enter a name and repeatable prompt, choose daily or weekly execution and a local time. Saving an enabled task registers a macOS user LaunchAgent.
-- **Tasks** sits beside **Archive** in the sidebar. It is a flat list, without folders. Selecting a task opens its conversation; multiple tasks can target the same conversation.
+- **Tasks** sits beside **Archive** in the sidebar. It is a flat list, without folders. Selecting a task opens its own details screen: instruction, schedule, next run, run history, and the selected run's saved response. Multiple tasks may target the same conversation without sharing selection or run history. Use **Destination** to open that conversation explicitly.
 - Task actions: **Run now**, **Schedule…**, **Pause / Resume**, **Delete task…**. Deleting a task moves its definition and journals to Trash, removes its calendar registration, and keeps the conversation.
 - The list shows the next run, running state, paused/uninstalled state, and the latest failure. Completion refreshes the conversation unless there are unsaved title/system-prompt edits or an active message edit/generation.
 

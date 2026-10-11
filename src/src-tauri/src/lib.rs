@@ -86,6 +86,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
             tasks::list_tasks,
+            tasks::task_runs,
             tasks::save_task,
             tasks::set_task_enabled,
             tasks::delete_task,

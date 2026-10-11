@@ -19,6 +19,7 @@ export type NewMessage = { role:MessageRole;content:string;author?:string|null;p
 
 export const api={
   tasks:()=>invoke<TaskView[]>("list_tasks"),
+  taskRuns:(id:string)=>invoke<TaskRun[]>("task_runs",{id}),
   saveTask:(task:ScheduledTask)=>invoke<void>("save_task",{task}),
   enableTask:(id:string,enabled:boolean)=>invoke<void>("set_task_enabled",{id,enabled}),
   deleteTask:(id:string)=>invoke<void>("delete_task",{id}),

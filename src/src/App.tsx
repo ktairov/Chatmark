@@ -18,6 +18,7 @@ import { ContextPanel } from "./ContextPanel";
 import type { SendAction } from "./SendActions";
 import { ConversationToolbox } from "./ConversationToolbox";
 import { TaskDialog, TaskList } from "./ScheduledTasks";
+import { TaskDetails } from "./TaskDetails";
 import type { ScheduledTask, TaskView } from "./api";
 import { ErrorToast } from "./ErrorToast";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
@@ -67,12 +68,13 @@ export function App(){
   const selectedTags=tagSearch===null?[]:tagSearch.map(value=>allTags.find(item=>tagKey(item.name)===tagKey(value))?.name).filter((value):value is string=>!!value);
   const [archiveView,setArchiveView]=useState(false); const [settingsOpen,setSettingsOpen]=useState(false);
   const [tasksView,setTasksView]=useState(false);
+  const [selectedTaskId,setSelectedTaskId]=useState<string|null>(null);
   const [tasks,setTasks]=useState<TaskView[]>([]);
   const [taskDialog,setTaskDialog]=useState<ScheduledTask|null>(null);
   const taskDirty=useRef(false);
   const taskConversationRef=useRef(conversation);
   taskConversationRef.current=conversation;
-  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false)},[settings?.workspace_root]);
+  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false);setSelectedTaskId(null)},[settings?.workspace_root]);
   useEffect(()=>{taskDirty.current=false},[conversation?.id]);
   const [workspaceDialogOpen,setWorkspaceDialogOpen]=useState(false);
   const [encryptDialogOpen,setEncryptDialogOpen]=useState(false);
@@ -362,12 +364,13 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const menuFolder=sidebarMenu?.kind==="folder"?folders.find(folder=>folder.path===sidebarMenu.path):undefined;
 
   const themeToggle = <button className="icon theme-toggle" type="button" title={colorMode==="dark"?"Day mode":"Night mode"} aria-label={colorMode==="dark"?"Switch to day mode":"Switch to night mode"} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button>;
+  const selectedTaskView=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
   return <main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
     {sidebarOpen && <Sidebar
       settings={settings} selectedFolder={selectedFolder} search={search} searchRef={searchRef}
       selectedTags={selectedTags} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
       tasksView={tasksView} onTasksChange={setTasksView}
-      taskList={<TaskList tasks={tasks} activeId={activeId} onSelect={id=>void select(id)} onEdit={setTaskDialog} onChange={()=>setTaskRevision(value=>value+1)} onError={reportError}/>}
+      taskList={<TaskList tasks={tasks} activeId={selectedTaskId||""} onSelect={setSelectedTaskId} onEdit={setTaskDialog} onChange={()=>setTaskRevision(value=>value+1)} onError={reportError}/>}
       regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} runningIds={runningIds} unlockedId={unlockedId}
       parents={parents} allTags={allTags} onSettings={() => setSettingsOpen(true)}
       onNewFolder={() => setFolderDialogOpen(true)} onNewConversation={() => void create()}
@@ -381,7 +384,9 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       onImportConversation={() => void importChat()}
     />}
     {sidebarOpen&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabIndex={0} onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))setSidebarWidth(clampSidebarWidth(event.clientX))}} onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId)}} onKeyDown={event=>{if(event.key==="ArrowLeft")setSidebarWidth(width=>clampSidebarWidth(width-20));if(event.key==="ArrowRight")setSidebarWidth(width=>clampSidebarWidth(width+20))}}/>}
-    <section className="content"><header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}</button>{conversation?<>
+    <section className={`content ${selectedTaskView?"show-task-details":""}`}>
+    {selectedTaskView&&<TaskDetails key={`${settings?.workspace_root}:${selectedTaskView.id}`} task={selectedTaskView} onEdit={setTaskDialog} onOpenConversation={id=>{setTasksView(false);void select(id)}} onChange={()=>setTaskRevision(value=>value+1)} sidebarToggle={<button className="icon header-icon-button" aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose/>:<PanelLeftOpen/>}</button>}/>}
+    <header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}</button>{conversation?<>
       <div className={`topbar-title-group ${conversation.tags.length ? "has-tags" : ""}`}>
         <div className="topbar-title-field">
           {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={runningIds.has(conversation.id)} onChange={e=>{taskDirty.current=true;setConversation({...conversation,title:e.target.value})}} onBlur={()=>!runningIds.has(conversation.id)&&void persist(conversation)}/>}

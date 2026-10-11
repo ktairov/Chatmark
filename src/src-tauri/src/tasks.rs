@@ -348,6 +348,28 @@ pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<Task
     Ok(tasks)
 }
 #[tauri::command]
+pub(crate) fn task_runs(id: String, state: tauri::State<WorkspaceState>) -> Result<Vec<TaskRun>, String> {
+    let root = state.read_root()?;
+    read_task(&root, &id)?;
+    let dir = task_dir(&root, &id)?.join("runs");
+    if !dir.exists() { return Ok(vec![]); }
+    if fs::symlink_metadata(&dir).map_err(|e| e.to_string())?.file_type().is_symlink() {
+        return Err("Run folders cannot be symbolic links.".into());
+    }
+    let mut runs: Vec<TaskRun> = vec![];
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().map_err(|e| e.to_string())?.is_file() || entry.path().extension().and_then(|v| v.to_str()) != Some("json") { continue; }
+        let run = serde_json::from_str(&fs::read_to_string(entry.path()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        runs.push(run);
+    }
+    runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
+    if let Some(latest) = latest_run(&root, &id) {
+        if let Some(run) = runs.iter_mut().find(|r| r.id == latest.id) { *run = latest; }
+    }
+    Ok(runs)
+}
+#[tauri::command]
 pub(crate) fn save_task(
     mut task: ScheduledTask,
     app: AppHandle,
@@ -621,6 +643,19 @@ mod tests {
         create_conversation, ensure_layout, save_conversation, NewConversation,
     };
     use chrono::Timelike;
+
+    #[test]
+    fn run_history_is_ordered_and_scoped_to_its_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let (app, task) = fixture(directory.path());
+        write_task(directory.path(), &task).unwrap();
+        for (id, time) in [("old", "2026-10-09T09:00:00Z"), ("new", "2026-10-10T09:00:00Z")] {
+            write_run(directory.path(), &task, &TaskRun { id: id.into(), started_at: time.into(), finished_at: Some(time.into()), status: "completed".into(), error: None }).unwrap();
+        }
+        let runs = task_runs(task.id.clone(), app.state()).unwrap();
+        assert_eq!(runs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["new", "old"]);
+        assert!(task_runs(uuid::Uuid::new_v4().to_string(), app.state()).is_err());
+    }
 
     fn fixture(root: &Path) -> (tauri::App<tauri::test::MockRuntime>, ScheduledTask) {
         ensure_layout(root).unwrap();
