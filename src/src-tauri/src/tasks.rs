@@ -1,6 +1,8 @@
-//! Calendar jobs and their journals live together in `.chatmark/tasks`.
+//! Definitions and completed runs live in conversations; only active state lives in `.chatmark/tasks`.
 mod runtime;
+mod repository;
 use runtime::ProgressRecorder;
+use repository::{read_task,write_task};
 pub(crate) use runtime::TaskProgress;
 use crate::{
     conversations::{atomic_write, load_from_root, require_editable, save_loaded, Attachment, Conversation, MessageState},
@@ -65,6 +67,8 @@ pub(crate) struct TaskRun {
     pub finished_at: Option<String>,
     pub status: String,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<TaskProgress>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct StoredTaskRun {
@@ -96,27 +100,6 @@ fn task_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     }
     Ok(dir)
 }
-fn read_task(root: &Path, id: &str) -> Result<ScheduledTask, String> {
-    let path = task_dir(root, id)?.join("task.json");
-    if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err("Task files cannot be symbolic links.".into());
-    }
-    let task: ScheduledTask =
-        serde_json::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    if task.id != id {
-        return Err("Task ID does not match its folder.".into());
-    }
-    Ok(task)
-}
-fn write_task(root: &Path, task: &ScheduledTask) -> Result<(), String> {
-    let dir = task_dir(root, &task.id)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    atomic_write(
-        &dir.join("task.json"),
-        &serde_json::to_string_pretty(task).map_err(|e| e.to_string())?,
-    )
-}
 fn run_lock(root: &Path, id: &str) -> Result<File, String> {
     let dir = task_dir(root, id)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -133,15 +116,18 @@ fn run_lock(root: &Path, id: &str) -> Result<File, String> {
         .map_err(|e| e.to_string())
 }
 fn write_run(root: &Path, task: &ScheduledTask, run: &TaskRun) -> Result<(), String> {
-    let dir = task_dir(root, &task.id)?.join("runs");
-    if fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err("Run folders cannot be symbolic links.".into());
-    }
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    atomic_write(
-        &dir.join(format!("{}.json", run.id)),
-        &serde_json::to_string_pretty(run).map_err(|e| e.to_string())?,
-    )
+    runtime::write_active(root,&task.id,run)?;
+    if run.finished_at.is_some() {try_flush_run(root,task,run)?;}
+    Ok(())
+}
+fn try_flush_run(root:&Path,task:&ScheduledTask,run:&TaskRun) -> Result<bool,String> {
+    let state=WorkspaceState::new(root.to_path_buf());
+    let Ok(guard)=state.root_for_conversation(&task.conversation_id) else {return Ok(false);};
+    let chat=load_from_root(&guard,&task.conversation_id)?;
+    if chat.meta.archived||chat.meta.encrypted {return Ok(false);}
+    repository::persist_run(&guard,task,run)?;
+    runtime::cleanup_run(&guard,&task.id,&run.id)?;
+    Ok(true)
 }
 fn validate_schedule(s: &Schedule) -> Result<(u32, u32), String> {
     let (h, m) = s
@@ -184,24 +170,7 @@ fn calendar(s: &Schedule, now: DateTime<Local>, future: bool) -> Option<DateTime
     }
 }
 fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
-    let dir = task_dir(root, id).ok()?.join("runs");
-    let mut runs: Vec<TaskRun> = fs::read_dir(dir)
-        .ok()?
-        .filter_map(|e| serde_json::from_str(&fs::read_to_string(e.ok()?.path()).ok()?).ok())
-        .collect();
-    runs.sort_by(|a, b| a.started_at.cmp(&b.started_at));
-    let mut run = runs.pop()?;
-    if matches!(run.status.as_str(), "running" | "queued") {
-        if let Ok(lock) = run_lock(root, id) {
-            if lock.try_lock().is_ok() {
-                run.status = "failed".into();
-                run.finished_at=Some(Utc::now().to_rfc3339());
-                run.error=Some("The task process stopped unexpectedly. Its saved partial response is preserved.".into());
-                if let Ok(task)=read_task(root,id) {let _=write_run(root,&task,&run);}
-            }
-        }
-    }
-    Some(run)
+    run_history(root,id).ok()?.into_iter().next()
 }
 
 async fn wait_for_target(root: &Path, conversation_id: &str, timeout: std::time::Duration, control: Option<(&str,&str,bool)>) -> Result<(File, File), String> {
@@ -240,7 +209,8 @@ pub(crate) fn stop_task_run(id:String,run_id:String,state:tauri::State<Workspace
 pub(crate) fn task_progress(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<Option<TaskProgress>,String> {
     let root=state.read_root()?;
     read_task(&root,&id)?;
-    runtime::read_progress(&root,&id,&run_id)
+    if let Some(progress)=runtime::read_progress(&root,&id,&run_id)? {return Ok(Some(progress));}
+    Ok(run_history(&root,&id)?.into_iter().find(|run|run.id==run_id).and_then(|run|run.progress))
 }
 #[tauri::command]
 pub(crate) fn mark_task_read(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<(),String> {
@@ -248,12 +218,17 @@ pub(crate) fn mark_task_read(id:String,run_id:String,state:tauri::State<Workspac
     let runs=run_history(&root,&id)?;
     let seen=runs.iter().find(|r|r.id==run_id&&r.finished_at.is_some()).ok_or("Run not found.")?;
     let relevant=runs.iter().find(|r|r.started_at<=seen.started_at&&matches!(r.status.as_str(),"completed"|"failed"));
-    atomic_write(&task_dir(&root,&id)?.join("seen.json"),&serde_json::to_string(&relevant.map(|r|r.id.as_str()).unwrap_or(&run_id)).map_err(|e|e.to_string())?)
+    let task=read_task(&root,&id)?;
+    let guard=state.root_for_conversation(&task.conversation_id)?;
+    let mut chat=load_from_root(&guard,&task.conversation_id)?;
+    let definition=chat.meta.tasks.iter_mut().find(|stored|stored.id==id).ok_or("Task not found.")?;
+    definition.seen_run_id=Some(relevant.map(|r|r.id.clone()).unwrap_or(run_id));
+    save_loaded(&guard,&chat,&UnlockedChats::default())
 }
 fn is_unread(root:&Path,id:&str,run:Option<&TaskRun>) -> bool {
     let relevant=run.filter(|r|matches!(r.status.as_str(),"completed"|"failed")).cloned().or_else(||run_history(root,id).ok()?.into_iter().find(|r|matches!(r.status.as_str(),"completed"|"failed")));
     let Some(run)=relevant else {return false;};
-    let seen=task_dir(root,id).ok().and_then(|dir|fs::read_to_string(dir.join("seen.json")).ok()).and_then(|value|serde_json::from_str::<String>(&value).ok());
+    let seen=read_task(root,id).ok().and_then(|task|task.seen_run_id);
     seen.as_deref()!=Some(run.id.as_str())
 }
 
@@ -395,21 +370,10 @@ fn register(root: &Path, task: &ScheduledTask, p: &LaunchPaths) -> Result<(), St
 #[tauri::command]
 pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<TaskView>, String> {
     let root = state.read_root()?;
-    let dir = root.join(".chatmark/tasks");
-    if !dir.exists() {
-        return Ok(vec![]);
-    }
     let mut tasks = vec![];
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let id = entry.file_name().to_string_lossy().into_owned();
-        if uuid::Uuid::parse_str(&id).is_err() {
-            continue;
-        }
-        if !task_dir(&root, &id)?.join("task.json").exists() {
-            continue;
-        }
-        let task = read_task(&root, &id)?;
+    for task in repository::definitions(&root)? {
+        let id=task.id.clone();
+        if crate::conversations::raw_for_id(&root,&task.conversation_id)?.1.archived {continue;}
         let last_run=latest_run(&root,&id);
         tasks.push(TaskView {
             next_run: task
@@ -431,24 +395,28 @@ pub(crate) fn task_runs(id: String, state: tauri::State<WorkspaceState>) -> Resu
     run_history(&root, &id)
 }
 fn run_history(root: &Path, id: &str) -> Result<Vec<TaskRun>, String> {
-    read_task(&root, &id)?;
-    let dir = task_dir(&root, &id)?.join("runs");
-    if !dir.exists() { return Ok(vec![]); }
-    if fs::symlink_metadata(&dir).map_err(|e| e.to_string())?.file_type().is_symlink() {
-        return Err("Run folders cannot be symbolic links.".into());
+    let task=read_task(root,id)?;
+    let idle=run_lock(root,id)?;let is_idle=idle.try_lock().is_ok();
+    let mut runs=runtime::active_records(root,id)?;
+    for run in &mut runs {
+        if is_idle&&run.finished_at.is_none() {
+            run.status="failed".into();run.finished_at=Some(Utc::now().to_rfc3339());run.error=Some("The task process stopped unexpectedly; saved partial output is preserved.".into());
+            capture_progress(root,&task,run)?;runtime::write_active(root,id,run)?;
+        }
+        if run.finished_at.is_some() {try_flush_run(root,&task,run)?;}
     }
-    let mut runs: Vec<TaskRun> = vec![];
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if !entry.file_type().map_err(|e| e.to_string())?.is_file() || entry.path().extension().and_then(|v| v.to_str()) != Some("json") { continue; }
-        let run = serde_json::from_str(&fs::read_to_string(entry.path()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        runs.push(run);
-    }
+    for stored in repository::stored_runs(root,&task)? {runs.retain(|run|run.id!=stored.id);runs.push(stored);}
     runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
-    if let Some(latest) = latest_run(&root, &id) {
-        if let Some(run) = runs.iter_mut().find(|r| r.id == latest.id) { *run = latest; }
-    }
     Ok(runs)
+}
+
+fn capture_progress(root:&Path,task:&ScheduledTask,run:&mut TaskRun) -> Result<(),String> {
+    if let Some(mut progress)=runtime::read_progress(root,&task.id,&run.id)? {
+        let has_response=load_from_root(root,&task.conversation_id)?.messages.iter().any(|message|message.task_id.as_deref()==Some(task.id.as_str())&&message.run_id.as_deref()==Some(run.id.as_str())&&!message.content.is_empty());
+        if has_response||matches!(run.status.as_str(),"completed"|"unchanged") {progress.content.clear();progress.reasoning.clear();}
+        run.progress=Some(progress);
+    }
+    Ok(())
 }
 
 pub(crate) fn execution_context(root: &Path, chat: &Conversation, task: &ScheduledTask, run_id: &str) -> Result<Conversation, String> {
@@ -479,7 +447,7 @@ pub(crate) fn save_task(
     app: AppHandle,
     state: tauri::State<WorkspaceState>,
 ) -> Result<(), String> {
-    let root = state.read_root()?;
+    let root = state.root_for_conversation(&task.conversation_id)?;
     validate_schedule(&task.schedule)?;
     if task.name.trim().is_empty()
         || task.prompt.trim().is_empty()
@@ -526,7 +494,7 @@ pub(crate) fn save_task(
             write_task(&root, &old)?;
             let _ = register(&root, &old, &paths);
         } else {
-            let _ = fs::remove_file(task_dir(&root, &task.id)?.join("task.json"));
+            let _ = repository::remove_task(&root,&task);
             let _ = fs::remove_file(plist_path(&root, &task.id)?);
         }
         return Err(error);
@@ -551,6 +519,7 @@ pub(crate) fn set_task_enabled(
     let old = task.clone();
     let lock=run_lock(&root,&id)?;
     lock.try_lock().map_err(|_|"Stop the active run before pausing its schedule.")?;
+    let root=state.root_for_conversation(&task.conversation_id)?;
     let paths = launch_paths(&app)?;
     task.enabled = false;
     task.updated_at = Utc::now().to_rfc3339();
@@ -567,7 +536,9 @@ pub(crate) fn delete_task(id: String, state: tauri::State<WorkspaceState>) -> Re
     let lock = run_lock(&root, &id)?;
     lock.try_lock()
         .map_err(|_| "This task is running. Wait before deleting it.")?;
-    read_task(&root, &id)?;
+    let task=read_task(&root, &id)?;
+    let root=state.root_for_conversation(&task.conversation_id)?;
+    require_editable(&load_from_root(&root,&task.conversation_id)?.meta)?;
     let file = plist_path(&root, &id)?;
     if file.exists() {
         let _ = launchctl(&[
@@ -576,6 +547,7 @@ pub(crate) fn delete_task(id: String, state: tauri::State<WorkspaceState>) -> Re
         ]);
         fs::remove_file(file).map_err(|e| e.to_string())?
     }
+    repository::remove_task(&root,&task)?;
     trash::delete(task_dir(&root, &id)?).map_err(|e| e.to_string())
 }
 #[tauri::command]
@@ -613,6 +585,13 @@ async fn execute(
     if scheduled && !task.enabled {
         return Err("Task is paused.".into());
     }
+    // Owning the task lock means any unfinished runtime records belong to a crashed predecessor.
+    for mut orphan in runtime::active_records(root,id)? {
+        if orphan.finished_at.is_none() {
+            orphan.status="failed".into();orphan.finished_at=Some(Utc::now().to_rfc3339());orphan.error=Some("Previous process stopped; retry explicitly with Run now.".into());
+            capture_progress(root,&task,&mut orphan)?;write_run(root,&task,&orphan)?;
+        }
+    }
     let run_id = if scheduled {
         calendar(&task.schedule, Local::now(), false)
             .ok_or("No calendar slot.")?
@@ -621,37 +600,24 @@ async fn execute(
     } else {
         uuid::Uuid::new_v4().to_string()
     };
-    let run_path = task_dir(root, id)?
-        .join("runs")
-        .join(format!("{run_id}.json"));
-    if run_path.exists() {
-        let mut run: TaskRun =
-            serde_json::from_str(&fs::read_to_string(run_path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-        if matches!(run.status.as_str(), "running" | "queued") {
-            run.status = "failed".into();
-            run.finished_at = Some(Utc::now().to_rfc3339());
-            run.error =
-                Some("Previous run stopped unexpectedly. Run now to retry explicitly.".into());
-            write_run(root, &task, &run)?;
-        }
-        return Ok(run);
-    }
+    if let Some(run)=run_history(root,id)?.into_iter().find(|run|run.id==run_id) {return Ok(run);}
     let mut run = TaskRun {
         id: run_id,
         started_at: Utc::now().to_rfc3339(),
         finished_at: None,
         status: "queued".into(),
         error: None,
+        progress: None,
     };
     write_run(root, &task, &run)?;
+    let mut target_locks=None;
     let result=async {
-    let _target_locks=wait_for_target(root,&task.conversation_id,std::time::Duration::from_secs(1800),Some((id,&run.id,scheduled))).await?;
+    target_locks=Some(wait_for_target(root,&task.conversation_id,std::time::Duration::from_secs(1800),Some((id,&run.id,scheduled))).await?);
     if scheduled && !read_task(root,id)?.enabled {return Err("Task was paused while queued.".into());}
     run.status="running".into();write_run(root,&task,&run)?;
     let mut chat=load_from_root(root,&task.conversation_id)?;require_editable(&chat.meta)?;if chat.meta.encrypted{return Err("Encrypted conversations cannot be scheduled.".into())}
     let(connection,key)=settings::background_connection(&p.config,&task.provider_id)?;
-    let message=serde_json::from_value(serde_json::json!({"id":format!("task-{}-{}-user",task.id,run.id),"role":"user","content":task.prompt,"created_at":Utc::now().to_rfc3339(),"author":format!("Scheduled task: {}",task.name),"skill_ids":task.skill_ids})).map_err(|e|e.to_string())?;
+    let message=serde_json::from_value(serde_json::json!({"id":format!("task-{}-{}-user",task.id,run.id),"role":"user","content":task.prompt,"created_at":Utc::now().to_rfc3339(),"author":format!("Scheduled task: {}",task.name),"skill_ids":task.skill_ids,"task_id":task.id,"run_id":run.id})).map_err(|e|e.to_string())?;
         chat.messages.push(message);chat.meta.updated_at=Utc::now().to_rfc3339();if task.result_mode != "monitor" {save_loaded(root,&chat,&UnlockedChats::default())?;}
     let progress=ProgressRecorder::new(root,id,&run.id)?;
     let events=progress.clone();
@@ -675,7 +641,11 @@ async fn execute(
             run.error = if stopped {None} else {Some(error)}
         }
     }
-    write_run(root, &task, &run)?;
+    capture_progress(root,&task,&mut run)?;
+    runtime::write_active(root,id,&run)?;
+    if target_locks.is_some() && load_from_root(root,&task.conversation_id).is_ok_and(|chat|!chat.meta.archived&&!chat.meta.encrypted) {
+        repository::persist_run(root,&task,&run)?;runtime::cleanup_run(root,id,&run.id)?;
+    } else {try_flush_run(root,&task,&run)?;}
     Ok(run)
 }
 
@@ -770,11 +740,52 @@ mod tests {
     use chrono::Timelike;
 
     #[test]
+    fn ordinary_ui_saves_preserve_newer_task_settings_and_run_records() {
+        let directory=tempfile::tempdir().unwrap();let (app,mut task)=fixture(directory.path());
+        let mut snapshot=load_from_root(directory.path(),&task.conversation_id).unwrap();
+        task.prompt="Updated task instruction".into();write_task(directory.path(),&task).unwrap();
+        let run=TaskRun {id:"service-run".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"unchanged".into(),error:None,progress:None};
+        write_run(directory.path(),&task,&run).unwrap();
+        snapshot.meta.title="Updated conversation title".into();
+        let saved=save_conversation(snapshot,app.state(),app.state()).unwrap();
+        assert_eq!(saved.meta.tasks,vec![task]);assert_eq!(saved.task_runs[0].run,run);
+        assert_eq!(saved.meta.title,"Updated conversation title");
+    }
+
+    #[test]
+    fn definitions_and_history_survive_removing_the_runtime_cache() {
+        let directory=tempfile::tempdir().unwrap();let (app,task)=fixture(directory.path());
+        let run=TaskRun {id:"completed-run".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"completed".into(),error:None,progress:None};
+        write_run(directory.path(),&task,&run).unwrap();
+        let cache=task_dir(directory.path(),&task.id).unwrap();
+        if cache.exists() {fs::remove_dir_all(cache).unwrap();}
+        assert_eq!(read_task(directory.path(),&task.id).unwrap(),task);
+        assert_eq!(task_runs(task.id.clone(),app.state()).unwrap(),vec![run]);
+    }
+
+    #[test]
+    fn tasks_are_discovered_only_from_conversation_metadata() {
+        let directory=tempfile::tempdir().unwrap();let (app,task)=fixture(directory.path());
+        let mut chat=load_from_root(directory.path(),&task.conversation_id).unwrap();chat.meta.tasks.clear();
+        save_loaded(directory.path(),&chat,&UnlockedChats::default()).unwrap();
+        let cache=task_dir(directory.path(),&task.id).unwrap();fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("task.json"),serde_json::to_string(&task).unwrap()).unwrap();
+        assert!(list_tasks(app.state()).unwrap().is_empty());assert!(read_task(directory.path(),&task.id).is_err());
+    }
+
+    #[test]
+    fn metadata_scanning_supports_multiline_task_instructions() {
+        let directory=tempfile::tempdir().unwrap();let (_,mut task)=fixture(directory.path());
+        task.prompt="Check the sources and provide a report.\n".repeat(400);
+        write_task(directory.path(),&task).unwrap();assert_eq!(read_task(directory.path(),&task.id).unwrap().prompt,task.prompt);
+    }
+
+    #[test]
     fn conversation_round_trip_preserves_tasks_runs_and_message_origins() {
         let directory=tempfile::tempdir().unwrap();let (_,task)=fixture(directory.path());
         let mut chat=load_from_root(directory.path(),&task.conversation_id).unwrap();
         chat.meta.tasks=vec![task.clone()];
-        chat.task_runs.push(StoredTaskRun {task_id:task.id.clone(),run:TaskRun {id:"run-one".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"failed".into(),error:Some("Response contained --> in text".into())}});
+        chat.task_runs.push(StoredTaskRun {task_id:task.id.clone(),run:TaskRun {progress:None,id:"run-one".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"failed".into(),error:Some("Response contained --> in text".into())}});
         chat.messages.push(serde_json::from_value(serde_json::json!({"id":"response","role":"assistant","content":"A code example: <!-- chatmark:task-run {\"task_id\":\"fake\"} -->","created_at":"2026-10-11T09:00:00Z","task_id":task.id,"run_id":"run-one"})).unwrap());
         let text=crate::conversation_format::render(&chat).unwrap();
         assert!(text.contains("tasks:"));assert!(text.contains("<!-- chatmark:task-run "));
@@ -818,7 +829,7 @@ mod tests {
     fn unchanged_runs_do_not_hide_an_unread_report() {
         let directory=tempfile::tempdir().unwrap();let (app,task)=fixture(directory.path());write_task(directory.path(),&task).unwrap();
         for (id,status,date) in [("report","completed","2026-10-10T09:00:00Z"),("check","unchanged","2026-10-11T09:00:00Z")] {
-            write_run(directory.path(),&task,&TaskRun {id:id.into(),status:status.into(),started_at:date.into(),finished_at:Some(date.into()),error:None}).unwrap();
+            write_run(directory.path(),&task,&TaskRun {progress:None,id:id.into(),status:status.into(),started_at:date.into(),finished_at:Some(date.into()),error:None}).unwrap();
         }
         let last=latest_run(directory.path(),&task.id);
         assert!(is_unread(directory.path(),&task.id,last.as_ref()));
@@ -833,7 +844,7 @@ mod tests {
         write_task(directory.path(), &task).unwrap();
         let mut chat = load_from_root(directory.path(), &task.conversation_id).unwrap();
         for (run, status, content) in [("success", "completed", "S".repeat(8000)), ("failure", "failed", "Do not include a failed response".into())] {
-            write_run(directory.path(), &task, &TaskRun { id: run.into(), started_at: if status == "completed" {"2026-10-09T09:00:00Z"} else {"2026-10-10T09:00:00Z"}.into(), finished_at: Some("2026-10-10T09:01:00Z".into()), status: status.into(), error: None }).unwrap();
+            write_run(directory.path(), &task, &TaskRun { progress:None,id: run.into(), started_at: if status == "completed" {"2026-10-09T09:00:00Z"} else {"2026-10-10T09:00:00Z"}.into(), finished_at: Some("2026-10-10T09:01:00Z".into()), status: status.into(), error: None }).unwrap();
             chat.messages.push(serde_json::from_value(serde_json::json!({"id":format!("task-{}-{run}-assistant",task.id),"role":"assistant","content":content,"created_at":"2026-10-10T09:00:00Z"})).unwrap());
         }
         chat.messages.push(serde_json::from_value(serde_json::json!({"id":"unrelated","role":"user","content":"Private historical discussion","created_at":"2026-10-10T09:00:00Z"})).unwrap());
@@ -871,7 +882,7 @@ mod tests {
         let (app, task) = fixture(directory.path());
         write_task(directory.path(), &task).unwrap();
         for (id, time) in [("old", "2026-10-09T09:00:00Z"), ("new", "2026-10-10T09:00:00Z")] {
-            write_run(directory.path(), &task, &TaskRun { id: id.into(), started_at: time.into(), finished_at: Some(time.into()), status: "completed".into(), error: None }).unwrap();
+            write_run(directory.path(), &task, &TaskRun { progress:None,id: id.into(), started_at: time.into(), finished_at: Some(time.into()), status: "completed".into(), error: None }).unwrap();
         }
         let runs = task_runs(task.id.clone(), app.state()).unwrap();
         assert_eq!(runs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["new", "old"]);
@@ -1002,7 +1013,8 @@ mod tests {
                 .len(),
             2
         );
-        assert!(task_dir(&root, &task.id).unwrap().join("runs").exists());
+        assert_eq!(load_from_root(&root,&task.conversation_id).unwrap().task_runs.len(),1);
+        assert!(runtime::active_records(&root,&task.id).unwrap().is_empty());
         assert!(!root.join(".chatmark/task-runs").exists());
     }
     #[tokio::test]

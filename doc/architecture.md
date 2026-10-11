@@ -14,6 +14,8 @@ Rust: Tauri commands → conversations + format / settings / crypto / providers 
 Markdown workspace, settings.json, API провайдеров
 ```
 
+Scheduled tasks обнаруживаются сканированием поля `tasks` в метаданных бесед. `tasks/repository.rs` сохраняет определения и скрытые записи запусков в Markdown; `tasks/runtime.rs` обслуживает временный прогресс и управление выполнением в `.chatmark/tasks/`. Отдельных файлов определений и постоянных JSON-журналов нет, миграция прежних задач не выполняется.
+
 ## Карта исходников
 
 | Файл | Ответственность сейчас |

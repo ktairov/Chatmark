@@ -53,6 +53,7 @@ pub(crate) async fn generate_scheduled_reply(
     }
     let response: Message = serde_json::from_value(serde_json::json!({
         "id":format!("task-{}-{run_id}-assistant", task.id),"role":"assistant","content":"",
+        "task_id":task.id,"run_id":run_id,
         "created_at":chrono::Utc::now().to_rfc3339(),"author":connection.name,
         "provider":task.provider_id,"model":task.model,"thinking_mode":task.thinking_mode,
         "interrupted":true,"skill_ids":task.skill_ids,

@@ -68,8 +68,8 @@ try {
   const taskDirectory = path.join(root, ".chatmark/tasks", id);
   for (const folder of [taskDirectory,path.join(root,".chatmark/assets"),path.join(root,".chatmark/archive")]) await mkdir(folder,{recursive:true});
   const timestamp = new Date().toISOString();
-  await writeFile(path.join(root,"example.md"),`---\nchatmark_version: 1\nid: ${conversation}\ntitle: CLI example\ncreated_at: '${timestamp}'\nupdated_at: '${timestamp}'\narchived: false\nencrypted: false\ndefault_provider: mock\ndefault_model: mock-model\n---\n\n<!-- chatmark:context {"include_system_prompt":true,"include_summaries":true,"excluded_message_ids":[],"skill_ids":[]} -->\n`);
-  await writeFile(path.join(taskDirectory,"task.json"),JSON.stringify({id,name:"CLI example",conversation_id:conversation,prompt,provider_id:"mock",model:"mock-model",thinking_mode:"auto",skill_ids:[],files_enabled:testToolBudget,web_enabled:false,result_mode:testMonitor?"monitor":"report",enabled:true,schedule:{frequency:"daily",time:"09:00",days:[]},created_at:timestamp,updated_at:timestamp}));
+  const definition={id,name:"CLI example",conversation_id:conversation,prompt,provider_id:"mock",model:"mock-model",thinking_mode:"auto",skill_ids:[],files_enabled:testToolBudget,web_enabled:false,result_mode:testMonitor?"monitor":"report",enabled:true,schedule:{frequency:"daily",time:"09:00",days:[]},created_at:timestamp,updated_at:timestamp};
+  await writeFile(path.join(root,"example.md"),`---\nchatmark_version: 1\nid: ${conversation}\ntitle: CLI example\ncreated_at: '${timestamp}'\nupdated_at: '${timestamp}'\narchived: false\nencrypted: false\ndefault_provider: mock\ndefault_model: mock-model\ntasks: ${JSON.stringify([definition])}\n---\n\n<!-- chatmark:context {"include_system_prompt":true,"include_summaries":true,"excluded_message_ids":[],"skill_ids":[]} -->\n`);
   const config = path.join(directory,"settings.json");
   await writeFile(config,JSON.stringify({workspace_root:root,providers:[{id:"mock",name:"Mock",kind:"openai_compatible",base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:"test-key",local:true}]}));
   const args = ["run-task","--workspace",root,"--task",id,"--config",config,"--scheduled"];
@@ -93,7 +93,10 @@ try {
     const before=await readFile(path.join(root,file),"utf8");
     const unchanged=JSON.parse((await exec(binary,args.filter(value=>value!=="--scheduled"),{timeout:20000})).stdout);
     assert.equal(unchanged.status,"unchanged");
-    assert.equal(await readFile(path.join(root,file),"utf8"),before);
+    const after=await readFile(path.join(root,file),"utf8");
+    const withoutRuns=text=>text.split("\n").filter(line=>!line.startsWith("<!-- chatmark:task-run ")).join("\n");
+    assert.equal(withoutRuns(after),withoutRuns(before));
+    assert.equal(after.match(/<!-- chatmark:task-run /g)?.length,2);
   }
   const repeated = JSON.parse((await exec(binary,args,{timeout:20000})).stdout);
   assert.equal(repeated.id,first.id);
@@ -105,8 +108,12 @@ try {
   assert.equal(markdown.match(/<!-- chatmark:message /g)?.length,2);
   assert(markdown.includes("Hello from the bundled CLI."));
   assert(markdown.includes("Scheduled task: CLI example"));
-  assert.equal((await readdir(path.join(taskDirectory,"runs"))).length,testMonitor?2:1);
-  if(testMonitor)console.log("Monitoring test passed: initial report saved, unchanged run journaled, conversation unchanged byte-for-byte.");
+  assert.equal(markdown.match(/<!-- chatmark:task-run /g)?.length,testMonitor?2:1);
+  assert(markdown.includes('"task_id":'));
+  assert.equal((await readdir(path.join(taskDirectory,"runtime"))).length,0);
+  assert.equal((await readdir(path.join(taskDirectory,"progress"))).length,0);
+  await assert.rejects(readFile(path.join(taskDirectory,"task.json")));
+  if(testMonitor)console.log("Monitoring test passed: no duplicate messages, one additional run marker, temporary state cleaned.");
   if(testStop)console.log("Stop test passed: stalled stream cancelled promptly, partial output saved, no duplicate provider request.");
   console.log(testToolBudget?"Bundled CLI tool-budget test passed: 30 requested calls, 25 executions, 5 limit responses, and a completed final answer.":"Bundled CLI smoke test passed: persisted response, no duplicate calendar run, no GUI or LaunchAgent.");
 } finally {

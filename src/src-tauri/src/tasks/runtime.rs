@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct TaskProgress {
     pub run_id: String,
     pub content: String,
@@ -29,6 +29,34 @@ pub(super) fn read_progress(root: &Path, id: &str, run_id: &str) -> Result<Optio
     let value: TaskProgress = serde_json::from_str(&fs::read_to_string(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     if value.run_id != run_id {return Err("Progress belongs to a different run.".into());}
     Ok(Some(value))
+}
+fn runtime_folder(root:&Path,id:&str) -> Result<PathBuf,String> {
+    let folder=task_dir(root,id)?.join("runtime");
+    if fs::symlink_metadata(&folder).is_ok_and(|m|m.file_type().is_symlink()) {return Err("Runtime folders cannot be symbolic links.".into());}
+    Ok(folder)
+}
+pub(super) fn write_active(root:&Path,id:&str,run:&super::TaskRun) -> Result<(),String> {
+    let _=progress_path(root,id,&run.id)?;
+    let folder=runtime_folder(root,id)?;fs::create_dir_all(&folder).map_err(|e|e.to_string())?;
+    atomic_write(&folder.join(format!("{}.json",run.id)),&serde_json::to_string(run).map_err(|e|e.to_string())?)
+}
+pub(super) fn active_records(root:&Path,id:&str) -> Result<Vec<super::TaskRun>,String> {
+    let folder=runtime_folder(root,id)?;if !folder.exists() {return Ok(vec![]);}
+    let mut runs=vec![];
+    for entry in fs::read_dir(folder).map_err(|e|e.to_string())? {
+        let entry=entry.map_err(|e|e.to_string())?;
+        if !entry.file_type().map_err(|e|e.to_string())?.is_file()||entry.path().extension().and_then(|v|v.to_str())!=Some("json") {continue;}
+        let text=match fs::read_to_string(entry.path()) {Ok(text)=>text,Err(error) if error.kind()==std::io::ErrorKind::NotFound=>continue,Err(error)=>return Err(error.to_string())};
+        let run:super::TaskRun=serde_json::from_str(&text).map_err(|e|e.to_string())?;
+        if entry.path().file_stem().and_then(|v|v.to_str())!=Some(run.id.as_str()) {return Err("Runtime run ID does not match its filename.".into());}
+        runs.push(run);
+    }
+    Ok(runs)
+}
+pub(super) fn cleanup_run(root:&Path,id:&str,run_id:&str) -> Result<(),String> {
+    let paths=[runtime_folder(root,id)?.join(format!("{run_id}.json")),progress_path(root,id,run_id)?];
+    for path in paths {match fs::remove_file(path) {Ok(())=>{},Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},Err(error)=>return Err(error.to_string())}}
+    Ok(())
 }
 impl ProgressRecorder {
     pub(super) fn new(root: &Path, id: &str, run_id: &str) -> Result<Self,String> {

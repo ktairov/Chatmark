@@ -967,16 +967,16 @@ fn tool_search_snippet(content: &str, needle: &str) -> Option<String> {
     Some(snippet)
 }
 
-fn tool_search_metadata(path: &Path) -> Result<Option<ConversationMeta>, String> {
+pub(crate) fn tool_search_metadata(path: &Path) -> Result<Option<ConversationMeta>, String> {
     let file = fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut reader = std::io::BufReader::new(file);
+    let mut reader = std::io::BufReader::new(std::io::Read::take(file,4_000_001));
     let mut frontmatter = String::new();
-    for line_number in 0..200 {
+    for line_number in 0.. {
         let mut line = String::new();
         let read = match reader.read_line(&mut line) { Ok(read) => read, Err(_) => return Ok(None) };
         if read == 0 { break; }
         frontmatter.push_str(&line);
-        if frontmatter.len() > 64_000 { break; }
+        if frontmatter.len() > 4_000_000 { break; }
         if line_number > 0 && line.trim_end() == "---" {
             return Ok(parse_meta(&frontmatter).ok());
         }

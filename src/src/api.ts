@@ -6,7 +6,7 @@ import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEnt
 
 export type ModelCatalog = {provider_id:string;models:string[]};
 export type ScheduledTask = {id:string;name:string;conversation_id:string;prompt:string;provider_id:string;model:string;thinking_mode:string|null;skill_ids:string[];files_enabled:boolean;web_enabled:boolean;context_references?:Attachment[];include_last_result?:boolean;result_mode?:"report"|"monitor";enabled:boolean;schedule:{frequency:"daily"|"weekly";time:string;days:number[]};created_at:string;updated_at:string;seen_run_id?:string|null};
-export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"queued"|"running"|"completed"|"failed"|"skipped"|"unchanged"|"stopped";error:string|null};
+export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"queued"|"running"|"completed"|"failed"|"skipped"|"unchanged"|"stopped";error:string|null;progress?:TaskProgress|null};
 export type TaskView = ScheduledTask & {next_run:string|null;last_run:TaskRun|null;scheduler_registered:boolean;unread?:boolean};
 export type TaskProgress = {run_id:string;content:string;reasoning:string;tools:ToolActivity[];started_at:string;updated_at:string};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};

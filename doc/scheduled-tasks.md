@@ -5,7 +5,7 @@
 - Open an unencrypted, unarchived conversation, select its model, then choose **Schedule task…** from the conversation menu.
 - Enter a name and repeatable prompt, choose daily or weekly execution and a local time. **Execution** edits this task's model, model-specific Thinking modes, skills, and unified Tools switch independently of its conversation. Model names use the shared catalog with IDs only as a fallback. Saving waits for capability lookup and requires a supported Thinking choice and available skills. Without a Brave key, a warning explains that web search is unavailable; other tools still work. Saving an enabled task registers a macOS user LaunchAgent.
 - **Tasks** sits beside **Archive** in the sidebar. It is a flat list, without folders. Selecting a task opens its own details screen: instruction, schedule, next run, run history, and the selected run's saved response. Multiple tasks may target the same conversation without sharing selection or run history. Use **Destination** to open that conversation explicitly.
-- Task actions: **Run now**, **Schedule…**, **Pause / Resume**, **Delete task…**. Deleting a task moves its definition and journals to Trash, removes its calendar registration, and keeps the conversation.
+- Task actions: **Run now**, **Schedule…**, **Pause / Resume**, **Delete task…**. Deleting a task removes its definition and calendar registration, moves temporary state to Trash, and keeps the conversation's reports and historical run records.
 - The list shows the next run, running state, paused/uninstalled state, and the latest failure. Completion refreshes the conversation unless there are unsaved title/system-prompt edits or an active message edit/generation.
 
 ## Execution
@@ -20,7 +20,7 @@ Each execution has a ten-minute limit. A run first enters **Queued**, waiting up
 
 ## Result modes
 
-**Report** appends every successful report. **Monitoring** produces an initial baseline, then asks the model to compare checked findings with the last successful report. An exact `CHATMARK_NO_CHANGE` response with an available baseline records an `unchanged` run without rewriting the destination or adding messages. Other responses are reports. No-change decisions are model judgments, not a guaranteed semantic diff; write the task instruction to define what counts as a significant change. No-change without a baseline is rejected. Monitoring holds streamed output until its outcome is known.
+**Report** appends every successful report. **Monitoring** produces an initial baseline, then asks the model to compare checked findings with the last successful report. An exact `CHATMARK_NO_CHANGE` response with an available baseline records an `unchanged` run in a hidden service comment without adding messages. Other responses are reports. No-change decisions are model judgments, not a guaranteed semantic diff; write the task instruction to define what counts as a significant change. No-change without a baseline is rejected. Monitoring holds streamed output until its outcome is known.
 
 ## Progress and notifications
 
@@ -31,18 +31,25 @@ New reports and failures get a persistent unread marker and an in-app notificati
 ## Storage layout
 
 ```text
+conversation.md
+  YAML frontmatter: tasks (definitions, schedule, execution settings, seen_run_id)
+  body: <!-- chatmark:task-run { ... } --> (completed run records)
+  message metadata: task_id, run_id
 .chatmark/tasks/
   .workspace.lock
+  .chat-locks/<conversation-id>.lock
   <task-uuid>/
-    task.json
     .run.lock
-    runs/<run-id>.json
+    runtime/<run-id>.json
     progress/<run-id>.json
     stop.json
-    seen.json
 ```
 
-All task data lives here; there is no separate `task-runs` folder. Definitions contain no provider credentials. Run journals record status, timestamps and errors; progress snapshots also contain plaintext generated text, reasoning and tool activity for these unencrypted tasks. Treat the tasks folder as conversation data, not disposable public logs. The native LaunchAgent plist belongs in `~/Library/LaunchAgents/`, outside the workspace, because macOS requires this location.
+Task definitions are discovered by scanning conversation frontmatter, not separate JSON files. Run records in the Markdown body contain status, timestamps, errors and tool activity; generated report text remains in messages, without a second full copy in the journal. Failed runs without a saved response may retain partial text in their run record. Definition and history survive removal of completed runtime caches. Ordinary UI saves preserve these service-owned fields even when the UI snapshot predates a task edit.
+
+Only active execution state, progress, stop signals and locks live in `.chatmark/tasks/`. Completed runtime/progress files are removed after the run record is saved in the conversation. If the destination is busy or archived, a terminal runtime record waits for a later refresh with an editable destination before being committed. Do not remove runtime state during execution. Temporary snapshots may contain plaintext generated text, reasoning and tool results. Definitions contain no provider credentials. The native LaunchAgent plist belongs in `~/Library/LaunchAgents/`, outside the workspace, because macOS requires this location.
+
+Import pauses all task definitions and does not install schedules. Branching does not copy definitions or run journals. Archiving pauses tasks; restoring does not resume them automatically. Delete task definitions before encrypting a conversation, since frontmatter remains public; retained historical body records are encrypted with the messages. No migration or fallback reader for the former `task.json`, `runs/` or `seen.json` layout is provided.
 
 Conversation operations hold a shared workspace lock and an exclusive per-conversation lock under `.chatmark/tasks/.chat-locks/`. Folder moves/deletions and workspace-wide tag changes require the exclusive workspace lock. Reads remain available. Saving a stale UI conversation snapshot is rejected using its stored modification timestamp. Editors outside Chatmark do not honor these advisory locks; avoid editing the same conversation externally during a run.
 
