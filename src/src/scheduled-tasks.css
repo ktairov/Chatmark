@@ -24,6 +24,8 @@
 .task-skill-choices { display: grid; gap: 8px; }
 .task-execution .task-warning { color: var(--gold, var(--text-soft)); }
 .task-unread { display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--accent); }
+.task-status-icon { flex: 0 0 17px; width: 17px; height: 17px; display: grid; place-items: center; margin-top: 2px; }
+.task-status-icon > svg { width: 17px; height: 17px; }
 .toast.task-notice { color: var(--text); border-color: var(--line-strong); }
 .toast.task-notice-failed { border-color: var(--danger); }
 .task-notice span { min-width: 0; overflow-wrap: anywhere; }
