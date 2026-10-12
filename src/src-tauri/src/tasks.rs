@@ -1066,6 +1066,63 @@ mod tests {
         write_task(root, &task).unwrap();
         (app, task)
     }
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn simultaneous_tasks_in_different_chats_finish_without_scan_races() {
+        use std::io::{Read, Write};
+        let directory = tempfile::tempdir().unwrap();let root = directory.path().join("workspace");
+        let mut tasks = vec![];
+        for _ in 0..4 {
+            let (_, task) = fixture(&root);
+            let mut chat = load_from_root(&root, &task.conversation_id).unwrap();chat.meta.folder = "News".into();
+            save_loaded(&root, &chat, &UnlockedChats::default()).unwrap();tasks.push(task);
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut workers = vec![];
+            while workers.len() < 4 && std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut socket, _)) => workers.push(std::thread::spawn(move || {
+                        socket.set_nonblocking(false).unwrap();
+                        socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                        socket.set_write_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                        let mut header = vec![];
+                        while !header.ends_with(b"\r\n\r\n") {let mut byte = [0];socket.read_exact(&mut byte).unwrap();header.push(byte[0]);}
+                        let header = String::from_utf8(header).unwrap();
+                        let size = header.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|value| value.trim().parse::<usize>().ok())).unwrap();
+                        socket.read_exact(&mut vec![0;size]).unwrap();
+                        write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+                        for _ in 0..80 {
+                            let event = serde_json::json!({"id":"parallel","object":"chat.completion.chunk","created":0,"model":"mock-model","choices":[{"index":0,"delta":{"content":"Report evidence. "},"finish_reason":null}]});
+                            write!(socket,"data: {event}\n\n").unwrap();
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                        write!(socket,"data: {{\"id\":\"parallel\",\"object\":\"chat.completion.chunk\",\"choices\":[{{\"index\":0,\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n").unwrap();
+                    })),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    Err(error) => panic!("Mock provider accept failed: {error}"),
+                }
+            }
+            assert_eq!(workers.len(), 4, "Every task should contact the local mock provider once");
+            for worker in workers {worker.join().unwrap();}
+        });
+        let config = directory.path().join("settings.json");
+        fs::write(&config,serde_json::json!({"workspace_root":root,"providers":[{"id":"mock","name":"Mock provider","kind":"openai_compatible","base_url":format!("http://{address}/v1"),"local":true,"api_key":"test-key"}]}).to_string()).unwrap();
+        let paths = LaunchPaths {exe:"/tmp/chatmark".into(),config,resources:directory.path().join("runtime"),cache:directory.path().join("cache")};
+        let runs = futures_util::future::join_all(tasks.iter().map(|task| {
+            let root = root.clone();let id = task.id.clone();let paths = paths.clone();
+            tokio::spawn(async move {execute(&root, &id, false, &paths).await})
+        })).await;
+        server.join().unwrap();
+        for (task, result) in tasks.iter().zip(runs) {
+            let run = result.unwrap().unwrap();assert_eq!(run.status,"completed","{:?}",run.error);
+            let chat = load_from_root(&root, &task.conversation_id).unwrap();
+            assert_eq!(chat.messages.len(),2);assert!(chat.messages[1].content.contains("Report evidence."));
+            assert_eq!(chat.task_runs.len(),1);assert!(runtime::active_records(&root,&task.id).unwrap().is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn headless_run_appends_messages_and_does_not_repeat_a_calendar_slot() {
         use std::io::{Read, Write};

@@ -69,3 +69,5 @@ Saving execution settings (instruction, name, model, Thinking, skills, tools or 
 ## Verification
 
 Tests use temporary workspaces and a local mock provider. They check message persistence, calendar-slot deduplication, stale-save rejection, locks, archive protection, plist escaping, and task controls without registering real LaunchAgents or accessing real providers.
+
+Concurrency coverage includes four simultaneous streaming tasks in separate conversations under the same folder and workspace scanning during parallel atomic writes. Scans use directory-entry types without stat'ing unrelated temporary paths and tolerate entries that disappeared after enumeration; other I/O failures remain errors with the affected path. Atomic-save errors identify creation, writing, flushing or replacement and the destination. Historical failed runs remain in the journal; fixes do not automatically repeat a billed request.

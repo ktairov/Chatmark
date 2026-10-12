@@ -255,11 +255,11 @@ fn is_workspace_service(name: &str) -> bool { name.starts_with('.') }
 
 fn user_folder_roots(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut folders = Vec::new();
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(root).map_err(|error| format!("Cannot scan workspace {}: {error}", root.display()))? {
+        let Some((entry, file_type)) = scan_entry(entry, root)? else {continue;};
         let name = entry.file_name();
         if !is_workspace_service(&name.to_string_lossy())
-            && entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+            && file_type.is_dir() {
             folders.push(entry.path());
         }
     }
@@ -401,24 +401,43 @@ pub(crate) fn atomic_write(path: &Path, contents: &str) -> Result<(), String> {
 
 pub(crate) fn atomic_write_bytes(path: &Path, contents: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Conversation path has no parent.")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut temporary = NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    temporary.write_all(contents).map_err(|e| e.to_string())?;
-    temporary.flush().map_err(|e| e.to_string())?;
-    temporary.persist(path).map_err(|e| e.error.to_string())?;
+    fs::create_dir_all(parent).map_err(|error| format!("Cannot create destination folder {}: {error}", parent.display()))?;
+    let mut temporary = NamedTempFile::new_in(parent).map_err(|error| format!("Cannot create temporary file for {}: {error}", path.display()))?;
+    temporary.write_all(contents).map_err(|error| format!("Cannot write temporary file for {}: {error}", path.display()))?;
+    temporary.flush().map_err(|error| format!("Cannot flush temporary file for {}: {error}", path.display()))?;
+    temporary.persist(path).map_err(|error| format!("Cannot replace file {}: {}", path.display(), error.error))?;
     Ok(())
 }
 
+// A directory snapshot may include a temporary file already renamed by another writer.
+// Use DirEntry's cached type instead of stat'ing every path, and ignore only disappearance.
+fn scan_entry(entry: std::io::Result<fs::DirEntry>, directory: &Path) -> Result<Option<(fs::DirEntry, fs::FileType)>, String> {
+    let entry = match entry {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Cannot scan directory {}: {error}", directory.display())),
+    };
+    let file_type = match entry.file_type() {
+        Ok(file_type) => file_type,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Cannot inspect workspace entry {}: {error}", entry.path().display())),
+    };
+    Ok(Some((entry, file_type)))
+}
+
 fn collect_markdown_files(directory: &Path, result: &mut Vec<PathBuf>) -> Result<(), String> {
-    if !directory.exists() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.symlink_metadata().map_err(|e| e.to_string())?.file_type().is_symlink() { continue; }
-        if path.is_dir() {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Cannot scan directory {}: {error}", directory.display())),
+    };
+    for entry in entries {
+        let Some((entry, file_type)) = scan_entry(entry, directory)? else {continue;};
+        let path = entry.path();
+        if file_type.is_symlink() {continue;}
+        if file_type.is_dir() {
             collect_markdown_files(&path, result)?;
-        } else if path.extension().and_then(|value| value.to_str()) == Some("md") {
+        } else if file_type.is_file() && path.extension().and_then(|value| value.to_str()) == Some("md") {
             result.push(path);
         }
     }
@@ -432,9 +451,9 @@ fn folder_for_path(root: &Path, path: &Path) -> String {
 
 pub(crate) fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut result = vec![];
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if entry.file_type().map_err(|e| e.to_string())?.is_file()
+    for entry in fs::read_dir(root).map_err(|error| format!("Cannot scan workspace {}: {error}", root.display()))? {
+        let Some((entry, file_type)) = scan_entry(entry, root)? else {continue;};
+        if file_type.is_file()
             && entry.path().extension().and_then(|value| value.to_str()) == Some("md") {
             result.push(entry.path());
         }
@@ -442,9 +461,10 @@ pub(crate) fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     for folder in user_folder_roots(root)? { collect_markdown_files(&folder, &mut result)?; }
     let archive = archive_dir(root);
     if archive.exists() {
-        for entry in fs::read_dir(archive).map_err(|error| error.to_string())? {
-            let path = entry.map_err(|error| error.to_string())?.path();
-            if path.extension().and_then(|value| value.to_str()) == Some("md") {
+        for entry in fs::read_dir(&archive).map_err(|error| format!("Cannot scan archive {}: {error}", archive.display()))? {
+            let Some((entry, file_type)) = scan_entry(entry, &archive)? else {continue;};
+            let path = entry.path();
+            if file_type.is_file() && path.extension().and_then(|value| value.to_str()) == Some("md") {
                 result.push(path);
             }
         }
@@ -457,7 +477,11 @@ pub(crate) fn raw_for_id(
     id: &str,
 ) -> Result<(PathBuf, ConversationMeta, String), String> {
     for path in files(root)? {
-        let markdown = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let markdown = match fs::read_to_string(&path) {
+            Ok(markdown) => markdown,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("Cannot read conversation {}: {error}", path.display())),
+        };
         if let Ok(mut meta) = parse_meta(&markdown) {
             if meta.id == id {
                 if !meta.archived {
@@ -968,7 +992,11 @@ fn tool_search_snippet(content: &str, needle: &str) -> Option<String> {
 }
 
 pub(crate) fn tool_search_metadata(path: &Path) -> Result<Option<ConversationMeta>, String> {
-    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Cannot read conversation metadata {}: {error}", path.display())),
+    };
     let mut reader = std::io::BufReader::new(std::io::Read::take(file,4_000_001));
     let mut frontmatter = String::new();
     for line_number in 0.. {
@@ -1658,6 +1686,39 @@ pub(crate) fn export_conversation(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn concurrent_atomic_writes_do_not_interrupt_workspace_scans() {
+        let directory = tempfile::tempdir().unwrap();
+        ensure_layout(directory.path()).unwrap();
+        let folder = directory.path().join("News");fs::create_dir_all(&folder).unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+        let mut writers = vec![];
+        for index in 0..3 {
+            let path = folder.join(format!("conversation-{index}.md"));
+            let barrier = barrier.clone();
+            writers.push(std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..1000 {atomic_write(&path, "A saved conversation snapshot.").unwrap();}
+            }));
+        }
+        barrier.wait();
+        let scanned = (0..1500).try_for_each(|_| files(directory.path()).map(|_| ()));
+        for writer in writers {writer.join().unwrap();}
+        assert!(scanned.is_ok(), "Concurrent scans must ignore vanished temporary entries: {scanned:?}");
+    }
+
+    #[test]
+    fn scan_errors_ignore_disappearance_but_preserve_other_error_details() {
+        let path = Path::new("/workspace/News");
+        assert!(scan_entry(Err(std::io::Error::from(std::io::ErrorKind::NotFound)), path).unwrap().is_none());
+        let error = scan_entry(Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)), path).unwrap_err();
+        assert!(error.contains("Cannot scan directory /workspace/News"));
+        let directory = tempfile::tempdir().unwrap();
+        assert!(tool_search_metadata(&directory.path().join("gone.md")).unwrap().is_none());
+        let file = directory.path().join("not-a-directory");fs::write(&file, "Existing file").unwrap();
+        let error = atomic_write(&file.join("conversation.md"), "New content").unwrap_err();
+        assert!(error.contains("Cannot create destination folder"));assert!(error.contains("not-a-directory"));
+    }
     use super::*;
     use tauri::Manager;
 
