@@ -11,6 +11,28 @@ const task:ScheduledTask={id:"00000000-0000-4000-8000-000000000001",name:"Daily 
 let host:HTMLDivElement;let root:Root;
 beforeEach(()=>{vi.resetAllMocks();Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement("div");document.body.append(host);root=createRoot(host);vi.mocked(api.saveTask).mockResolvedValue();vi.mocked(api.runTask).mockResolvedValue();vi.mocked(api.enableTask).mockResolvedValue();vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","off"],status:"verified"})});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove()});
+it("offers a one-minute interval and saves custom minute intervals",async()=>{
+  await act(async()=>root.render(<TaskDialog initial={task} settings={settingsFixture} onSaved={vi.fn()} onClose={vi.fn()}/>));
+  const repeat=host.querySelector<HTMLSelectElement>('[aria-label="Repeat"]')!;
+  await act(async()=>{repeat.value="interval";repeat.dispatchEvent(new Event("change",{bubbles:true}));});
+  const input=host.querySelector<HTMLInputElement>('[aria-label="Interval (minutes)"]')!;
+  expect(input.value).toBe("1");expect(input.min).toBe("1");expect(host.querySelector('input[type="time"]')).toBeNull();
+  await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  expect(api.saveTask).toHaveBeenLastCalledWith(expect.objectContaining({schedule:expect.objectContaining({frequency:"interval",interval_minutes:1})}));
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"5");input.dispatchEvent(new Event("input",{bubbles:true}));});
+  await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  expect(api.saveTask).toHaveBeenLastCalledWith(expect.objectContaining({schedule:expect.objectContaining({frequency:"interval",interval_minutes:5})}));
+});
+it("rejects empty, sub-minute, fractional and oversized intervals before saving",async()=>{
+  await act(async()=>root.render(<TaskDialog initial={{...task,schedule:{...task.schedule,frequency:"interval",interval_minutes:1}}} settings={settingsFixture} onSaved={vi.fn()} onClose={vi.fn()}/>));
+  const input=host.querySelector<HTMLInputElement>('[aria-label="Interval (minutes)"]')!;
+  for(const value of ["","0","-1","1.5","525601"]){
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
+  }
+  expect(api.saveTask).not.toHaveBeenCalled();
+});
 it("preselects and saves skills inherited by a new scheduled task",async()=>{
   const inherited={...task,skill_ids:["research"]};
   await act(async()=>root.render(<TaskDialog initial={inherited} settings={settingsFixture} skills={[{id:"research",name:"Web Research",description:"Search and verify sources",content:""}]} onSaved={vi.fn()} onClose={vi.fn()}/>));

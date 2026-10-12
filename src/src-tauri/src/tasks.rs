@@ -26,6 +26,8 @@ pub(crate) struct Schedule {
     pub time: String,
     #[serde(default)]
     pub days: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<u32>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct ScheduledTask {
@@ -130,6 +132,12 @@ fn try_flush_run(root:&Path,task:&ScheduledTask,run:&TaskRun) -> Result<bool,Str
     Ok(true)
 }
 fn validate_schedule(s: &Schedule) -> Result<(u32, u32), String> {
+    if s.frequency == "interval" {
+        if !matches!(s.interval_minutes, Some(1..=525600)) {
+            return Err("Choose a whole-minute interval between 1 and 525600 minutes.".into());
+        }
+        return Ok((0, 0));
+    }
     let (h, m) = s
         .time
         .split_once(':')
@@ -148,6 +156,11 @@ fn validate_schedule(s: &Schedule) -> Result<(u32, u32), String> {
 }
 fn calendar(s: &Schedule, now: DateTime<Local>, future: bool) -> Option<DateTime<Local>> {
     let (h, m) = validate_schedule(s).ok()?;
+    if s.frequency == "interval" {
+        let seconds = i64::from(s.interval_minutes?) * 60;
+        let slot = now.timestamp().div_euclid(seconds) + i64::from(future);
+        return Local.timestamp_opt(slot * seconds, 0).single();
+    }
     let mut matches = vec![];
     for offset in -8..=8 {
         let date = now.date_naive() + Duration::days(offset);
@@ -171,6 +184,20 @@ fn calendar(s: &Schedule, now: DateTime<Local>, future: bool) -> Option<DateTime
 }
 fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
     run_history(root,id).ok()?.into_iter().next()
+}
+
+fn next_run(schedule: &Schedule, last: Option<&TaskRun>, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    if schedule.frequency != "interval" {
+        return calendar(schedule, now, true);
+    }
+    validate_schedule(schedule).ok()?;
+    let interval = Duration::minutes(i64::from(schedule.interval_minutes?));
+    // launchd does not expose its timer deadline. Estimate from the last start;
+    // missed firings and registration changes can shift the actual launch time.
+    let started = last.and_then(|run| DateTime::parse_from_rfc3339(&run.started_at).ok());
+    let Some(started) = started else { return Some(now + interval); };
+    let elapsed = (now.timestamp() - started.timestamp()).max(0);
+    Some(now + Duration::seconds(interval.num_seconds() - elapsed % interval.num_seconds()))
 }
 
 async fn wait_for_target(root: &Path, conversation_id: &str, timeout: std::time::Duration, control: Option<(&str,&str,bool)>) -> Result<(File, File), String> {
@@ -310,11 +337,16 @@ fn plist(root: &Path, task: &ScheduledTask, p: &LaunchPaths) -> Result<String, S
     } else {
         interval(None)
     };
+    let trigger = if task.schedule.frequency == "interval" {
+        format!("<key>StartInterval</key><integer>{}</integer>", u64::from(task.schedule.interval_minutes.unwrap()) * 60)
+    } else {
+        format!("<key>StartCalendarInterval</key>{calendar}")
+    };
     let args = std::iter::once(p.exe.to_string_lossy().into_owned())
         .chain(arguments(root, &task.id, p, true))
         .map(|a| format!("<string>{}</string>", xml(&a)))
         .collect::<String>();
-    Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array>{args}</array><key>StartCalendarInterval</key>{calendar}<key>ProcessType</key><string>Background</string><key>RunAtLoad</key><false/></dict></plist>",xml(&label(root,&task.id))))
+    Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array>{args}</array>{trigger}<key>ProcessType</key><string>Background</string><key>RunAtLoad</key><false/></dict></plist>",xml(&label(root,&task.id))))
 }
 fn domain() -> Result<String, String> {
     let output = Command::new("id")
@@ -395,7 +427,7 @@ pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<Task
         tasks.push(TaskView {
             next_run: task
                 .enabled
-                .then(|| calendar(&task.schedule, Local::now(), true).map(|d| d.to_rfc3339()))
+                .then(|| next_run(&task.schedule, last_run.as_ref(), Local::now()).map(|d| d.to_rfc3339()))
                 .flatten(),
             unread: is_unread(&root,&id,last_run.as_ref()),
             last_run,
@@ -620,10 +652,12 @@ async fn execute(
         }
     }
     let run_id = if scheduled {
-        calendar(&task.schedule, Local::now(), false)
-            .ok_or("No calendar slot.")?
-            .format("%Y-%m-%d-%H%M")
-            .to_string()
+        let slot = calendar(&task.schedule, Local::now(), false).ok_or("No schedule slot.")?;
+        if task.schedule.frequency == "interval" {
+            format!("interval-{}-{}", task.schedule.interval_minutes.unwrap(), slot.timestamp())
+        } else {
+            slot.format("%Y-%m-%d-%H%M").to_string()
+        }
     } else {
         uuid::Uuid::new_v4().to_string()
     };
@@ -1059,6 +1093,7 @@ mod tests {
                 frequency: "daily".into(),
                 time: "09:00".into(),
                 days: vec![],
+                interval_minutes: None,
             },
             created_at: Utc::now().to_rfc3339(),
             updated_at: Utc::now().to_rfc3339(),
@@ -1244,17 +1279,65 @@ mod tests {
             .is_empty());
     }
     #[test]
+    fn validates_minutely_intervals_and_reads_existing_schedules() {
+        let mut schedule = Schedule { frequency: "interval".into(), time: String::new(), days: vec![], interval_minutes: Some(1) };
+        assert!(validate_schedule(&schedule).is_ok());
+        for minutes in [None, Some(0), Some(525601), Some(u32::MAX)] {
+            schedule.interval_minutes = minutes;
+            assert!(validate_schedule(&schedule).is_err());
+        }
+        schedule.interval_minutes = Some(525600);
+        assert!(validate_schedule(&schedule).is_ok());
+        let legacy: Schedule = serde_json::from_value(serde_json::json!({"frequency":"daily","time":"09:00","days":[]})).unwrap();
+        assert_eq!(legacy.interval_minutes, None);
+        assert!(validate_schedule(&legacy).is_ok());
+        assert!(serde_json::to_value(legacy).unwrap().get("interval_minutes").is_none());
+    }
+
+    #[test]
+    fn calculates_distinct_minute_slots_and_estimates_next_launch() {
+        let schedule = Schedule { frequency: "interval".into(), time: String::new(), days: vec![], interval_minutes: Some(1) };
+        let now = Local.with_ymd_and_hms(2026, 10, 12, 10, 0, 30).unwrap();
+        let slot = calendar(&schedule, now, false).unwrap();
+        assert_eq!(slot.second(), 0);
+        assert_eq!(calendar(&schedule, now + Duration::seconds(20), false), Some(slot));
+        assert_eq!(calendar(&schedule, now + Duration::minutes(1), false), Some(slot + Duration::minutes(1)));
+        assert_eq!(next_run(&schedule, None, now), Some(now + Duration::minutes(1)));
+        let run = TaskRun { id: "run".into(), started_at: (now - Duration::seconds(20)).to_rfc3339(), finished_at: None, status: "running".into(), error: None, progress: None };
+        assert_eq!(next_run(&schedule, Some(&run), now), Some(now + Duration::seconds(40)));
+        assert!(next_run(&schedule, Some(&run), now + Duration::hours(2)).unwrap() > now + Duration::hours(2));
+    }
+
+    #[test]
+    fn registers_intervals_in_seconds_without_calendar_triggers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, mut task) = fixture(dir.path());
+        task.schedule.frequency = "interval".into();
+        task.schedule.interval_minutes = Some(1);
+        let paths = LaunchPaths { exe: "/Applications/Chatmark.app/binary".into(), config: "/tmp/config".into(), resources: "/tmp/resources".into(), cache: "/tmp/cache".into() };
+        let xml = plist(dir.path(), &task, &paths).unwrap();
+        assert!(xml.contains("<key>StartInterval</key><integer>60</integer>"));
+        assert!(!xml.contains("StartCalendarInterval"));
+        task.schedule.interval_minutes = Some(5);
+        assert!(plist(dir.path(), &task, &paths).unwrap().contains("<key>StartInterval</key><integer>300</integer>"));
+        task.schedule.interval_minutes = Some(0);
+        assert!(plist(dir.path(), &task, &paths).is_err());
+    }
+
+    #[test]
     fn validates_calendar() {
         assert!(validate_schedule(&Schedule {
             frequency: "weekly".into(),
             time: "09:00".into(),
-            days: vec![]
+            days: vec![],
+            interval_minutes: None,
         })
         .is_err());
         assert!(validate_schedule(&Schedule {
             frequency: "daily".into(),
             time: "25:00".into(),
-            days: vec![]
+            days: vec![],
+            interval_minutes: None,
         })
         .is_err());
     }
@@ -1264,6 +1347,7 @@ mod tests {
             frequency: "daily".into(),
             time: "09:00".into(),
             days: vec![],
+            interval_minutes: None,
         };
         let now = Local.with_ymd_and_hms(2026, 10, 9, 10, 0, 0).unwrap();
         let next = calendar(&s, now, true).unwrap();
@@ -1297,6 +1381,7 @@ mod tests {
                 frequency: "daily".into(),
                 time: "09:30".into(),
                 days: vec![],
+                interval_minutes: None,
             },
             created_at: String::new(),
             updated_at: String::new(),
