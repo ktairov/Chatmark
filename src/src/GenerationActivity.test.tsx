@@ -59,6 +59,21 @@ it("shows recovery status without replacing the partial answer or spinner", asyn
   expect(host.querySelector(".generation-activity")?.textContent).toBe("Generating response…");
 });
 
+it("places activity and token speed in the same footer during streaming and continuation", async () => {
+  const message: Message = {...conversationFixture("chat").messages[0], role:"assistant", content:"Partial answer", tokens_per_second:19.8};
+  const actions = {onEdit:vi.fn(),onDelete:vi.fn(),onFork:vi.fn()};
+  for(const state of [{streaming:true},{toolActivityActive:true}]){
+    await act(async()=>root.render(<MessageCard message={message} {...state} {...actions}/>));
+    const footer=host.querySelector(".message-footer");
+    expect(host.querySelector(".generation-activity")?.parentElement).toBe(footer);
+    expect(host.querySelector(".generation-speed")?.parentElement).toBe(footer);
+    expect(host.querySelector(".generation-speed")?.textContent).toBe("19.8 tok/s");
+  }
+  await act(async()=>root.render(<MessageCard message={message} {...actions}/>));
+  expect(host.querySelector(".generation-activity")).toBeNull();
+  expect(host.querySelector(".generation-speed")?.textContent).toBe("19.8 tok/s");
+});
+
 it("disappears after stopped or failed generation", async () => {
   for (const status of ["stopped", "failed"] as const) {
     await act(async () => root.render(<GenerationActivity active={false} tools={[{...tool, status}]}/>));

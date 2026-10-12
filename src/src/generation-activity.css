@@ -8,3 +8,16 @@
 }
 
 .generation-activity .generation-indicator { flex: 0 0 16px; }
+
+.message-main .message-footer {
+  height: auto;
+  min-height: 26px;
+  align-items: center;
+}
+.message-footer .generation-activity {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.message-footer .message-actions:empty { display: none; }
+.message-footer .generation-speed { white-space: nowrap; }
