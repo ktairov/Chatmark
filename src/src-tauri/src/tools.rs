@@ -9,7 +9,7 @@ use scraper::{Html, Selector};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     net::{IpAddr, SocketAddr},
     path::{Component, Path, PathBuf},
     time::Duration,
@@ -112,7 +112,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
     if files_enabled {
         tools.push(Tool::new("run_python").with_description("Calculate or transform data already obtained using bundled Python 3.14 standard-library modules. Pass input data in code and print results; inspect stdout, stderr, and exit_code. No workspace/host files, network, pip/third-party packages, or persistent state between calls. Limits: 8,000 UTF-8 code bytes, 10 seconds, 256 MiB guest memory, and 12,000 bytes per output stream. Use dedicated file/web tools for input and write_file for requested saved output.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
         tools.push(Tool::new("list_files").with_description("Discover workspace paths or filter filenames, not content. Recursively returns file/folder entries, size_bytes, created_at and modified_at in local time with UTC offset; unavailable dates are -. Results are sorted by path, not size: compare file sizes across relevant pages for largest-file questions. Case-insensitive glob pattern: * and ? stay in a path segment; ** crosses folders. Root scans omit hidden/internal data and outputs; explicitly set path outputs for generated files or .chatmark/assets/<conversation-id> for authorized copied attachments. Continue offset using next_offset. Up to 200 entries per call.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs or an authorized .chatmark/assets/<conversation-id> folder"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
-        tools.push(Tool::new("read_file").with_description("Read relevant numbered ranges of an existing UTF-8 file, using an exact returned workspace-relative path. Defaults to 100 lines; a call permits at most 100 lines and 12,000 text characters, from a file at most 1 MB. Use search_files first to locate a passage, then read nearby lines. Continue with start_line=next_line and start_column=next_column; a long line can span responses. outputs/ and authorized copied text attachments are readable; encrypted bodies and unrelated internal data are not.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Exact workspace-relative path returned by listing/search, including outputs/ for generated files"},"start_line":{"type":"integer","minimum":1,"description":"1-based first line; use next_line to continue"},"end_line":{"type":"integer","minimum":1,"description":"Inclusive last line, at most start_line + 99; defaults to start_line + 99"},"start_column":{"type":"integer","minimum":1,"description":"1-based character column within the first line; use next_column with next_line to continue"}},"required":["path"],"additionalProperties":false})));
+        tools.push(Tool::new("read_file").with_description("Read relevant numbered ranges of a UTF-8 file or PDF, using an exact returned workspace-relative path. Defaults to 100 lines; a call permits at most 100 lines and 12,000 text characters, from text files at most 1 MB or PDFs at most 10 MB. PDFs use extracted text with Page headings, format=pdf and page_count; line numbers refer to extracted text, not PDF pages. OCR and password-protected PDFs are unsupported. Use search_files first to locate a passage, then read nearby lines. Continue with start_line=next_line and start_column=next_column; a long line can span responses. outputs/ and authorized copied attachments are readable; encrypted bodies and unrelated internal data are not.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Exact workspace-relative path returned by listing/search, including outputs/ for generated files"},"start_line":{"type":"integer","minimum":1,"description":"1-based first line; use next_line to continue"},"end_line":{"type":"integer","minimum":1,"description":"Inclusive last line, at most start_line + 99; defaults to start_line + 99"},"start_column":{"type":"integer","minimum":1,"description":"1-based character column within the first line; use next_column with next_line to continue"}},"required":["path"],"additionalProperties":false})));
         tools.push(Tool::new("search_files").with_description("Locate a short literal, case-insensitive phrase in readable workspace UTF-8 files; not regex or semantic/multi-keyword search. query is at most 200 UTF-8 bytes; path can narrow to a folder or file (use outputs for generated files). Returns matching path/line/snippet entries, total_matches counting matched lines, complete, and skipped-file counts. Read nearby ranges with read_file when snippets are insufficient. Page with next_offset (up to 40 results); narrow scope if scan limits are exceeded. Internal assets are not searched.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("search_conversations").with_description("First choice for finding Chatmark chats about a topic/person or by title/tag. Literal case-insensitive matching (up to 200 query characters), not semantic search: try alternate names or language when needed. Returns ranked chats with exact Markdown paths, matched_fields, up to three matching message snippets per chat, total_conversations, skipped_malformed_bodies, and next_offset. Match snippets may suffice; read relevant bodies only if needed. Encrypted chats search only the public title; archived body reads require an explicit reference from the current chat. Up to 20 chats per call.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("write_file").with_description("Only for an explicitly requested output: create or completely replace one UTF-8 file under outputs/ (at most 1 MB). Paths without outputs/ are relative to it; nested folders are created. Not append or patch: provide the complete desired content, and read an existing file first when its content must be preserved. Cannot modify conversations or other internal data. Returns normalized outputs/... path and byte count; use that path for later reads.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix, e.g. research/article.md"},"content":{"type":"string","description":"Complete UTF-8 file content; replaces any existing file"}},"required":["path","content"],"additionalProperties":false})));
@@ -441,6 +441,25 @@ fn internal_read_path(root: &Path, conversation: &Conversation, relative: &str) 
     Ok(canonical)
 }
 
+fn readable_file_text(file: &Path) -> Result<(String, Option<usize>), String> {
+    let mut source = fs::File::open(file).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut source).take(5).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    let pdf = bytes.starts_with(b"%PDF-") || file.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"));
+    let maximum = if pdf { MAX_PAGE_BYTES as u64 } else { MAX_FILE_BYTES };
+    if source.metadata().map_err(|error| error.to_string())?.len() > maximum {
+        return Err(if pdf { "PDF exceeds the 10 MB limit." } else { "File exceeds the 1 MB limit." }.into());
+    }
+    source.take(maximum + 1 - bytes.len() as u64).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > maximum { return Err("File exceeds its size limit.".into()); }
+    if pdf {
+        let pdf = web_pdf::extract(&bytes)?;
+        Ok((pdf.markdown, Some(pdf.pages)))
+    } else {
+        Ok((String::from_utf8(bytes).map_err(|_| "Only UTF-8 text files and PDFs can be read.".to_string())?, None))
+    }
+}
+
 fn read_file_scoped(root: &Path, conversation: Option<&Conversation>, path: &str, start_line: usize, end_line: Option<usize>, start_column: usize) -> Result<String, String> {
     let end_line = end_line.unwrap_or_else(|| start_line.saturating_add(MAX_READ_LINES - 1));
     if end_line < start_line || end_line - start_line >= MAX_READ_LINES {
@@ -452,15 +471,7 @@ fn read_file_scoped(root: &Path, conversation: Option<&Conversation>, path: &str
     if !file.is_file() {
         return Err("Path is not a file.".into());
     }
-    if fs::metadata(&file)
-        .map_err(|error| error.to_string())?
-        .len()
-        > MAX_FILE_BYTES
-    {
-        return Err("File exceeds the 1 MB limit.".into());
-    }
-    let text =
-        fs::read_to_string(file).map_err(|_| "Only UTF-8 text files can be read.".to_string())?;
+    let (text, pdf_pages) = readable_file_text(&file)?;
     if crate::conversations::parse_meta(&text).is_ok_and(|meta| meta.encrypted) {
         return Err("Encrypted conversations cannot be read by file tools. Search their public title with search_conversations.".into());
     }
@@ -499,7 +510,12 @@ fn read_file_scoped(root: &Path, conversation: Option<&Conversation>, path: &str
     }
     loop {
         let last_returned_line = lines.last().and_then(|line| line["line"].as_u64());
-        let result = json!({"path":path,"total_lines":total_lines,"start_line":start_line,"requested_end_line":end_line,"last_returned_line":last_returned_line,"lines":lines,"next_line":next_line,"next_column":next_column}).to_string();
+        let mut result = json!({"path":path,"total_lines":total_lines,"start_line":start_line,"requested_end_line":end_line,"last_returned_line":last_returned_line,"lines":lines,"next_line":next_line,"next_column":next_column});
+        if let Some(pages) = pdf_pages {
+            result["format"] = "pdf".into(); result["page_count"] = pages.into();
+            result["extraction_note"] = "Line numbers refer to extracted text with Page headings, not PDF pages. Original layout and image-only content are not extracted.".into();
+        }
+        let result = result.to_string();
         if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
         let Some(last) = lines.last_mut() else { return Err("File result metadata exceeds the output limit.".into()); };
         let line_number = last["line"].as_u64().unwrap() as usize;
@@ -888,7 +904,9 @@ pub(crate) async fn execute(
             let start_line = usize_argument(args, "start_line", 1, 1, 1_000_000)?;
             let end_line = args.get("end_line").map(|_| usize_argument(args, "end_line", start_line, 1, 1_000_000)).transpose()?;
             let start_column = usize_argument(args, "start_column", 1, 1, 1_000_000)?;
-            read_file_scoped(root, conversation, argument(args, "path")?, start_line, end_line, start_column)
+            let root = root.to_path_buf(); let conversation = conversation.cloned(); let path = argument(args, "path")?.to_owned();
+            tokio::task::spawn_blocking(move || read_file_scoped(&root, conversation.as_ref(), &path, start_line, end_line, start_column))
+                .await.map_err(|error| format!("File processing failed: {error}"))?
         },
         "search_files" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
@@ -1023,6 +1041,43 @@ mod tests {
         deleted_message_chat.messages[0].state = MessageState::Deleted;
         assert!(read_file_scoped(root.path(), Some(&deleted_message_chat), path, 1, None, 1)
             .unwrap().contains("Project requirements"));
+    }
+    #[test]
+    fn reads_pdf_attachments_with_existing_access_controls_and_line_pagination() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".chatmark/assets/current")).unwrap();
+        fs::create_dir_all(root.path().join(".chatmark/assets/other")).unwrap();
+        let path = ".chatmark/assets/current/report.pdf";
+        let bytes = web_pdf::fixture(&["First page evidence", "Second page evidence"]);
+        fs::write(root.path().join(path), &bytes).unwrap();
+        fs::write(root.path().join(".chatmark/assets/other/report.pdf"), &bytes).unwrap();
+        let chat: Conversation = serde_json::from_value(json!({"chatmark_version":1,"id":"current","title":"PDF attachment","created_at":"2026-10-12T09:00:00Z","updated_at":"2026-10-12T09:00:00Z"})).unwrap();
+        let first: Value = serde_json::from_str(&read_file_scoped(root.path(), Some(&chat), path, 1, Some(3), 1).unwrap()).unwrap();
+        assert_eq!(first["format"], "pdf"); assert_eq!(first["page_count"], 2);
+        assert_eq!(first["lines"][0]["text"], "## Page 1");
+        let next = first["next_line"].as_u64().unwrap() as usize;
+        assert!(read_file_scoped(root.path(), Some(&chat), path, next, None, 1).unwrap().contains("Second page evidence"));
+        assert!(read_file_scoped(root.path(), None, path, 1, None, 1).is_err());
+        assert!(read_file_scoped(root.path(), Some(&chat), ".chatmark/assets/other/report.pdf", 1, None, 1).is_err());
+        let mut encrypted = chat.clone(); encrypted.meta.encrypted = true;
+        assert!(read_file_scoped(root.path(), Some(&encrypted), path, 1, None, 1).is_err());
+        fs::write(root.path().join("report.data"), &bytes).unwrap();
+        assert!(read_file(root.path(), "report.data", 1, None, 1).unwrap().contains("Second page evidence"));
+    }
+    #[test]
+    fn local_pdf_reads_allow_larger_sources_and_keep_text_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let mut document = lopdf::Document::load_mem(&web_pdf::fixture(&["Evidence beyond the text file size limit"])).unwrap();
+        document.add_object(lopdf::Object::string_literal(vec![b'x'; MAX_FILE_BYTES as usize + 100]));
+        let mut bytes = vec![]; document.save_to(&mut bytes).unwrap();
+        fs::write(root.path().join("large.PDF"), bytes).unwrap();
+        assert!(read_file(root.path(), "large.PDF", 1, None, 1).unwrap().contains("Evidence"));
+        fs::write(root.path().join("large.txt"), vec![b'a'; MAX_FILE_BYTES as usize + 1]).unwrap();
+        assert!(read_file(root.path(), "large.txt", 1, None, 1).is_err());
+        fs::write(root.path().join("broken.pdf"), b"not a PDF").unwrap();
+        assert!(read_file(root.path(), "broken.pdf", 1, None, 1).is_err());
+        fs::write(root.path().join("scan.pdf"), web_pdf::fixture(&[""])).unwrap();
+        assert!(read_file(root.path(), "scan.pdf", 1, None, 1).unwrap_err().contains("OCR"));
     }
     #[test]
     fn linked_chat_allows_its_copied_files_and_archived_conversation_only() {
