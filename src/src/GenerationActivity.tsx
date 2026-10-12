@@ -11,16 +11,17 @@ const runningLabels: Record<string, string> = {
   run_python: "Running Python…",
 };
 
-export function GenerationActivity({active, tools = [], thinking = false}: {
+export function GenerationActivity({active, tools = [], thinking = false, status = ""}: {
   active: boolean;
   tools?: ToolActivity[];
   thinking?: boolean;
+  status?: string;
 }) {
   if (!active) return null;
   const running = tools.filter(tool => tool.status === "started");
-  const label = running.length === 1 ? runningLabels[running[0].name] || "Running tool…"
+  const label = status || (running.length === 1 ? runningLabels[running[0].name] || "Running tool…"
     : running.length > 1 ? "Running tools…"
-    : thinking ? "Thinking…" : "Generating response…";
+    : thinking ? "Thinking…" : "Generating response…");
   return <div className="generation-activity" role="status" aria-live="polite">
     <GenerationIndicator label="Response in progress"/><span>{label}</span>
   </div>;

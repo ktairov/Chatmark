@@ -76,7 +76,7 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
         {run?.error&&<p className="task-error" role="alert">{run.error}</p>}
         <h2>Result</h2>{run?.status==="unchanged"?<p>No significant changes. No messages were added to the conversation.</p>:result?.content||liveContent?<MarkdownContent onOpenLinkError={error=>setError(String(error))}>{running&&run?.id===task.last_run?.id?liveContent||result?.content||"":result?.content||liveContent||""}</MarkdownContent>:<p>{run?.status==="queued"?"Waiting for the conversation to become available. No provider request has been sent.":run?.status==="running"?"Waiting for model output…":"No response was saved for this run."}</p>}
         {!!scopedProgress?.tools.length&&<ToolActivityList items={scopedProgress.tools} active={running&&run?.id===task.last_run?.id}/>}
-        <GenerationActivity active={task.last_run?.status==="running"&&run?.id===task.last_run.id&&run?.status==="running"} tools={scopedProgress?.tools}/>
+        <GenerationActivity active={task.last_run?.status==="running"&&run?.id===task.last_run.id&&run?.status==="running"} tools={scopedProgress?.tools} status={scopedProgress?.generation_status}/>
       </>}
     </div>
   </section>;

@@ -11,6 +11,7 @@ export type GenerationOperation = {
   stopRequested: boolean;
   text: string;
   reasoning: string;
+  status?: string;
   characters: number;
   startedAt: number | null;
   compactSelection?: string[];
@@ -76,6 +77,11 @@ export function useGenerationOperation(
     const unlisten = events.generationChunk(event => {
       const operation = [...operations.current.values()].find(value => value.backendId === event.conversation_id && value.workspace === workspaceVersion.current);
       if (!operation) return;
+      if (event.kind === "status") {
+        operation.status = event.delta;
+        notify();
+        return;
+      }
       if (operation.startedAt === null) operation.startedAt = performance.now();
       operation.characters += [...event.delta].length;
       if (event.kind === "reasoning") operation.reasoning += event.delta;

@@ -1,4 +1,5 @@
 use super::checkpoint::StreamCheckpoint;
+use super::retry;
 use super::request::prepare_tool_request;
 use super::tool_session::{
     execute_tool_round, finish_from_tool_results, malformed_provider_tool_call,
@@ -23,6 +24,152 @@ struct GenerationChunk {
     conversation_id: String,
     kind: String,
     delta: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::{io::{Read, Write}, sync::{Arc, Mutex}};
+
+    fn sse(delta: Value, complete: bool) -> String {
+        let chunk = json!({"id":"mock","object":"chat.completion.chunk","created":0,"model":"mock-model","choices":[{"index":0,"delta":delta,"finish_reason":null}]});
+        format!("data: {chunk}\n\n{}", if complete {"data: [DONE]\n\n"} else {""})
+    }
+    fn server(responses: Vec<(u16, String)>) -> (ProviderConnection, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(vec![]));
+        let captured = requests.clone();
+        let worker = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            for (status, body) in responses {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                        Err(error) => panic!("Mock provider did not receive its request: {error}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut header = vec![];
+                while !header.ends_with(b"\r\n\r\n") { let mut byte = [0]; socket.read_exact(&mut byte).unwrap(); header.push(byte[0]); }
+                let header = String::from_utf8(header).unwrap();
+                let length = header.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|value| value.trim().parse::<usize>().ok())).unwrap();
+                let mut payload = vec![0; length]; socket.read_exact(&mut payload).unwrap();
+                captured.lock().unwrap().push(serde_json::from_slice(&payload).unwrap());
+                write!(socket, "HTTP/1.1 {status} Mock\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", if status == 200 {"text/event-stream"} else {"application/json"}, body.len()).unwrap();
+            }
+        });
+        let connection = serde_json::from_value(json!({"id":"mock","name":"Mock","kind":"openai_compatible","base_url":format!("http://{address}/v1"),"local":true,"api_key":"test-key","timeout_seconds":10})).unwrap();
+        (connection, requests, worker)
+    }
+    fn conversation() -> Conversation {
+        serde_json::from_value(json!({"chatmark_version":1,"id":"chat","title":"Recovery test","created_at":"2026-10-12T00:00:00Z","updated_at":"2026-10-12T00:00:00Z"})).unwrap()
+    }
+    async fn run(connection: &ProviderConnection, execution: &ExecutionContext, stop: watch::Receiver<bool>, tools: Option<ToolAccess<'_>>) -> Result<CompletionResult, String> {
+        stream_completion(connection, &conversation(), ChatRequest::new(vec![ChatMessage::user("Complete the task")]), "mock-model", StreamEnvironment { execution, event_id:"chat", message_id:"reply", stop, tools }, None).await
+    }
+    #[tokio::test]
+    async fn retries_a_temporary_start_failure_without_duplicating_the_request() {
+        let (connection, requests, worker) = server(vec![(503, "{}".into()), (200, sse(json!({"content":"Recovered answer"}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap();
+        worker.join().unwrap();
+        assert_eq!(result.content, "Recovered answer"); assert!(!result.interrupted);
+        let requests = requests.lock().unwrap(); assert_eq!(requests.len(), 2); assert_eq!(requests[0], requests[1]);
+    }
+    #[tokio::test]
+    async fn continues_partial_text_in_the_same_response_after_eof() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"First part. "}), false)), (200, sse(json!({"content":"Second part."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
+        assert_eq!(result.content, "First part. Second part."); assert!(!result.interrupted);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests[1]["messages"][1]["role"], "assistant");
+        assert_eq!(requests[1]["messages"][1]["content"], "First part. ");
+        assert!(requests[1]["messages"][2]["content"].as_str().unwrap().contains("Continue exactly"));
+    }
+    #[tokio::test]
+    async fn preserves_an_unfinished_code_block_during_recovery() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"```python\nprint("}), false)), (200, sse(json!({"content":"42)\n```"}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
+        assert_eq!(result.content, "```python\nprint(42)\n```");
+        assert_eq!(requests.lock().unwrap()[1]["messages"][1]["content"], "```python\nprint(");
+    }
+
+    #[tokio::test]
+    async fn keeps_completed_tool_results_when_the_following_request_fails() {
+        let call = json!({"tool_calls":[{"index":0,"id":"write-once","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"once.txt\",\"content\":\"written once\"}"}}]});
+        let (connection, requests, worker) = server(vec![(200, sse(call, true)), (503, "{}".into()), (200, sse(json!({"content":"File saved."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let events = Arc::new(Mutex::new(vec![])); let captured = events.clone();
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |event, payload| { if event == "tool-activity" {captured.lock().unwrap().push(payload);} });
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, Some(ToolAccess { root:directory.path(), brave_key:"", files_enabled:true, web_enabled:false })).await.unwrap(); worker.join().unwrap();
+        assert_eq!(result.content, "File saved.");
+        assert_eq!(std::fs::read_to_string(directory.path().join(".chatmark/outputs/once.txt")).unwrap(), "written once");
+        assert_eq!(events.lock().unwrap().iter().filter(|event| event["status"] == "started").count(), 1);
+        let requests = requests.lock().unwrap(); assert_eq!(requests[1], requests[2]);
+        assert!(requests[2]["messages"].as_array().unwrap().iter().any(|message| message["role"] == "tool"));
+    }
+    #[tokio::test]
+    async fn discards_unfinished_tool_calls_on_a_broken_stream() {
+        let call = json!({"tool_calls":[{"index":0,"id":"unfinished","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"unsafe.txt\""}}]});
+        let (connection, _, worker) = server(vec![(200, sse(call, false)), (200, sse(json!({"content":"Recovered without a tool action."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, Some(ToolAccess { root:directory.path(), brave_key:"", files_enabled:true, web_enabled:false })).await.unwrap(); worker.join().unwrap();
+        assert!(!result.interrupted);
+        assert!(!directory.path().join(".chatmark/outputs/unsafe.txt").exists());
+    }
+    #[tokio::test]
+    async fn does_not_retry_authentication_errors_and_preserves_partial_output() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"Saved partial."}), false)), (401, "{}".into())]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
+        assert_eq!(result.content, "Saved partial."); assert!(result.interrupted);
+        let failure = result.failure.unwrap();
+        assert!(failure.contains("401"), "Unexpected failure: {failure}"); assert_eq!(requests.lock().unwrap().len(), 2);
+    }
+    #[tokio::test]
+    async fn limits_recovery_to_two_attempts_and_retains_all_partial_text() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"One. "}), false)), (200, sse(json!({"content":"Two. "}), false)), (200, sse(json!({"content":"Three."}), false))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
+        assert_eq!(result.content, "One. Two. Three."); assert!(result.interrupted); assert!(result.failure.is_some());
+        assert_eq!(requests.lock().unwrap().len(), 3);
+    }
+    #[tokio::test]
+    async fn stop_during_recovery_prevents_the_next_network_request() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"Partial."}), false))]);
+        let directory = tempfile::tempdir().unwrap(); let (sender, stop) = watch::channel(false);
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |_, payload| { if payload["kind"] == "status" && payload["delta"].as_str().is_some_and(|value|value.contains("Restoring")) {sender.send(true).unwrap();} });
+        let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
+        assert_eq!(result.content, "Partial."); assert!(result.interrupted); assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+}
+
+async fn recover(execution: &ExecutionContext, event_id: &str, stop: &mut watch::Receiver<bool>, attempts: &mut usize, after: Option<Duration>) -> bool {
+    if *attempts >= retry::MAX_RETRIES || *stop.borrow() || after.is_some_and(|value| value > Duration::from_secs(300)) { return false; }
+    *attempts += 1;
+    let delay = retry::delay(*attempts, after);
+    execution.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "status".into(), delta: format!("Restoring connection · {}/{} · retrying in {}s", attempts, retry::MAX_RETRIES, delay.as_secs()) });
+    retry::wait(stop, delay).await
 }
 
 pub(super) struct CompletionResult {
@@ -94,31 +241,47 @@ pub(super) async fn stream_completion(
     let mut plan_retry_used = false;
     let mut tool_continuation_added = false;
     let mut final_answer_only = false;
+    let mut recovery_attempts = 0;
+    let mut recovered = false;
     // Allow single-call rounds, a plan retry for each, recovery, and the final answer.
-    for _ in 0..(MAX_TOOL_CALLS * 2 + 4) {
+    for _ in 0..((MAX_TOOL_CALLS * 2 + 4) * (retry::MAX_RETRIES + 1)) {
+        if *stop.borrow() { break; }
         let round_content_start = content.len();
         let response = tokio::select! {
-            response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response.map_err(|error| error.to_string()),
-            _ = stop.changed() => return Err("Generation stopped before the stream started.".into()),
+            response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response,
+            _ = stop.changed() => break,
         };
         let response = match response {
             Ok(response) => response,
             Err(error)
                 if tool_budget.rounds > 0
                     && !final_answer_only
-                    && malformed_provider_tool_call(&error) =>
+                    && malformed_provider_tool_call(&error.to_string()) =>
             {
                 finish_from_tool_results(&mut request);
                 final_answer_only = true;
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                let temporary = retry::transient(&error);
+                stream_failure = Some(error.to_string());
+                if temporary && recover(execution, event_id, &mut stop, &mut recovery_attempts, retry::retry_after(&error)).await {
+                    recovered = true;
+                    stream_failure = None;
+                    continue;
+                }
+                break;
+            }
         };
+        execution.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "status".into(), delta: String::new() });
         let mut stream = response.stream;
         let mut calls: Vec<ToolCall> = Vec::new();
         let mut assistant_tool_turn = None;
         let mut pending_tool_text = String::new();
         let mut buffering_tool_text = true;
+        let mut completed = false;
+        let mut temporary_failure = false;
+        let mut retry_after = None;
         loop {
             let event = tokio::select! {
                 event = stream.next() => event,
@@ -139,6 +302,7 @@ pub(super) async fn stream_completion(
                     ));
                 }
                 Ok(ChatStreamEvent::End(end)) => {
+                    completed = true;
                     if let Some(usage) = end.captured_usage {
                         if let Some(value) = usage
                             .prompt_tokens
@@ -168,6 +332,8 @@ pub(super) async fn stream_completion(
                 }
                 Ok(_) => None,
                 Err(error) => {
+                    temporary_failure = retry::transient(&error);
+                    retry_after = retry::retry_after(&error);
                     let error = error.to_string();
                     if tool_budget.rounds > 0
                         && !final_answer_only
@@ -175,9 +341,6 @@ pub(super) async fn stream_completion(
                     {
                         stream_failure = Some(error);
                         break;
-                    }
-                    if content.is_empty() && reasoning.is_empty() {
-                        return Err(error);
                     }
                     stream_failure = Some(error);
                     break;
@@ -226,6 +389,18 @@ pub(super) async fn stream_completion(
                     delta: text,
                 },
             );
+        }
+        if !completed && stream_failure.is_none() && !*stop.borrow() {
+            stream_failure = Some("Provider stream ended before its completion marker.".into());
+            temporary_failure = true;
+        }
+        // An incomplete textual tool invocation is not visible output and must
+        // never be executed or fed back as an assistant action during recovery.
+        let explicit_tool_text = pending_tool_text.contains("\"tool_name\"")
+            || pending_tool_text.trim_start().starts_with("Tool Call:")
+            || pending_tool_text.trim_start().starts_with("**Tool Call:");
+        if stream_failure.is_some() && buffering_tool_text && explicit_tool_text {
+            pending_tool_text.clear();
         }
         if !pending_tool_text.is_empty() {
             let parsed = if calls.is_empty() && !*stop.borrow() && stream_failure.is_none() {
@@ -280,8 +455,17 @@ pub(super) async fn stream_completion(
             continue;
         }
         if *stop.borrow() || stream_failure.is_some() {
+            if temporary_failure && !*stop.borrow() {
+                retry::continue_partial(&mut request, &content[round_content_start..]);
+                if recover(execution, event_id, &mut stop, &mut recovery_attempts, retry_after).await {
+                    recovered = true;
+                    stream_failure = None;
+                    continue;
+                }
+            }
             break;
         }
+        recovery_attempts = 0;
         if final_answer_only && !calls.is_empty() {
             return Err(
                 "The model tried to call another tool after tool use was disabled for recovery."
@@ -341,6 +525,10 @@ pub(super) async fn stream_completion(
         let Some(access) = &tool_access else {
             break;
         };
+        if recovered && calls.iter().any(|call| retry::repeats_completed_action(&request, call)) {
+            stream_failure = Some("Recovery requested an already completed file or Python action. It was not executed again.".into());
+            break;
+        }
         if !execute_tool_round(
             &mut request,
             calls,
@@ -366,6 +554,8 @@ pub(super) async fn stream_completion(
             tool_continuation_added = true;
         }
     }
+    execution.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "status".into(), delta: String::new() });
+    if *stop.borrow() { stream_failure = None; }
     let interrupted = *stop.borrow() || stream_failure.is_some();
     if content.trim().is_empty() {
         return Err(if let Some(error) = stream_failure {

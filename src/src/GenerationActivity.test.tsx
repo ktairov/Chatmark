@@ -49,6 +49,16 @@ it("covers initial waiting and continuation on an existing message", async () =>
   expect(host.querySelector(".generation-activity")?.textContent).toBe("Generating response…");
 });
 
+it("shows recovery status without replacing the partial answer or spinner", async () => {
+  const message: Message = {...conversationFixture("chat").messages[0], role:"assistant", content:"Partial answer", reasoning:""};
+  const actions = {onEdit:vi.fn(),onDelete:vi.fn(),onFork:vi.fn()};
+  await act(async()=>root.render(<MessageCard message={message} streaming generationStatus="Restoring connection · 1/2" {...actions}/>));
+  expect(host.querySelector(".markdown")?.textContent).toBe("Partial answer");
+  expect(host.querySelector(".generation-activity")?.textContent).toBe("Restoring connection · 1/2");
+  await act(async()=>root.render(<MessageCard message={message} streaming generationStatus="" {...actions}/>));
+  expect(host.querySelector(".generation-activity")?.textContent).toBe("Generating response…");
+});
+
 it("disappears after stopped or failed generation", async () => {
   for (const status of ["stopped", "failed"] as const) {
     await act(async () => root.render(<GenerationActivity active={false} tools={[{...tool, status}]}/>));

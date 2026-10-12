@@ -19,6 +19,14 @@ it("shows interval schedules with an explicitly estimated next run",async()=>{
   expect(host.textContent).toContain("Next run (estimated)");
   expect(host.textContent).not.toContain("interval at");
 });
+it("shows recovery progress for the active scheduled run",async()=>{
+  const active={...run,status:"running" as const,finished_at:null};
+  vi.mocked(api.taskRuns).mockResolvedValue([active]);
+  vi.mocked(api.taskProgress).mockResolvedValue({run_id:run.id,content:"Partial report",reasoning:"",tools:[],started_at:run.started_at,updated_at:run.started_at,generation_status:"Restoring connection · 1/2"});
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:active}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
+  expect(host.querySelector(".generation-activity")?.textContent).toBe("Restoring connection · 1/2");
+  expect(host.querySelector(".markdown")?.textContent).toContain("Partial report");
+});
 beforeEach(()=>{vi.mocked(api.taskProgress).mockResolvedValue(null);vi.mocked(api.markTaskRead).mockResolvedValue();vi.mocked(api.stopTask).mockResolvedValue();});
 it("shows streamed text and tools and stops the exact active run",async()=>{
   const active={...run,status:"running" as const,finished_at:null};

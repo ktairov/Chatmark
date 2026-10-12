@@ -8,7 +8,7 @@ export type ModelCatalog = {provider_id:string;models:string[]};
 export type ScheduledTask = {id:string;name:string;conversation_id:string;prompt:string;provider_id:string;model:string;thinking_mode:string|null;skill_ids:string[];files_enabled:boolean;web_enabled:boolean;context_references?:Attachment[];include_last_result?:boolean;result_mode?:"report"|"monitor";enabled:boolean;schedule:{frequency:"daily"|"weekly"|"interval";time:string;days:number[];interval_minutes?:number};created_at:string;updated_at:string;seen_run_id?:string|null};
 export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"queued"|"running"|"completed"|"failed"|"skipped"|"unchanged"|"stopped";error:string|null;progress?:TaskProgress|null};
 export type TaskView = ScheduledTask & {next_run:string|null;last_run:TaskRun|null;scheduler_registered:boolean;unread?:boolean};
-export type TaskProgress = {run_id:string;content:string;reasoning:string;tools:ToolActivity[];started_at:string;updated_at:string};
+export type TaskProgress = {run_id:string;content:string;reasoning:string;tools:ToolActivity[];started_at:string;updated_at:string;generation_status?:string};
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
@@ -95,6 +95,6 @@ export const events={
   menu:(handler:(action:MenuAction)=>void):Promise<UnlistenFn>=>listen<string>("app-menu",event=>handler(event.payload as MenuAction)),
   closeRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("window-close-requested",handler),
   exitRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("app-exit-requested",handler),
-  generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})),
+  generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})),
   toolActivity:(handler:(event:ToolActivity)=>void):Promise<UnlistenFn>=>listen("tool-activity",event=>handler(event.payload as ToolActivity)),
 };

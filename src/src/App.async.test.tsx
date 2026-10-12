@@ -14,7 +14,7 @@ import type { Conversation, ConversationMeta } from "./model";
 import type { ModelCatalog, ToolActivity } from "./api";
 
 const menuHarness=vi.hoisted(()=>({handler:null as ((action:string)=>void)|null}));
-const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})=>void)|null}));
+const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})=>void)|null}));
 const toolHarness=vi.hoisted(()=>({handler:null as ((event:ToolActivity)=>void)|null}));
 
 vi.mock("react-markdown", async importOriginal => {
@@ -76,7 +76,7 @@ vi.mock("./api", () => ({
     menu: async (handler:(action:string)=>void) => {menuHarness.handler=handler;return()=>{if(menuHarness.handler===handler)menuHarness.handler=null}},
     closeRequested: async () => () => {},
     exitRequested: async () => () => {},
-    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
+    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
     toolActivity: async (handler:(event:ToolActivity)=>void) => {toolHarness.handler=handler;return()=>{if(toolHarness.handler===handler)toolHarness.handler=null}},
   },
 }));
@@ -1285,8 +1285,14 @@ describe("asynchronous application state", () => {
     await act(async()=>{generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"First stream"});generationHarness.handler?.({conversation_id:"second",kind:"content",delta:"Second stream"})});
     expect(host.querySelector(".messages")?.textContent).toContain("Second stream");
     expect(host.querySelector(".messages")?.textContent).not.toContain("First stream");
+    await act(async()=>generationHarness.handler?.({conversation_id:"first",kind:"status",delta:"Restoring connection · 1/2"}));
+    expect(host.querySelector(".messages")?.textContent).not.toContain("Restoring connection");
     await clickConversation("First conversation");
     expect(host.querySelector(".messages")?.textContent).toContain("First stream");
+    expect(host.querySelector(".generation-activity")?.textContent).toContain("Restoring connection · 1/2");
+    expect(host.querySelector(".markdown")?.textContent).not.toContain("Restoring connection");
+    await act(async()=>generationHarness.handler?.({conversation_id:"first",kind:"status",delta:""}));
+    expect(host.querySelector(".generation-activity")?.textContent).toBe("Generating response…");
     await act(async()=>{generationHarness.handler?.({conversation_id:"first",kind:"content-reset",delta:""});generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"Completed answer"})});
     expect(host.querySelector(".messages")?.textContent).toContain("Completed answer");
     expect(host.querySelector(".messages")?.textContent).not.toContain("First stream");

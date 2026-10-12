@@ -9,6 +9,8 @@ pub(crate) struct TaskProgress {
     pub content: String,
     pub reasoning: String,
     pub tools: Vec<Value>,
+    #[serde(default)]
+    pub generation_status: String,
     pub started_at: String,
     pub updated_at: String,
 }
@@ -81,13 +83,14 @@ impl ProgressRecorder {
         let path = progress_path(root,id,run_id)?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
         let now = chrono::Utc::now().to_rfc3339();
-        let recorder = Self {path,snapshot:Arc::new(Mutex::new(Snapshot {value:TaskProgress {run_id:run_id.into(),content:String::new(),reasoning:String::new(),tools:vec![],started_at:now.clone(),updated_at:now},flushed:Instant::now()}))};
+        let recorder = Self {path,snapshot:Arc::new(Mutex::new(Snapshot {value:TaskProgress {run_id:run_id.into(),content:String::new(),reasoning:String::new(),tools:vec![],generation_status:String::new(),started_at:now.clone(),updated_at:now},flushed:Instant::now()}))};
         recorder.flush()?;
         Ok(recorder)
     }
     pub(super) fn event(&self,event:&str,payload:Value) {
         let Ok(mut state) = self.snapshot.lock() else {return;};
         let first_text = state.value.content.is_empty() && state.value.reasoning.is_empty();
+        let status_event = event == "generation-chunk" && payload["kind"] == "status";
         match event {
             "generation-chunk" => {
                 let delta = payload["delta"].as_str().unwrap_or("");
@@ -95,6 +98,7 @@ impl ProgressRecorder {
                     Some("content") => state.value.content.push_str(delta),
                     Some("content-reset") => state.value.content = delta.into(),
                     Some("reasoning") => state.value.reasoning.push_str(delta),
+                    Some("status") => state.value.generation_status = delta.into(),
                     _ => return,
                 }
             },
@@ -105,7 +109,7 @@ impl ProgressRecorder {
             _ => return,
         }
         state.value.updated_at = chrono::Utc::now().to_rfc3339();
-        if first_text || event == "tool-activity" || state.flushed.elapsed() >= Duration::from_millis(250) {
+        if first_text || event == "tool-activity" || status_event || state.flushed.elapsed() >= Duration::from_millis(250) {
             if let Ok(json) = serde_json::to_string(&state.value) {let _ = atomic_write(&self.path,&json);}
             state.flushed = Instant::now();
         }
@@ -125,6 +129,9 @@ mod tests {
         let recorder = ProgressRecorder::new(temp.path(), &id, "run-one").unwrap();
         recorder.event("generation-chunk",serde_json::json!({"kind":"content","delta":"Old draft"}));
         recorder.event("generation-chunk",serde_json::json!({"kind":"content-reset","delta":"New draft"}));
+        recorder.event("generation-chunk",serde_json::json!({"kind":"status","delta":"Restoring connection · 1/2"}));
+        assert_eq!(read_progress(temp.path(), &id, "run-one").unwrap().unwrap().generation_status, "Restoring connection · 1/2");
+        recorder.event("generation-chunk",serde_json::json!({"kind":"status","delta":""}));
         recorder.event("tool-activity",serde_json::json!({"call_id":"call","status":"started"}));
         recorder.event("tool-activity",serde_json::json!({"call_id":"call","status":"completed","summary":"3 results"}));
         recorder.flush().unwrap();

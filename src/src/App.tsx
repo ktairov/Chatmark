@@ -404,7 +404,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     {conversation ? <div className="conversation-layout"><ConversationView
       conversation={conversation} messages={messages} messagesRef={messagesRef} systemOpen={systemOpen} documentActions={themeToggle}
       compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage} toolActivity={toolActivityByChat[conversation.id]||[]} streamingToolMessageId={selectedOperation?.toolMessageId} activeToolMessageId={selectedOperation?.toolMessageId}
-      generating={!!generatingId&&!selectedOperation?.continuationMessageId} editingMessage={editingMessage} busy={busy||scheduledBusy||runningIds.has(activeId)}
+      generating={!!generatingId&&!selectedOperation?.continuationMessageId} generationStatus={selectedOperation?.status} editingMessage={editingMessage} busy={busy||scheduledBusy||runningIds.has(activeId)}
       onParentClick={() => { const parent = parents.get(conversation.parent_conversation_id!); if (parent) openParent(parent, conversation.forked_from_message_id ?? null); else setError("Parent conversation is unavailable."); }}
       onToggleSystem={() => setSystemOpen(value => !value)}
       onSystemChange={system_prompt => {taskDirty.current=true;setConversation({ ...conversation, system_prompt })}}

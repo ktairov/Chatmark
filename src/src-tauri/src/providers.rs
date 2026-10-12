@@ -1,6 +1,7 @@
 mod checkpoint;
 mod request;
 mod stream;
+mod retry;
 mod tool_session;
 
 use checkpoint::{save_completion, save_failure, StreamCheckpoint};
