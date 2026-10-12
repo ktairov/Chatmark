@@ -9,6 +9,9 @@ import { appearanceVariables, resolvedMode } from "./appearance";
 import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message } from "./model";
 import { mergeModelCatalogs } from "./services/providerModels";
 import { useConversationSearch } from "./hooks/useConversationSearch";
+import { useNativeMenu } from "./hooks/useNativeMenu";
+import { appMenuState, menuActionEnabled } from "./appMenu";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { useConversationEdits } from "./hooks/useConversationEdits";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
 import { TagEditor, tagCatalog, tagKey, tagSearchValues } from "./TagEditor";
@@ -79,6 +82,7 @@ export function App(){
   useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false);setSelectedTaskId(null);setTaskNotice(null)},[settings?.workspace_root]);
   useEffect(()=>{taskDirty.current=false},[conversation?.id]);
   const [workspaceDialogOpen,setWorkspaceDialogOpen]=useState(false);
+  const [shortcutsOpen,setShortcutsOpen]=useState(false);
   const [encryptDialogOpen,setEncryptDialogOpen]=useState(false);
   const [unlockTarget,setUnlockTarget]=useState<{id:string;title:string}|null>(null);
   const [lockedTarget,setLockedTarget]=useState<{id:string;title:string}|null>(null);
@@ -323,7 +327,58 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const importChat=async()=>{try{const source=await api.chooseConversationFile();if(!source)return;const imported=await api.importConversation(source);await refresh(imported.id)}catch(e){setError(errorMessage(e))}};
   const exportChat=async()=>{if(!conversation){setError("Select a conversation to export.");return}if(conversation.archived){setError("Restore the conversation before exporting.");return}try{const directory=await api.chooseExportFolder();if(!directory)return;let decrypted=false;if(conversation.encrypted){decrypted=window.confirm("Export a decrypted Markdown copy? Cancel exports the encrypted file unchanged.")}const stored=draftIdRef.current===conversation.id?await saveStored(conversation):conversation;const destination=await api.exportConversation(stored.id,directory,decrypted);if(stored.id!==conversation.id)await refresh(stored.id);setError(`Exported to ${destination}`)}catch(e){setError(errorMessage(e))}};
   const archive=useCallback(async()=>{if(!conversation&&!lockedTarget){setError("Select a conversation to archive or restore.");return}if(conversation&&!chatIsEditable(conversation.id))return;if(conversation&&draftIdRef.current===conversation.id&&!conversation.messages.length){setError("Send a message before archiving this conversation.");return}try{const meta=lockedTarget?items.find(item=>item.id===lockedTarget.id):null;const stored=conversation?(draftIdRef.current===conversation.id?await saveStored(conversation):conversation):null;const id=stored?.id||lockedTarget!.id;await api.archive(id,!(stored?.archived??meta?.archived??false));if(stored?.encrypted)await api.lock(id);setConversation(null);setLockedTarget(null);setActiveId("");await refresh(null)}catch(e){setError(errorMessage(e))}},[conversation,lockedTarget,items,refresh,operationFor]);
-  const menu=useCallback((action:MenuAction)=>{if(action==="chatmark.new-conversation")void create();if(action==="chatmark.new-folder")setFolderDialogOpen(true);if(action==="chatmark.import")void importChat();if(action==="chatmark.export")void exportChat();if(action==="chatmark.settings")setSettingsOpen(true);if(action==="chatmark.search")searchRef.current?.focus();if(action==="chatmark.archive")void archive();if(action==="chatmark.toggle-sidebar")setSidebarOpen(value=>!value);if(action==="chatmark.toggle-context"&&conversation)setContextOpen(value=>!value);if(action==="chatmark.theme.day")setColorModeOverride("light");if(action==="chatmark.theme.night")setColorModeOverride("dark");if(action==="chatmark.theme.settings")setColorModeOverride(null);if(action==="chatmark.quit")void api.exit()},[create,archive,conversation,importChat,exportChat]);
+  const menuTask=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
+  const menuModalOpen=!!(settingsOpen||workspaceDialogOpen||shortcutsOpen||taskDialog||folderDialogOpen||sidebarForm||trashTarget||encryptDialogOpen||unlockTarget||tagsDialogOpen||tagsOpen||pendingBranch);
+  const nativeMenuState=appMenuState({settings,conversation,locked:lockedTarget?items.find(item=>item.id===lockedTarget.id)||null:null,task:menuTask,busy:busy||menuModalOpen,conversationRunning:allRunningIds.has(activeId),workspaceRunning:allRunningIds.size>0,sidebarOpen,contextOpen,systemOpen,tasksView});
+  useNativeMenu(nativeMenuState,reportError);
+  const menuTaskAction=async(execute:()=>Promise<void>)=>{
+    const workspace=workspaceVersion.current;
+    setBusy(true);
+    try{await execute();if(workspace===workspaceVersion.current)setTaskRevision(value=>value+1)}catch(error){if(workspace===workspaceVersion.current)reportError(error)}finally{if(workspace===workspaceVersion.current)setBusy(false)}
+  };
+  const menu=(action:MenuAction)=>{
+    if(!menuActionEnabled(action,nativeMenuState))return;
+    if(action.startsWith("chatmark.workspace.recent:")){void openWorkspace(action.slice("chatmark.workspace.recent:".length));return}
+    switch(action){
+      case "chatmark.new-conversation":setTasksView(false);void create();break;
+      case "chatmark.new-folder":setFolderDialogOpen(true);break;
+      case "chatmark.import":void importChat();break;
+      case "chatmark.export":void exportChat();break;
+      case "chatmark.settings":setSettingsOpen(true);break;
+      case "chatmark.workspace.open":void openWorkspace("").catch(reportError);break;
+      case "chatmark.workspace.manage":setWorkspaceDialogOpen(true);break;
+      case "chatmark.workspace.reveal":void showWorkspace(settings!.workspace_root);break;
+      case "chatmark.search":setSidebarOpen(true);window.requestAnimationFrame(()=>searchRef.current?.focus());break;
+      case "chatmark.archive":void archive();break;
+      case "chatmark.conversation.rename":setSidebarForm({operation:"rename-conversation",path:conversation!.id,value:conversation!.title});break;
+      case "chatmark.conversation.tags":void openTagDialog();break;
+      case "chatmark.conversation.move":setSidebarForm({operation:"move-conversation",path:conversation!.id,value:conversation!.folder});break;
+      case "chatmark.conversation.pin":void toggleCurrentPinned();break;
+      case "chatmark.conversation.encrypt":void toggleEncryption();break;
+      case "chatmark.conversation.password":void changePassword();break;
+      case "chatmark.conversation.decrypt":void removeEncryption();break;
+      case "chatmark.conversation.trash":{const target=conversation||items.find(item=>item.id===lockedTarget?.id);if(target)setTrashTarget({kind:"conversation",path:target.id,name:target.title});break}
+      case "chatmark.conversation.system":setSystemOpen(value=>!value);break;
+      case "chatmark.task.schedule":void scheduleCurrent();break;
+      case "chatmark.task.edit":setTaskDialog(menuTask!);break;
+      case "chatmark.task.run":void menuTaskAction(()=>api.runTask(menuTask!.id));break;
+      case "chatmark.task.stop":void menuTaskAction(()=>api.stopTask(menuTask!.id,menuTask!.last_run!.id));break;
+      case "chatmark.task.toggle":void menuTaskAction(()=>api.enableTask(menuTask!.id,!menuTask!.enabled));break;
+      case "chatmark.task.remove":if(window.confirm(`Remove schedule “${menuTask!.name}”? The conversation and its messages will be kept.`))void menuTaskAction(()=>api.deleteTask(menuTask!.id));break;
+      case "chatmark.view.conversations":setSidebarOpen(true);setTasksView(false);setArchiveView(false);break;
+      case "chatmark.view.archive":setSidebarOpen(true);setTasksView(false);setArchiveView(true);break;
+      case "chatmark.view.tasks":setSidebarOpen(true);setTasksView(true);setArchiveView(false);break;
+      case "chatmark.toggle-sidebar":setSidebarOpen(value=>!value);break;
+      case "chatmark.toggle-context":setContextOpen(value=>!value);break;
+      case "chatmark.theme.day":setColorModeOverride("light");break;
+      case "chatmark.theme.night":setColorModeOverride("dark");break;
+      case "chatmark.theme.settings":setColorModeOverride(null);break;
+      case "chatmark.help.shortcuts":setShortcutsOpen(true);break;
+      case "chatmark.help.skills":void api.openSkillsFolder().catch(reportError);break;
+      case "chatmark.help.instructions":void api.openWorkspaceInstructions().catch(reportError);break;
+      case "chatmark.quit":void api.exit();break;
+    }
+  };
   const menuHandlerRef=useRef(menu);menuHandlerRef.current=menu;
   useEffect(()=>{const unlisten=events.menu(action=>menuHandlerRef.current(action));return()=>{void unlisten.then(fn=>fn())}},[]);
   useEffect(()=>{const close=events.closeRequested(async()=>{invalidateOperation();await api.lockAll();setToolActivityByChat({});setConversation(null);setUndoSnapshot(null);setEditingMessage(null);await api.hide()});const exit=events.exitRequested(async()=>{invalidateOperation();await api.lockAll();await api.exit()});return()=>{void close.then(fn=>fn());void exit.then(fn=>fn())}},[]);
@@ -478,6 +533,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     {tagsOpen&&<Modal title="Manage tags" close={()=>!busy&&setTagsOpen(false)}><div className="settings-body"><p>Tags are stored with conversations in this workspace. Deleting a tag removes it from every conversation, including archived and encrypted ones.</p><div className="tag-manager-list">{allTags.map(item=><div className="tag-manager-row" key={tagKey(item.name)}><Tag/><span>{item.name}</span><small>{item.count} {item.count===1?"conversation":"conversations"}</small><button className="danger-link" disabled={busy} onClick={()=>void deleteTag(item.name)}><Trash2/>Delete</button></div>)}{!allTags.length&&<p>No tags yet. Open a conversation to add one.</p>}</div></div><footer className="modal-footer"><button onClick={()=>{setTagsOpen(false);openTagDialog()}} disabled={!conversation||conversation.archived}>Add to current conversation</button><button onClick={()=>setTagsOpen(false)}>Done</button></footer></Modal>}
     {tagsDialogOpen&&tagsDialogTarget&&<Modal title="Tags" close={()=>!busy&&setTagsDialogOpen(false)}><div className="settings-body"><section><TagEditor tags={detailTags} catalog={allTags.map(item=>item.name)} onChange={setDetailTags}/></section></div><footer className="modal-footer"><button onClick={()=>setTagsDialogOpen(false)} disabled={busy}>Cancel</button><button className="primary" disabled={busy} onClick={async()=>{if(!chatIsEditable(tagsDialogTarget.id))return;if(tagsDialogTarget.id===conversation?.id){if(await persist({...conversation,tags:detailTags}))setTagsDialogOpen(false)}else{setBusy(true);try{await api.save({...tagsDialogTarget,tags:detailTags});await refresh(activeId);setTagsDialogOpen(false)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}}}}>Save</button></footer></Modal>}
     {workspaceDialogOpen&&settings&&<WorkspaceDialog settings={settings} busy={busy} create={createWorkspace} openWorkspace={openWorkspace} forget={forgetWorkspace} show={showWorkspace} close={()=>setWorkspaceDialogOpen(false)}/>}
+    {shortcutsOpen&&<KeyboardShortcutsDialog onClose={()=>setShortcutsOpen(false)}/>}
     {settingsOpen&&settings&&<SettingsDialog value={settings} availableModels={availableModels} onSkillsChanged={()=>setSkillsRevision(value=>value+1)} manageWorkspaces={()=>{setSettingsOpen(false);setWorkspaceDialogOpen(true)}} preview={input=>setSettingsPreview({...settings,...input,providers:settings.providers})} close={()=>{setSettingsPreview(null);setSettingsOpen(false)}} save={async input=>{
       try{
         const previousRoot=settings.workspace_root;if(input.workspace_root!==previousRoot){workspaceVersion.current++;loadSequence.current++;listSequence.current++;activeIdRef.current=""}const next=await api.saveSettings(input);setSettings(next);setSettingsRevision(value=>value+1);setSettingsPreview(null);setColorModeOverride(null);setSettingsOpen(false);

@@ -85,6 +85,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            menu::update_app_menu,
+            menu::open_workspace_instructions,
             tasks::list_tasks,
             tasks::task_runs,
             tasks::task_progress,
@@ -162,7 +164,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            app.set_menu(build_app_menu(app)?)?;
+            app.set_menu(build_app_menu(app.handle(), &menu::NativeMenuState::default())?)?;
             let root = settings::initialize(app.handle()).map_err(std::io::Error::other)?;
             app.manage(WorkspaceState::new(root));
             show(app.handle());

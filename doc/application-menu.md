@@ -1,0 +1,20 @@
+# Application menu
+
+The native menu groups actions by scope:
+
+- **Chatmark:** application settings and standard system actions.
+- **File:** new conversations/folders, workspace selection and Finder access, import/export.
+- **Edit:** native text editing and conversation search.
+- **Conversation:** organization, prompt/context visibility, encryption, archive/restore and trash.
+- **Tasks:** scheduling the current conversation, editing and controlling the selected task, and removing its schedule.
+- **View:** Conversations/Archive/Tasks, sidebar visibility, appearance and full screen.
+- **Window:** native window controls.
+- **Help:** keyboard shortcuts, the installed skills folder, and `.chatmark/chatmark.md` workspace instructions.
+
+Context-dependent commands are disabled without an eligible selection, during conflicting operations, or while an application dialog is open. Labels reflect the selected object's state: Archive/Restore, Pin/Unpin, Encrypt/Lock and Pause/Resume. In the Tasks view, conversation commands cannot act on the conversation hidden behind task details. Task controls require an explicitly selected task. Removing a schedule asks for confirmation and leaves the conversation and messages intact; moving a conversation to Trash is a separate command.
+
+Recent Workspaces lists other configured workspace paths. Switching and workspace-wide import are disabled while generations or tasks run. Paths not present in the current settings are not accepted as recent-workspace menu actions.
+
+Keyboard shortcuts retain Cmd/Ctrl+N (new conversation), Cmd/Ctrl+, (settings), Cmd/Ctrl+K (search), Cmd/Ctrl+B (sidebar), Cmd/Ctrl+Shift+A (archive/restore), and Cmd/Ctrl+Q (quit). Cmd/Ctrl+O opens a workspace. Composer actions remain in the composer rather than duplicating its controls in the menu.
+
+`appMenu.ts` derives the menu's availability and dynamic labels. The same snapshot guards frontend command dispatch and updates the native Rust menu. Updates are serialized and keyed by menu state rather than streaming content. No documentation or issue-report links are displayed without an established public destination.

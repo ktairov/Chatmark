@@ -1,0 +1,4 @@
+.keyboard-shortcuts { display: grid; gap: 12px; }
+.keyboard-shortcuts > div { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.keyboard-shortcuts dd { margin: 0; text-align: right; }
+.keyboard-shortcuts kbd { font: inherit; font-size: .85em; white-space: nowrap; }

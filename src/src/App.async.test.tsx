@@ -24,6 +24,12 @@ vi.mock("react-markdown", async importOriginal => {
 
 vi.mock("./api", () => ({
   api: {
+    updateMenu: vi.fn(),
+    openWorkspaceInstructions: vi.fn(),
+    stopTask: vi.fn(),
+    taskRuns: vi.fn(),
+    taskProgress: vi.fn(),
+    markTaskRead: vi.fn(),
     tasks: vi.fn(),
     saveTask: vi.fn(),
     runTask: vi.fn(),
@@ -158,6 +164,11 @@ beforeEach(() => {
   generationHarness.handler=null;
   toolHarness.handler=null;
   vi.resetAllMocks();
+  vi.mocked(api.updateMenu).mockResolvedValue();
+  vi.mocked(api.openWorkspaceInstructions).mockResolvedValue();
+  vi.mocked(api.taskRuns).mockResolvedValue([]);
+  vi.mocked(api.taskProgress).mockResolvedValue(null);
+  vi.mocked(api.markTaskRead).mockResolvedValue();
   vi.useFakeTimers();
   localStorage.clear();
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -224,6 +235,113 @@ describe("asynchronous application state", () => {
     expect(host.querySelector(".context-panel")).not.toBeNull();
     await act(async()=>menuHarness.handler?.("chatmark.theme.night"));
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("dark");
+  });
+
+  it("synchronizes native menu labels and opens conversation controls", async () => {
+    await mount();
+    expect(api.updateMenu).toHaveBeenLastCalledWith(expect.objectContaining({
+      items:expect.objectContaining({"chatmark.archive":{enabled:true,text:"Archive Conversation"}}),
+      recent_workspaces:["/workspace/two"],
+    }));
+    await act(async()=>menuHarness.handler?.("chatmark.conversation.system"));
+    expect(host.querySelector(".conversation-meta textarea")).not.toBeNull();
+    expect(api.updateMenu).toHaveBeenLastCalledWith(expect.objectContaining({items:expect.objectContaining({"chatmark.conversation.system":{enabled:true,text:"Hide System Prompt"}})}));
+    await act(async()=>menuHarness.handler?.("chatmark.conversation.rename"));
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Rename conversation");
+  });
+
+  it("routes workspace and help commands without changing conversation data", async () => {
+    vi.mocked(api.showWorkspace).mockResolvedValue();
+    vi.mocked(api.openSkillsFolder).mockResolvedValue();
+    await mount();
+    await act(async()=>menuHarness.handler?.("chatmark.workspace.reveal"));
+    expect(api.showWorkspace).toHaveBeenCalledWith("/workspace/one");
+    await act(async()=>menuHarness.handler?.("chatmark.help.skills"));
+    expect(api.openSkillsFolder).toHaveBeenCalledOnce();
+    await act(async()=>menuHarness.handler?.("chatmark.help.instructions"));
+    expect(api.openWorkspaceInstructions).toHaveBeenCalledOnce();
+    await act(async()=>menuHarness.handler?.("chatmark.help.shortcuts"));
+    expect(host.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')?.textContent).toContain("⌘ N");
+    await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+    expect(host.querySelector('[aria-label="Keyboard shortcuts"]')).toBeNull();
+    expect(api.save).not.toHaveBeenCalled();
+    await act(async()=>menuHarness.handler?.("chatmark.workspace.manage"));
+    expect(host.querySelector(".workspace-manager")).not.toBeNull();
+  });
+
+  it("switches to configured recent workspaces but rejects unknown menu paths", async () => {
+    await mount();
+    vi.mocked(api.switchWorkspace).mockResolvedValue({...settingsFixture,workspace_root:"/workspace/two"});
+    await act(async()=>menuHarness.handler?.("chatmark.workspace.recent:/unknown"));
+    expect(api.switchWorkspace).not.toHaveBeenCalled();
+    await act(async()=>menuHarness.handler?.("chatmark.workspace.recent:/workspace/two"));
+    expect(api.switchWorkspace).toHaveBeenCalledWith("/workspace/two");
+  });
+
+  it("removes only the selected schedule and keeps its conversation", async () => {
+    const task={id:"task",name:"Daily report",conversation_id:"first",prompt:"Find news",provider_id:"ollama",model:"old-model",thinking_mode:"off",skill_ids:[],files_enabled:true,web_enabled:true,enabled:true,schedule:{frequency:"daily" as const,time:"09:00",days:[]},created_at:"",updated_at:"",next_run:null,last_run:null,scheduler_registered:true};
+    vi.mocked(api.tasks).mockResolvedValue([task]);
+    vi.mocked(api.deleteTask).mockResolvedValue();
+    const confirm=vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm",confirm);
+    await mount();
+    await act(async()=>menuHarness.handler?.("chatmark.view.tasks"));
+    await act(async()=>host.querySelector<HTMLButtonElement>(".task-select")!.click());
+    await act(async()=>menuHarness.handler?.("chatmark.conversation.trash"));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    await act(async()=>menuHarness.handler?.("chatmark.task.remove"));
+    expect(api.deleteTask).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("The conversation and its messages will be kept"));
+    confirm.mockReturnValue(true);
+    await act(async()=>menuHarness.handler?.("chatmark.task.remove"));
+    expect(api.deleteTask).toHaveBeenCalledWith("task");
+    expect(api.delete).not.toHaveBeenCalled();
+    await act(async()=>menuHarness.handler?.("chatmark.view.conversations"));
+    expect(host.querySelector(".task-list")).toBeNull();
+  });
+
+  it.each(["run", "stop", "toggle", "edit"] as const)("routes the task %s command to the explicitly selected task", async action => {
+    const task={id:"task",name:"Daily report",conversation_id:"first",prompt:"Find news",provider_id:"ollama",model:"old-model",thinking_mode:"off",skill_ids:[],files_enabled:true,web_enabled:true,enabled:true,schedule:{frequency:"daily" as const,time:"09:00",days:[]},created_at:"",updated_at:"",next_run:null,last_run:action==="stop"?{id:"run",started_at:"",finished_at:null,status:"queued" as const,error:null}:null,scheduler_registered:true};
+    vi.mocked(api.tasks).mockResolvedValue([task]);
+    vi.mocked(api.runTask).mockResolvedValue();
+    vi.mocked(api.stopTask).mockResolvedValue();
+    vi.mocked(api.enableTask).mockResolvedValue();
+    await mount();
+    await act(async()=>menuHarness.handler?.("chatmark.view.tasks"));
+    await act(async()=>menuHarness.handler?.(`chatmark.task.${action}`));
+    expect(api.runTask).not.toHaveBeenCalled();
+    expect(api.stopTask).not.toHaveBeenCalled();
+    expect(api.enableTask).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="Schedule task"]')).toBeNull();
+    await act(async()=>host.querySelector<HTMLButtonElement>(".task-select")!.click());
+    await act(async()=>menuHarness.handler?.(`chatmark.task.${action}`));
+    if(action==="run")expect(api.runTask).toHaveBeenCalledWith("task");
+    if(action==="stop")expect(api.stopTask).toHaveBeenCalledWith("task","run");
+    if(action==="toggle")expect(api.enableTask).toHaveBeenCalledWith("task",false);
+    if(action==="edit")expect(host.querySelector('[aria-label="Schedule task"]')).not.toBeNull();
+  });
+
+  it("opens scheduling through the native menu for the current conversation",async()=>{
+    await mount();
+    await act(async()=>menuHarness.handler?.("chatmark.task.schedule"));
+    expect(host.querySelector('[role="dialog"][aria-label="Schedule task"]')).not.toBeNull();
+    expect(api.saveTask).not.toHaveBeenCalled();
+  });
+
+  it("does not resynchronize native menus for each streamed text chunk", async () => {
+    await mount();
+    const pending=deferred<Conversation>();
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    await act(async()=>menuHarness.handler?.("chatmark.conversation.trash"));
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".modal-footer button")].find(button=>button.textContent==="Cancel")!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Continue reply"))!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    vi.mocked(api.updateMenu).mockClear();
+    for(let index=0;index<4;index++)await act(async()=>generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"Live response. "}));
+    expect(api.updateMenu).not.toHaveBeenCalled();
+    expect(host.querySelector(".toast")).toBeNull();
+    await act(async()=>pending.resolve(first));
   });
   it("routes File export and archive commands to the current conversation", async () => {
     vi.mocked(api.chooseExportFolder).mockResolvedValue("/export");

@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { AppSettings, Attachment, Conversation, ConversationMeta, FolderEntry, MessageRole, ProviderInput, ProviderModelOption, SettingsInput } from "./model";
+import type { NativeMenuState, MenuAction } from "./appMenu";
+export type { MenuAction } from "./appMenu";
 
 export type ModelCatalog = {provider_id:string;models:string[]};
 export type ScheduledTask = {id:string;name:string;conversation_id:string;prompt:string;provider_id:string;model:string;thinking_mode:string|null;skill_ids:string[];files_enabled:boolean;web_enabled:boolean;context_references?:Attachment[];include_last_result?:boolean;result_mode?:"report"|"monitor";enabled:boolean;schedule:{frequency:"daily"|"weekly"|"interval";time:string;days:number[];interval_minutes?:number};created_at:string;updated_at:string;seen_run_id?:string|null};
@@ -14,11 +16,12 @@ export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unava
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
 export type ToolActivity = {conversation_id:string;workspace_root:string;message_id:string;call_id:string;name:string;target:string;status:"started"|"completed"|"failed"|"stopped";arguments?:Record<string,string|number|boolean>;summary?:string|null;error?:string|null};
 
-export type MenuAction = "chatmark.new-conversation"|"chatmark.new-folder"|"chatmark.import"|"chatmark.export"|"chatmark.settings"|"chatmark.search"|"chatmark.archive"|"chatmark.toggle-sidebar"|"chatmark.toggle-context"|"chatmark.theme.day"|"chatmark.theme.night"|"chatmark.theme.settings"|"chatmark.quit";
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
+  updateMenu:(state:NativeMenuState)=>invoke<void>("update_app_menu",{state}),
+  openWorkspaceInstructions:()=>invoke<void>("open_workspace_instructions"),
   tasks:()=>invoke<TaskView[]>("list_tasks"),
   taskRuns:(id:string)=>invoke<TaskRun[]>("task_runs",{id}),
   taskProgress:(id:string,runId:string)=>invoke<TaskProgress|null>("task_progress",{id,runId}),
