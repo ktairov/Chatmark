@@ -19,6 +19,8 @@ use crate::conversations::{Conversation, Message, MessageState};
 mod web_retrieval;
 mod web_encoding;
 mod web_pdf;
+mod bm25;
+mod file_retrieval;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
@@ -113,7 +115,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("run_python").with_description("Calculate or transform data already obtained using bundled Python 3.14 standard-library modules. Pass input data in code and print results; inspect stdout, stderr, and exit_code. No workspace/host files, network, pip/third-party packages, or persistent state between calls. Limits: 8,000 UTF-8 code bytes, 10 seconds, 256 MiB guest memory, and 12,000 bytes per output stream. Use dedicated file/web tools for input and write_file for requested saved output.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
         tools.push(Tool::new("list_files").with_description("Discover workspace paths or filter filenames, not content. Recursively returns file/folder entries, size_bytes, created_at and modified_at in local time with UTC offset; unavailable dates are -. Results are sorted by path, not size: compare file sizes across relevant pages for largest-file questions. Case-insensitive glob pattern: * and ? stay in a path segment; ** crosses folders. Root scans omit hidden/internal data and outputs; explicitly set path outputs for generated files or .chatmark/assets/<conversation-id> for authorized copied attachments. Continue offset using next_offset. Up to 200 entries per call.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs or an authorized .chatmark/assets/<conversation-id> folder"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
         tools.push(Tool::new("read_file").with_description("Read relevant numbered ranges of a UTF-8 file or PDF, using an exact returned workspace-relative path. Defaults to 100 lines; a call permits at most 100 lines and 12,000 text characters, from text files at most 1 MB or PDFs at most 10 MB. PDFs use extracted text with Page headings, format=pdf and page_count; line numbers refer to extracted text, not PDF pages. OCR and password-protected PDFs are unsupported. Use search_files first to locate a passage, then read nearby lines. Continue with start_line=next_line and start_column=next_column; a long line can span responses. outputs/ and authorized copied attachments are readable; encrypted bodies and unrelated internal data are not.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Exact workspace-relative path returned by listing/search, including outputs/ for generated files"},"start_line":{"type":"integer","minimum":1,"description":"1-based first line; use next_line to continue"},"end_line":{"type":"integer","minimum":1,"description":"Inclusive last line, at most start_line + 99; defaults to start_line + 99"},"start_column":{"type":"integer","minimum":1,"description":"1-based character column within the first line; use next_column with next_line to continue"}},"required":["path"],"additionalProperties":false})));
-        tools.push(Tool::new("search_files").with_description("Locate a short literal, case-insensitive phrase in readable workspace UTF-8 files; not regex or semantic/multi-keyword search. query is at most 200 UTF-8 bytes; path can narrow to a folder or file (use outputs for generated files). Returns matching path/line/snippet entries, total_matches counting matched lines, complete, and skipped-file counts. Read nearby ranges with read_file when snippets are insufficient. Page with next_offset (up to 40 results); narrow scope if scan limits are exceeded. Internal assets are not searched.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
+        tools.push(Tool::new("search_files").with_description("Search workspace text and PDF content with BM25 keyword ranking by default; terms need not be adjacent or ordered. This is lexical OR search, not semantic search, translation or stemming. Use mode=literal for an exact case-insensitive phrase. query allows up to 200 UTF-8 bytes and 64 distinct words. Narrow path for large workspaces; use outputs for generated files. Returns ranked path/line/column/snippet matches, readable start_line/end_line/start_column ranges, score, total_matches (chunks in BM25, lines in literal mode), total_matched_files, complete and skipped-file counts. Read relevant ranges with read_file. PDF ranges refer to extracted text. Page with next_offset, up to 40 results. Internal assets are not searched.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string","description":"Optional relative folder or file to search"},"mode":{"type":"string","enum":["bm25","literal"],"description":"BM25 term ranking by default; literal for an exact case-insensitive phrase"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":40}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("search_conversations").with_description("First choice for finding Chatmark chats about a topic/person or by title/tag. Literal case-insensitive matching (up to 200 query characters), not semantic search: try alternate names or language when needed. Returns ranked chats with exact Markdown paths, matched_fields, up to three matching message snippets per chat, total_conversations, skipped_malformed_bodies, and next_offset. Match snippets may suffice; read relevant bodies only if needed. Encrypted chats search only the public title; archived body reads require an explicit reference from the current chat. Up to 20 chats per call.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":20}},"required":["query"],"additionalProperties":false})));
         tools.push(Tool::new("write_file").with_description("Only for an explicitly requested output: create or completely replace one UTF-8 file under outputs/ (at most 1 MB). Paths without outputs/ are relative to it; nested folders are created. Not append or patch: provide the complete desired content, and read an existing file first when its content must be preserved. Cannot modify conversations or other internal data. Returns normalized outputs/... path and byte count; use that path for later reads.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix, e.g. research/article.md"},"content":{"type":"string","description":"Complete UTF-8 file content; replaces any existing file"}},"required":["path","content"],"additionalProperties":false})));
         tools.push(Tool::new("delete_file").with_description("Only for an explicitly authorized deletion: permanently delete one existing file under outputs/. Paths without outputs/ are relative to it. This is not Trash/Undo; it cannot delete folders, conversations, or other workspace/internal files. Use an exact known output path. Returns the normalized outputs/... path.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix"}},"required":["path"],"additionalProperties":false})));
@@ -540,13 +542,22 @@ fn read_file(root: &Path, path: &str, start_line: usize, end_line: Option<usize>
     read_file_scoped(root, None, path, start_line, end_line, start_column)
 }
 
+#[cfg(test)]
 fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usize) -> Result<String, String> {
+    search_files_mode(root, query, scope, offset, limit, "literal")
+}
+
+fn search_files_mode(root: &Path, query: &str, scope: &str, offset: usize, limit: usize, mode: &str) -> Result<String, String> {
+    if !matches!(mode, "bm25" | "literal") { return Err("Search mode must be bm25 or literal.".into()); }
+    let ranked = mode == "bm25";
     let query = query.trim();
     if query.is_empty() || query.len() > 200 {
         return Err("Search query must contain 1–200 characters.".into());
     }
+    let terms: std::collections::HashSet<_> = bm25::words(query).collect();
+    if ranked && (terms.is_empty() || terms.len() > 64) { return Err("BM25 query must contain 1–64 distinct search words.".into()); }
     if scope == OUTPUTS_PREFIX && outputs_missing(root)? {
-        return Ok(json!({"query":query,"path":scope,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"searched_files":0,"skipped_large_files":0,"skipped_non_utf8_files":0,"skipped_encrypted_files":0,"complete":true,"matches":[]}).to_string());
+        return Ok(json!({"query":query,"path":scope,"mode":mode,"retrieval":mode,"offset":offset,"returned":0,"total_matches":0,"total_matched_files":0,"next_offset":null,"searched_files":0,"skipped_large_files":0,"skipped_non_utf8_files":0,"skipped_encrypted_files":0,"skipped_pdf_files":0,"complete":true,"matches":[]}).to_string());
     }
     let scope_path = safe_path(root, scope)?;
     let mut stack = if scope_path.is_dir() { vec![scope_path] } else if scope_path.is_file() { vec![] } else { return Err("Search path must be a file or folder.".into()) };
@@ -580,28 +591,46 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
     let mut skipped_large_files = 0;
     let mut skipped_non_utf8_files = 0;
     let mut skipped_encrypted_files = 0;
+    let mut skipped_pdf_files = 0;
+    let mut extracted_bytes = 0;
     let mut matches = Vec::new();
+    let mut candidates = Vec::new();
+    let mut matched_files = std::collections::HashSet::new();
     for path in files {
             let size = fs::metadata(&path).map_err(|error| error.to_string())?.len();
-            if size > MAX_FILE_BYTES { skipped_large_files += 1; continue; }
+            if size > MAX_PAGE_BYTES as u64 { skipped_large_files += 1; continue; }
+            if size > MAX_FILE_BYTES && !path.extension().and_then(|value|value.to_str()).is_some_and(|value|value.eq_ignore_ascii_case("pdf")) {
+                let mut prefix = vec![];
+                fs::File::open(&path).map_err(|error|error.to_string())?.take(5).read_to_end(&mut prefix).map_err(|error|error.to_string())?;
+                if !prefix.starts_with(b"%PDF-") { skipped_large_files += 1; continue; }
+            }
             total_bytes += size;
             if total_bytes > MAX_SEARCH_BYTES {
                 return Err(format!("Search exceeds {} MB of readable files. Narrow the path and retry.", MAX_SEARCH_BYTES / 1_000_000));
             }
-            let Ok(content) = fs::read_to_string(&path) else {
-                skipped_non_utf8_files += 1;
-                continue;
+            let (content, pdf_pages) = match readable_file_text(&path) {
+                Ok(value) => value,
+                Err(error) if error.contains("limit") => {skipped_large_files += 1; continue;},
+                Err(_) if path.extension().and_then(|value|value.to_str()).is_some_and(|value|value.eq_ignore_ascii_case("pdf")) => {skipped_pdf_files += 1; continue;},
+                Err(_) => {skipped_non_utf8_files += 1; continue;},
             };
+            extracted_bytes += content.len() as u64;
+            if extracted_bytes > MAX_SEARCH_BYTES { return Err("Search exceeds 64 MB of extracted text. Narrow the path and retry.".into()); }
             if crate::conversations::parse_meta(&content).is_ok_and(|meta| meta.encrypted) {
                 skipped_encrypted_files += 1;
                 continue;
             }
             searched_files += 1;
+            let relative = visible_path(&canonical_root, &path)?;
+            if ranked {
+                file_retrieval::append(&mut candidates, &relative, &content, pdf_pages);
+                continue;
+            }
             for (index, line) in content.lines().enumerate() {
                 let folded = line.to_lowercase();
                 if let Some(match_byte) = folded.find(&needle) {
+                    matched_files.insert(relative.clone());
                     if total_matches >= offset && matches.len() < limit {
-                        let relative = visible_path(&canonical_root, &path)?;
                         let match_character = folded[..match_byte].chars().count();
                         let snippet_start = match_character.saturating_sub(20);
                         let mut snippet: String = line.chars().skip(snippet_start).take(240).collect();
@@ -613,9 +642,13 @@ fn search_files(root: &Path, query: &str, scope: &str, offset: usize, limit: usi
                 }
             }
     }
+    let total_matched_files = if ranked {
+        let (count, files, found) = file_retrieval::ranked(&candidates, &terms, offset, limit);
+        total_matches = count; matches = found; files
+    } else { matched_files.len() };
     loop {
         let next_offset = (offset + matches.len() < total_matches).then_some(offset + matches.len());
-        let result = json!({"query":query,"path":scope,"offset":offset,"returned":matches.len(),"total_matches":total_matches,"next_offset":next_offset,"searched_files":searched_files,"skipped_large_files":skipped_large_files,"skipped_non_utf8_files":skipped_non_utf8_files,"skipped_encrypted_files":skipped_encrypted_files,"complete":skipped_large_files==0&&skipped_non_utf8_files==0&&skipped_encrypted_files==0,"matches":matches}).to_string();
+        let result = json!({"query":query,"path":scope,"mode":mode,"retrieval":mode,"offset":offset,"returned":matches.len(),"total_matches":total_matches,"total_matched_files":total_matched_files,"next_offset":next_offset,"searched_files":searched_files,"skipped_large_files":skipped_large_files,"skipped_non_utf8_files":skipped_non_utf8_files,"skipped_encrypted_files":skipped_encrypted_files,"skipped_pdf_files":skipped_pdf_files,"complete":skipped_large_files==0&&skipped_non_utf8_files==0&&skipped_encrypted_files==0&&skipped_pdf_files==0,"matches":matches}).to_string();
         if result.chars().count() <= MAX_RESULT_CHARS { return Ok(result); }
         if matches.pop().is_none() { return Err("Search result metadata exceeds the output limit.".into()); }
     }
@@ -903,7 +936,7 @@ pub(crate) async fn execute(
         "read_file" => {
             let start_line = usize_argument(args, "start_line", 1, 1, 1_000_000)?;
             let end_line = args.get("end_line").map(|_| usize_argument(args, "end_line", start_line, 1, 1_000_000)).transpose()?;
-            let start_column = usize_argument(args, "start_column", 1, 1, 1_000_000)?;
+            let start_column = usize_argument(args, "start_column", 1, 1, MAX_PAGE_BYTES)?;
             let root = root.to_path_buf(); let conversation = conversation.cloned(); let path = argument(args, "path")?.to_owned();
             tokio::task::spawn_blocking(move || read_file_scoped(&root, conversation.as_ref(), &path, start_line, end_line, start_column))
                 .await.map_err(|error| format!("File processing failed: {error}"))?
@@ -911,7 +944,10 @@ pub(crate) async fn execute(
         "search_files" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
             let limit = usize_argument(args, "limit", 20, 1, 40)?;
-            search_files(root, argument(args, "query")?, args.get("path").and_then(Value::as_str).unwrap_or(""), offset, limit)
+            let mode = args.get("mode").map(|value|value.as_str().ok_or("mode must be a string.")).transpose()?.unwrap_or("bm25").to_owned();
+            let root = root.to_path_buf(); let query = argument(args, "query")?.to_owned(); let scope = args.get("path").and_then(Value::as_str).unwrap_or("").to_owned();
+            tokio::task::spawn_blocking(move || search_files_mode(&root, &query, &scope, offset, limit, &mode))
+                .await.map_err(|error|format!("File search failed: {error}"))?
         },
         "search_conversations" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
@@ -1307,6 +1343,54 @@ mod tests {
         assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains("outside"));
         assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains("inside"));
         assert_eq!(serde_json::from_str::<Value>(&search_files(root.path(), "private", "", 0, 20).unwrap()).unwrap()["total_matches"], 0);
+    }
+    #[tokio::test]
+    async fn file_search_defaults_to_bm25_and_keeps_explicit_literal_search() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("specific.md"), "LLM architecture uses long-term memory.\nRelevant evidence.").unwrap();
+        for index in 0..10 { fs::write(root.path().join(format!("common-{index}.md")), "Operating system memory allocation.").unwrap(); }
+        let result: Value = serde_json::from_str(&execute("search_files", &json!({"query":"memory llm"}), root.path(), "", None).await.unwrap()).unwrap();
+        assert_eq!(result["mode"], "bm25"); assert_eq!(result["matches"][0]["path"], "specific.md");
+        assert!(result["matches"][0]["score"].as_f64().unwrap() > 0.0);
+        let literal: Value = serde_json::from_str(&search_files_mode(root.path(), "memory llm", "", 0, 20, "literal").unwrap()).unwrap();
+        assert_eq!(literal["total_matches"], 0);
+        let exact: Value = serde_json::from_str(&search_files_mode(root.path(), "LONG-TERM MEMORY", "", 0, 20, "literal").unwrap()).unwrap();
+        assert_eq!(exact["total_matches"], 1);
+        assert!(search_files_mode(root.path(), "memory", "", 0, 20, "unknown").is_err());
+        assert!(search_files_mode(root.path(), "!!!", "", 0, 20, "bm25").is_err());
+    }
+    #[test]
+    fn bm25_file_search_pages_stably_and_returns_readable_long_line_ranges() {
+        let root = tempfile::tempdir().unwrap();
+        let text = format!("{} rareword evidence", "background ".repeat(1600));
+        fs::write(root.path().join("long.md"), &text).unwrap();
+        for index in 0..4 {fs::write(root.path().join(format!("short-{index}.md")), "Rareword evidence").unwrap();}
+        let first: Value = serde_json::from_str(&search_files_mode(root.path(), "RAREWORD", "", 0, 2, "bm25").unwrap()).unwrap();
+        assert_eq!(first["total_matches"], 5); assert_eq!(first["total_matched_files"], 5);
+        assert_eq!(first["next_offset"], 2);
+        let second: Value = serde_json::from_str(&search_files_mode(root.path(), "rareword", "", 2, 2, "bm25").unwrap()).unwrap();
+        assert_ne!(first["matches"][0]["path"], second["matches"][0]["path"]);
+        let result: Value = serde_json::from_str(&search_files_mode(root.path(), "rareword", "long.md", 0, 20, "bm25").unwrap()).unwrap();
+        let hit = &result["matches"][0];
+        assert!(hit["start_column"].as_u64().unwrap() > 1);
+        let read = read_file(root.path(), hit["path"].as_str().unwrap(), hit["start_line"].as_u64().unwrap() as usize, Some(hit["end_line"].as_u64().unwrap() as usize), hit["start_column"].as_u64().unwrap() as usize).unwrap();
+        assert!(read.contains("rareword evidence"));
+        assert!(first.to_string().chars().count() <= MAX_RESULT_CHARS);
+    }
+    #[test]
+    fn bm25_file_search_handles_pdf_and_unicode_without_exposing_internal_or_encrypted_text() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("report.pdf"), web_pdf::fixture(&["Robotics memory evidence"])).unwrap();
+        fs::write(root.path().join("unicode.md"), "\u{41f}\u{410}\u{41c}\u{42f}\u{422}\u{42c} agents").unwrap();
+        fs::write(root.path().join("encrypted.md"), "---\nchatmark_version: 1\nid: secret\ntitle: Protected\ncreated_at: '2026-10-12T09:00:00Z'\nupdated_at: '2026-10-12T09:00:00Z'\nencrypted: true\n---\nRobotics secret evidence").unwrap();
+        fs::create_dir_all(root.path().join(".chatmark/assets/current")).unwrap();
+        fs::write(root.path().join(".chatmark/assets/current/private.md"), "Robotics secret attachment").unwrap();
+        let result: Value = serde_json::from_str(&search_files_mode(root.path(), "robotics", "", 0, 20, "bm25").unwrap()).unwrap();
+        assert_eq!(result["total_matched_files"], 1); assert_eq!(result["matches"][0]["format"], "pdf");
+        assert_eq!(result["skipped_encrypted_files"], 1); assert_eq!(result["complete"], false);
+        let unicode: Value = serde_json::from_str(&search_files_mode(root.path(), "\u{43f}\u{430}\u{43c}\u{44f}\u{442}\u{44c} agents", "unicode.md", 0, 20, "bm25").unwrap()).unwrap();
+        assert_eq!(unicode["total_matches"], 1);
+        assert!(search_files_mode(root.path(), "secret", ".chatmark/assets/current", 0, 20, "bm25").is_err());
     }
     #[test]
     fn pdf_web_documents_support_metadata_offsets_and_binary_headers() {

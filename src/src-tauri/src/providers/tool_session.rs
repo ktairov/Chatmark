@@ -74,7 +74,7 @@ pub(super) fn display_tool_arguments(name: &str, arguments: &Value) -> Value {
         "list_files" => &["path", "pattern", "offset", "limit"],
         "read_file" => &["path", "start_line", "end_line", "start_column"],
         "write_file" | "delete_file" => &["path"],
-        "search_files" => &["query", "path", "offset", "limit"],
+        "search_files" => &["query", "path", "mode", "offset", "limit"],
         "search_conversations" => &["query", "offset", "limit"],
         "web_search" => &["query"],
         "read_web_page" => &["url", "query", "offset", "limit"],

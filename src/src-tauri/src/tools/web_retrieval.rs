@@ -1,22 +1,17 @@
 //! Request-local lexical retrieval for large Markdown pages; no database or persistent cache.
 use reqwest::Url;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use super::bm25::{self, words};
 
 const CHUNK_CHARS: usize = 2_000;
 const MAX_HITS: usize = 5;
 
-struct Chunk<'a> {
-    text: &'a str,
+pub(super) struct Chunk<'a> {
+    pub(super) text: &'a str,
     start: usize,
     end: usize,
     section: String,
-}
-
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|character: char| !character.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
 }
 
 fn first_match_position(text: &str, terms: &HashSet<String>) -> usize {
@@ -33,7 +28,7 @@ fn first_match_position(text: &str, terms: &HashSet<String>) -> usize {
     0
 }
 
-fn chunks(markdown: &str) -> Vec<Chunk<'_>> {
+pub(super) fn chunks(markdown: &str) -> Vec<Chunk<'_>> {
     let mut output = vec![];
     let mut byte_start = 0;
     let mut char_start = 0;
@@ -103,48 +98,10 @@ pub(super) fn result(
     }
     let parts = chunks(markdown);
     let total_chars = parts.last().map_or(0, |part| part.end);
-    let mut frequencies = vec![];
-    let mut lengths = vec![];
-    let mut document_counts: HashMap<String, usize> = HashMap::new();
-    for part in &parts {
-        let mut frequency: HashMap<String, usize> = HashMap::new();
-        let mut length = 0;
-        for word in words(part.text) {
-            length += 1;
-            if terms.contains(&word) {
-                *frequency.entry(word).or_default() += 1;
-            }
-        }
-        for term in frequency.keys() {
-            *document_counts.entry(term.clone()).or_default() += 1;
-        }
-        frequencies.push(frequency);
-        lengths.push(length);
+    let mut ranked = bm25::rank(&parts.iter().map(|part|part.text).collect::<Vec<_>>(), &terms);
+    for (index, score) in &mut ranked {
+        if words(&parts[*index].section).any(|word| terms.contains(&word)) { *score *= 1.25; }
     }
-    let average_length =
-        (lengths.iter().sum::<usize>() as f64 / parts.len().max(1) as f64).max(1.0);
-    let mut ranked: Vec<(usize, f64)> = frequencies
-        .iter()
-        .enumerate()
-        .filter_map(|(index, frequency)| {
-            let mut score = 0.0;
-            for (term, count) in frequency {
-                let df = document_counts[term] as f64;
-                let idf = (1.0 + (parts.len() as f64 - df + 0.5) / (df + 0.5)).ln();
-                let tf = *count as f64;
-                score += idf * tf * 2.2
-                    / (tf + 1.2 * (0.25 + 0.75 * lengths[index] as f64 / average_length));
-            }
-            if score > 0.0 {
-                if words(&parts[index].section).any(|word| terms.contains(&word)) {
-                    score *= 1.25;
-                }
-                Some((index, score))
-            } else {
-                None
-            }
-        })
-        .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let matched_chunks = ranked.len();
     let mut budget = limit;
