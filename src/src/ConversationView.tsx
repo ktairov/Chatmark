@@ -3,6 +3,7 @@ import { ChevronRight, GitBranch, Sparkles } from "lucide-react";
 import { MessageCard } from "./ConversationMessage";
 import type { ToolActivity } from "./api";
 import type { Conversation, Message } from "./model";
+import "./streaming-scroll.css";
 
 type ConversationViewProps = {
   conversation: Conversation;
@@ -54,7 +55,7 @@ export function ConversationView({
       </div>
       {systemOpen && <textarea value={conversation.system_prompt} placeholder="Instructions applied to this conversation" readOnly={conversation.archived || busy} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && !busy && onSystemSave()}/>}
     </div>
-    <div className="messages" ref={messagesRef}>
+    <div className="messages" ref={messagesRef} data-streaming={generating || compacting}>
       {messages.length ? messages.map(message => {
         if (compacting && compactSelection.includes(message.id)) return compactSelection[0] === message.id
           ? <MessageCard key="compact-stream" streaming generationStatus={generationStatus} message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>

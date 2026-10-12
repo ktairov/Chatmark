@@ -12,6 +12,7 @@ import { useConversationSearch } from "./hooks/useConversationSearch";
 import { useNativeMenu } from "./hooks/useNativeMenu";
 import { appMenuState, menuActionEnabled } from "./appMenu";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
+import { scrollStreamingContentIntoView } from "./streamingScroll";
 import { useConversationEdits } from "./hooks/useConversationEdits";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
 import { TagEditor, tagCatalog, tagKey, tagSearchValues } from "./TagEditor";
@@ -384,7 +385,10 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   useEffect(()=>{const close=events.closeRequested(async()=>{invalidateOperation();await api.lockAll();setToolActivityByChat({});setConversation(null);setUndoSnapshot(null);setEditingMessage(null);await api.hide()});const exit=events.exitRequested(async()=>{invalidateOperation();await api.lockAll();await api.exit()});return()=>{void close.then(fn=>fn());void exit.then(fn=>fn())}},[]);
   useEffect(()=>{const lockOnSleep=()=>{if(document.visibilityState==="hidden"&&(conversation?.encrypted||hasEncryptedOperation)){invalidateOperation();void api.lockAll().finally(()=>{externalConsent.current.clear();setToolActivityByChat({});setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setActiveId("")})}};document.addEventListener("visibilitychange",lockOnSleep);return()=>document.removeEventListener("visibilitychange",lockOnSleep)},[conversation,hasEncryptedOperation]);
   useLayoutEffect(()=>{const messages=messagesRef.current;if(!messages||!conversation)return;const jump=pendingMessageJump.current;if(jump?.conversationId===conversation.id){pendingMessageJump.current=null;const target=Array.from(messages.querySelectorAll<HTMLElement>("[data-message-id]")).find(element=>element.dataset.messageId===jump.messageId);if(target){messages.scrollTop+=target.getBoundingClientRect().top-messages.getBoundingClientRect().top-16;return}}messages.scrollTop=messages.scrollHeight},[conversation?.id]);
-  useEffect(()=>{const container=messagesRef.current;if(!container)return;if(generatingId){container.scrollTop=container.scrollHeight;return}if(!compacting)return;const preview=container.querySelector<HTMLElement>('[data-message-id="compact-stream"]');if(!preview)return;const viewport=container.getBoundingClientRect(),card=preview.getBoundingClientRect();if(card.bottom>viewport.bottom)container.scrollTop+=card.bottom-viewport.bottom+16;else if(card.top<viewport.top)container.scrollTop+=card.top-viewport.top-16},[streamText,streamReasoning,generatingId,compacting]);
+  useLayoutEffect(()=>{
+    const container=messagesRef.current;
+    if(container&&(generatingId||compacting))scrollStreamingContentIntoView(container,compacting);
+  },[streamText,streamReasoning,generatingId,compacting,conversation?.id,operationFor(activeId)?.status,toolActivityByChat[activeId]]);
 
   const parents=useMemo(()=>new Map(items.map(item=>[item.id,item])),[items]);
   const openParent=(parent:ConversationMeta,messageId:string|null)=>{setSearch("");setArchiveView(parent.archived);setSelectedFolder(parent.folder);void select(parent.id,messageId)};

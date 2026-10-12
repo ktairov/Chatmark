@@ -1,0 +1,5 @@
+/* Streaming has one pre-paint scroll controller; native anchoring must not compete with it. */
+.messages[data-streaming="true"] {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}

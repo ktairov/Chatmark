@@ -518,6 +518,35 @@ describe("asynchronous application state", () => {
     await clickConversation("Second conversation");
     expect(messages.scrollTop).toBe(1200);
   });
+  it("keeps streaming reasoning, status and tools at the same scroll end", async () => {
+    const pending=deferred<Conversation>();
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    await mount();
+    const messages=host.querySelector<HTMLElement>(".messages")!;
+    let height=1000;
+    Object.defineProperty(messages,"scrollHeight",{get:()=>height,configurable:true});
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Continue reply"))!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(messages.dataset.streaming).toBe("true");
+    expect(messages.scrollTop).toBe(height);
+    for(const chunk of [
+      {kind:"reasoning",delta:"Planning a response. "},
+      {kind:"status",delta:"Generating response…"},
+      {kind:"reasoning",delta:"Checking the result. "},
+      {kind:"status",delta:"Reading page…"},
+      {kind:"content",delta:"The result is ready. "},
+    ] as const){
+      height+=30;
+      await act(async()=>generationHarness.handler?.({conversation_id:"first",...chunk}));
+      expect(messages.scrollTop).toBe(height);
+    }
+    height+=40;
+    await act(async()=>toolHarness.handler?.({conversation_id:"first",workspace_root:settingsFixture.workspace_root,message_id:"answer",call_id:"call",name:"read_web_page",target:"https://example.com",status:"started"}));
+    expect(messages.scrollTop).toBe(height);
+    await act(async()=>pending.resolve(first));
+    expect(messages.dataset.streaming).toBe("false");
+  });
   it("uses the selected send mode for Command-Enter without running it on selection", async () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
