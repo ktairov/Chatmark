@@ -18,6 +18,7 @@ use std::{
 use crate::conversations::{Conversation, Message, MessageState};
 mod web_retrieval;
 mod web_encoding;
+mod web_pdf;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
 const MAX_RESULT_CHARS: usize = 24_000;
@@ -118,7 +119,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("delete_file").with_description("Only for an explicitly authorized deletion: permanently delete one existing file under outputs/. Paths without outputs/ are relative to it. This is not Trash/Undo; it cannot delete folders, conversations, or other workspace/internal files. Use an exact known output path. Returns the normalized outputs/... path.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative output file path, with an optional outputs/ prefix"}},"required":["path"],"additionalProperties":false})));
     }
     if web_enabled {
-        tools.push(Tool::new("read_web_page").with_description("Read a public HTTP(S) URL as Markdown with absolute links. Supply query with focused search words in the page's language: short pages are returned whole; long pages use local BM25 ranking to return relevant excerpts with nearby context, source character ranges, and selection_only=true. This is lexical search, not embeddings: try alternate terms if matched_chunks is zero; excerpts are not exhaustive evidence. Fetches up to 10 MB with no persistent cache. Without query, use next_offset for sequential reading (up to 32,000 characters per call). query and nonzero offset cannot be combined. No JavaScript, PDF decoding, authentication or private-network access.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"query":{"type":"string","maxLength":600,"description":"Focused search words for the information needed, preferably in the page's language; optional"},"offset":{"type":"integer","minimum":0,"description":"Character offset for sequential reads without query; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
+        tools.push(Tool::new("read_web_page").with_description("Read a public HTTP(S) HTML, text or PDF URL. HTML becomes Markdown with absolute links; PDF yields extracted text with Page headings, format=pdf and page_count. PDF layout, images and scans are not preserved; OCR and password-protected PDFs are unsupported. Supply query with focused search words in the document's language: short documents are returned whole; long documents use local BM25 ranking to return relevant excerpts with nearby context, source character ranges, and selection_only=true. This is lexical search, not embeddings: try alternate terms if matched_chunks is zero; excerpts are not exhaustive evidence. Fetches up to 10 MB with no persistent cache. Without query, use next_offset for sequential reading (up to 32,000 characters per call). PDF offsets refer to extracted text, not page numbers. query and nonzero offset cannot be combined. No JavaScript, authentication or private-network access.").with_schema(json!({"type":"object","properties":{"url":{"type":"string"},"query":{"type":"string","maxLength":600,"description":"Focused search words for the information needed, preferably in the document's language; optional"},"offset":{"type":"integer","minimum":0,"description":"Character offset for sequential reads without query; defaults to 0"},"limit":{"type":"integer","minimum":1,"maximum":32000,"description":"Maximum extracted text/Markdown characters to return; defaults to 32000"}},"required":["url"],"additionalProperties":false})));
     }
     if web_enabled && include_web_search {
         tools.push(Tool::new("web_search").with_description("Discover public sources using Brave Search. Use a focused query and refine it with discovered terms or alternate names when coverage is incomplete; query accepts Brave operators such as site:domain and quoted phrases. Returns up to five titles, URLs, and snippets, not verified full pages or exhaustive coverage. Read promising URLs with read_web_page. query is at most 600 characters/75 words; no date, domain, freshness, or pagination arguments are supported. Requires a saved Brave API key.").with_schema(json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false})));
@@ -732,6 +733,24 @@ fn check_page_size(bytes: usize) -> Result<(), String> {
 
 fn process_web_page(bytes: Vec<u8>, content_type: &str, url: &Url, query: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
     check_page_size(bytes.len())?;
+    let media_type = content_type.split(';').next().unwrap_or("").trim();
+    if media_type.eq_ignore_ascii_case("application/pdf") || bytes.starts_with(b"%PDF-") {
+        let pdf = web_pdf::extract(&bytes)?;
+        let mut budget = limit;
+        loop {
+            let mut result: Value = serde_json::from_str(&page_content_result(url, &pdf.markdown, query, offset, budget)?).map_err(|error| error.to_string())?;
+            result["format"] = "pdf".into();
+            result["page_count"] = pdf.pages.into();
+            result["extraction_note"] = "Extracted text with page headings; original layout is not preserved. Image-only content requires OCR and is not extracted.".into();
+            let result = result.to_string();
+            if result.chars().count() <= MAX_WEB_RESULT_CHARS { return Ok(result); }
+            if budget <= 1 { return Err("PDF metadata exceeds the output limit.".into()); }
+            budget = budget.saturating_sub(1024).max(1);
+        }
+    }
+    if !media_type.eq_ignore_ascii_case("text/html") && !media_type.eq_ignore_ascii_case("text/plain") {
+        return Err("Only HTML, plain text and PDF documents are supported.".into());
+    }
     let plain_text = content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/plain");
     let text = web_encoding::decode(&bytes, content_type, plain_text)?;
     let markdown = if plain_text {text} else {html_to_markdown(&text, url)?};
@@ -789,8 +808,8 @@ async fn read_web_page(address: &str, offset: usize, limit: usize, query: Option
             .unwrap_or("")
             .to_string();
         let media_type = mime.split(';').next().unwrap_or("").trim();
-        if !media_type.eq_ignore_ascii_case("text/html") && !media_type.eq_ignore_ascii_case("text/plain") {
-            return Err("Only HTML and plain text pages are supported.".into());
+        if !["text/html", "text/plain", "application/pdf", "application/octet-stream", ""].iter().any(|supported| media_type.eq_ignore_ascii_case(supported)) {
+            return Err("Only HTML, plain text and PDF documents are supported.".into());
         }
         if response
             .content_length()
@@ -1233,6 +1252,49 @@ mod tests {
         assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains("outside"));
         assert!(!list_files(root.path(), "", None, 0, 200).unwrap().contains("inside"));
         assert_eq!(serde_json::from_str::<Value>(&search_files(root.path(), "private", "", 0, 20).unwrap()).unwrap()["total_matches"], 0);
+    }
+    #[test]
+    fn pdf_web_documents_support_metadata_offsets_and_binary_headers() {
+        let url = Url::parse("https://example.com/report").unwrap();
+        let bytes = web_pdf::fixture(&["First report", "Second report"]);
+        for mime in ["application/pdf", "application/octet-stream", ""] {
+            let raw = process_web_page(bytes.clone(), mime, &url, None, 0, 25).unwrap();
+            let first: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(first["format"], "pdf"); assert_eq!(first["page_count"], 2);
+            assert!(first["content"].as_str().unwrap().starts_with("## Page 1"));
+            assert!(first["next_offset"].is_number());
+            let offset = first["next_offset"].as_u64().unwrap() as usize;
+            let next: Value = serde_json::from_str(&process_web_page(bytes.clone(), mime, &url, None, offset, 32000).unwrap()).unwrap();
+            assert_eq!(next["offset"], offset); assert!(next["next_offset"].is_null());
+            assert!(next["content"].as_str().unwrap().contains("Second report"));
+            assert!(raw.chars().count() <= MAX_WEB_RESULT_CHARS);
+        }
+        assert!(process_web_page(b"not a PDF".to_vec(), "application/octet-stream", &url, None, 0, 100).is_err());
+        assert!(process_web_page(b"broken PDF".to_vec(), "application/pdf", &url, None, 0, 100).is_err());
+    }
+    #[test]
+    fn pdf_web_documents_use_bm25_for_relevant_pages_and_preserve_output_limits() {
+        let url = Url::parse("https://example.com/report.pdf").unwrap();
+        let filler = "General financial background. ".repeat(150);
+        let target = format!("Rare robotics evidence. {}", "Important measurement. ".repeat(150));
+        let bytes = web_pdf::fixture(&[&filler, &target]);
+        let raw = process_web_page(bytes.clone(), "application/pdf", &url, Some("robotics"), 0, 800).unwrap();
+        let result: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(result["retrieval"], "bm25"); assert_eq!(result["selection_only"], true);
+        assert_eq!(result["page_count"], 2);
+        assert!(result["content"].as_str().unwrap().contains("robotics"));
+        assert!(result["returned_chars"].as_u64().unwrap() <= 800);
+        assert!(raw.chars().count() <= MAX_WEB_RESULT_CHARS);
+        assert!(process_web_page(bytes, "application/pdf", &url, Some("robotics"), 1, 800).is_err());
+        assert!(process_web_page(vec![0; MAX_PAGE_BYTES + 1], "application/pdf", &url, None, 0, 100).is_err());
+    }
+    #[tokio::test]
+    #[ignore = "Downloads a public PDF for an explicit network smoke test"]
+    async fn reads_public_pdf_through_the_web_tool() {
+        let raw = read_web_page("https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf", 0, MAX_WEB_PAGE_CHARS, None).await.unwrap();
+        let result: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(result["format"], "pdf"); assert_eq!(result["page_count"], 1);
+        assert!(result["content"].as_str().unwrap().contains("Dummy PDF file"));
     }
     #[test]
     fn windows_1252_html_is_decoded_before_markdown_conversion() {

@@ -19,7 +19,7 @@ export function ToolsSettings({draft,saved,onChange}:{draft:SettingsInput;saved:
             <li><FileText aria-hidden="true"/><span>List, read, and search workspace files and conversations.</span></li>
             <li><FileText aria-hidden="true"/><span>Create, replace, or delete files only in <code>outputs/</code>.</span></li>
             <li><Code2 aria-hidden="true"/><span>Run isolated Python for calculations and text processing.</span></li>
-            <li><Globe2 aria-hidden="true"/><span>Read public web pages as Markdown without a key.</span></li>
+            <li><Globe2 aria-hidden="true"/><span>Read public web pages and PDF text without a key. Scanned PDFs require OCR, which is not supported.</span></li>
             <li><Search aria-hidden="true"/><span>Search the web with a Brave Search API key.</span></li>
           </ul>
         </article>
