@@ -53,7 +53,7 @@ enum ToolKind { Shared, Files, Web, WebSearch }
 fn tool_kind(name: &str) -> Option<ToolKind> {
     match name {
         "get_current_datetime" => Some(ToolKind::Shared),
-        "run_python" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
+        "run_python" | "list_skills" | "load_skill" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
         "read_web_page" => Some(ToolKind::Web),
         "web_search" => Some(ToolKind::WebSearch),
         _ => None,
@@ -112,6 +112,8 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("get_current_datetime").with_description("Refresh the computer clock when exact time or a changed date matters. Returns local_date, local_time, local_datetime, timezone (or null), utc_offset, and utc_datetime. Basic date/time context is already supplied with each request; do not call unnecessarily.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
+        tools.push(Tool::new("list_skills").with_description("Discover installed workspace skills by ID, name and description, without loading their instructions. Use a skill only when relevant to the current user task. Filter with query and paginate with next_offset; unavailable entries have an error. Follow with load_skill using an available exact ID. Skills do not enable tools or grant file/code permissions.").with_schema(json!({"type":"object","properties":{"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false})));
+        tools.push(Tool::new("load_skill").with_description("Load an installed skill's instructions and bounded file manifest by exact ID from list_skills. Apply it only to this task. Returns base_path, instructions and resource paths; additional files are not loaded automatically. Read referenced files using read_file and explore references/assets/scripts using list_files. Scripts are source text, never automatically executed; existing Python limitations and user authorization still apply. The current response permits at most 8 skills and 32 KiB of skill guidance including manual selections.").with_schema(json!({"type":"object","properties":{"id":{"type":"string","description":"Exact installed skill folder ID, not its human-readable name"}},"required":["id"],"additionalProperties":false})));
         tools.push(Tool::new("run_python").with_description("Calculate or transform data already obtained using bundled Python 3.14 standard-library modules. Pass input data in code and print results; inspect stdout, stderr, and exit_code. No workspace/host files, network, pip/third-party packages, or persistent state between calls. Limits: 8,000 UTF-8 code bytes, 10 seconds, 256 MiB guest memory, and 12,000 bytes per output stream. Use dedicated file/web tools for input and write_file for requested saved output.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
         tools.push(Tool::new("list_files").with_description("Discover workspace paths or filter filenames, not content. Recursively returns file/folder entries, size_bytes, created_at and modified_at in local time with UTC offset; unavailable dates are -. Results are sorted by path, not size: compare file sizes across relevant pages for largest-file questions. Case-insensitive glob pattern: * and ? stay in a path segment; ** crosses folders. Root scans omit hidden/internal data and outputs; explicitly set path outputs for generated files or .chatmark/assets/<conversation-id> for authorized copied attachments. Continue offset using next_offset. Up to 200 entries per call.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Relative folder path; use outputs or an authorized .chatmark/assets/<conversation-id> folder"},"pattern":{"type":"string","description":"Optional glob for names or workspace-relative paths, e.g. *.md or **/*buffett*.md"},"offset":{"type":"integer","minimum":0,"description":"0-based result offset; use returned next_offset for another page"},"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false})));
         tools.push(Tool::new("read_file").with_description("Read relevant numbered ranges of a UTF-8 file or PDF, using an exact returned workspace-relative path. Defaults to 100 lines; a call permits at most 100 lines and 12,000 text characters, from text files at most 1 MB or PDFs at most 10 MB. PDFs use extracted text with Page headings, format=pdf and page_count; line numbers refer to extracted text, not PDF pages. OCR and password-protected PDFs are unsupported. Use search_files first to locate a passage, then read nearby lines. Continue with start_line=next_line and start_column=next_column; a long line can span responses. outputs/ and authorized copied attachments are readable; encrypted bodies and unrelated internal data are not.").with_schema(json!({"type":"object","properties":{"path":{"type":"string","description":"Exact workspace-relative path returned by listing/search, including outputs/ for generated files"},"start_line":{"type":"integer","minimum":1,"description":"1-based first line; use next_line to continue"},"end_line":{"type":"integer","minimum":1,"description":"Inclusive last line, at most start_line + 99; defaults to start_line + 99"},"start_column":{"type":"integer","minimum":1,"description":"1-based character column within the first line; use next_column with next_line to continue"}},"required":["path"],"additionalProperties":false})));
@@ -333,7 +335,7 @@ fn list_files_scoped(root: &Path, conversation: Option<&Conversation>, path: &st
     if path == OUTPUTS_PREFIX && outputs_missing(root)? {
         return Ok(json!({"path":path,"pattern":pattern,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"entries":[]}).to_string());
     }
-    let directory = if path.starts_with(".chatmark/assets/") {
+    let directory = if path.starts_with(".chatmark/skills/") {crate::skills::resource_path(root, path)?} else if path.starts_with(".chatmark/assets/") {
         internal_read_path(root, conversation.ok_or("This folder is not linked to a conversation.")?, path)?
     } else { safe_path(root, path)? };
     if !directory.is_dir() {
@@ -386,6 +388,7 @@ fn visible_messages(conversation: &Conversation) -> impl Iterator<Item = &Messag
 }
 
 fn internal_read_path(root: &Path, conversation: &Conversation, relative: &str) -> Result<PathBuf, String> {
+    if relative.starts_with(".chatmark/skills/") {return crate::skills::resource_path(root, relative);}
     let path = Path::new(relative);
     if !path.components().all(|part| matches!(part, Component::Normal(_))) {
         return Err("Use a relative path inside the workspace.".into());
@@ -467,7 +470,7 @@ fn read_file_scoped(root: &Path, conversation: Option<&Conversation>, path: &str
     if end_line < start_line || end_line - start_line >= MAX_READ_LINES {
         return Err(format!("end_line must be between start_line and start_line + {}.", MAX_READ_LINES - 1));
     }
-    let file = if path.starts_with(".chatmark/") {
+    let file = if path.starts_with(".chatmark/skills/") {crate::skills::resource_path(root, path)?} else if path.starts_with(".chatmark/") {
         internal_read_path(root, conversation.ok_or("This file is not attached to a conversation.")?, path)?
     } else { safe_path(root, path)? };
     if !file.is_file() {
@@ -941,6 +944,17 @@ pub(crate) async fn execute(
             tokio::task::spawn_blocking(move || read_file_scoped(&root, conversation.as_ref(), &path, start_line, end_line, start_column))
                 .await.map_err(|error| format!("File processing failed: {error}"))?
         },
+        "list_skills" => {
+            let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
+            let limit = usize_argument(args, "limit", 20, 1, 50)?;
+            let query = args.get("query").map(|value|value.as_str().ok_or("query must be a string.")).transpose()?.unwrap_or("").to_owned();
+            let root = root.to_path_buf();
+            tokio::task::spawn_blocking(move || crate::skills::catalog_for_tool(&root, &query, offset, limit)).await.map_err(|error|error.to_string())?
+        },
+        "load_skill" => {
+            let root = root.to_path_buf(); let id = argument(args, "id")?.to_owned();
+            tokio::task::spawn_blocking(move || crate::skills::load_for_tool(&root, &id)).await.map_err(|error|error.to_string())?
+        },
         "search_files" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
             let limit = usize_argument(args, "limit", 20, 1, 40)?;
@@ -989,12 +1003,16 @@ mod tests {
     #[test]
     fn current_datetime_is_offered_with_either_tool_toggle() {
         assert!(definitions(false, false, false).is_empty());
-        assert_eq!(definitions(true, false, true).len(), 8);
+        assert_eq!(definitions(true, false, true).len(), 10);
         assert_eq!(definitions(false, true, false).len(), 2);
         assert_eq!(definitions(false, true, true).len(), 3);
-        assert_eq!(definitions(true, true, true).len(), 10);
+        assert_eq!(definitions(true, true, true).len(), 12);
         assert!(definitions(true, false, false).iter().any(|tool| tool.name.as_str() == "run_python"));
         assert!(!definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "run_python"));
+        for name in ["list_skills", "load_skill"] {
+            assert!(definitions(true, false, false).iter().any(|tool| tool.name.as_str() == name));
+            assert!(!definitions(false, true, true).iter().any(|tool| tool.name.as_str() == name));
+        }
         assert!(!definitions(false, true, false).iter().any(|tool| tool.name.as_str() == "web_search"));
         assert!(definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "web_search"));
         for (files, web) in [(true, false), (false, true), (true, true)] {
@@ -1045,6 +1063,24 @@ mod tests {
         let search: Value = serde_json::from_str(&search_files(root.path(), "two", "", 0, 20).unwrap()).unwrap();
         assert_eq!(search["matches"][0]["path"], "note.md");
         assert_eq!(search["matches"][0]["line"], 2);
+    }
+    #[tokio::test]
+    async fn discovers_loads_and_lists_installed_skill_resources_without_opening_other_internal_files() {
+        let root = tempfile::tempdir().unwrap(); let base = root.path().join(".chatmark/skills/architect");
+        fs::create_dir_all(base.join("references")).unwrap();
+        fs::write(base.join("SKILL.md"), "---\nname: Web Architect\ndescription: Design web apps\n---\nRead references/design.md.").unwrap();
+        fs::write(base.join("references/design.md"), "Architecture reference").unwrap();
+        let catalog: Value = serde_json::from_str(&execute("list_skills", &json!({}), root.path(), "", None).await.unwrap()).unwrap();
+        assert_eq!(catalog["skills"][0]["id"], "architect"); assert_eq!(catalog["skills"][0]["name"], "Web Architect");
+        let loaded: Value = serde_json::from_str(&execute("load_skill", &json!({"id":"architect"}), root.path(), "", None).await.unwrap()).unwrap();
+        assert!(loaded["instructions"].as_str().unwrap().contains("references/design.md"));
+        let listing = list_files(root.path(), ".chatmark/skills/architect", None, 0, 20).unwrap();
+        assert!(listing.contains(".chatmark/skills/architect/references/design.md"));
+        assert!(read_file(root.path(), ".chatmark/skills/architect/references/design.md", 1, None, 1).unwrap().contains("Architecture reference"));
+        assert!(read_file(root.path(), ".chatmark/skills/config.json", 1, None, 1).is_err());
+        assert!(write_file(root.path(), ".chatmark/skills/architect/SKILL.md", "Overwrite").is_err());
+        let search: Value = serde_json::from_str(&search_files(root.path(), "Architecture reference", "", 0, 20).unwrap()).unwrap();
+        assert_eq!(search["total_matches"], 0);
     }
     #[test]
     fn read_file_can_open_the_current_chats_copied_files_folder_only() {

@@ -57,7 +57,7 @@ export function SkillSettings({ onChanged }: { onChanged: () => void }) {
         {!skills.length && !missingDefaults.length && <p>No skills yet. Open the folder in Finder to add one.</p>}
       </div>
       <div className="skill-settings-preview">
-        {chosen ? <><h4>{chosen.name}</h4><p>{chosen.error || chosen.description}</p><p>Folder ID: {chosen.id}</p>{!chosen.error && <pre>{chosen.content}</pre>}</> : <p>Select a skill to read its SKILL.md. Add, edit, or remove skill folders in Finder; Chatmark never runs scripts from them.</p>}
+        {chosen ? <><h4>{chosen.name}</h4><p>{chosen.error || chosen.description}</p><p>Folder ID: {chosen.id}</p><p>Enable Tools to read referenced files or let the model discover and load skills. Scripts are not executed automatically.</p>{!chosen.error && <pre>{chosen.content}</pre>}</> : <p>Select a skill to read its SKILL.md. Add, edit, or remove skill folders in Finder. Referenced files require Tools; scripts are not executed automatically.</p>}
       </div>
     </div>
     {error && <p role="alert" className="skill-error">{error}</p>}

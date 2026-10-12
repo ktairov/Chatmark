@@ -4,6 +4,8 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::state::WorkspaceState;
+mod tools;
+pub(crate) use tools::{catalog_for_tool, load_for_tool, resource_path};
 
 const MAX_SKILL_BYTES: u64 = 16 * 1024;
 const MAX_TOTAL_BYTES: usize = 32 * 1024;
@@ -146,7 +148,7 @@ pub(crate) fn prompt_for(root: &Path, persistent: &[String], once: &[String]) ->
         total += skill.content.len();
         if total > MAX_TOTAL_BYTES { return Err("Selected skills exceed the 32 KiB total limit.".into()); }
         let body = skill.content.split_once("\n---\n").map(|(_, body)| body).unwrap_or("");
-        text.push_str(&format!("\n<skill id=\"{}\">\n{}\n</skill>\n", skill.id, body.trim()));
+        text.push_str(&format!("\n<skill id=\"{}\">\nResource base: .chatmark/skills/{}. Resolve relative references, assets and scripts inside this folder using list_files/read_file when file tools are available. Do not execute scripts automatically.\n{}\n</skill>\n", skill.id, skill.id, body.trim()));
     }
     Ok(Some(text))
 }

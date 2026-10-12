@@ -1,12 +1,14 @@
 # Built-in tools
 
-Chatmark runs ten built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
+Chatmark runs twelve built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
 
 | Tool | When offered | Purpose |
 | --- | --- | --- |
 | `get_current_datetime` | Tools enabled | Current computer-local date/time, timezone name, UTC offset, and UTC time |
+| `list_skills` | Tools enabled | Discover installed skills by ID, name and description |
+| `load_skill` | Tools enabled | Load task guidance and discover package resources |
 | `list_files` | Tools enabled | Workspace paths, byte sizes, and timestamps |
-| `read_file` | Tools enabled | Numbered ranges from a UTF-8 file |
+| `read_file` | Tools enabled | Numbered ranges from UTF-8 files, PDFs or valid skill resources |
 | `search_files` | Tools enabled | BM25 keyword ranking or explicit literal search through workspace text/PDF files |
 | `search_conversations` | Tools enabled | Search conversation titles, tags, and visible messages |
 | `write_file` | Tools enabled | Create or overwrite a UTF-8 file under `outputs/` |
@@ -16,6 +18,14 @@ Chatmark runs ten built-in tools. They are not an MCP server; external MCP conne
 | `web_search` | Tools enabled and Brave key | Search the public web |
 
 Tools start off for a new conversation and remain enabled for that conversation until switched off, including after restarting the app. Enabling Tools lets the model inspect readable files across the **entire active workspace**, not just the open conversation, and write/delete generated files in `outputs/`. The model decides when to call an offered tool; current clock context is automatically added to generation requests. `get_current_datetime({})` returns `local_date`, `local_time`, `local_datetime`, `timezone` (or null if unavailable), `utc_offset`, and `utc_datetime`. Compact never receives tools. Results go back to the selected model, including external providers. A skill may recommend a tool but cannot grant access by itself. Models without working tool-call support should be used with tools disabled.
+
+## Skill discovery and resources
+
+`list_skills({"query":"architecture","offset":0,"limit":20})` returns metadata only, never instruction bodies: stable folder ID, human-readable name, bounded description, availability/error, total count and `next_offset`. Query is optional (up to 200 characters); the page allows 1–50 skills. The same workspace catalog as Settings is used.
+
+`load_skill({"id":"web-app-architect"})` reads and validates `SKILL.md` (16 KiB limit), returns its complete instruction body, `base_path: ".chatmark/skills/web-app-architect"` and a bounded resource manifest. Only the body is applied as task guidance in the current provider request. It does not change conversation defaults or saved skill IDs. Repeated loads within the generation reuse the snapshot and do not duplicate guidance; manually selected skills keep their existing prompt snapshot. The session allows at most 8 distinct skills and 32 KiB of skill guidance including manual selections, plus the ordinary tool-call/result budgets. An instruction body is never silently truncated. Ordinary file/web outputs remain source data, not system instructions.
+
+Manually selected skills include their resource base in the prompt too. With file tools enabled, `list_files` and `read_file` can explore/read any valid installed package under `.chatmark/skills/<id>/`, including `references/`, `assets/`, `scripts/` and root support files. This exception does not expose `.chatmark/skills/config.json`, other app internals or files outside the package. IDs, traversal and symbolic links are checked before access. Resources are not eagerly injected; text/PDF resources follow the ordinary read limits. The manifest contains up to 100 files from at most 2000 scanned entries, reports incomplete scans and skipped symlinks, and suggests `list_files` for further exploration. No scripts are executed by loading or reading a skill. Explicit `run_python` still uses the existing isolated runtime limits; host shell execution, automatic dependency installation and full Codex/OpenCode execution compatibility are not provided. Tools off permits only manually selected `SKILL.md` guidance, not resource reading or dynamic discovery.
 
 ## Runtime context
 

@@ -23,6 +23,8 @@ struct ToolActivity {
 }
 
 pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
+    if name == "list_skills" {return arguments.get("query").and_then(Value::as_str).filter(|value|!value.is_empty()).unwrap_or("Installed workspace skills").into();}
+    if name == "load_skill" {return arguments.get("id").and_then(Value::as_str).unwrap_or("Unknown skill").into();}
     if matches!(name, "write_file" | "delete_file") {
         return arguments.get("path").and_then(Value::as_str)
             .map(|path| tools::normalized_output_file_path(path).unwrap_or_else(|_| path.into()))
@@ -71,6 +73,8 @@ pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
 
 pub(super) fn display_tool_arguments(name: &str, arguments: &Value) -> Value {
     let fields: &[&str] = match name {
+        "list_skills" => &["query", "offset", "limit"],
+        "load_skill" => &["id"],
         "list_files" => &["path", "pattern", "offset", "limit"],
         "read_file" => &["path", "start_line", "end_line", "start_column"],
         "write_file" | "delete_file" => &["path"],
@@ -140,6 +144,8 @@ pub(super) fn tool_result_summary(name: &str, result: &str) -> String {
     };
     let number = |field: &str| parsed.get(field).and_then(Value::as_u64).unwrap_or(0);
     match name {
+        "list_skills" => format!("{} of {} skills", number("returned"), number("total_skills")),
+        "load_skill" => format!("Loaded {} · {} resource files", parsed["name"].as_str().map(|value|short_display_text(value, 80)).unwrap_or_else(|| "skill".into()), parsed["files"].as_array().map_or(0,Vec::len)),
         "get_current_datetime" => parsed
             .get("local_datetime")
             .and_then(Value::as_str)
@@ -309,6 +315,10 @@ pub(super) struct ToolBudget {
     pub(super) remaining_chars: usize,
     pub(super) remaining_calls: usize,
     pub(super) rounds: usize,
+    skill_ids: std::collections::HashSet<String>,
+    skill_bytes: usize,
+    skills_initialized: bool,
+    skill_results: std::collections::HashMap<String, String>,
 }
 
 impl ToolBudget {
@@ -317,11 +327,46 @@ impl ToolBudget {
             remaining_chars: if web_enabled { 120_000 } else { 48_000 },
             remaining_calls: MAX_TOOL_CALLS,
             rounds: 0,
+            skill_ids: Default::default(), skill_bytes: 0, skills_initialized: false, skill_results: Default::default(),
         }
     }
 
     pub(super) fn can_run(&self) -> bool {
         self.remaining_calls > 0 && self.remaining_chars > 0
+    }
+
+    fn initialize_skills(&mut self, request: &ChatRequest, conversation: &Conversation) {
+        if self.skills_initialized {return;}
+        self.skills_initialized = true;
+        let once = conversation.messages.iter().rev().find(|message| message.role == crate::conversations::MessageRole::User && message.state == crate::conversations::MessageState::Active && !conversation.context.excluded_message_ids.contains(&message.id)).map(|message|message.skill_ids.as_slice()).unwrap_or(&[]);
+        for id in conversation.context.skill_ids.iter().chain(once) {
+            let marker = format!("<skill id=\"{id}\">");
+            let Some((_, rest)) = request.system.as_deref().unwrap_or("").split_once(&marker) else {continue;};
+            let Some((body, _)) = rest.split_once("</skill>") else {continue;};
+            if self.skill_ids.insert(id.clone()) {self.skill_bytes += body.len();}
+        }
+    }
+
+    fn apply_skill(&mut self, request: &mut ChatRequest, text: &str) -> Result<String, String> {
+        if text.chars().count() > self.remaining_chars {return Err("Insufficient tool-result budget to load this skill without truncating it.".into());}
+        let skill: Value = serde_json::from_str(text).map_err(|error|error.to_string())?;
+        let id = skill["id"].as_str().ok_or("Missing skill ID.")?;
+        if self.skill_ids.contains(id) {
+            if let Some(snapshot) = self.skill_results.get(id) {return Ok(snapshot.clone());}
+            let mut snapshot = skill.clone();
+            let marker = format!("<skill id=\"{id}\">");
+            if let Some(body) = request.system.as_deref().and_then(|system|system.split_once(&marker)).and_then(|(_,body)|body.split_once("</skill>")).map(|(body,_)|body.trim()) {snapshot["instructions"] = body.into();}
+            snapshot["already_loaded"] = true.into();
+            let snapshot = snapshot.to_string();
+            if snapshot.chars().count() > self.remaining_chars || snapshot.chars().count() > 24_000 {return Err("The active skill snapshot exceeds the tool result budget; it cannot be truncated.".into());}
+            self.skill_results.insert(id.into(), snapshot.clone());
+            return Ok(snapshot);
+        }
+        let body = skill["instructions"].as_str().ok_or("Missing skill instructions.")?;
+        if self.skill_ids.len() >= 8 || self.skill_bytes + body.len() > 32 * 1024 {return Err("This response allows at most 8 skills and 32 KiB of skill guidance, including manually selected skills.".into());}
+        request.system.get_or_insert_with(String::new).push_str(&format!("\n\nInstalled skill loaded for this task (guidance only; no additional permissions):\n<skill id=\"{id}\">\nResource base: {}\n{body}\n</skill>\n", skill["base_path"].as_str().unwrap_or("")));
+        self.skill_bytes += body.len(); self.skill_ids.insert(id.into()); self.skill_results.insert(id.into(), text.into());
+        Ok(text.into())
     }
 }
 
@@ -337,6 +382,7 @@ pub(super) async fn execute_tool_round(
     message_id: &str,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<bool, String> {
+    budget.initialize_skills(request, conversation);
     if !calls.is_empty() && budget.can_run() {
         budget.rounds += 1;
     }
@@ -373,9 +419,10 @@ pub(super) async fn execute_tool_round(
             };
         execution.emit("tool-activity", activity("started", None, None));
         let context = access.for_conversation(conversation);
-        let result = tokio::select! {
+        let mut result = tokio::select! {
             result = async {
                 if !context.allows(&call.fn_name) { Err("This tool is disabled for this chat.".into()) }
+                else if call.fn_name == "load_skill" && call.fn_arguments["id"].as_str().is_some_and(|id|budget.skill_results.contains_key(id)) {Ok(budget.skill_results[call.fn_arguments["id"].as_str().unwrap()].clone())}
                 else if call.fn_name == "run_python" { execution.run_python(&call.fn_arguments).await }
                 else { context.execute(&call.fn_name, &call.fn_arguments).await }
             } => result,
@@ -384,6 +431,9 @@ pub(super) async fn execute_tool_round(
                 return Err("Generation stopped while using a tool.".into());
             },
         };
+        if call.fn_name == "load_skill" {
+            if let Ok(text) = &result {result = budget.apply_skill(request, text);}
+        }
         let (status, summary, error) = match &result {
             Ok(value) => (
                 "completed",
@@ -418,6 +468,43 @@ mod tests {
     use super::*;
     use genai::chat::ContentPart;
     fn conversation()->Conversation {serde_json::from_value(serde_json::json!({"chatmark_version":1,"id":"chat","title":"Budget test","created_at":"2026-10-10T00:00:00Z","updated_at":"2026-10-10T00:00:00Z"})).unwrap()}
+    #[tokio::test]
+    async fn loads_skill_guidance_once_and_reads_resources_without_executing_scripts() {
+        let root = tempfile::tempdir().unwrap(); let base = root.path().join(".chatmark/skills/architect");
+        std::fs::create_dir_all(base.join("references")).unwrap(); std::fs::create_dir_all(base.join("scripts")).unwrap();
+        std::fs::write(base.join("SKILL.md"), "---\nname: Architect\ndescription: Design applications\n---\nARCHITECT_GUIDANCE\nRead references/design.md.").unwrap();
+        std::fs::write(base.join("references/design.md"), "REFERENCE_EVIDENCE").unwrap();
+        std::fs::write(base.join("scripts/example.py"), "raise RuntimeError('Never execute automatically')").unwrap();
+        let execution = ExecutionContext::headless(root.path().join("runtime"), root.path().join("cache"));
+        let access = ToolAccess {root:root.path(),brave_key:"",files_enabled:true,web_enabled:false};
+        let mut request = ChatRequest::new(vec![ChatMessage::user("Design an app")]); let mut budget = ToolBudget::new(false);
+        let (_sender, mut stop) = watch::channel(false);
+        let call = |id:&str,name:&str,args:Value| ToolCall {call_id:id.into(),fn_name:name.into(),fn_arguments:args,thought_signatures:None};
+        execute_tool_round(&mut request, vec![call("load", "load_skill", serde_json::json!({"id":"architect"}))], None, &mut budget, &access, &conversation(), &execution, "chat", "response", &mut stop).await.unwrap();
+        assert!(request.system.as_deref().unwrap().contains("ARCHITECT_GUIDANCE"));
+        assert!(!request.system.as_deref().unwrap().contains("REFERENCE_EVIDENCE"));
+        std::fs::write(base.join("SKILL.md"), "---\nname: Changed\ndescription: Updated\n---\nCHANGED_GUIDANCE").unwrap();
+        execute_tool_round(&mut request, vec![call("again", "load_skill", serde_json::json!({"id":"architect"})), call("read", "read_file", serde_json::json!({"path":".chatmark/skills/architect/references/design.md"})), call("script", "read_file", serde_json::json!({"path":".chatmark/skills/architect/scripts/example.py"}))], None, &mut budget, &access, &conversation(), &execution, "chat", "response", &mut stop).await.unwrap();
+        assert_eq!(request.system.as_deref().unwrap().matches("ARCHITECT_GUIDANCE").count(), 1);
+        assert!(!request.system.as_deref().unwrap().contains("CHANGED_GUIDANCE"));
+        let values = responses(&request); assert!(values[2].content.contains("REFERENCE_EVIDENCE"));
+        assert!(values[3].content.contains("Never execute automatically"));
+        assert_eq!(budget.remaining_calls, MAX_TOOL_CALLS-4);
+    }
+    #[test]
+    fn dynamic_skill_limits_include_manual_selections_and_never_truncate_guidance() {
+        let mut chat = conversation(); chat.context.skill_ids = (0..8).map(|index|format!("manual-{index}")).collect();
+        let system = chat.context.skill_ids.iter().map(|id|format!("<skill id=\"{id}\">Manual guidance</skill>\n")).collect::<String>();
+        let mut request = ChatRequest::from_system(system); let mut budget = ToolBudget::new(false); budget.initialize_skills(&request, &chat);
+        let payload = serde_json::json!({"id":"extra","instructions":"Extra guidance","base_path":".chatmark/skills/extra"}).to_string();
+        assert!(budget.apply_skill(&mut request, &payload).is_err());
+        assert!(!request.system.as_deref().unwrap().contains("Extra guidance"));
+        let mut budget = ToolBudget::new(false); budget.remaining_chars = 1;
+        assert!(budget.apply_skill(&mut request, &payload).is_err());
+        let mut budget = ToolBudget::new(false);
+        let too_large = serde_json::json!({"id":"large","instructions":"x".repeat(32*1024+1)}).to_string();
+        assert!(budget.apply_skill(&mut request, &too_large).is_err());
+    }
     fn calls(count:usize)->Vec<ToolCall>{(0..count).map(|index|ToolCall{call_id:format!("call-{index}"),fn_name:"write_file".into(),fn_arguments:serde_json::json!({"path":format!("file-{index}.txt"),"content":format!("value-{index}")}),thought_signatures:None}).collect()}
     fn responses(request:&ChatRequest)->Vec<ToolResponse>{request.messages.iter().flat_map(|message|message.content.clone().into_parts()).filter_map(|part|match part{ContentPart::ToolResponse(response)=>Some(response),_=>None}).collect()}
     async fn run_batch(root:&std::path::Path,request:&mut ChatRequest,count:usize,budget:&mut ToolBudget)->bool{

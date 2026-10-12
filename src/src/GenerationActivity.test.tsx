@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(async () => {await act(async () => root.unmount());host.remove();});
 
-it.each([["read_web_page", "Reading page…"], ["read_file", "Reading file…"], ["web_search", "Searching the web…"], ["run_python", "Running Python…"]])("animates while %s is executing", async (name, label) => {
+it.each([["read_web_page", "Reading page…"], ["read_file", "Reading file…"], ["web_search", "Searching the web…"], ["run_python", "Running Python…"], ["list_skills", "Discovering skills…"], ["load_skill", "Loading skill…"]])("animates while %s is executing", async (name, label) => {
   await act(async () => root.render(<GenerationActivity active tools={[{...tool, name}]}/>));
   expect(host.textContent).toBe(label);
   expect(host.querySelector('[aria-label="Response in progress"] .generation-indicator-arc')).not.toBeNull();
