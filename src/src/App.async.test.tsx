@@ -635,7 +635,7 @@ describe("asynchronous application state", () => {
     vi.mocked(api.generate).mockImplementation(async id=>conversationFixture(id));
     await mount();
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
-    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!.click());
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("true");
     await act(async()=>{
       const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"List files");
@@ -645,6 +645,39 @@ describe("asynchronous application state", () => {
     expect(api.generate).toHaveBeenCalledWith("created",true,true);
     expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem(`chatmark-tools-enabled:${encodeURIComponent(settingsFixture.workspace_root)}:created`)).toBe("true");
+  });
+  it.each(["Add to chat", "Continue reply"])("starts new conversations with Tools enabled and Send after choosing %s", async action => {
+    await mount();
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("false");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.querySelector("strong")?.textContent===action)!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".send-primary")?.textContent).toBe("Send");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!.click());
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("false");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".send-primary")?.textContent).toBe("Send");
+  });
+  it("keeps Tools disabled when explicitly disabled before saving a new conversation", async () => {
+    vi.mocked(api.append).mockImplementation(async(id,message)=>({
+      ...conversationFixture(id),messages:[{...first.messages[0],id:"new-user",content:message.content}],
+    }));
+    vi.mocked(api.generate).mockImplementation(async id=>conversationFixture(id));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!.click());
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Reply without tools");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    expect(api.generate).toHaveBeenCalledWith("created");
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("false");
+    await clickConversation("Second conversation");
+    expect(host.querySelector('[aria-label="Tools"]')?.getAttribute("aria-pressed")).toBe("false");
   });
   it("shows accessed files and pages without mixing activity between chats", async () => {
     const firstWithReply=structuredClone(first);

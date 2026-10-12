@@ -235,7 +235,27 @@ export function App(){
   const toggleEncryption=async()=>{if(!conversation)return;if(operationFor(conversation.id)){setError("Stop this conversation's generation before changing encryption.");return}if(conversation.encrypted){try{await api.lock(conversation.id);clearToolActivity(conversation.id);externalConsent.current.clear();setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setCompactSelection([]);setLockedTarget({id:conversation.id,title:conversation.title})}catch(e){setError(errorMessage(e))}return}setEncryptDialogOpen(true)};
   const encryptConversation=async(password:string)=>{if(!conversation)throw new Error("No conversation selected.");if(!chatIsEditable(conversation.id))return;const stored=await saveStored(conversation);const secured=await api.encrypt(stored.id,password);setUndoSnapshot(null);setConversation(secured);setLockedTarget(null);setEncryptDialogOpen(false);await refresh(secured.id)};
   const unlockConversation=async(password:string)=>{if(!unlockTarget)return;const target=unlockTarget;const loaded=await api.unlock(target.id,password);draftIdRef.current=null;draftInitialRef.current=null;activeIdRef.current=target.id;setActiveId(target.id);setConversation(withPreferredThinkingMode(loaded));setLockedTarget(null);localStorage.setItem("chatmark-active-conversation",target.id);setUnlockTarget(null)};
-  const createAtFolder=useCallback(async(folder:string)=>{const workspace=workspaceVersion.current;const previous=conversation;let defaults:string[];try{defaults=await api.defaultSkills()}catch(error){setError(errorMessage(error));return}if(workspace!==workspaceVersion.current)return;if(previous?.encrypted&&!operationFor(previous.id)){try{await api.lock(previous.id);clearToolActivity(previous.id)}catch(error){setError(errorMessage(error));return}}if(workspace!==workspaceVersion.current)return;const draft=withPreferredThinkingMode(createConversationDraft(settings,folder,selectedTags));draft.context.skill_ids=defaults;draftIdRef.current=draft.id;draftInitialRef.current=draft;activeIdRef.current=draft.id;loadSequence.current++;setConversation(draft);setLockedTarget(null);setActiveId(draft.id);setComposer("");setPendingAttachments([]);setPendingImages([]);setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);setSelectedFolder(folder);setArchiveView(false);localStorage.removeItem("chatmark-active-conversation")},[settings,selectedTags,conversation,operationFor]);
+  const createAtFolder=useCallback(async(folder:string)=>{
+    const workspace=workspaceVersion.current;
+    const previous=conversation;
+    let defaults:string[];
+    try{defaults=await api.defaultSkills()}catch(error){setError(errorMessage(error));return}
+    if(workspace!==workspaceVersion.current)return;
+    if(previous?.encrypted&&!operationFor(previous.id)){
+      try{await api.lock(previous.id);clearToolActivity(previous.id)}catch(error){setError(errorMessage(error));return}
+    }
+    if(workspace!==workspaceVersion.current)return;
+    const draft=withPreferredThinkingMode(createConversationDraft(settings,folder,selectedTags));
+    draft.context.skill_ids=defaults;
+    if(settings?.workspace_root){
+      writeChatToolsEnabled(settings.workspace_root,draft.id,true);
+      writeChatWebToolsEnabled(settings.workspace_root,draft.id,true);
+    }
+    setToolsEnabled(true);
+    setSendAction("send");
+    draftIdRef.current=draft.id;draftInitialRef.current=draft;activeIdRef.current=draft.id;loadSequence.current++;
+    setConversation(draft);setLockedTarget(null);setActiveId(draft.id);setComposer("");setPendingAttachments([]);setPendingImages([]);setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([]);setSelectedFolder(folder);setArchiveView(false);localStorage.removeItem("chatmark-active-conversation");
+  },[settings,selectedTags,conversation,operationFor]);
   const create=useCallback(async()=>createAtFolder(archiveView?"":selectedFolder),[createAtFolder,archiveView,selectedFolder]);
   const pinModel=async(providerId:string,model:string,pinned:boolean)=>{if(modelPinning)return;setModelPinning(true);try{setSettings(await api.setDefaultModel(providerId,model,pinned))}catch(e){setError(errorMessage(e))}finally{setModelPinning(false)}};
   const createFolder=async(name:string)=>{setFolderBusy(true);try{const folder=await api.createFolder(selectedFolder,name);setSelectedFolder(folder.path);setArchiveView(false);setFolderDialogOpen(false);await refresh()}catch(e){setError(errorMessage(e))}finally{setFolderBusy(false)}};
