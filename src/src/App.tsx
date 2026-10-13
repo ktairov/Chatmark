@@ -28,6 +28,7 @@ import { TaskDetails } from "./TaskDetails";
 import { scheduledTaskInstruction } from "./scheduledTaskInstruction";
 import type { ScheduledTask, TaskView } from "./api";
 import { ErrorToast } from "./ErrorToast";
+import { useNoticeTimeout } from "./hooks/useNoticeTimeout";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
 import { createWorkspaceSnapshot, switchWorkspaceSnapshot, type WorkspaceSnapshot } from "./workspaceActions";
 import { saveStoredConversation } from "./conversationActions";
@@ -79,12 +80,15 @@ export function App(){
   const [tasksView,setTasksView]=useState(false);
   const [selectedTaskId,setSelectedTaskId]=useState<string|null>(null);
   const [taskNotice,setTaskNotice]=useState<{id:string;name:string;failed:boolean}|null>(null);
+  const [exportNotice,setExportNotice]=useState<{message:string}|null>(null);
+  useNoticeTimeout(taskNotice,()=>setTaskNotice(null),taskNotice?.failed);
+  useNoticeTimeout(exportNotice,()=>setExportNotice(null));
   const [tasks,setTasks]=useState<TaskView[]>([]);
   const [taskDialog,setTaskDialog]=useState<ScheduledTask|null>(null);
   const taskDirty=useRef(false);
   const taskConversationRef=useRef(conversation);
   taskConversationRef.current=conversation;
-  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false);setSelectedTaskId(null);setTaskNotice(null)},[settings?.workspace_root]);
+  useEffect(()=>{taskDirty.current=false;setTaskDialog(null);setTasksView(false);setSelectedTaskId(null);setTaskNotice(null);setExportNotice(null)},[settings?.workspace_root]);
   useEffect(()=>{taskDirty.current=false},[conversation?.id]);
   const [workspaceDialogOpen,setWorkspaceDialogOpen]=useState(false);
   const [shortcutsOpen,setShortcutsOpen]=useState(false);
@@ -331,7 +335,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const changePassword=async()=>{if(!conversation||!chatIsEditable(conversation.id))return;const password=window.prompt("New conversation password");if(!password)return;const confirmation=window.prompt("Confirm the new password");if(password!==confirmation){setError("Passwords do not match.");return}try{await api.changePassword(conversation.id,password);setUndoSnapshot(null)}catch(e){setError(errorMessage(e))}};
   const removeEncryption=async()=>{if(!conversation||!chatIsEditable(conversation.id)||!window.confirm("Remove encryption from this conversation and its Markdown body?"))return;try{const updated=await api.removeEncryption(conversation.id);setUndoSnapshot(null);setConversation(updated);await refresh(updated.id)}catch(e){setError(errorMessage(e))}};
   const importChat=async()=>{try{const source=await api.chooseConversationFile();if(!source)return;const imported=await api.importConversation(source);await refresh(imported.id)}catch(e){setError(errorMessage(e))}};
-  const exportChat=async()=>{if(!conversation){setError("Select a conversation to export.");return}if(conversation.archived){setError("Restore the conversation before exporting.");return}try{const directory=await api.chooseExportFolder();if(!directory)return;let decrypted=false;if(conversation.encrypted){decrypted=window.confirm("Export a decrypted Markdown copy? Cancel exports the encrypted file unchanged.")}const stored=draftIdRef.current===conversation.id?await saveStored(conversation):conversation;const destination=await api.exportConversation(stored.id,directory,decrypted);if(stored.id!==conversation.id)await refresh(stored.id);setError(`Exported to ${destination}`)}catch(e){setError(errorMessage(e))}};
+  const exportChat=async()=>{if(!conversation){setError("Select a conversation to export.");return}if(conversation.archived){setError("Restore the conversation before exporting.");return}try{const directory=await api.chooseExportFolder();if(!directory)return;let decrypted=false;if(conversation.encrypted){decrypted=window.confirm("Export a decrypted Markdown copy? Cancel exports the encrypted file unchanged.")}const stored=draftIdRef.current===conversation.id?await saveStored(conversation):conversation;const destination=await api.exportConversation(stored.id,directory,decrypted);if(stored.id!==conversation.id)await refresh(stored.id);setExportNotice({message:`Exported to ${destination}`})}catch(e){setError(errorMessage(e))}};
   const archive=useCallback(async()=>{if(!conversation&&!lockedTarget){setError("Select a conversation to archive or restore.");return}if(conversation&&!chatIsEditable(conversation.id))return;if(conversation&&draftIdRef.current===conversation.id&&!conversation.messages.length){setError("Send a message before archiving this conversation.");return}try{const meta=lockedTarget?items.find(item=>item.id===lockedTarget.id):null;const stored=conversation?(draftIdRef.current===conversation.id?await saveStored(conversation):conversation):null;const id=stored?.id||lockedTarget!.id;await api.archive(id,!(stored?.archived??meta?.archived??false));if(stored?.encrypted)await api.lock(id);setConversation(null);setLockedTarget(null);setActiveId("");await refresh(null)}catch(e){setError(errorMessage(e))}},[conversation,lockedTarget,items,refresh,operationFor]);
   const menuTask=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
   const menuModalOpen=!!(settingsOpen||workspaceDialogOpen||shortcutsOpen||taskDialog||folderDialogOpen||sidebarForm||trashTarget||encryptDialogOpen||unlockTarget||tagsDialogOpen||tagsOpen||pendingBranch);
@@ -544,9 +548,10 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         onSendActionChange={setSendAction} onSend={activateSendAction} onStop={() => void stop()}
       />}
     </ConversationView>{!conversation.archived&&contextOpen&&<ContextPanel conversation={conversation} provider={provider} skills={skills} generationActive={!!generatingId} close={()=>setContextOpen(false)} toggleMessage={toggleContextMessage} persist={next=>void persist(next)}/>}</div>:lockedTarget?<div className="no-selection locked-conversation"><LockKeyhole/><h1>Conversation is locked</h1><p>Enter the password to view its messages.</p><button className="primary" onClick={()=>setUnlockTarget(lockedTarget)}><UnlockKeyhole/>Unlock conversation</button></div>:<div className="no-selection"><MessageSquarePlus/><h1>No conversation selected</h1><button className="primary" onClick={create}>Create conversation</button></div>}</section>
-    {taskNotice&&!error&&<div className={`toast task-notice ${taskNotice.failed?"task-notice-failed":""}`} role="status"><span>{taskNotice.name}: {taskNotice.failed?"run failed":"new result"}</span><button onClick={()=>{setSelectedTaskId(taskNotice.id);setTasksView(true);setTaskNotice(null)}}>Open task</button><button className="icon" aria-label="Dismiss task notification" onClick={()=>setTaskNotice(null)}><X/></button></div>}
+    {taskNotice&&!error&&<div className={`toast notice-toast task-notice ${taskNotice.failed?"task-notice-failed":""}`} role={taskNotice.failed?"alert":"status"}><span>{taskNotice.name}: {taskNotice.failed?"run failed":"new result"}</span><button onClick={()=>{setSelectedTaskId(taskNotice.id);setTasksView(true);setTaskNotice(null)}}>Open task</button><button className="icon" aria-label="Dismiss task notification" onClick={()=>setTaskNotice(null)}><X/></button></div>}
+    {exportNotice&&!error&&!taskNotice&&!undoSnapshot&&<div className="toast notice-toast" role="status"><span>{exportNotice.message}</span><button className="icon" aria-label="Dismiss export notification" onClick={()=>setExportNotice(null)}><X/></button></div>}
     {error&&<ErrorToast key={error} message={error} dismiss={()=>setError("")}/>}
-    {undoSnapshot&&conversation&&undoSnapshot.id===conversation.id&&undoSnapshot.encrypted===conversation.encrypted&&!error&&<div className="toast undo-toast" role="status"><span>Conversation updated</span><button onClick={()=>void undoLastChange()}>Undo</button><button className="icon" aria-label="Dismiss" onClick={()=>setUndoSnapshot(null)}><X/></button></div>}
+    {undoSnapshot&&conversation&&undoSnapshot.id===conversation.id&&undoSnapshot.encrypted===conversation.encrypted&&!error&&<div className="toast notice-toast undo-toast" role="status"><span>Conversation updated</span><button onClick={()=>void undoLastChange()}>Undo</button><button className="icon" aria-label="Dismiss" onClick={()=>setUndoSnapshot(null)}><X/></button></div>}
     {encryptDialogOpen&&<ConversationPasswordDialog mode="encrypt" submit={encryptConversation} close={()=>setEncryptDialogOpen(false)}/>}
     {unlockTarget&&<ConversationPasswordDialog mode="unlock" submit={unlockConversation} close={()=>setUnlockTarget(null)}/>}
     {pendingBranch&&<EncryptedBranchDialog submit={(encrypted,password)=>createBranch(pendingBranch,encrypted,password)} close={()=>setPendingBranch(null)}/>}

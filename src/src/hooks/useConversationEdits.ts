@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useNoticeTimeout } from "./useNoticeTimeout";
 import { withEditedMessage, type Conversation, type Message } from "../model";
 
 export function useConversationEdits(
@@ -9,11 +10,7 @@ export function useConversationEdits(
   const [undoSnapshot, setUndoSnapshot] = useState<Conversation | null>(null);
   const [editingMessage, setEditingMessage] = useState<Pick<Message, "id" | "content" | "role"> | null>(null);
 
-  useEffect(() => {
-    if (!undoSnapshot) return;
-    const timer = window.setTimeout(() => setUndoSnapshot(null), 8000);
-    return () => window.clearTimeout(timer);
-  }, [undoSnapshot]);
+  useNoticeTimeout(undoSnapshot, () => setUndoSnapshot(null));
 
   const editMessage = (message: Message) => setEditingMessage({ id: message.id, content: message.content, role: message.role });
 

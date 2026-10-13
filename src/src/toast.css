@@ -22,18 +22,19 @@
   align-self: flex-start;
 }
 
-.toast.undo-toast {
+.toast.notice-toast {
   align-items: center;
   gap: 10px;
   border-color: var(--line-strong);
   color: var(--text);
 }
 
-.undo-toast > span {
+.notice-toast > span {
+  align-self: center;
   text-align: center;
 }
 
-.undo-toast > button:not(.icon) {
+.notice-toast > button:not(.icon) {
   flex: 0 0 auto;
   border: 0;
   border-radius: 6px;
@@ -43,7 +44,7 @@
   font-weight: 600;
 }
 
-.undo-toast > .icon {
+.notice-toast > .icon {
   align-self: center;
   color: var(--muted);
 }

@@ -397,6 +397,14 @@ describe("asynchronous application state", () => {
     expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({id:"first",messages:expect.arrayContaining([expect.objectContaining({state:"active"})])}));
     expect(host.querySelector(".undo-toast")).toBeNull();
   });
+  it("expires the conversation update notice after four seconds", async () => {
+    await mount();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Delete")!.click());
+    await act(async()=>vi.advanceTimersByTime(3999));
+    expect(host.querySelector(".undo-toast")).not.toBeNull();
+    await act(async()=>vi.advanceTimersByTime(1));
+    expect(host.querySelector(".undo-toast")).toBeNull();
+  });
   it("keeps toolbar actions short and orders conversation menus by purpose", async () => {
     await mount();
     const toolbar=host.querySelector(".top-actions")!;
