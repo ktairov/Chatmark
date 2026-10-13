@@ -258,7 +258,8 @@ pub(super) fn prepare_tool_request(
         ""
     };
     let workflow=include_str!("../../prompts/tool-use.md");
-    request = request.with_system(format!("{existing_system}\n\n{workspace_context}\n\n{workflow}\nThis response permits up to {MAX_TOOL_CALLS} total tool executions, subject to the shared result-text budget. Calls in a batch run sequentially; there is no separate five-call batch or eight-round limit. If a budget is exhausted, answer using the available results and disclose remaining gaps.\n\n{file_guidance}\n\n{asset_guidance}\n\n{web_guidance}"));
+    let memory_guidance=if access.files_enabled {include_str!("../../prompts/memory-tools.md")}else{""};
+    request = request.with_system(format!("{existing_system}\n\n{workspace_context}\n\n{workflow}\nThis response permits up to {MAX_TOOL_CALLS} total tool executions, subject to the shared result-text budget. Calls in a batch run sequentially; there is no separate five-call batch or eight-round limit. If a budget is exhausted, answer using the available results and disclose remaining gaps.\n\n{file_guidance}\n\n{asset_guidance}\n\n{memory_guidance}\n\n{web_guidance}"));
     Ok(request.with_tools(access.definitions()))
 }
 

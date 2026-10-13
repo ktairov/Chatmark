@@ -1,12 +1,12 @@
 //! Shared lexical ranking for request-local web and workspace retrieval.
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty()).map(str::to_lowercase)
 }
 
-pub(super) fn rank(texts: &[&str], terms: &HashSet<String>) -> Vec<(usize, f64)> {
+pub(crate) fn rank(texts: &[&str], terms: &HashSet<String>) -> Vec<(usize, f64)> {
     let mut frequencies = vec![];
     let mut lengths = vec![];
     let mut document_counts: HashMap<String, usize> = HashMap::new();

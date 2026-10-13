@@ -19,7 +19,7 @@ use crate::conversations::{Conversation, Message, MessageState};
 mod web_retrieval;
 mod web_encoding;
 mod web_pdf;
-mod bm25;
+pub(crate) mod bm25;
 mod file_retrieval;
 
 const MAX_FILE_BYTES: u64 = 1_000_000;
@@ -53,7 +53,7 @@ enum ToolKind { Shared, Files, Web, WebSearch }
 fn tool_kind(name: &str) -> Option<ToolKind> {
     match name {
         "get_current_datetime" => Some(ToolKind::Shared),
-        "run_python" | "list_skills" | "load_skill" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
+        "search_memory" | "read_memory" | "write_memory" | "delete_memory" | "run_python" | "list_skills" | "load_skill" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
         "read_web_page" => Some(ToolKind::Web),
         "web_search" => Some(ToolKind::WebSearch),
         _ => None,
@@ -112,6 +112,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("get_current_datetime").with_description("Refresh the computer clock when exact time or a changed date matters. Returns local_date, local_time, local_datetime, timezone (or null), utc_offset, and utc_datetime. Basic date/time context is already supplied with each request; do not call unnecessarily.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
+        tools.extend(crate::memory::tools::definitions());
         tools.push(Tool::new("list_skills").with_description("Discover installed workspace skills by ID, name and description, without loading their instructions. Use a skill only when relevant to the current user task. Filter with query and paginate with next_offset; unavailable entries have an error. Follow with load_skill using an available exact ID. Skills do not enable tools or grant file/code permissions.").with_schema(json!({"type":"object","properties":{"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false})));
         tools.push(Tool::new("load_skill").with_description("Load an installed skill's instructions and bounded file manifest by exact ID from list_skills. Apply it only to this task. Returns base_path, instructions and resource paths; additional files are not loaded automatically. Read referenced files using read_file and explore references/assets/scripts using list_files. Scripts are source text, never automatically executed; existing Python limitations and user authorization still apply. The current response permits at most 8 skills and 32 KiB of skill guidance including manual selections.").with_schema(json!({"type":"object","properties":{"id":{"type":"string","description":"Exact installed skill folder ID, not its human-readable name"}},"required":["id"],"additionalProperties":false})));
         tools.push(Tool::new("run_python").with_description("Calculate or transform data already obtained using bundled Python 3.14 standard-library modules. Pass input data in code and print results; inspect stdout, stderr, and exit_code. No workspace/host files, network, pip/third-party packages, or persistent state between calls. Limits: 8,000 UTF-8 code bytes, 10 seconds, 256 MiB guest memory, and 12,000 bytes per output stream. Use dedicated file/web tools for input and write_file for requested saved output.").with_schema(json!({"type":"object","properties":{"code":{"type":"string","description":"Python source code; print values to return them"}},"required":["code"],"additionalProperties":false})));
@@ -929,6 +930,11 @@ pub(crate) async fn execute(
     conversation: Option<&Conversation>,
 ) -> Result<String, String> {
     match name {
+        "search_memory" | "read_memory" | "write_memory" | "delete_memory" => {
+            let conversation = conversation.ok_or("Memory tools require a current conversation.")?.clone();
+            let root = root.to_path_buf(); let args = args.clone(); let name = name.to_owned();
+            tokio::task::spawn_blocking(move || crate::memory::tools::execute(&root,&conversation,&name,&args)).await.map_err(|error|error.to_string())?
+        },
         "get_current_datetime" => Ok(current_datetime()),
         "list_files" => {
             let offset = usize_argument(args, "offset", 0, 0, 1_000_000)?;
@@ -1003,13 +1009,13 @@ mod tests {
     #[test]
     fn current_datetime_is_offered_with_either_tool_toggle() {
         assert!(definitions(false, false, false).is_empty());
-        assert_eq!(definitions(true, false, true).len(), 10);
+        assert_eq!(definitions(true, false, true).len(), 14);
         assert_eq!(definitions(false, true, false).len(), 2);
         assert_eq!(definitions(false, true, true).len(), 3);
-        assert_eq!(definitions(true, true, true).len(), 12);
+        assert_eq!(definitions(true, true, true).len(), 16);
         assert!(definitions(true, false, false).iter().any(|tool| tool.name.as_str() == "run_python"));
         assert!(!definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "run_python"));
-        for name in ["list_skills", "load_skill"] {
+        for name in ["list_skills", "load_skill", "search_memory", "read_memory", "write_memory", "delete_memory"] {
             assert!(definitions(true, false, false).iter().any(|tool| tool.name.as_str() == name));
             assert!(!definitions(false, true, true).iter().any(|tool| tool.name.as_str() == name));
         }

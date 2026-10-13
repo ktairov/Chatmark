@@ -58,7 +58,7 @@ pub(super) fn continue_partial(request: &mut ChatRequest, partial: &str) {
 }
 
 pub(super) fn repeats_completed_action(request: &ChatRequest, call: &ToolCall) -> bool {
-    if !matches!(call.fn_name.as_str(), "write_file" | "delete_file" | "run_python") { return false; }
+    if !matches!(call.fn_name.as_str(), "write_memory" | "delete_memory" | "write_file" | "delete_file" | "run_python") { return false; }
     let parts: Vec<_> = request.messages.iter().flat_map(|message| message.content.clone().into_parts()).collect();
     parts.iter().any(|part| match part {
         ContentPart::ToolCall(previous) if previous.fn_name == call.fn_name && previous.fn_arguments == call.fn_arguments => {
@@ -115,5 +115,16 @@ mod tests {
         assert!(!repeats_completed_action(&request, &changed));
         changed.fn_name = "read_file".into();
         assert!(!repeats_completed_action(&request, &changed));
+    }
+    #[test]
+    fn recovery_does_not_repeat_completed_memory_mutations() {
+        use genai::chat::ToolResponse;
+        for name in ["write_memory","delete_memory"] {
+            let call=ToolCall{call_id:"memory-once".into(),fn_name:name.into(),fn_arguments:serde_json::json!({"id":"memory","expected_revision":"revision"}),thought_signatures:None};
+            let mut request=ChatRequest::new(vec![ChatMessage::from(vec![call.clone()])]);
+            assert!(!repeats_completed_action(&request,&call));
+            request.messages.push(ChatMessage::from(ToolResponse::new("memory-once","Completed")));
+            assert!(repeats_completed_action(&request,&call));
+        }
     }
 }

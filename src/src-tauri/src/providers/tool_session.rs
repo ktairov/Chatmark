@@ -23,6 +23,8 @@ struct ToolActivity {
 }
 
 pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
+    if name == "search_memory" {return arguments.get("query").and_then(Value::as_str).unwrap_or("Saved memory").into();}
+    if matches!(name,"read_memory"|"delete_memory"|"write_memory") {return arguments.get("title").or_else(||arguments.get("id")).and_then(Value::as_str).unwrap_or("Saved memory").into();}
     if name == "list_skills" {return arguments.get("query").and_then(Value::as_str).filter(|value|!value.is_empty()).unwrap_or("Installed workspace skills").into();}
     if name == "load_skill" {return arguments.get("id").and_then(Value::as_str).unwrap_or("Unknown skill").into();}
     if matches!(name, "write_file" | "delete_file") {
@@ -73,6 +75,9 @@ pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
 
 pub(super) fn display_tool_arguments(name: &str, arguments: &Value) -> Value {
     let fields: &[&str] = match name {
+        "search_memory" => &["query","scope","offset","limit"],
+        "read_memory" | "delete_memory" => &["id"],
+        "write_memory" => &["id","title","scope","content"],
         "list_skills" => &["query", "offset", "limit"],
         "load_skill" => &["id"],
         "list_files" => &["path", "pattern", "offset", "limit"],
@@ -144,6 +149,9 @@ pub(super) fn tool_result_summary(name: &str, result: &str) -> String {
     };
     let number = |field: &str| parsed.get(field).and_then(Value::as_u64).unwrap_or(0);
     match name {
+        "search_memory" => format!("{} memories · {} shown",number("total_matches"),number("returned")),
+        "read_memory" | "write_memory" => format!("{}: {}",parsed["status"].as_str().unwrap_or("Read memory"),parsed["memory"]["title"].as_str().map(|title|short_display_text(title,100)).unwrap_or_else(||"memory".into())),
+        "delete_memory" => "Memory deleted".into(),
         "list_skills" => format!("{} of {} skills", number("returned"), number("total_skills")),
         "load_skill" => format!("Loaded {} · {} resource files", parsed["name"].as_str().map(|value|short_display_text(value, 80)).unwrap_or_else(|| "skill".into()), parsed["files"].as_array().map_or(0,Vec::len)),
         "get_current_datetime" => parsed

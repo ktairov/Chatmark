@@ -1,9 +1,13 @@
-import { BookOpen, Check, CircleAlert, Clock3, Code2, FileText, Globe2, Pencil, Search, Trash2, Wrench, X } from "lucide-react";
+import { BookOpen, Brain, Check, CircleAlert, Clock3, Code2, FileText, Globe2, Pencil, Search, Trash2, Wrench, X } from "lucide-react";
 import type { ToolActivity } from "./api";
 import { GenerationIndicator } from "./GenerationIndicator";
 import "./tool-activity.css";
 
 const toolLabels:Record<string,string>={
+  search_memory:"Search memory",
+  read_memory:"Read memory",
+  write_memory:"Save memory",
+  delete_memory:"Delete memory",
   list_skills:"List skills",
   load_skill:"Load skill",
   get_current_datetime:"Current date and time",
@@ -25,7 +29,7 @@ export function ToolActivityList({items,active=false}:{items:ToolActivity[];acti
     <summary><Wrench/><span>Tools</span><span className="tool-activity-count">{items.length}</span>{running&&<GenerationIndicator label="Running tool"/>}</summary>
     <div className="tool-activity-list" aria-live="polite">{items.map(item => <details className="tool-activity-item" key={item.call_id}>
       <summary className="tool-activity-row" title={`${item.name}: ${item.target} (${item.status})`}>
-        {item.name === "list_skills" || item.name === "load_skill" ? <BookOpen/> : item.name === "get_current_datetime" ? <Clock3/> : item.name === "run_python" ? <Code2/> : item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" || item.name === "search_conversations" ? <Search/> : item.name === "write_file" ? <Pencil/> : item.name === "delete_file" ? <Trash2/> : <FileText/>}
+        {item.name.endsWith("_memory") ? <Brain/> : item.name === "list_skills" || item.name === "load_skill" ? <BookOpen/> : item.name === "get_current_datetime" ? <Clock3/> : item.name === "run_python" ? <Code2/> : item.name === "web_search" || item.name === "read_web_page" ? <Globe2/> : item.name === "search_files" || item.name === "search_conversations" ? <Search/> : item.name === "write_file" ? <Pencil/> : item.name === "delete_file" ? <Trash2/> : <FileText/>}
         {item.status === "started" ? <GenerationIndicator label="Running tool"/> : item.status === "failed" ? <CircleAlert aria-label="Failed"/> : item.status === "stopped" ? <X aria-label="Stopped"/> : <Check aria-label="Completed"/>}
         <span className="tool-activity-name">{toolLabels[item.name]||item.name.replaceAll("_", " ")}</span>
         <span className="tool-activity-target" title={item.target}>{item.target}</span>

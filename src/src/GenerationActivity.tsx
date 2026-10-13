@@ -3,6 +3,10 @@ import { GenerationIndicator } from "./GenerationIndicator";
 import "./generation-activity.css";
 
 const runningLabels: Record<string, string> = {
+  search_memory:"Searching memory…",
+  read_memory:"Reading memory…",
+  write_memory:"Saving memory…",
+  delete_memory:"Deleting memory…",
   list_skills: "Discovering skills…",
   load_skill: "Loading skill…",
   read_web_page: "Reading page…",

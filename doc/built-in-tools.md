@@ -1,12 +1,16 @@
 # Built-in tools
 
-Chatmark runs twelve built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
+Chatmark runs sixteen built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
 
 | Tool | When offered | Purpose |
 | --- | --- | --- |
 | `get_current_datetime` | Tools enabled | Current computer-local date/time, timezone name, UTC offset, and UTC time |
 | `list_skills` | Tools enabled | Discover installed skills by ID, name and description |
 | `load_skill` | Tools enabled | Load task guidance and discover package resources |
+| `search_memory` | Tools enabled | Find explicitly saved workspace/current-conversation knowledge with BM25 |
+| `read_memory` | Tools enabled | Read a saved entry and its content revision |
+| `write_memory` | Tools enabled, unencrypted conversation | Explicitly requested creation or revision-checked update |
+| `delete_memory` | Tools enabled | Explicitly requested deletion of one accessible entry |
 | `list_files` | Tools enabled | Workspace paths, byte sizes, and timestamps |
 | `read_file` | Tools enabled | Numbered ranges from UTF-8 files, PDFs or valid skill resources |
 | `search_files` | Tools enabled | BM25 keyword ranking or explicit literal search through workspace text/PDF files |
@@ -17,7 +21,7 @@ Chatmark runs twelve built-in tools. They are not an MCP server; external MCP co
 | `read_web_page` | Tools enabled | Fetch HTML/text or extract public PDF text, with query-based retrieval |
 | `web_search` | Tools enabled and Brave key | Search the public web |
 
-Tools start off for a new conversation and remain enabled for that conversation until switched off, including after restarting the app. Enabling Tools lets the model inspect readable files across the **entire active workspace**, not just the open conversation, and write/delete generated files in `outputs/`. The model decides when to call an offered tool; current clock context is automatically added to generation requests. `get_current_datetime({})` returns `local_date`, `local_time`, `local_datetime`, `timezone` (or null if unavailable), `utc_offset`, and `utc_datetime`. Compact never receives tools. Results go back to the selected model, including external providers. A skill may recommend a tool but cannot grant access by itself. Models without working tool-call support should be used with tools disabled.
+Tools start enabled for a new conversation; the chosen state persists for that conversation, including after restarting the app. Enabling Tools lets the model inspect readable files across the **entire active workspace**, not just the open conversation, and write/delete generated files in `outputs/`. Dedicated memory tools additionally manage explicitly saved entries in `.chatmark/memory/`, respecting conversation scope and content revisions; see [Memory tools](memory-tools.md). Memory contents are not automatically included in prompts. The model decides when to call an offered tool; current clock context is automatically added to generation requests. `get_current_datetime({})` returns `local_date`, `local_time`, `local_datetime`, `timezone` (or null if unavailable), `utc_offset`, and `utc_datetime`. Compact never receives tools. Results go back to the selected model, including external providers. A skill may recommend a tool but cannot grant access by itself. Models without working tool-call support should be used with tools disabled.
 
 ## Skill discovery and resources
 
