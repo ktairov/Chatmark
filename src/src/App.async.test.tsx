@@ -26,6 +26,10 @@ vi.mock("./api", () => ({
   api: {
     updateMenu: vi.fn(),
     openWorkspaceInstructions: vi.fn(),
+    memory: vi.fn(),
+    updateMemory: vi.fn(),
+    deleteMemory: vi.fn(),
+    openMemoryFolder: vi.fn(),
     stopTask: vi.fn(),
     taskRuns: vi.fn(),
     taskProgress: vi.fn(),
@@ -166,6 +170,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(api.updateMenu).mockResolvedValue();
   vi.mocked(api.openWorkspaceInstructions).mockResolvedValue();
+  vi.mocked(api.memory).mockResolvedValue([]);
   vi.mocked(api.taskRuns).mockResolvedValue([]);
   vi.mocked(api.taskProgress).mockResolvedValue(null);
   vi.mocked(api.markTaskRead).mockResolvedValue();
@@ -267,6 +272,17 @@ describe("asynchronous application state", () => {
     expect(api.save).not.toHaveBeenCalled();
     await act(async()=>menuHarness.handler?.("chatmark.workspace.manage"));
     expect(host.querySelector(".workspace-manager")).not.toBeNull();
+  });
+  it("opens the Memory settings source in its conversation and closes settings",async()=>{
+    vi.mocked(api.memory).mockResolvedValue([{id:"memory",title:"Saved decision",content:"A durable decision",tags:[],scope:"workspace",conversation_id:null,source:{conversation_id:"second",message_id:"second-message"},created_at:"2026-10-13T09:00:00Z",updated_at:"2026-10-13T09:00:00Z",revision:"revision"}]);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Memory")!.click());
+    expect(host.querySelector(".memory-preview")?.textContent).toContain("A durable decision");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".memory-metadata button")!.click());
+    expect(host.querySelector(".settings-nav")).toBeNull();
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Second conversation");
+    expect(api.save).not.toHaveBeenCalled();
   });
 
   it("switches to configured recent workspaces but rejects unknown menu paths", async () => {

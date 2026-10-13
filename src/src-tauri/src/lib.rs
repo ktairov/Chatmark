@@ -86,6 +86,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            memory::commands::list_memory,
+            memory::commands::update_memory,
+            memory::commands::remove_memory,
+            memory::commands::open_memory_folder,
             menu::update_app_menu,
             menu::open_workspace_instructions,
             tasks::list_tasks,

@@ -75,7 +75,7 @@ fn search(root: &Path, conversation: &Conversation, args: &Value) -> Result<Stri
                         .meta
                         .tags
                         .iter()
-                        .any(|saved| saved.eq_ignore_ascii_case(tag))
+                        .any(|saved| saved.to_lowercase() == tag.trim().to_lowercase())
                 })
             })
             .collect();
@@ -105,7 +105,7 @@ fn search(root: &Path, conversation: &Conversation, args: &Value) -> Result<Stri
             .then_with(|| entries[a.0].meta.id.cmp(&entries[b.0].meta.id))
     });
     let total = ranked.len();
-    let page:Vec<_>=ranked.into_iter().skip(input.offset).take(input.limit).map(|(index,score)|{
+    let mut page:Vec<_>=ranked.into_iter().skip(input.offset).take(input.limit).map(|(index,score)|{
         let entry=&entries[index];
         let chars:Vec<char>=entry.content.chars().collect();
         let mut cursor=0;
@@ -117,7 +117,15 @@ fn search(root: &Path, conversation: &Conversation, args: &Value) -> Result<Stri
         let snippet:String=chars.iter().skip(start).take(350).collect();
         json!({"id":entry.meta.id,"title":entry.meta.title,"tags":entry.meta.tags,"scope":entry.meta.scope,"conversation_id":entry.meta.conversation_id,"source":entry.meta.source,"created_at":entry.meta.created_at,"updated_at":entry.meta.updated_at,"snippet":snippet,"score":score})
     }).collect();
-    Ok(json!({"memories":page,"total_matches":total,"returned":page.len(),"offset":input.offset,"next_offset":(input.offset+page.len()<total).then_some(input.offset+page.len()),"complete":true}).to_string())
+    loop {
+        let result=json!({"memories":page,"total_matches":total,"returned":page.len(),"offset":input.offset,"next_offset":(input.offset+page.len()<total).then_some(input.offset+page.len()),"complete":true}).to_string();
+        if result.chars().count() <= 24_000 {
+            return Ok(result);
+        }
+        if page.pop().is_none() {
+            return Err("Memory search metadata exceeds the result budget.".into());
+        }
+    }
 }
 
 fn source_available(root: &Path, entry: &MemoryEntry) -> Option<bool> {
@@ -314,5 +322,44 @@ mod tests {
         owner.meta.encrypted = false;
         assert!(execute(root.path(),&owner,"write_memory",&json!({"title":"Choice","content":"Text","scope":"workspace","source":{"conversation_id":"forged"}})).is_err());
         assert!(execute(root.path(),&owner,"write_memory",&json!({"title":"Choice","content":"Text","scope":"conversation","conversation_id":"other"})).is_err());
+    }
+    #[test]
+    fn memory_survives_source_deletion_and_reports_its_availability() {
+        let root = tempfile::tempdir().unwrap();
+        crate::conversations::ensure_layout(root.path()).unwrap();
+        let owner = chat(&uuid::Uuid::new_v4().to_string());
+        let path = root.path().join("source.md");
+        std::fs::write(&path, crate::conversations::render(&owner).unwrap()).unwrap();
+        let saved:Value=serde_json::from_str(&execute(root.path(),&owner,"write_memory",&json!({"title":"Persistent decision","content":"Keep the agreed architecture","scope":"workspace"})).unwrap()).unwrap();
+        let args = json!({"id":saved["memory"]["id"]});
+        let read: Value =
+            serde_json::from_str(&execute(root.path(), &owner, "read_memory", &args).unwrap())
+                .unwrap();
+        assert_eq!(read["source_conversation_available"], true);
+        std::fs::remove_file(path).unwrap();
+        let read: Value =
+            serde_json::from_str(&execute(root.path(), &owner, "read_memory", &args).unwrap())
+                .unwrap();
+        assert_eq!(read["source_conversation_available"], false);
+        assert_eq!(read["memory"]["content"], "Keep the agreed architecture");
+    }
+    #[test]
+    fn tools_off_do_not_grant_memory_access_and_internal_files_remain_hidden() {
+        let root = tempfile::tempdir().unwrap();
+        let access = crate::tools::ToolAccess {
+            root: root.path(),
+            brave_key: "",
+            files_enabled: false,
+            web_enabled: false,
+        };
+        for name in [
+            "search_memory",
+            "read_memory",
+            "write_memory",
+            "delete_memory",
+        ] {
+            assert!(!access.allows(name));
+        }
+        assert!(access.definitions().is_empty());
     }
 }

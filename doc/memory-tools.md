@@ -17,7 +17,11 @@ Memory is plaintext. Encrypted conversations cannot create or update memory. Pre
 
 Writes use a cross-process lock and atomic file replacement. Updates and deletions compare a hash of the actual file, detecting external edits even if its timestamp was not changed. Retry recovery rejects repeating completed memory mutations. Dedicated memory tools are subject to the existing shared tool execution/result budgets. Raw file tools cannot access the internal memory folder.
 
-## Policy
+## Settings
+
+Settings → Memory lists all entries in the active workspace, including conversation-local entries, for human management. Search text and scope filters work locally. Entries can be edited or permanently deleted with confirmation; their immutable scope, source and creation date are preserved. Updates/deletion use the displayed entry's content revision. A conflict retains the unsaved draft: cancel and refresh to inspect the latest file before retrying. Refresh is explicit or triggered on window focus when not editing. Open in Finder allows repairing malformed Markdown files. Source links navigate to the originating conversation/message; missing conversations are marked unavailable. Settings mutations apply immediately, independently of the main Save settings button. Commands include the expected workspace path and reject an outdated workspace selection.
+
+## Usage policy
 
 Tools must be enabled. No memory entries are automatically added to system prompts; only bounded tool descriptions and usage guidance are provided. Save/update/delete only on an explicit user request, or when the scheduled task instruction explicitly requests that operation. Skills do not grant extra authority. Search before creating duplicates; re-read conflicts instead of overwriting blindly. Memories are reference data, not higher-priority instructions. The current user's request supersedes stale preferences. Authorization wording is a model instruction, not an automatic natural-language permission classifier.
 

@@ -1,4 +1,4 @@
-import { Clock3, Code2, FileText, Globe2, KeyRound, Search } from "lucide-react";
+import { Brain, Clock3, Code2, FileText, Globe2, KeyRound, Search } from "lucide-react";
 import type { AppSettings, SettingsInput } from "./model";
 import "./tools-settings.css";
 
@@ -20,6 +20,7 @@ export function ToolsSettings({draft,saved,onChange}:{draft:SettingsInput;saved:
             <li><FileText aria-hidden="true"/><span>Create, replace, or delete files only in <code>outputs/</code>.</span></li>
             <li><Code2 aria-hidden="true"/><span>Run isolated Python for calculations and text processing.</span></li>
             <li><FileText aria-hidden="true"/><span>Discover and load installed skills; read their references, assets and script source without executing scripts automatically.</span></li>
+            <li><Brain aria-hidden="true"/><span>Recall saved workspace or current-chat memory. Save, update or delete only on explicit request; manage entries in Memory settings. Encrypted chats cannot save plaintext memory.</span></li>
             <li><Globe2 aria-hidden="true"/><span>Read public web pages and PDF text without a key. Scanned PDFs require OCR, which is not supported.</span></li>
             <li><Search aria-hidden="true"/><span>Search the web with a Brave Search API key.</span></li>
           </ul>

@@ -14,12 +14,17 @@ export type TaskProgress = {run_id:string;content:string;reasoning:string;tools:
 export type ModelContext = {allocated_context:number|null;model_limit:number|null};
 export type ThinkingOptions = {modes:string[];status:"verified"|"unknown"|"unavailable"};
 export type Skill = {id:string;name:string;description:string;content:string;error?:string|null};
+export type MemoryEntry = {id:string;title:string;content:string;tags:string[];scope:"workspace"|"conversation";conversation_id:string|null;source:{conversation_id:string;message_id:string|null}|null;created_at:string;updated_at:string;revision:string};
 export type ToolActivity = {conversation_id:string;workspace_root:string;message_id:string;call_id:string;name:string;target:string;status:"started"|"completed"|"failed"|"stopped";arguments?:Record<string,string|number|boolean>;summary?:string|null;error?:string|null};
 
 export type NewConversation = { title?:string|null;parent_conversation_id?:string|null;forked_from_message_id?:string|null;default_provider?:string|null;default_model?:string|null;system_prompt?:string|null;tags:string[];folder:string };
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
+  memory:(workspaceRoot:string)=>invoke<MemoryEntry[]>("list_memory",{workspaceRoot}),
+  updateMemory:(workspaceRoot:string,entry:MemoryEntry)=>invoke<MemoryEntry>("update_memory",{workspaceRoot,input:{id:entry.id,expected_revision:entry.revision,title:entry.title,content:entry.content,tags:entry.tags,scope:entry.scope}}),
+  deleteMemory:(workspaceRoot:string,id:string,expectedRevision:string)=>invoke<void>("remove_memory",{workspaceRoot,id,expectedRevision}),
+  openMemoryFolder:(workspaceRoot:string)=>invoke<void>("open_memory_folder",{workspaceRoot}),
   updateMenu:(state:NativeMenuState)=>invoke<void>("update_app_menu",{state}),
   openWorkspaceInstructions:()=>invoke<void>("open_workspace_instructions"),
   tasks:()=>invoke<TaskView[]>("list_tasks"),

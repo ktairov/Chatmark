@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Bot, FolderOpen, Palette, Sparkles, Type, Upload, BookOpen, Wrench } from "lucide-react";
+import { Bot, Brain, FolderOpen, Palette, Sparkles, Type, Upload, BookOpen, Wrench } from "lucide-react";
 import { api } from "./api";
 import { appearanceDefaults, fontOptions, type ColorMode, type FontId } from "./appearance";
-import { type AppSettings, type SettingsInput } from "./model";
+import { type AppSettings, type SettingsInput, type ConversationMeta } from "./model";
+import { MemorySettings } from "./MemorySettings";
 import { themeOptions } from "./themes";
 import { ProviderSettings } from "./ProviderSettings";
 import { Modal } from "./AppDialogs";
@@ -12,8 +13,8 @@ import "./settings-dialog.css";
 
 const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
-export function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces,onSkillsChanged}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void;onSkillsChanged:()=>void}){
-  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact"|"skills"|"tools">("general");
+export function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces,onSkillsChanged,conversations,onOpenMemorySource}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void;onSkillsChanged:()=>void;conversations?:ConversationMeta[];onOpenMemorySource?:(id:string,messageId:string|null)=>void}){
+  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact"|"skills"|"tools"|"memory">("general");
   const [draft,setDraft]=useState<SettingsInput>({...value,brave_search_key:"",remove_brave_search_key:false,providers:value.providers.map(provider=>({...provider,api_key:"",remove_api_key:false}))});
   const change=<Key extends keyof SettingsInput>(key:Key,value:SettingsInput[Key])=>{const next={...draft,[key]:value};setDraft(next);preview(next)};
   const resetAppearance=()=>{const next={...draft,...appearanceDefaults};setDraft(next);preview(next)};
@@ -24,6 +25,7 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     <button className={section==="providers"?"selected":""} onClick={()=>setSection("providers")}><Bot/>Providers</button>
     <button className={section==="skills"?"selected":""} onClick={()=>setSection("skills")}><BookOpen/>Skills</button>
     <button className={section==="tools"?"selected":""} onClick={()=>setSection("tools")}><Wrench/>Tools</button>
+    <button className={section==="memory"?"selected":""} onClick={()=>setSection("memory")}><Brain/>Memory</button>
     <button className={section==="compact"?"selected":""} onClick={()=>setSection("compact")}><Sparkles/>Compact</button>
   </nav><div className="settings-body">
     {section==="general"&&<><div className="settings-title"><h3>General</h3><p>Workspace and portable settings backup.</p></div><section><h3>Workspace</h3><p title={value.workspace_root}>{value.workspace_root}</p><button className="settings-action-button" onClick={manageWorkspaces}><FolderOpen/>Manage workspaces…</button><p>Chats remain portable Markdown files and can be synchronized with your own Git repository.</p></section><section><h3>Settings backup</h3><button className="settings-action-button" onClick={async()=>{const directory=await api.chooseExportFolder();if(directory)window.alert(`Exported without API keys to ${await api.exportSettings(directory)}`)}}><Upload/>Export without secrets</button></section></>}
@@ -39,6 +41,7 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
     {section==="skills"&&<SkillSettings onChanged={onSkillsChanged}/>}
     {section==="tools"&&<ToolsSettings draft={draft} saved={value} onChange={setDraft}/>}
+    {section==="memory"&&<MemorySettings key={value.workspace_root} workspaceRoot={value.workspace_root} conversations={conversations} onOpenSource={onOpenMemorySource}/>}
     {section==="compact"&&<><div className="settings-title section-title"><div><h3>Compact</h3><p>Global prompt used for future context compaction.</p></div><button className="settings-header-action" onClick={()=>setDraft({...draft,compact_prompt:defaultCompactPrompt})}>Restore default</button></div><textarea rows={10} value={draft.compact_prompt} onChange={e=>setDraft({...draft,compact_prompt:e.target.value})}/></>}
   </div></div><footer className="modal-footer"><button onClick={close}>Cancel</button><button className="primary" onClick={()=>save(draft)}>Save settings</button></footer></Modal>;
 }

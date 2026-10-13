@@ -2,6 +2,7 @@
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+pub(crate) mod commands;
 pub(crate) mod tools;
 use std::{
     collections::HashSet,
@@ -122,6 +123,19 @@ fn visible(entry: &MemoryEntry, access: MemoryAccess<'_>) -> bool {
 
 fn validate(entry: &MemoryEntry) -> Result<(), String> {
     valid_id(&entry.meta.id)?;
+    if entry.meta.title.chars().any(char::is_control)
+        || entry
+            .meta
+            .tags
+            .iter()
+            .any(|tag| tag.chars().any(char::is_control))
+        || entry
+            .content
+            .chars()
+            .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+    {
+        return Err("Memory must contain readable text, not control characters.".into());
+    }
     if entry.meta.title.trim().is_empty() || entry.meta.title.chars().count() > 160 {
         return Err("Memory title must contain 1 to 160 characters.".into());
     }
@@ -161,6 +175,9 @@ fn validate(entry: &MemoryEntry) -> Result<(), String> {
         }
     }
     for date in [&entry.meta.created_at, &entry.meta.updated_at] {
+        if date.len() > 64 {
+            return Err("Invalid memory timestamp.".into());
+        }
         chrono::DateTime::parse_from_rfc3339(date).map_err(|_| "Invalid memory timestamp.")?;
     }
     Ok(())
@@ -193,8 +210,12 @@ pub(crate) fn read(root: &Path, id: &str, access: MemoryAccess<'_>) -> Result<Me
         .and_then(|text| text.split_once("\n---\n"))
         .ok_or("Invalid memory Markdown frontmatter.")?;
     let entry = MemoryEntry {
-        meta: serde_yaml::from_str(header)
-            .map_err(|error| format!("Invalid memory metadata: {error}"))?,
+        meta: serde_yaml::from_str(header).map_err(|error| match access {
+            MemoryAccess::Settings => format!("Invalid memory metadata: {error}"),
+            MemoryAccess::Conversation(_) => {
+                "Memory metadata is invalid. Inspect Memory settings.".into()
+            }
+        })?,
         content: content.trim().to_owned(),
         revision,
     };
@@ -235,7 +256,9 @@ pub(crate) fn list(root: &Path, access: MemoryAccess<'_>) -> Result<Vec<MemoryEn
         match read(root, id, MemoryAccess::Settings) {
             Ok(entry) if visible(&entry, access) => entries.push(entry),
             Ok(_) => {}
-            Err(_) if !path.exists() => {}
+            Err(_)
+                if fs::symlink_metadata(&path)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
             Err(error) => return Err(format!("Memory file {id}.md: {error}")),
         }
     }
