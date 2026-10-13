@@ -13,6 +13,8 @@ import { useNativeMenu } from "./hooks/useNativeMenu";
 import { appMenuState, menuActionEnabled } from "./appMenu";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { scrollStreamingContentIntoView } from "./streamingScroll";
+import { MarkdownNavigationProvider } from "./MarkdownNavigation";
+import type { ConversationLink } from "./conversationLinks";
 import { useConversationEdits } from "./hooks/useConversationEdits";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
 import { TagEditor, tagCatalog, tagKey, tagSearchValues } from "./TagEditor";
@@ -66,6 +68,8 @@ export function App(){
   const [activeId,setActiveId]=useState(localStorage.getItem("chatmark-active-conversation")||"");
   const messagesRef=useRef<HTMLDivElement>(null);
   const pendingMessageJump=useRef<{conversationId:string;messageId:string}|null>(null);
+  const [messageJumpRevision,setMessageJumpRevision]=useState(0);
+  const markdownLinkSequence=useRef(0);
   const [search,setSearch]=useState(""); const searchRef=useRef<HTMLInputElement>(null);
   const [tagsOpen,setTagsOpen]=useState(false);
   const allTags=useMemo(()=>tagCatalog(items),[items]);
@@ -206,7 +210,7 @@ export function App(){
     })().catch(async e=>{if(!cancelled&&workspace===workspaceVersion.current){setSettings(await api.settings().catch(()=>null));setError(errorMessage(e))}});
     return()=>{cancelled=true};
   },[]);
-  const select=async(id:string,messageId?:string|null)=>{
+  const select=async(id:string,messageId?:string|null,resolvedMeta?:ConversationMeta)=>{
     pendingSelectionRef.current=id;
     if(id!==conversation?.id){setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([])}
     pendingMessageJump.current=messageId?{conversationId:id,messageId}:null;
@@ -220,10 +224,11 @@ export function App(){
       if(backgroundLock)await backgroundLock;
       if(!current())return;
       let loaded:Conversation;
-      try{loaded=await api.load(id)}catch(error){if(!current())return;const meta=items.find(item=>item.id===id);if(!meta?.encrypted)throw error;draftIdRef.current=null;draftInitialRef.current=null;activeIdRef.current=id;setActiveId(id);setConversation(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget({id,title:meta.title});localStorage.setItem("chatmark-active-conversation",id);return}
+      try{loaded=await api.load(id)}catch(error){if(!current())return;const meta=resolvedMeta?.id===id?resolvedMeta:items.find(item=>item.id===id);if(!meta?.encrypted)throw error;draftIdRef.current=null;draftInitialRef.current=null;activeIdRef.current=id;setActiveId(id);setConversation(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget({id,title:meta.title});localStorage.setItem("chatmark-active-conversation",id);return}
       if(!current())return;
       draftIdRef.current=null;draftInitialRef.current=null;
       activeIdRef.current=id;setConversation(withPreferredThinkingMode(loaded));setLockedTarget(null);setActiveId(id);setComposer("");setPendingAttachments([]);setPendingImages([]);localStorage.setItem("chatmark-active-conversation",id);
+      if(messageId)setMessageJumpRevision(value=>value+1);
     }catch(e){if(current())setError(errorMessage(e))}finally{if(current()){pendingSelectionRef.current=null;setBusy(false)}}
   };
   const saveStored=async(next:Conversation):Promise<Conversation>=>{
@@ -384,13 +389,29 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   useEffect(()=>{const unlisten=events.menu(action=>menuHandlerRef.current(action));return()=>{void unlisten.then(fn=>fn())}},[]);
   useEffect(()=>{const close=events.closeRequested(async()=>{invalidateOperation();await api.lockAll();setToolActivityByChat({});setConversation(null);setUndoSnapshot(null);setEditingMessage(null);await api.hide()});const exit=events.exitRequested(async()=>{invalidateOperation();await api.lockAll();await api.exit()});return()=>{void close.then(fn=>fn());void exit.then(fn=>fn())}},[]);
   useEffect(()=>{const lockOnSleep=()=>{if(document.visibilityState==="hidden"&&(conversation?.encrypted||hasEncryptedOperation)){invalidateOperation();void api.lockAll().finally(()=>{externalConsent.current.clear();setToolActivityByChat({});setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setActiveId("")})}};document.addEventListener("visibilitychange",lockOnSleep);return()=>document.removeEventListener("visibilitychange",lockOnSleep)},[conversation,hasEncryptedOperation]);
-  useLayoutEffect(()=>{const messages=messagesRef.current;if(!messages||!conversation)return;const jump=pendingMessageJump.current;if(jump?.conversationId===conversation.id){pendingMessageJump.current=null;const target=Array.from(messages.querySelectorAll<HTMLElement>("[data-message-id]")).find(element=>element.dataset.messageId===jump.messageId);if(target){messages.scrollTop+=target.getBoundingClientRect().top-messages.getBoundingClientRect().top-16;return}}messages.scrollTop=messages.scrollHeight},[conversation?.id]);
+  useLayoutEffect(()=>{const messages=messagesRef.current;if(!messages||!conversation)return;const jump=pendingMessageJump.current;if(jump?.conversationId===conversation.id){pendingMessageJump.current=null;const target=Array.from(messages.querySelectorAll<HTMLElement>("[data-message-id]")).find(element=>element.dataset.messageId===jump.messageId);if(target){messages.scrollTop+=target.getBoundingClientRect().top-messages.getBoundingClientRect().top-16;return}setError("Referenced message is hidden or unavailable. Opened its conversation instead.")}messages.scrollTop=messages.scrollHeight},[conversation?.id,messageJumpRevision]);
   useLayoutEffect(()=>{
     const container=messagesRef.current;
     if(container&&(generatingId||compacting))scrollStreamingContentIntoView(container,compacting);
   },[streamText,streamReasoning,generatingId,compacting,conversation?.id,operationFor(activeId)?.status,toolActivityByChat[activeId]]);
 
   const parents=useMemo(()=>new Map(items.map(item=>[item.id,item])),[items]);
+  const openMarkdownConversation=async(target:ConversationLink)=>{
+    if(!settings?.workspace_root||busy)throw new Error("Wait for the current conversation operation to finish before opening this link.");
+    const workspace=workspaceVersion.current;const selection=loadSequence.current;const request=++markdownLinkSequence.current;
+    const current=()=>workspace===workspaceVersion.current&&selection===loadSequence.current&&request===markdownLinkSequence.current;
+    let meta:ConversationMeta|undefined;
+    try{
+      if("path" in target)meta=await api.resolveConversationPath(settings.workspace_root,target.path);
+      else{meta=parents.get(target.id);if(!meta)meta=(await api.list()).find(item=>item.id===target.id)}
+    }catch(error){if(current())throw error;return;}
+    if(!current())return;
+    if(!meta)throw new Error("Referenced conversation is unavailable in this workspace.");
+    const resolved=meta;
+    setItems(current=>current.some(item=>item.id===resolved.id)?current.map(item=>item.id===resolved.id?resolved:item):[...current,resolved]);
+    setSettingsOpen(false);setSettingsPreview(null);setTasksView(false);setSearch("");setArchiveView(meta.archived);setSelectedFolder(meta.folder);
+    await select(meta.id,target.messageId,meta);
+  };
   const openParent=(parent:ConversationMeta,messageId:string|null)=>{setSearch("");setArchiveView(parent.archived);setSelectedFolder(parent.folder);void select(parent.id,messageId)};
   const filtered=useMemo(()=>[...(tagSearch===null?searchMatches||items:items.filter(item=>tagSearch.length>0&&tagSearch.every(selected=>item.tags.some(tag=>tagKey(tag)===tagKey(selected))))).filter(item=>item.archived===archiveView)].sort((a,b)=>(archiveView?0:Number(b.pinned)-Number(a.pinned))||(sortMode==="title"?a.title.localeCompare(b.title):sortMode==="created"?b.created_at.localeCompare(a.created_at):b.updated_at.localeCompare(a.updated_at))),[items,searchMatches,archiveView,sortMode,search]);
   const pinnedItems=useMemo(()=>archiveView?[]:filtered.filter(item=>item.pinned),[filtered,archiveView]);
@@ -449,7 +470,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
 
   const themeToggle = <button className="icon theme-toggle" type="button" title={colorMode==="dark"?"Day mode":"Night mode"} aria-label={colorMode==="dark"?"Switch to day mode":"Switch to night mode"} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button>;
   const selectedTaskView=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
-  return <main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
+  return <MarkdownNavigationProvider open={openMarkdownConversation} onError={reportError}><main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
     {sidebarOpen && <Sidebar
       settings={settings} selectedFolder={selectedFolder} search={search} searchRef={searchRef}
       selectedTags={selectedTags} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
@@ -545,5 +566,5 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         await refresh();
       }catch(e){setError(errorMessage(e))}
     }}/>}
-  </main>;
+  </main></MarkdownNavigationProvider>;
 }

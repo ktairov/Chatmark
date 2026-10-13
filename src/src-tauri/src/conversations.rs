@@ -495,6 +495,25 @@ pub(crate) fn raw_for_id(
     Err("Conversation not found.".into())
 }
 
+#[tauri::command]
+pub(crate) fn resolve_conversation_path(state:State<WorkspaceState>,workspace_root:String,path:String)->Result<ConversationMeta,String> {
+    let root=state.shared_root()?;
+    if root.to_string_lossy()!=workspace_root {return Err("The workspace changed. Open the link again in its original workspace.".into());}
+    resolve_path_in_root(&root,&path)
+}
+
+fn resolve_path_in_root(root:&Path,path:&str)->Result<ConversationMeta,String> {
+    if path.len()>4096 || path.contains('\\') || path.contains('\0') || path.contains('?') || !path.ends_with(".md") {return Err("Use a workspace-relative conversation Markdown path.".into());}
+    let relative=Path::new(&path);
+    if relative.components().any(|component|!matches!(component,std::path::Component::Normal(_))) {return Err("Conversation paths must stay inside the workspace.".into());}
+    let candidate=root.join(relative);
+    if !files(root)?.iter().any(|file|file==&candidate) {return Err("This path is not an available conversation in the current workspace.".into());}
+    if !candidate.canonicalize().map_err(|error|error.to_string())?.starts_with(root.canonicalize().map_err(|error|error.to_string())?) {return Err("Conversation paths must stay inside the workspace.".into());}
+    let mut meta=tool_search_metadata(&candidate)?.ok_or("This Markdown file is not a Chatmark conversation.")?;
+    if !meta.archived {meta.folder=folder_for_path(root,&candidate);}
+    Ok(meta)
+}
+
 fn write_raw(path: &Path, meta: &ConversationMeta, body: &str) -> Result<(), String> {
     let mut output = render_frontmatter(meta)?;
     output.push_str(body.trim_start_matches('\n'));
@@ -1044,7 +1063,7 @@ pub(crate) fn search_for_tool(root: &Path, query: &str, offset: usize, limit: us
                         if let Some(snippet) = tool_search_snippet(&message.content, &needle) {
                             message_match_count += 1;
                             if message_matches.len() < 3 {
-                                message_matches.push(json!({"message_id":message.id,"role":message.role,"snippet":snippet}));
+                                message_matches.push(json!({"message_id":message.id,"link":format!("chatmark://conversation/{}#{}",meta.id,message.id),"role":message.role,"snippet":snippet}));
                             }
                         }
                     }
@@ -1059,9 +1078,9 @@ pub(crate) fn search_for_tool(root: &Path, query: &str, offset: usize, limit: us
         if message_match_count > 0 { matched_fields.push("messages"); }
         let rank = if title_match { 0 } else if !matched_tags.is_empty() { 1 } else { 2 };
         let value = if meta.encrypted {
-            json!({"id":meta.id,"path":relative,"title":meta.title,"encrypted":true,"archived":meta.archived,"matched_fields":["title"]})
+            json!({"id":meta.id,"link":format!("chatmark://conversation/{}",meta.id),"path":relative,"title":meta.title,"encrypted":true,"archived":meta.archived,"matched_fields":["title"]})
         } else {
-            json!({"id":meta.id,"path":relative,"title":meta.title,"encrypted":false,"archived":meta.archived,"matched_fields":matched_fields,"matched_tags":matched_tags,"message_match_count":message_match_count,"message_matches":message_matches})
+            json!({"id":meta.id,"link":format!("chatmark://conversation/{}",meta.id),"path":relative,"title":meta.title,"encrypted":false,"archived":meta.archived,"matched_fields":matched_fields,"matched_tags":matched_tags,"message_match_count":message_match_count,"message_matches":message_matches})
         };
         results.push((rank, relative, value));
     }
@@ -2132,6 +2151,18 @@ mod tests {
             context: ContextSettings::default(),
             task_runs: vec![],
         }
+    }
+
+    #[test]
+    fn conversation_links_resolve_known_files_without_reading_encrypted_bodies() {
+        let root=tempfile::tempdir().unwrap();ensure_layout(root.path()).unwrap();fs::create_dir(root.path().join("History")).unwrap();
+        let conversation=sample();fs::write(root.path().join("History/royal_titles.md"),render(&conversation).unwrap()).unwrap();
+        let resolved=resolve_path_in_root(root.path(),"History/royal_titles.md").unwrap();assert_eq!(resolved.id,conversation.meta.id);assert_eq!(resolved.folder,"History");
+        let mut encrypted=conversation.meta.clone();encrypted.encrypted=true;encrypted.title="Locked source".into();
+        let mut bytes=render_frontmatter(&encrypted).unwrap().into_bytes();bytes.extend_from_slice(&[0xff,0xfe]);fs::write(root.path().join("locked.md"),bytes).unwrap();
+        assert!(resolve_path_in_root(root.path(),"locked.md").unwrap().encrypted);
+        for path in ["../secret.md","/etc/secret.md","History/../royal_titles.md","History\\royal_titles.md","missing.md",".chatmark/chatmark.md"] {assert!(resolve_path_in_root(root.path(),path).is_err(),"{path}");}
+        fs::write(root.path().join("plain.md"),"An ordinary Markdown article").unwrap();assert!(resolve_path_in_root(root.path(),"plain.md").is_err());
     }
 
     #[test]

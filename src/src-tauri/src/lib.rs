@@ -86,6 +86,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            conversations::resolve_conversation_path,
             memory::commands::list_memory,
             memory::commands::update_memory,
             memory::commands::remove_memory,

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -8,6 +8,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Root, RootContent } from "mdast";
 import { normalizeMathMarkdown } from "./math-markdown";
 import { rehypeCodeHighlight } from "./codeHighlight";
+import { conversationLink, remarkConversationLinks } from "./conversationLinks";
+import { useMarkdownNavigation } from "./MarkdownNavigation";
 import "./code-highlight.css";
 
 function remarkTableBreaks(){
@@ -60,17 +62,24 @@ function CodeBlock(props:ComponentProps<"pre">){
 }
 
 export const MarkdownContent=memo(function MarkdownContent({children,onOpenLinkError}:{children:string;onOpenLinkError?:(error:unknown)=>void}){
-  return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath,remarkTableBreaks]} rehypePlugins={[rehypeCodeHighlight,[rehypeKatex,{trust:false,strict:"ignore"}]]} components={{
+  const navigation=useMarkdownNavigation();
+  const report=onOpenLinkError||navigation?.error;
+  return <ReactMarkdown urlTransform={url=>conversationLink(url)?url:defaultUrlTransform(url)} remarkPlugins={[remarkGfm,remarkMath,remarkTableBreaks,remarkConversationLinks]} rehypePlugins={[rehypeCodeHighlight,[rehypeKatex,{trust:false,strict:"ignore"}]]} components={{
     table:({node: _node,...props})=><div className="markdown-table-scroll"><table {...props}/></div>,
     pre:({node: _node,...props})=><CodeBlock {...props}/>,
     a:({node: _node,href,...props})=><a href={href} {...props} onClick={event=>{
       event.preventDefault();
       if(!href)return;
+      const target=conversationLink(href);
+      if(target){
+        if(!navigation){report?.(new Error("Conversation navigation is unavailable here."));return;}
+        void navigation.open(target).catch(error=>report?.(error));return;
+      }
       if(!/^(https?:|mailto:|tel:)/i.test(href)){
-        onOpenLinkError?.(new Error("This link cannot be opened outside Chatmark."));
+        report?.(new Error("This link cannot be opened outside Chatmark."));
         return;
       }
-      void openUrl(href).catch(error=>onOpenLinkError?.(error));
+      void openUrl(href).catch(error=>report?.(error));
     }}/>,
   }}>{normalizeMathMarkdown(children)}</ReactMarkdown>;
 });

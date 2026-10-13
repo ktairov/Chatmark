@@ -4,10 +4,30 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { MarkdownContent } from "./MarkdownContent";
+import { MarkdownNavigationProvider } from "./MarkdownNavigation";
 
 vi.mock("@tauri-apps/plugin-opener",()=>({openUrl:vi.fn()}));
 
 describe("code block copy button",()=>{
+  it.each(["[Royal titles](History/royal_titles.md)","**Royal titles** (file `History/royal_titles.md`)"])("opens conversation references inside the app: %s",async text=>{
+    const open=vi.fn().mockResolvedValue(undefined);const external=vi.mocked(openUrl).mockResolvedValue();external.mockClear();
+    const host=document.createElement("div");const root=createRoot(host);
+    try{
+      await act(async()=>root.render(<MarkdownNavigationProvider open={open} onError={vi.fn()}><MarkdownContent>{text}</MarkdownContent></MarkdownNavigationProvider>));
+      await act(async()=>host.querySelector("a")!.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})));
+      expect(open).toHaveBeenCalledWith({path:"History/royal_titles.md",messageId:null});expect(external).not.toHaveBeenCalled();
+    }finally{await act(async()=>root.unmount());external.mockReset()}
+  });
+  it("opens stable conversation/message links and reports navigation failures",async()=>{
+    const open=vi.fn().mockRejectedValue(new Error("Conversation not found"));const error=vi.fn();
+    const host=document.createElement("div");const root=createRoot(host);
+    try{
+      const id="3076ac2d-1d24-483a-bd2c-095a5a9ea3ca";
+      await act(async()=>root.render(<MarkdownNavigationProvider open={open} onError={error}><MarkdownContent>{`[Message](chatmark://conversation/${id}#message-one)`}</MarkdownContent></MarkdownNavigationProvider>));
+      await act(async()=>host.querySelector("a")!.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true})));
+      expect(open).toHaveBeenCalledWith({id,messageId:"message-one"});expect(error).toHaveBeenCalledWith(expect.objectContaining({message:"Conversation not found"}));
+    }finally{await act(async()=>root.unmount())}
+  });
   it("copies only the code block text",async()=>{
     const writeText=vi.fn().mockResolvedValue(undefined);
     const originalClipboard=Object.getOwnPropertyDescriptor(navigator,"clipboard");

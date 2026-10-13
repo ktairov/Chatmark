@@ -21,6 +21,7 @@ export type NewConversation = { title?:string|null;parent_conversation_id?:strin
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
+  resolveConversationPath:(workspaceRoot:string,path:string)=>invoke<ConversationMeta>("resolve_conversation_path",{workspaceRoot,path}),
   memory:(workspaceRoot:string)=>invoke<MemoryEntry[]>("list_memory",{workspaceRoot}),
   updateMemory:(workspaceRoot:string,entry:MemoryEntry)=>invoke<MemoryEntry>("update_memory",{workspaceRoot,input:{id:entry.id,expected_revision:entry.revision,title:entry.title,content:entry.content,tags:entry.tags,scope:entry.scope}}),
   deleteMemory:(workspaceRoot:string,id:string,expectedRevision:string)=>invoke<void>("remove_memory",{workspaceRoot,id,expectedRevision}),

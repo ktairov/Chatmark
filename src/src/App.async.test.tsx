@@ -26,6 +26,7 @@ vi.mock("./api", () => ({
   api: {
     updateMenu: vi.fn(),
     openWorkspaceInstructions: vi.fn(),
+    resolveConversationPath: vi.fn(),
     memory: vi.fn(),
     updateMemory: vi.fn(),
     deleteMemory: vi.fn(),
@@ -533,6 +534,55 @@ describe("asynchronous application state", () => {
     messages.scrollTop = 100;
     await clickConversation("Second conversation");
     expect(messages.scrollTop).toBe(1200);
+  });
+  it("opens a Markdown conversation path inside the app",async()=>{
+    const source={...first,messages:[{...first.messages[0],content:"**Royal titles** (file `History/royal_titles.md`)"}]};
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="second"?second:source));
+    vi.mocked(api.resolveConversationPath).mockResolvedValue(second);
+    await mount();
+    await act(async()=>host.querySelector<HTMLAnchorElement>(".markdown a")!.click());
+    expect(api.resolveConversationPath).toHaveBeenCalledWith("/workspace/one","History/royal_titles.md");
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Second conversation");
+  });
+  it("ignores a late path lookup after the user selects another chat",async()=>{
+    const pending=deferred<ConversationMeta>();
+    const source={...first,messages:[{...first.messages[0],content:"[Royal titles](History/royal_titles.md)"}]};
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="second"?second:source));
+    vi.mocked(api.resolveConversationPath).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLAnchorElement>(".markdown a")!.click());
+    await clickConversation("Second conversation");
+    await act(async()=>pending.resolve(first));
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Second conversation");
+  });
+  it("jumps to a linked message even when its conversation is already open",async()=>{
+    const source={...first,messages:[{...first.messages[0],content:"[Source](History/source.md#first-message)"}]};
+    vi.mocked(api.load).mockResolvedValue(source);vi.mocked(api.resolveConversationPath).mockResolvedValue(first);
+    await mount();
+    const messages=host.querySelector<HTMLElement>(".messages")!;
+    messages.scrollTop=200;messages.getBoundingClientRect=()=>({top:40} as DOMRect);
+    host.querySelector<HTMLElement>('[data-message-id="first-message"]')!.getBoundingClientRect=()=>({top:300} as DOMRect);
+    await act(async()=>host.querySelector<HTMLAnchorElement>(".markdown a")!.click());
+    expect(messages.scrollTop).toBe(444);
+  });
+  it("does not show a stale link error in a different selected conversation",async()=>{
+    const pending=deferred<ConversationMeta>();
+    const source={...first,messages:[{...first.messages[0],content:"[Royal titles](History/royal_titles.md)"}]};
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="second"?second:source));
+    vi.mocked(api.resolveConversationPath).mockReturnValue(pending.promise);
+    await mount();await act(async()=>host.querySelector<HTMLAnchorElement>(".markdown a")!.click());
+    await clickConversation("Second conversation");await act(async()=>pending.reject(new Error("Old source disappeared")));
+    expect(host.querySelector(".toast")).toBeNull();
+  });
+  it("opens a newly discovered encrypted conversation without bypassing its lock",async()=>{
+    const source={...first,messages:[{...first.messages[0],content:"[Private source](History/private.md)"}]};
+    const secured={...conversationFixture("secured","Private source"),encrypted:true};
+    vi.mocked(api.load).mockImplementation(async id=>{if(id==="secured")throw new Error("Conversation is locked");return source});
+    vi.mocked(api.resolveConversationPath).mockResolvedValue(secured);
+    await mount();await act(async()=>host.querySelector<HTMLAnchorElement>(".markdown a")!.click());
+    expect(host.querySelector(".locked-conversation")?.textContent).toContain("Conversation is locked");
+    expect(host.querySelector(".conversation-row.active")?.textContent).toContain("Private source");
+    expect(api.unlock).not.toHaveBeenCalled();
   });
   it("keeps streaming reasoning, status and tools at the same scroll end", async () => {
     const pending=deferred<Conversation>();

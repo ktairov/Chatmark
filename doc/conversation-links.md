@@ -1,0 +1,9 @@
+# Conversation links in Markdown
+
+Markdown links to workspace-relative conversation paths open inside Chatmark: `[Royal titles](History/royal_titles.md)`. Spaces in normal link destinations should be URL encoded. Inline-code paths such as `History/royal_titles.md` are rendered as clickable links without modifying the saved Markdown. A bold title immediately followed by a parenthesized explicit inline-code file path is linked to the same target. Bare titles are not matched by text, and fenced code blocks or inline code inside an existing link are not rewritten.
+
+Conversation search returns a stable `link` field: `chatmark://conversation/<id>`. Message matches also return `chatmark://conversation/<id>#<message-id>`. These are in-app Markdown destinations, not registered operating-system deep links. The model is instructed to use returned links with descriptive titles rather than invent IDs or filenames. IDs survive file renames and moves; old path links can become unavailable after a move.
+
+Paths are resolved against the current workspace and must match an existing Chatmark conversation file. Absolute paths, traversal, symlinks escaping the workspace, unrelated internal files and ordinary Markdown articles are not opened. Path lookup reads metadata only; encrypted conversations continue through the normal locked-conversation flow. A request's workspace and selection identity are checked before applying asynchronous results. Message fragments work for another conversation or the already open one; hidden/missing messages produce a notice rather than being silently restored.
+
+Navigation is shared by Markdown renderers in messages, reasoning, task results and memory previews. HTTP/HTTPS, mailto and tel links still use the system opener. Rendering a file link does not enable tools or grant the model file access. Files outside the active workspace are never opened by this feature.
