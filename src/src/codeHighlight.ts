@@ -7,13 +7,14 @@ import bash from "highlight.js/lib/languages/bash";
 import rust from "highlight.js/lib/languages/rust";
 import go from "highlight.js/lib/languages/go";
 import c from "highlight.js/lib/languages/c";
+import cpp from "highlight.js/lib/languages/cpp";
 import sql from "highlight.js/lib/languages/sql";
 import xml from "highlight.js/lib/languages/xml";
 import css from "highlight.js/lib/languages/css";
 import yaml from "highlight.js/lib/languages/yaml";
 
 const highlight = rehypeHighlight({
-  languages: { python, javascript, typescript, json, bash, rust, go, c, sql, xml, css, yaml },
+  languages: { python, javascript, typescript, json, bash, rust, go, c, cpp, sql, xml, css, yaml },
   aliases: { xml: ["html"], bash: ["shell"], go: ["golang"] },
   plainText: ["text", "txt", "plain", "plaintext", "none"],
   detect: false,
