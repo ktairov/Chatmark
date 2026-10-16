@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import { ChevronRight, GitBranch, Sparkles } from "lucide-react";
 import { MessageCard } from "./ConversationMessage";
+import { CompactSize, compactSourceCharacters } from "./CompactSize";
 import type { ToolActivity } from "./api";
 import type { Conversation, Message } from "./model";
 import "./streaming-scroll.css";
@@ -60,7 +61,8 @@ export function ConversationView({
         if (compacting && compactSelection.includes(message.id)) return compactSelection[0] === message.id
           ? <MessageCard key="compact-stream" streaming generationStatus={generationStatus} message={streamingMessage} onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>
           : null;
-        return <MessageCard key={message.id} message={message} conversationId={conversation.id} readOnly={conversation.archived || busy} toolActivity={toolActivity.filter(item=>item.message_id===message.id)} toolActivityActive={activeToolMessageId===message.id}
+        const inputCharacters = message.role === "summary" ? compactSourceCharacters(conversation.messages, message) : undefined;
+        return <MessageCard key={message.id} message={message} headerExtra={inputCharacters !== undefined ? <CompactSize input={inputCharacters} content={message.content}/> : undefined} conversationId={conversation.id} readOnly={conversation.archived || busy} toolActivity={toolActivity.filter(item=>item.message_id===message.id)} toolActivityActive={activeToolMessageId===message.id}
           generationStatus={activeToolMessageId===message.id?generationStatus:undefined} selected={compactSelection.includes(message.id)} editing={!conversation.archived && editingMessage?.id === message.id ? editingMessage.content : undefined}
           editingBusy={busy} onEditingChange={text => onEditingChange(message.id, text)} onEditingSave={onEditingSave}
           onEditingCancel={onEditingCancel} onSelect={message.role !== "summary" ? () => onSelectCompact(message.id) : undefined}

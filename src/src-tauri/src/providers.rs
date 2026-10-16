@@ -1,4 +1,5 @@
 mod checkpoint;
+mod compact;
 mod request;
 mod stream;
 mod retry;
@@ -561,20 +562,12 @@ pub(crate) async fn compact_range(
     if model.trim().is_empty() {
         return Err("Choose a model first.".into());
     }
-    let prepared = chat_request(&request, &root, &unlocks)?;
+    let prepared = compact::prepare(&request, &root, &unlocks)?;
     let operation_id = format!("compact:{conversation_id}");
     let (mut operation, stop) = GenerationOperation::start(&generations, &app, operation_id.clone())?;
     let stop_status = stop.clone();
     let execution = ExecutionContext::desktop(&app)?;
-    let completion = stream_completion(
-        &connection,
-        &request,
-        prepared,
-        &model,
-        StreamEnvironment { execution: &execution, event_id: &operation_id, message_id: "", stop, tools: None },
-        None,
-    )
-    .await;
+    let completion = compact::generate(&connection, &request, prepared, &model, &execution, &operation_id, stop).await;
     let completion = match completion {
         Ok(value) => value,
         Err(error) => { operation.finish(if *stop_status.borrow() { "stopped" } else { "failed" }); return Err(error) }

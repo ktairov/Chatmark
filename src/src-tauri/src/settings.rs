@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use crate::{conversations::{archive_dir, assets_dir, ensure_layout}, crypto::UnlockedChats, state::WorkspaceState};
 
-pub(crate) const DEFAULT_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
+pub(crate) const DEFAULT_COMPACT_PROMPT: &str = include_str!("../prompts/compact.md");
+const LEGACY_COMPACT_PROMPT: &str = "Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
 
 #[derive(Default)]
 pub(crate) struct SettingsWriteState(Mutex<()>);
@@ -349,7 +350,7 @@ fn view(settings: &StoredSettings) -> SettingsView {
         providers: settings.providers.iter().map(ProviderView::from).collect(),
         has_brave_search_key: !settings.brave_search_key.is_empty(),
         brave_search_key_hint: brave_key_hint(&settings.brave_search_key),
-        compact_prompt: settings.compact_prompt.clone(),
+        compact_prompt: effective_compact_prompt(&settings.compact_prompt).into(),
         color_mode: settings.color_mode.clone(),
         day_theme: settings.day_theme.clone(),
         night_theme: settings.night_theme.clone(),
@@ -400,7 +401,16 @@ pub(crate) fn ollama_connections(app: &AppHandle) -> Result<Vec<ProviderConnecti
 }
 
 pub(crate) fn compact_prompt(app: &AppHandle) -> Result<String, String> {
-    Ok(read(app)?.compact_prompt)
+    let prompt = read(app)?.compact_prompt;
+    Ok(effective_compact_prompt(&prompt).into())
+}
+
+fn effective_compact_prompt(prompt: &str) -> &str {
+    if prompt.trim().is_empty() || prompt.trim() == LEGACY_COMPACT_PROMPT {
+        DEFAULT_COMPACT_PROMPT
+    } else {
+        prompt
+    }
 }
 
 pub(crate) fn brave_search_key(app: &AppHandle) -> Result<String, String> {
@@ -715,6 +725,12 @@ pub(crate) fn workspace_status(path: String) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upgrades_only_the_old_default_compact_prompt() {
+        assert_eq!(super::effective_compact_prompt(super::LEGACY_COMPACT_PROMPT), super::DEFAULT_COMPACT_PROMPT);
+        assert_eq!(super::effective_compact_prompt(""), super::DEFAULT_COMPACT_PROMPT);
+        assert_eq!(super::effective_compact_prompt("Keep my custom outline"), "Keep my custom outline");
+    }
     use super::*;
 
     #[test]

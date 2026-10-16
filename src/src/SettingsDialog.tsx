@@ -11,7 +11,7 @@ import { SkillSettings } from "./SkillSettings";
 import { ToolsSettings } from "./ToolsSettings";
 import "./settings-dialog.css";
 
-const defaultCompactPrompt="Summarize the selected conversation range faithfully. Preserve decisions, constraints, unresolved questions, important facts, file paths, commands, and next steps. Remove repetition and conversational filler. Do not invent information.";
+import defaultCompactPrompt from "../src-tauri/prompts/compact.md?raw";
 
 export function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces,onSkillsChanged,conversations,onOpenMemorySource}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void;onSkillsChanged:()=>void;conversations?:ConversationMeta[];onOpenMemorySource?:(id:string,messageId:string|null)=>void}){
   const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact"|"skills"|"tools"|"memory">("general");

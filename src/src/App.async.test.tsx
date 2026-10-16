@@ -14,7 +14,7 @@ import type { Conversation, ConversationMeta } from "./model";
 import type { ModelCatalog, ToolActivity } from "./api";
 
 const menuHarness=vi.hoisted(()=>({handler:null as ((action:string)=>void)|null}));
-const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})=>void)|null}));
+const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"reasoning-reset"|"status";delta:string})=>void)|null}));
 const toolHarness=vi.hoisted(()=>({handler:null as ((event:ToolActivity)=>void)|null}));
 
 vi.mock("react-markdown", async importOriginal => {
@@ -87,7 +87,7 @@ vi.mock("./api", () => ({
     menu: async (handler:(action:string)=>void) => {menuHarness.handler=handler;return()=>{if(menuHarness.handler===handler)menuHarness.handler=null}},
     closeRequested: async () => () => {},
     exitRequested: async () => () => {},
-    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
+    generationChunk: async (handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"reasoning-reset"|"status";delta:string})=>void) => {generationHarness.handler=handler;return()=>{if(generationHarness.handler===handler)generationHarness.handler=null}},
     toolActivity: async (handler:(event:ToolActivity)=>void) => {toolHarness.handler=handler;return()=>{if(toolHarness.handler===handler)toolHarness.handler=null}},
   },
 }));
@@ -1701,6 +1701,34 @@ describe("asynchronous application state", () => {
     await act(async()=>pending.resolve(completed));
     expect(host.querySelector('[data-message-id="compact-stream"]')).toBeNull();
     expect(host.querySelector('[data-message-id="summary-message"]')?.textContent).toContain("7.5 tok/s");
+    const inputCharacters=source.messages.reduce((sum,message)=>sum+[...message.content].length,0);
+    expect(host.querySelector('[data-message-id="summary-message"] header')?.textContent).toContain(`${inputCharacters} → 16 chars`);
+  });
+  it("replaces rejected Compact text and reasoning before a quality retry", async () => {
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"second-message",role:"assistant",content:"Detailed response"});
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id==="first"?source:second));
+    const pending=deferred<Conversation>();
+    vi.mocked(api.compact).mockReturnValue(pending.promise);
+    await mount();
+    const buttons=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>buttons[0].click());
+    await act(async()=>buttons[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
+    await act(async()=>{
+      generationHarness.handler?.({conversation_id:"compact:first",kind:"reasoning",delta:"Rejected reasoning"});
+      generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"Rejected abstract"});
+    });
+    expect(host.querySelector('[data-message-id="compact-stream"]')?.textContent).toContain("Rejected abstract");
+    await act(async()=>{
+      generationHarness.handler?.({conversation_id:"compact:first",kind:"content-reset",delta:""});
+      generationHarness.handler?.({conversation_id:"compact:first",kind:"reasoning-reset",delta:""});
+      generationHarness.handler?.({conversation_id:"compact:first",kind:"content",delta:"Detailed handoff"});
+    });
+    const preview=host.querySelector('[data-message-id="compact-stream"]')?.textContent;
+    expect(preview).toContain("Detailed handoff");
+    expect(preview).not.toContain("Rejected");
+    await act(async()=>pending.resolve(source));
   });
   it("restores the selected messages when Compact is stopped", async () => {
     const source=structuredClone(first);

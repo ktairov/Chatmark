@@ -104,6 +104,6 @@ export const events={
   menu:(handler:(action:MenuAction)=>void):Promise<UnlistenFn>=>listen<string>("app-menu",event=>handler(event.payload as MenuAction)),
   closeRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("window-close-requested",handler),
   exitRequested:(handler:()=>void):Promise<UnlistenFn>=>listen("app-exit-requested",handler),
-  generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"status";delta:string})),
+  generationChunk:(handler:(event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"reasoning-reset"|"status";delta:string})=>void):Promise<UnlistenFn>=>listen("generation-chunk",event=>handler(event.payload as {conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"reasoning-reset"|"status";delta:string})),
   toolActivity:(handler:(event:ToolActivity)=>void):Promise<UnlistenFn>=>listen("tool-activity",event=>handler(event.payload as ToolActivity)),
 };

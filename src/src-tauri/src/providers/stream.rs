@@ -72,6 +72,64 @@ mod tests {
     async fn run(connection: &ProviderConnection, execution: &ExecutionContext, stop: watch::Receiver<bool>, tools: Option<ToolAccess<'_>>) -> Result<CompletionResult, String> {
         stream_completion(connection, &conversation(), ChatRequest::new(vec![ChatMessage::user("Complete the task")]), "mock-model", StreamEnvironment { execution, event_id:"chat", message_id:"reply", stop, tools }, None).await
     }
+    fn compact_source() -> Conversation {
+        let mut source = conversation();
+        source.system_prompt = crate::settings::DEFAULT_COMPACT_PROMPT.into();
+        source.messages = vec![serde_json::from_value(json!({"id":"source","role":"assistant","content":"Distinct important evidence and constraints. ".repeat(150),"created_at":""})).unwrap()];
+        source
+    }
+    #[tokio::test]
+    async fn compact_retries_a_tiny_summary_with_the_original_transcript() {
+        let detailed = "Detailed preserved facts and decisions. ".repeat(70);
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"A generic paragraph."}), true)), (200, sse(json!({"content":detailed}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let events = Arc::new(Mutex::new(vec![]));
+        let captured = events.clone();
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |name, payload| captured.lock().unwrap().push((name.to_owned(), payload)));
+        let (_sender, stop) = watch::channel(false);
+        let source = compact_source();
+        let prepared = super::super::compact::prepare(&source, directory.path(), &crate::crypto::UnlockedChats::default()).unwrap();
+        let result = super::super::compact::generate(&connection, &source, prepared, "mock-model", &execution, "compact:chat", stop).await.unwrap();
+        worker.join().unwrap();
+        assert_eq!(result.content, detailed);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["messages"][1], requests[1]["messages"][1]);
+        assert!(requests[1]["messages"].to_string().contains("Quality correction"));
+        assert!(!requests[1]["messages"].to_string().contains("A generic paragraph."));
+        assert!(events.lock().unwrap().iter().any(|(_, payload)| payload["kind"] == "content-reset"));
+        assert!(events.lock().unwrap().iter().any(|(_, payload)| payload["kind"] == "reasoning-reset"));
+    }
+    #[tokio::test]
+    async fn compact_refuses_two_tiny_results_without_saving_anything() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"Too short."}), true)), (200, sse(json!({"content":"Still too short."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let source = compact_source();
+        let prepared = super::super::compact::prepare(&source, directory.path(), &crate::crypto::UnlockedChats::default()).unwrap();
+        let (_sender, stop) = watch::channel(false);
+        let error = super::super::compact::generate(&connection, &source, prepared, "mock-model", &execution, "compact:chat", stop).await.err().unwrap();
+        worker.join().unwrap();
+        assert!(error.contains("original messages were not changed"));
+        assert_eq!(requests.lock().unwrap().len(), 2);
+        assert_eq!(source.messages[0].state, crate::conversations::MessageState::Active);
+        assert!(!directory.path().join("chat.md").exists());
+    }
+    #[tokio::test]
+    async fn compact_does_not_retry_after_stop() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":"Too short."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let (sender, stop) = watch::channel(false);
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |_, payload| {
+            if payload["kind"] == "content-reset" { let _ = sender.send(true); }
+        });
+        let source = compact_source();
+        let prepared = super::super::compact::prepare(&source, directory.path(), &crate::crypto::UnlockedChats::default()).unwrap();
+        let error = super::super::compact::generate(&connection, &source, prepared, "mock-model", &execution, "compact:chat", stop).await.err().unwrap();
+        worker.join().unwrap();
+        assert!(error.contains("stopped"));
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
     #[tokio::test]
     async fn retries_a_temporary_start_failure_without_duplicating_the_request() {
         let (connection, requests, worker) = server(vec![(503, "{}".into()), (200, sse(json!({"content":"Recovered answer"}), true))]);

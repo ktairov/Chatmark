@@ -82,6 +82,13 @@ export function useGenerationOperation(
         notify();
         return;
       }
+      if (event.kind === "reasoning-reset") {
+        operation.reasoning = event.delta;
+        operation.characters = [...operation.text, ...event.delta].length;
+        operation.startedAt = null;
+        notify();
+        return;
+      }
       if (operation.startedAt === null) operation.startedAt = performance.now();
       operation.characters += [...event.delta].length;
       if (event.kind === "reasoning") operation.reasoning += event.delta;
