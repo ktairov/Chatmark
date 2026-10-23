@@ -79,6 +79,21 @@
 ## Решение по хранению
 
 Для первого этапа выбрано macOS Keychain: настройки подключения остаются в конфиге, access/refresh/ID tokens и регистрация — в защищённом хранилище ОС, а не в Markdown workspace. Для других ОС ещё нужен отдельный защищённый backend без plaintext fallback. Перед не-open-source или коммерческой дистрибуцией отдельно проверить продуктовые условия.
+
+### Keychain and development rebuilds
+
+Quit Chatmark before rebuilding its bundle, then reopen the new build. The build
+script refuses to overwrite a currently running build executable. macOS Keychain
+uses application identity to authorize access; ad-hoc development builds can
+change that identity on each rebuild. A new build may require approving a new
+Keychain prompt. Stable access across releases requires a stable signing identity;
+the build guard does not replace proper signing.
+
+Keychain read failures display their OSStatus and leave the session unknown, not
+signed out. `Retry Keychain access` retries the read without registering a new OAuth
+client, clearing selected models or replacing credentials. Unlock the login
+keychain and approve access for the current Chatmark build when prompted. Never
+disable item access controls or delete credentials just to suppress this error.
 # Model catalog and connection verification (2026-10-23)
 
 The ChatGPT Plan provider can fetch the signed-in account's current model catalog,

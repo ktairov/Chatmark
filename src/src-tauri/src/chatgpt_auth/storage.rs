@@ -8,21 +8,31 @@ use zeroize::Zeroizing;
 
 const SERVICE: &str = "com.chatmark.desktop.chatgpt-oauth";
 
+#[cfg(any(target_os = "macos", test))]
+fn keychain_error(operation: &str, code: i32) -> String {
+    let guidance = match code {
+        -128 => "Keychain access was cancelled. Retry and approve the macOS access prompt for Chatmark.",
+        -25308 => "macOS could not show a Keychain access prompt. Unlock the login keychain, open Chatmark in the foreground and retry.",
+        -25293 | -67050 | -67062 => "macOS did not authorize this application. Quit and reopen the latest Chatmark build, then approve its Keychain access prompt. Development rebuilds can change the app signature.",
+        -25291 => "The keychain is unavailable. Check that the login keychain is unlocked, then retry.",
+        _ => "Quit and reopen the latest Chatmark build, check access in Keychain Access and retry.",
+    };
+    format!("Cannot {operation} ChatGPT credentials in macOS Keychain (OSStatus {code}). {guidance} Existing credentials were not reset.")
+}
+
 #[cfg(target_os = "macos")]
 fn read(key: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     match security_framework::passwords::get_generic_password(SERVICE, key) {
         Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
         Err(error) if error.code() == -25300 => Ok(None),
-        Err(_) => Err(
-            "Cannot read ChatGPT credentials from macOS Keychain. Check Keychain access.".into(),
-        ),
+        Err(error) => Err(keychain_error("read", error.code())),
     }
 }
 
 #[cfg(target_os = "macos")]
 fn write(key: &str, bytes: &[u8]) -> Result<(), String> {
     security_framework::passwords::set_generic_password(SERVICE, key, bytes)
-        .map_err(|_| "Cannot save ChatGPT credentials in macOS Keychain.".into())
+        .map_err(|error| keychain_error("save", error.code()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -126,6 +136,16 @@ pub(super) async fn lock_at(directory: &Path) -> Result<File, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keychain_failures_explain_recovery_without_claiming_credentials_are_missing() {
+        for (code, expected) in [(-128,"cancelled"),(-25308,"foreground"),(-25293,"signature"),(-67050,"authorize"),(-25291,"unavailable"),(-1,"retry")] {
+            let message=keychain_error("read",code);
+            assert!(message.contains(&format!("OSStatus {code}")));
+            assert!(message.contains(expected));
+            assert!(message.contains("Existing credentials were not reset"));
+            assert!(!message.contains("not signed in"));
+        }
+    }
     #[test]
     fn authentication_lock_serializes_processes_without_storing_secrets() {
         let directory = tempfile::tempdir().unwrap();

@@ -2,6 +2,7 @@ import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { assertAppNotRunning } from "./build-preflight.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const counterPath = path.join(projectRoot, "src-tauri", "build-number.json");
@@ -38,6 +39,7 @@ async function runTauri(version) {
 let lock;
 let previousBuildNumber;
 try {
+  await assertAppNotRunning(projectRoot);
   lock = await open(lockPath, "wx");
   const counter = JSON.parse(await readFile(counterPath, "utf8"));
   const tauriConfig = JSON.parse(await readFile(tauriConfigPath, "utf8"));

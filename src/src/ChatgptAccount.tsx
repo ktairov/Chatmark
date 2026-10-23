@@ -25,17 +25,17 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
     };
   },[providerId,saved]);
 
-  async function perform(action:"sign-in"|"refresh"|"sign-out") {
+  async function perform(action:"load"|"sign-in"|"refresh"|"sign-out") {
     const current=revision.current;
     setBusy(action);setError("");setInfo("");setRefreshBlocked(false);
     signingIn.current=action==="sign-in";
     try {
-      const result=await (action==="sign-in"?api.chatgptSignIn(providerId):action==="refresh"?api.chatgptRefresh(providerId):api.chatgptSignOut(providerId));
-      if(revision.current===current){setSession(result);if(action!=="refresh")onAccountChange?.();}
+      const result=await (action==="load"?api.chatgptSession(providerId):action==="sign-in"?api.chatgptSignIn(providerId):action==="refresh"?api.chatgptRefresh(providerId):api.chatgptSignOut(providerId));
+      if(revision.current===current){setSession(result);if(action==="sign-in"||action==="sign-out")onAccountChange?.();}
     } catch(error) {
       if(revision.current===current){
         const message=errorMessage(error);
-        if(message.toLowerCase().includes("cancelled"))setInfo("Sign-in cancelled.");else setError(message);
+        if(action==="sign-in"&&message==="ChatGPT sign-in was cancelled.")setInfo("Sign-in cancelled.");else setError(message);
         setRefreshBlocked(true);
       }
     } finally {if(revision.current===current){signingIn.current=false;setBusy(null);}}
@@ -54,12 +54,13 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
     <p>Sign in through your browser. Credentials stay in macOS Keychain, outside your workspace and settings backup.</p>
     {!saved?<p>Save settings first, then reopen this connection to sign in.</p>:<>
       <dl>
-        <dt>Account</dt><dd>{session?.email||(session?.signed_in?"Verified ChatGPT account":"Not signed in")}</dd>
-        <dt>Session</dt><dd>{busy==="load"?"Checking…":session?.signed_in?(session.expired?"Expired — reconnect or renew":"Signed in"):"Not signed in"}</dd>
-        <dt>Plan permission</dt><dd>{session?.signed_in?(session.plan_enabled?"Granted":"Not granted"):("Not authorized")}</dd>
+        <dt>Account</dt><dd>{!session?"Unknown — session not checked":session.email||(session.signed_in?"Verified ChatGPT account":"Not signed in")}</dd>
+        <dt>Session</dt><dd>{busy==="load"?"Checking…":!session?"Unavailable — could not read Keychain":session.signed_in?(session.expired?"Expired — reconnect or renew":"Signed in"):"Not signed in"}</dd>
+        <dt>Plan permission</dt><dd>{!session?"Unknown":session.signed_in?(session.plan_enabled?"Granted":"Not granted"):("Not authorized")}</dd>
       </dl>
       <div className="chatgpt-account-actions">
-        <button className="primary" disabled={!!busy} onClick={()=>void perform("sign-in")}><LogIn/>{session?.registered?"Reconnect with ChatGPT":"Continue with ChatGPT"}</button>
+        <button className="primary" disabled={!!busy||!session} onClick={()=>void perform("sign-in")}><LogIn/>{session?.registered?"Reconnect with ChatGPT":"Continue with ChatGPT"}</button>
+        {!session&&!!error&&<button disabled={!!busy} onClick={()=>void perform("load")}><RefreshCw/>Retry Keychain access</button>}
         {session?.signed_in&&<>
           {session.can_refresh&&<button disabled={!!busy} onClick={()=>void perform("refresh")}><RefreshCw/>Check session</button>}
           <button disabled={!!busy} onClick={()=>void perform("sign-out")}><LogOut/>Sign out</button>

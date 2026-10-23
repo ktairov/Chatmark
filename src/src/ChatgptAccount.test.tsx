@@ -24,6 +24,24 @@ it("requires saving the provider before opening an authorization session",async(
   await mount(false);expect(host.textContent).toContain("Save settings first");
   expect(api.chatgptSession).not.toHaveBeenCalled();expect(host.querySelector("button")).toBeNull();
 });
+it("distinguishes inaccessible Keychain from sign-out and retries without replacing the account",async()=>{
+  const changed=vi.fn();
+  vi.mocked(api.chatgptSession).mockRejectedValueOnce("Cannot read credentials (OSStatus -25293).").mockResolvedValueOnce(connected);
+  await act(async()=>root.render(<ChatgptAccount providerId="provider" saved onAccountChange={changed}/>));
+  expect(host.textContent).toContain("Unavailable — could not read Keychain");
+  expect(host.textContent).not.toContain("Not signed in");
+  expect([...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Continue with ChatGPT")?.disabled).toBe(true);
+  await click("Retry Keychain access");
+  expect(api.chatgptSession).toHaveBeenCalledTimes(2);expect(host.textContent).toContain("person@example.com");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(api.chatgptSignIn).not.toHaveBeenCalled();expect(changed).not.toHaveBeenCalled();
+});
+it("does not mislabel a cancelled Keychain prompt as cancelled OAuth sign-in",async()=>{
+  vi.mocked(api.chatgptSignIn).mockRejectedValue("Cannot read ChatGPT credentials (OSStatus -128). Keychain access was cancelled.");
+  await mount();await click("Continue with ChatGPT");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("OSStatus -128");
+  expect(host.textContent).not.toContain("Sign-in cancelled.");
+});
 it("signs in and distinguishes plan consent from verified inference",async()=>{
   await mount();await click("Continue with ChatGPT");
   expect(api.chatgptSignIn).toHaveBeenCalledWith("provider");
