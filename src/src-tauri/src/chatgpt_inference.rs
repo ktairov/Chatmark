@@ -18,7 +18,7 @@ pub(crate) struct Failure {
     pub after: Option<Duration>,
 }
 impl Failure {
-    fn local(message: impl Into<String>) -> Self {
+    pub(crate) fn local(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             retryable: false,
@@ -42,6 +42,8 @@ pub(crate) struct Output {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub failure: Option<Failure>,
+    pub items: Vec<Value>,
+    completed_items: std::collections::BTreeMap<u64, Value>,
 }
 
 fn client(timeout: Duration) -> Result<Client, String> {
@@ -161,12 +163,11 @@ impl Output {
                 }
                 emit(kind, text).map_err(Failure::local)?;
             }
-            "response.output_item.added" | "response.output_item.done"
-                if event["item"]["type"]
-                    .as_str()
-                    .is_some_and(|kind| kind.ends_with("_call")) =>
-            {
-                return Err(Failure::local("ChatGPT Plan tool calling is not enabled yet. Disable Tools for this provider."));
+            "response.output_item.done" => {
+                let index = event["output_index"]
+                    .as_u64()
+                    .ok_or_else(|| Failure::local("Missing ChatGPT output item index."))?;
+                self.completed_items.insert(index, event["item"].clone());
             }
             "response.failed" | "error" => return Err(diagnostic(&event, None, "unavailable")),
             "response.incomplete" => {
@@ -186,20 +187,10 @@ impl Output {
                         "ChatGPT terminal response was not completed.",
                     ));
                 }
-                if event["response"]["output"]
+                self.items = event["response"]["output"]
                     .as_array()
-                    .is_some_and(|output| {
-                        output.iter().any(|item| {
-                            item["type"]
-                                .as_str()
-                                .is_some_and(|kind| kind.ends_with("_call"))
-                        })
-                    })
-                {
-                    return Err(Failure::local(
-                        "ChatGPT returned an unsupported tool call instead of an answer.",
-                    ));
-                }
+                    .cloned()
+                    .unwrap_or_else(|| self.completed_items.values().cloned().collect());
                 self.completed = true;
                 self.input_tokens = event["response"]["usage"]["input_tokens"].as_u64();
                 self.output_tokens = event["response"]["usage"]["output_tokens"].as_u64();
@@ -218,6 +209,18 @@ pub(crate) async fn run(
     emit: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Output {
     run_at(API, token, body, timeout, stop, emit).await
+}
+
+#[cfg(test)]
+pub(crate) async fn run_mock(
+    api: &str,
+    token: &str,
+    body: &Value,
+    timeout: Duration,
+    stop: &mut watch::Receiver<bool>,
+    emit: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Output {
+    run_at(api, token, body, timeout, stop, emit).await
 }
 
 async fn run_at(
@@ -320,7 +323,13 @@ async fn run_at(
     if !output.completed && output.failure.is_none() && !*stop.borrow() {
         output.failure = Some(Failure::network());
     }
-    if output.completed && output.text.trim().is_empty() {
+    if output.completed
+        && output.text.trim().is_empty()
+        && !output
+            .items
+            .iter()
+            .any(|item| item["type"] == "function_call")
+    {
         output.failure = Some(Failure::local("ChatGPT completed without a text answer."));
     }
     output
@@ -351,6 +360,15 @@ pub(crate) async fn chatgpt_test_connection(
     let output = run(&token, &json!({"model":model,"input":[{"role":"user","content":"Reply with exactly OK."}],"store":false,"stream":true}), Duration::from_secs(30), &mut stop, |_, _| Ok(())).await;
     if let Some(failure) = output.failure {
         return Err(failure.message);
+    }
+    if output.items.iter().any(|item| {
+        item["type"]
+            .as_str()
+            .is_some_and(|kind| kind.ends_with("_call"))
+    }) {
+        return Err(
+            "ChatGPT connection test returned a tool call instead of a text answer.".into(),
+        );
     }
     if !output.completed {
         return Err("ChatGPT connection test did not complete.".into());
@@ -573,13 +591,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_incomplete_errors_tool_calls_and_false_terminal_success() {
+    fn rejects_incomplete_errors_and_false_terminal_success() {
         for event in [
             json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}),
             json!({"type":"error","error":{"code":"invalid_request_error","message":"Invalid request"}}),
-            json!({"type":"response.output_item.added","item":{"type":"function_call"}}),
             json!({"type":"response.completed","response":{"status":"incomplete"}}),
-            json!({"type":"response.completed","response":{"output":[{"type":"function_call"}]}}),
         ] {
             let mut output = Output::default();
             assert!(output
@@ -590,6 +606,31 @@ mod tests {
         let mut output = Output::default();
         output.event("[DONE]", &mut |_, _| Ok(())).unwrap();
         assert!(!output.completed);
+    }
+
+    #[test]
+    fn retains_only_finalized_output_items_and_accepts_tool_only_completion() {
+        let mut output = Output::default();
+        let mut emit = |_: &str, _: &str| Ok(());
+        output.event(&json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","encrypted_content":"partial"}}).to_string(),&mut emit).unwrap();
+        let reasoning = json!({"type":"reasoning","encrypted_content":"complete","summary":[]});
+        let call = json!({"type":"function_call","call_id":"clock","name":"get_current_datetime","arguments":"{}"});
+        for (index, item) in [reasoning.clone(), call.clone()].into_iter().enumerate() {
+            output
+                .event(
+                    &json!({"type":"response.output_item.done","output_index":index,"item":item})
+                        .to_string(),
+                    &mut emit,
+                )
+                .unwrap();
+        }
+        assert!(output.items.is_empty());
+        assert!(!output.completed);
+        output
+            .event(&done().strip_prefix("data: ").unwrap().trim(), &mut emit)
+            .unwrap();
+        assert!(output.completed);
+        assert_eq!(output.items, vec![reasoning, call]);
     }
 
     #[test]

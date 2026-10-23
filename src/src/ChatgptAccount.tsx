@@ -68,7 +68,7 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
         <dl><dt>Plan permission</dt><dd>{!session?"Unknown":session.signed_in?(session.plan_enabled?"Granted":"Not granted"):"Not authorized"}</dd></dl>
         <p>Credentials are stored in auth.json in your local Chatmark settings folder, outside your workspace and settings export. The file is not encrypted and is readable only by your OS user account. Browser localStorage is not used.</p>
         {session?.signed_in&&<button disabled={!!busy} onClick={()=>void perform("sign-in")}><LogIn/>Reconnect with ChatGPT</button>}
-        <p>Signing in alone does not verify inference or available plan usage. Tools and binary attachments are not supported by this connection yet; turn Tools off for text chat.</p>
+        <p>Signing in alone does not verify inference or available plan usage. Local tools are supported when enabled in the chat. Binary attachments are not supported yet; use file-reading tools for workspace documents.</p>
         <p>Add a separate ChatGPT Plan connection for another account or workspace.</p>
       </details>
       {busy==="sign-in"&&<p role="status">Complete sign-in in your browser. Waiting for the local callback…</p>}

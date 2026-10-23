@@ -5,7 +5,7 @@ use super::{
     tool_markup::leaked_tool_markup,
 };
 use crate::{chatgpt_inference, conversations::Conversation, settings::ProviderConnection};
-use genai::chat::{ChatRequest, ChatRole, ContentPart};
+use genai::chat::{ChatRequest, ChatRole, ContentPart, ToolCall, ToolName};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -18,13 +18,6 @@ fn request_body(request: &ChatRequest, model: &str, thinking: &str) -> Result<Va
     }
     if !matches!(thinking, "" | "auto") {
         return Err("ChatGPT Plan currently supports automatic Thinking only. Select Auto.".into());
-    }
-    if request
-        .tools
-        .as_ref()
-        .is_some_and(|tools| !tools.is_empty())
-    {
-        return Err("ChatGPT Plan tool calling is not enabled yet. Turn Tools off.".into());
     }
     let mut input = Vec::new();
     for message in &request.messages {
@@ -52,7 +45,95 @@ fn request_body(request: &ChatRequest, model: &str, thinking: &str) -> Result<Va
     if let Some(system) = &request.system {
         body["instructions"] = system.clone().into();
     }
+    if let Some(tools) = request.tools.as_ref().filter(|tools| !tools.is_empty()) {
+        let tools=tools.iter().map(|tool| {
+            if !matches!(tool.name,ToolName::Custom(_))||tool.custom_format.is_some() {return Err("Only local JSON-schema function tools are supported by this connection.".to_string());}
+            Ok(json!({"type":"function","name":tool.name.as_str(),"description":tool.description,"parameters":tool.schema.clone().unwrap_or_else(||json!({"type":"object","properties":{}})),"strict":false}))
+        }).collect::<Result<Vec<_>,String>>()?;
+        body["tools"] = json!([{"type":"namespace","name":"chatmark","description":"Local Chatmark workspace, skills, memory, Python, date and web tools.","tools":tools}]);
+    }
     Ok(body)
+}
+
+fn tool_calls(output: &chatgpt_inference::Output) -> Result<Vec<ToolCall>, String> {
+    if !output.completed || output.failure.is_some() {
+        return Err("Incomplete ChatGPT output cannot execute tools.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut calls = Vec::new();
+    for item in &output.items {
+        let kind = item["type"]
+            .as_str()
+            .ok_or("ChatGPT output item has no type.")?;
+        if kind != "function_call" {
+            if !matches!(kind, "message" | "reasoning") {
+                return Err(format!("Unsupported ChatGPT output item: {kind}."));
+            }
+            continue;
+        }
+        let id = item["call_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("ChatGPT tool call has no call ID.")?;
+        if !seen.insert(id) {
+            return Err("ChatGPT repeated a call ID in the same response.".into());
+        }
+        if item["namespace"]
+            .as_str()
+            .is_some_and(|namespace| namespace != "chatmark" && !namespace.is_empty())
+        {
+            return Err("ChatGPT requested an unknown tool namespace.".into());
+        }
+        let name = item["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or("ChatGPT tool call has no name.")?;
+        let name = name.strip_prefix("chatmark.").unwrap_or(name);
+        if name.contains('.') {
+            return Err("ChatGPT requested an unknown tool namespace.".into());
+        }
+        let args = item["arguments"]
+            .as_str()
+            .ok_or("ChatGPT tool arguments must be JSON text.")?;
+        let args: Value =
+            serde_json::from_str(args).map_err(|_| "ChatGPT tool arguments are not valid JSON.")?;
+        if !args.is_object() {
+            return Err("ChatGPT tool arguments must be a JSON object.".into());
+        }
+        calls.push(ToolCall {
+            call_id: id.into(),
+            fn_name: name.into(),
+            fn_arguments: args,
+            thought_signatures: None,
+        });
+    }
+    if calls.len() > 100 {
+        return Err("ChatGPT requested an excessively large tool batch.".into());
+    }
+    Ok(calls)
+}
+
+async fn request_turn(
+    connection: &ProviderConnection,
+    execution: &crate::execution::ExecutionContext,
+    body: &Value,
+    stop: &mut tokio::sync::watch::Receiver<bool>,
+    emit: impl FnMut(&str, &str) -> Result<(), String>,
+) -> chatgpt_inference::Output {
+    let timeout = Duration::from_secs(connection.timeout_seconds);
+    #[cfg(test)]
+    if let Some((api, token)) = &execution.chatgpt_test_transport {
+        return chatgpt_inference::run_mock(api, token, body, timeout, stop, emit).await;
+    }
+    let result = async {
+        let directory = execution
+            .chatgpt_auth_folder
+            .as_deref()
+            .ok_or("ChatGPT credential folder is unavailable.")?;
+        crate::chatgpt_auth::access_token(directory, &connection.id).await
+    };
+    let token = tokio::select! {token=result=>match token {Ok(token)=>token,Err(error)=>{let mut output=chatgpt_inference::Output::default();output.failure=Some(chatgpt_inference::Failure::local(error));return output;}},_ = stop.changed()=>return chatgpt_inference::Output::default()};
+    chatgpt_inference::run(&token, body, timeout, stop, emit).await
 }
 
 pub(super) async fn stream_completion(
@@ -63,16 +144,30 @@ pub(super) async fn stream_completion(
     environment: StreamEnvironment<'_>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
-    if environment.tools.is_some() {
-        return Err("ChatGPT Plan currently supports text chat only. Turn Tools off in the composer, then retry. No request was sent.".into());
-    }
     let StreamEnvironment {
         execution,
         event_id,
         mut stop,
-        ..
+        tools: tool_access,
+        message_id,
     } = environment;
-    let auth_folder = execution.chatgpt_auth_folder.as_deref().ok_or("ChatGPT Plan scheduled execution is not enabled yet. Use this connection in a desktop text chat.")?;
+    if let Some(access) = &tool_access {
+        request = super::request::prepare_tool_request(request, conversation, access)?;
+    }
+    let mut wire_input = request_body(&request, model, &conversation.meta.thinking_mode)?["input"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut budget = super::tool_session::ToolBudget::new(
+        tool_access
+            .as_ref()
+            .is_some_and(|access| access.web_enabled),
+    );
+    let mut completed_calls = std::collections::HashSet::new();
+    let mut recovered = false;
+    let mut final_answer_only = false;
+    let mut plan_retry = false;
+    let mut finished = false;
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut attempts = 0;
@@ -81,41 +176,36 @@ pub(super) async fn stream_completion(
     let mut first_token = None;
     let mut input_tokens = None;
     let mut output_tokens = None;
-    loop {
+    for _ in 0..(super::tool_session::MAX_TOOL_CALLS * 3 + 10) {
         if *stop.borrow() {
             break;
         }
-        let body = request_body(&request, model, &conversation.meta.thinking_mode)?;
-        let token = tokio::select! {
-            result = crate::chatgpt_auth::access_token(auth_folder, &connection.id) => match result {
-                Ok(token) => token,
-                Err(error) => { failure=Some(error);break; }
+        let mut body = request_body(
+            &ChatRequest {
+                messages: vec![],
+                ..request.clone()
             },
-            _ = stop.changed() => break,
-        };
+            model,
+            &conversation.meta.thinking_mode,
+        )?;
+        body["input"] = json!(wire_input);
         let round_start = content.len();
-        let output = chatgpt_inference::run(
-            &token,
-            &body,
-            Duration::from_secs(connection.timeout_seconds),
-            &mut stop,
-            |kind, text| {
-                first_token.get_or_insert_with(Instant::now);
-                if kind == "content" {
-                    content.push_str(text);
-                } else {
-                    reasoning.push_str(text);
-                }
-                if let Some(checkpoint) = checkpoint.as_mut() {
-                    checkpoint.save(&content, &reasoning, true)?;
-                }
-                execution.emit(
-                    "generation-chunk",
-                    json!({"conversation_id":event_id,"kind":kind,"delta":text}),
-                );
-                Ok(())
-            },
-        )
+        let output = request_turn(connection, execution, &body, &mut stop, |kind, text| {
+            first_token.get_or_insert_with(Instant::now);
+            if kind == "content" {
+                content.push_str(text);
+            } else {
+                reasoning.push_str(text);
+            }
+            if let Some(checkpoint) = checkpoint.as_mut() {
+                checkpoint.save(&content, &reasoning, true)?;
+            }
+            execution.emit(
+                "generation-chunk",
+                json!({"conversation_id":event_id,"kind":kind,"delta":text}),
+            );
+            Ok(())
+        })
         .await;
         if *stop.borrow() {
             break;
@@ -140,8 +230,9 @@ pub(super) async fn stream_completion(
                 break;
             }
             markup_retry = true;
+            recovered = true;
             let system = request.system.take().unwrap_or_default();
-            request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. Tools are unavailable. This is the only format-correction retry: return a normal final text answer based on the supplied context, or explain what information is missing. Do not promise to fetch more information or output any tool markup."));
+            request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. This is the only format-correction retry: use a real offered function call if available, otherwise return a normal final answer or explain what is missing. Never print raw tool protocol or just promise to fetch information."));
             content.truncate(round_start);
             if let Some(checkpoint) = checkpoint.as_mut() {
                 checkpoint.save(&content, &reasoning, true)?;
@@ -166,6 +257,11 @@ pub(super) async fn stream_completion(
                     break;
                 }
                 retry::continue_partial(&mut request, &content[round_start..]);
+                if !content[round_start..].is_empty() {
+                    wire_input.push(json!({"role":"assistant","content":&content[round_start..]}));
+                    wire_input.push(json!({"role":"user","content":"Continue the interrupted answer without repeating it. Already completed tool results remain valid; never repeat a completed mutation."}));
+                }
+                recovered = true;
                 execution.emit(
                     "generation-chunk",
                     json!({"conversation_id":event_id,"kind":"status","delta":""}),
@@ -177,19 +273,122 @@ pub(super) async fn stream_completion(
         }
         if !output.completed {
             failure = Some("ChatGPT stream ended without response.completed.".into());
+            break;
+        }
+        let calls = match tool_calls(&output) {
+            Ok(calls) => calls,
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        };
+        input_tokens = Some(input_tokens.unwrap_or(0) + output.input_tokens.unwrap_or(0));
+        output_tokens = Some(output_tokens.unwrap_or(0) + output.output_tokens.unwrap_or(0));
+        if !calls.is_empty() {
+            let Some(access) = &tool_access else {
+                failure = Some(
+                    "ChatGPT requested a tool while Tools are off. No tool was executed.".into(),
+                );
+                break;
+            };
+            if final_answer_only {
+                failure = Some(
+                    "ChatGPT requested another tool after the tool budget was exhausted.".into(),
+                );
+                break;
+            }
+            if calls.iter().any(|call| {
+                !request.tools.as_ref().is_some_and(|tools| {
+                    tools.iter().any(|tool| tool.name.as_str() == call.fn_name)
+                })
+            }) {
+                failure=Some("ChatGPT requested a tool that was not offered. No tool in this batch was executed.".into());
+                break;
+            }
+            if calls.iter().any(|call| {
+                completed_calls.contains(&call.call_id)
+                    || (recovered && retry::repeats_completed_action(&request, call))
+            }) {
+                failure = Some(
+                    "ChatGPT repeated an already completed tool action. It was not executed again."
+                        .into(),
+                );
+                break;
+            }
+            completed_calls.extend(calls.iter().map(|call| call.call_id.clone()));
+            wire_input.extend(output.items);
+            let start = request.messages.len();
+            match super::tool_session::execute_tool_round(
+                &mut request,
+                calls,
+                None,
+                &mut budget,
+                access,
+                conversation,
+                execution,
+                event_id,
+                message_id,
+                &mut stop,
+            )
+            .await
+            {
+                Ok(allowed) => final_answer_only = !allowed,
+                Err(error) => {
+                    if !*stop.borrow() {
+                        failure = Some(error);
+                    }
+                    break;
+                }
+            }
+            for message in &request.messages[start..] {
+                for part in message.content.clone().into_parts() {
+                    if let ContentPart::ToolResponse(response) = part {
+                        wire_input.push(json!({"type":"function_call_output","call_id":response.call_id,"output":response.content}));
+                    }
+                }
+            }
+            plan_retry = false;
+            continue;
+        }
+        if tool_access.is_some()
+            && !final_answer_only
+            && (content[round_start..].trim().is_empty()
+                || super::tool_session::unfinished_tool_plan(&content[round_start..]))
+        {
+            if plan_retry {
+                failure = Some(
+                    "ChatGPT did not call a tool or provide a final answer after a correction."
+                        .into(),
+                );
+                break;
+            }
+            plan_retry = true;
+            wire_input.extend(output.items);
+            request.system.get_or_insert_with(String::new).push_str("\nYour last response only described work or had no visible answer. Call a real offered function now, or provide the final answer based on known results. Do not repeat a plan.");
+            content.truncate(round_start);
+            if let Some(checkpoint) = checkpoint.as_mut() {
+                checkpoint.save(&content, &reasoning, true)?;
+            }
+            execution.emit(
+                "generation-chunk",
+                json!({"conversation_id":event_id,"kind":"content-reset","delta":content}),
+            );
+            continue;
         }
         if markup_retry && super::tool_session::unfinished_tool_plan(&content[round_start..]) {
             failure =
                 Some("ChatGPT did not provide a final answer after the format correction.".into());
         }
-        input_tokens = output.input_tokens;
-        output_tokens = output.output_tokens;
+        finished = true;
         break;
     }
     execution.emit(
         "generation-chunk",
         json!({"conversation_id":event_id,"kind":"status","delta":""}),
     );
+    if !finished && failure.is_none() && !*stop.borrow() {
+        failure = Some("ChatGPT exceeded the tool continuation limit.".into());
+    }
     let interrupted = *stop.borrow() || failure.is_some();
     if content.trim().is_empty() {
         return Err(failure.unwrap_or_else(|| {
@@ -225,7 +424,259 @@ pub(super) async fn stream_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{execution::ExecutionContext, tools::ToolAccess};
     use genai::chat::ChatMessage;
+    use std::{
+        io::{Read, Write},
+        sync::{Arc, Mutex},
+    };
+
+    fn event(value: Value) -> String {
+        format!("data: {value}\n\n")
+    }
+    fn response(text: &str, items: Vec<Value>) -> String {
+        format!(
+            "{}{}",
+            event(json!({"type":"response.output_text.delta","delta":text})),
+            event(
+                json!({"type":"response.completed","response":{"status":"completed","output":items}})
+            )
+        )
+    }
+    fn call(id: &str, name: &str, args: Value) -> Value {
+        json!({"type":"function_call","id":format!("fc_{id}"),"call_id":id,"namespace":"chatmark","name":name,"arguments":args.to_string()})
+    }
+    fn server(
+        responses: Vec<String>,
+    ) -> (String, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(vec![]));
+        let captured = requests.clone();
+        let worker = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            for body in responses {
+                let deadline = Instant::now() + Duration::from_secs(8);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                && Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(Duration::from_millis(5))
+                        }
+                        Err(error) => panic!("Missing mock request: {error}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut header = vec![];
+                while !header.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    socket.read_exact(&mut byte).unwrap();
+                    header.push(byte[0]);
+                }
+                let header = String::from_utf8(header).unwrap();
+                assert!(header
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer mock-token"));
+                let length = header
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap();
+                let mut payload = vec![0; length];
+                socket.read_exact(&mut payload).unwrap();
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_slice(&payload).unwrap());
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        (url, requests, worker)
+    }
+    fn conversation() -> Conversation {
+        serde_json::from_value(json!({"chatmark_version":1,"id":"chat","title":"Tools test","created_at":"2026-10-23T00:00:00Z","updated_at":"2026-10-23T00:00:00Z"})).unwrap()
+    }
+    fn connection() -> ProviderConnection {
+        serde_json::from_value(json!({"id":"mock","name":"Mock","kind":"chatgpt","base_url":"https://api.openai.com/v1","timeout_seconds":5})).unwrap()
+    }
+    async fn run_mock(
+        responses: Vec<String>,
+        tools: bool,
+    ) -> (Result<CompletionResult, String>, Vec<Value>, Vec<Value>) {
+        let (url, requests, worker) = server(responses);
+        let directory = tempfile::tempdir().unwrap();
+        let activities = Arc::new(Mutex::new(vec![]));
+        let captured = activities.clone();
+        let mut execution = ExecutionContext::headless_with_events(
+            directory.path().into(),
+            directory.path().into(),
+            move |name, payload| {
+                if name == "tool-activity" {
+                    captured.lock().unwrap().push(payload);
+                }
+            },
+        );
+        execution.chatgpt_test_transport = Some((url, "mock-token".into()));
+        let (_sender, stop) = tokio::sync::watch::channel(false);
+        let result = stream_completion(
+            &connection(),
+            &conversation(),
+            ChatRequest::from_user("Check the workspace"),
+            "mock-model",
+            StreamEnvironment {
+                execution: &execution,
+                event_id: "chat",
+                message_id: "reply",
+                stop,
+                tools: tools.then_some(ToolAccess {
+                    root: directory.path(),
+                    brave_key: "",
+                    files_enabled: true,
+                    web_enabled: false,
+                }),
+            },
+            None,
+        )
+        .await;
+        worker.join().unwrap();
+        let requests = requests.lock().unwrap().clone();
+        let activities = activities.lock().unwrap().clone();
+        (result, requests, activities)
+    }
+    #[tokio::test]
+    async fn executes_sequential_native_calls_and_replays_results_and_encrypted_reasoning() {
+        let reasoning = json!({"type":"reasoning","id":"rs_test","encrypted_content":"opaque-test-reasoning","summary":[]});
+        let first = call("clock", "get_current_datetime", json!({}));
+        let (result, requests, activities) = run_mock(
+            vec![
+                response("", vec![reasoning.clone(), first.clone()]),
+                response("", vec![call("files", "list_files", json!({}))]),
+                response("Workspace checked.", vec![]),
+            ],
+            true,
+        )
+        .await;
+        assert_eq!(result.unwrap().content, "Workspace checked.");
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0]["tools"][0]["type"], "namespace");
+        let input = requests[1]["input"].as_array().unwrap();
+        assert!(input.contains(&reasoning));
+        assert!(input.contains(&first));
+        assert!(input
+            .iter()
+            .any(|item| item["type"] == "function_call_output"
+                && item["call_id"] == "clock"
+                && !item["output"].as_str().unwrap().is_empty()));
+        assert!(requests[2]["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["call_id"] == "files" && item["type"] == "function_call_output"));
+        assert_eq!(
+            activities
+                .iter()
+                .filter(|item| item["status"] == "completed")
+                .count(),
+            2
+        );
+    }
+    #[tokio::test]
+    async fn budget_exhaustion_requests_a_final_answer_without_tools() {
+        let calls = (0..26)
+            .map(|id| call(&id.to_string(), "get_current_datetime", json!({})))
+            .collect();
+        let (result, requests, activities) = run_mock(
+            vec![
+                response("", calls),
+                response("Checked the available results.", vec![]),
+            ],
+            true,
+        )
+        .await;
+        assert!(result.unwrap().failure.is_none());
+        assert!(requests[1].get("tools").is_none());
+        assert_eq!(
+            activities
+                .iter()
+                .filter(|item| item["status"] == "completed")
+                .count(),
+            25
+        );
+        assert_eq!(
+            requests[1]["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["type"] == "function_call_output")
+                .count(),
+            26
+        );
+    }
+    #[tokio::test]
+    async fn disabled_unknown_and_invalid_calls_never_execute() {
+        for (tools, item) in [
+            (false, call("one", "get_current_datetime", json!({}))),
+            (true, call("one", "unknown", json!({}))),
+            (
+                true,
+                json!({"type":"function_call","call_id":"bad","name":"write_file","arguments":"not-json"}),
+            ),
+        ] {
+            let (result, _, activities) =
+                run_mock(vec![response("Partial answer.", vec![item])], tools).await;
+            let result = result.unwrap();
+            assert!(result.failure.is_some());
+            assert!(result.interrupted);
+            assert!(activities.is_empty());
+        }
+    }
+    #[tokio::test]
+    async fn failed_stream_with_a_call_never_executes_it() {
+        let body = format!(
+            "{}{}{}",
+            event(json!({"type":"response.output_text.delta","delta":"Partial answer."})),
+            event(
+                json!({"type":"response.output_item.done","output_index":0,"item":call("one","get_current_datetime",json!({}))})
+            ),
+            event(
+                json!({"type":"response.failed","response":{"error":{"code":"invalid_request_error","message":"Rejected"}}})
+            )
+        );
+        let (result, _, activities) = run_mock(vec![body], true).await;
+        assert!(result.unwrap().failure.is_some());
+        assert!(activities.is_empty());
+    }
+    #[tokio::test]
+    async fn markup_correction_does_not_repeat_completed_mutations() {
+        let args = json!({"path":"outputs/note.txt","content":"Saved once"});
+        let (result, requests, activities) = run_mock(
+            vec![
+                response("", vec![call("write", "write_file", args.clone())]),
+                response("Partial. <|DSML|tool_calls>", vec![]),
+                response("", vec![call("repeat", "write_file", args)]),
+            ],
+            true,
+        )
+        .await;
+        assert!(result.err().unwrap().contains("already completed"));
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            activities
+                .iter()
+                .filter(|item| item["status"] == "completed")
+                .count(),
+            1
+        );
+    }
     #[test]
     fn request_uses_full_history_developer_roles_and_only_supported_parameters() {
         let mut request = ChatRequest::new(vec![

@@ -9,6 +9,8 @@ pub(crate) struct ExecutionContext {
     pub python_folder: PathBuf,
     pub cache_folder: PathBuf,
     pub chatgpt_auth_folder: Option<PathBuf>,
+    #[cfg(test)]
+    pub chatgpt_test_transport: Option<(String, String)>,
     emitter: Option<EventCallback>,
 }
 
@@ -25,7 +27,13 @@ impl ExecutionContext {
                 .app_cache_dir()
                 .map_err(|error| error.to_string())?
                 .join("python-wasm"),
-            chatgpt_auth_folder: Some(app.path().app_config_dir().map_err(|error| error.to_string())?),
+            chatgpt_auth_folder: Some(
+                app.path()
+                    .app_config_dir()
+                    .map_err(|error| error.to_string())?,
+            ),
+            #[cfg(test)]
+            chatgpt_test_transport: None,
             emitter: Some(Arc::new(move |event, payload| {
                 let _ = handle.emit(event, payload);
             })),
@@ -38,12 +46,24 @@ impl ExecutionContext {
             python_folder,
             cache_folder,
             chatgpt_auth_folder: None,
+            chatgpt_test_transport: None,
             emitter: None,
         }
     }
 
-    pub(crate) fn headless_with_events(python_folder: PathBuf, cache_folder: PathBuf, callback: impl Fn(&str, Value) + Send + Sync + 'static) -> Self {
-        Self { python_folder, cache_folder, chatgpt_auth_folder: None, emitter: Some(Arc::new(callback)) }
+    pub(crate) fn headless_with_events(
+        python_folder: PathBuf,
+        cache_folder: PathBuf,
+        callback: impl Fn(&str, Value) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            python_folder,
+            cache_folder,
+            chatgpt_auth_folder: None,
+            #[cfg(test)]
+            chatgpt_test_transport: None,
+            emitter: Some(Arc::new(callback)),
+        }
     }
 
     pub(crate) fn emit<T: Serialize>(&self, event: &str, value: T) {
