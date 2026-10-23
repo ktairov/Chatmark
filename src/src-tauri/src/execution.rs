@@ -25,7 +25,7 @@ impl ExecutionContext {
                 .app_cache_dir()
                 .map_err(|error| error.to_string())?
                 .join("python-wasm"),
-            chatgpt_auth_folder: Some(app.path().app_data_dir().map_err(|error| error.to_string())?.join("chatgpt-auth")),
+            chatgpt_auth_folder: Some(app.path().app_config_dir().map_err(|error| error.to_string())?),
             emitter: Some(Arc::new(move |event, payload| {
                 let _ = handle.emit(event, payload);
             })),

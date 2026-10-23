@@ -15,7 +15,6 @@ use tokio::{
 };
 use zeroize::Zeroize;
 use std::path::Path;
-use tauri::Manager;
 
 #[derive(Default)]
 pub(crate) struct AuthState(Mutex<HashMap<String, watch::Sender<bool>>>);
@@ -95,14 +94,16 @@ fn check_provider(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn load(id: String) -> Result<Option<Registration>, String> {
-    tokio::task::spawn_blocking(move || storage::load(&id))
+async fn load(directory: &Path, id: String) -> Result<Option<Registration>, String> {
+    let directory = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || storage::load(&directory, &id))
         .await
         .map_err(|_| "Cannot read ChatGPT session.".to_string())?
 }
 
-async fn save(id: String, registration: Registration) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || storage::save(&id, &registration))
+async fn save(directory: &Path, id: String, registration: Registration) -> Result<(), String> {
+    let directory = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || storage::save(&directory, &id, &registration))
         .await
         .map_err(|_| "Cannot save ChatGPT session.".to_string())?
 }
@@ -334,7 +335,11 @@ pub(crate) async fn chatgpt_session(
     app: AppHandle,
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
-    Ok(view(load(provider_id).await?.as_ref()))
+    let directory = storage::directory(&app)?;
+    let _lock = storage::lock(&app).await?;
+    let mut result = view(load(&directory, provider_id).await?.as_ref());
+    result.warning = tokio::task::spawn_blocking(move || storage::migration_warning(&directory)).await.map_err(|_| "Cannot inspect credential migration status.")??;
+    Ok(result)
 }
 
 struct Pending<'a> {
@@ -372,11 +377,13 @@ pub(crate) async fn chatgpt_sign_in(
         id: provider_id.clone(),
     };
     let _lock = storage::lock(&app).await?;
+    let directory = storage::directory(&app)?;
     if *stop.borrow() {
         return Err("ChatGPT sign-in was cancelled.".into());
     }
-    let previous = load(provider_id.clone()).await?;
-    let host = tokio::task::spawn_blocking(storage::host_id)
+    let previous = load(&directory, provider_id.clone()).await?;
+    let host_directory = directory.clone();
+    let host = tokio::task::spawn_blocking(move || storage::host_id(&host_directory))
         .await
         .map_err(|_| "Cannot prepare ChatGPT host identity.")??;
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -428,6 +435,7 @@ pub(crate) async fn chatgpt_sign_in(
         // Preserve the issued client after an exchange failure, without marking
         // an unverified identity as signed in or granting plan permission.
         save(
+            &directory,
             provider_id.clone(),
             Registration {
                 identity: None,
@@ -483,7 +491,7 @@ pub(crate) async fn chatgpt_sign_in(
     }
     check_provider(&app, &provider_id)?;
     let result = view(Some(&registration));
-    save(provider_id, registration).await?;
+    save(&directory, provider_id, registration).await?;
     Ok(result)
 }
 
@@ -509,14 +517,15 @@ pub(crate) async fn chatgpt_refresh(
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
     let _lock = storage::lock(&app).await?;
-    let registration = load(provider_id.clone())
+    let directory = storage::directory(&app)?;
+    let registration = load(&directory, provider_id.clone())
         .await?
         .ok_or("Sign in with ChatGPT first.")?;
-    let registration = renew_registration(&provider_id, registration).await?;
+    let registration = renew_registration(&directory, &provider_id, registration).await?;
     Ok(view(Some(&registration)))
 }
 
-async fn renew_registration(provider_id: &str, mut registration: Registration) -> Result<Registration, String> {
+async fn renew_registration(directory: &Path, provider_id: &str, mut registration: Registration) -> Result<Registration, String> {
     let tokens = registration
         .tokens
         .as_ref()
@@ -560,7 +569,7 @@ async fn renew_registration(provider_id: &str, mut registration: Registration) -
     }
     let replacement = token_set(&value, Some(tokens))?;
     registration.tokens = Some(replacement);
-    save(provider_id.into(), registration.clone()).await?;
+    save(directory, provider_id.into(), registration.clone()).await?;
     Ok(registration)
 }
 
@@ -578,11 +587,11 @@ pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<
 
 async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     let _lock = storage::lock_at(directory).await?;
-    let registration = load(provider_id.into()).await?.ok_or("Sign in with ChatGPT first.")?;
+    let registration = load(directory, provider_id.into()).await?.ok_or("Sign in with ChatGPT first.")?;
     if !view(Some(&registration)).plan_enabled {
         return Err("ChatGPT plan permission was not granted. Reconnect and enable plan usage.".into());
     }
-    let registration = renew_registration(provider_id, registration).await?;
+    let registration = renew_registration(directory, provider_id, registration).await?;
     let tokens = registration.tokens.as_ref().ok_or("Reconnect this ChatGPT account.")?;
     if tokens.expires_at <= chrono::Utc::now().timestamp() {
         return Err("ChatGPT session has expired. Reconnect or wait until renewal is permitted.".into());
@@ -595,7 +604,7 @@ async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zero
 
 pub(crate) async fn access_for_app(app: &AppHandle, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     check_provider(app, provider_id)?;
-    let directory = app.path().app_data_dir().map_err(|_| "Chatmark application data is unavailable.")?.join("chatgpt-auth");
+    let directory = storage::directory(app)?;
     access_token(&directory, provider_id).await
 }
 
@@ -606,7 +615,8 @@ pub(crate) async fn chatgpt_sign_out(
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
     let _lock = storage::lock(&app).await?;
-    let Some(mut registration) = load(provider_id.clone()).await? else {
+    let directory = storage::directory(&app)?;
+    let Some(mut registration) = load(&directory, provider_id.clone()).await? else {
         return Ok(view(None));
     };
     let mut confirmed = registration.tokens.is_none();
@@ -653,7 +663,7 @@ pub(crate) async fn chatgpt_sign_out(
     if !confirmed {
         result.warning = Some("Signed out locally. Remote revocation was not confirmed; disconnect Chatmark in ChatGPT Settings if needed.".into());
     }
-    save(provider_id, registration).await?;
+    save(&directory, provider_id, registration).await?;
     Ok(result)
 }
 

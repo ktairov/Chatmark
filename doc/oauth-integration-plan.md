@@ -6,11 +6,11 @@
 
 - Отдельный тип подключения **ChatGPT Plan**, без поля API key, пользовательских заголовков и возможности перенаправить OAuth-токен на другой endpoint.
 - Системный браузер, loopback callback на `127.0.0.1` с динамическим портом, PKCE S256, случайные `state` и `nonce`, проверка выданного client ID, подписи ID token по OpenAI JWKS, issuer/audience/expiry/nonce и личности при повторном входе. Неизвестные алгоритмы и подмена аккаунта отвергаются.
-- Host ID и отдельные регистрации каждого подключения сохраняются в macOS Keychain под сервисом `com.chatmark.desktop.chatgpt-oauth`. Токены не попадают в настройки, экспорт, workspace или WebView. После ошибки обмена выданный client ID сохраняется без активации непроверенного аккаунта.
+- Host ID и отдельные регистрации каждого подключения сохраняются в `auth.json` в папке настроек пользователя. На macOS это `~/Library/Application Support/com.chatmark.desktop/auth.json`. Токены не попадают в `settings.json`, экспорт, workspace или WebView. После ошибки обмена выданный client ID сохраняется без активации непроверенного аккаунта.
 - Повторный вход переиспользует client ID и host ID. Вход без разрешения `chatgpt.tokens.use.direct` отображается отдельно от доступа к плану; повторное согласие запрашивается только явным действием пользователя.
 - Обновление вращающегося refresh token перед истечением access token, пока экран подключения открыт, перед каждым запросом каталога/генерации и при ручной проверке сессии. `earliest_refresh_at` учитывается. Межпроцессная блокировка сериализует изменение credentials; её пустой файл находится в app data, не в workspace. Stop отменяет ожидание запроса, но не прерывает сохранение уже вращающегося refresh token.
 - Выход пытается отозвать refresh token, затем очищает локальные токены, сохраняя регистрацию. Если удалённый отзыв не подтверждён, UI предупреждает. Удаление подключения через UI сначала выполняет выход, даже если затем отменить редактирование настроек.
-- Несколько аккаунтов/ChatGPT workspace представлены отдельными подключениями; их идентичности и токены не смешиваются. Пока защищённое хранилище поддерживается только на macOS, без небезопасного fallback в plaintext.
+- Несколько аккаунтов/ChatGPT workspace представлены отдельными подключениями; их идентичности и токены не смешиваются. Файл не зашифрован: на Unix защита основана на правах папки `0700` и файла `0600`. Приложения, работающие от того же пользователя ОС, потенциально могут прочитать его. Это осознанный выбор вместо постоянного использования Keychain, не browser localStorage и не скрытый fallback.
 - Наличие OAuth-сессии не считается успешной проверкой inference. Автоматического перехода на API key нет. Каталог моделей и текстовая генерация подключены отдельным Responses-транспортом; существующие API-key адаптеры не изменены.
 
 ### Ручная проверка входа
@@ -78,28 +78,30 @@
 
 ## Решение по хранению
 
-Для первого этапа выбрано macOS Keychain: настройки подключения остаются в конфиге, access/refresh/ID tokens и регистрация — в защищённом хранилище ОС, а не в Markdown workspace. Для других ОС ещё нужен отдельный защищённый backend без plaintext fallback. Перед не-open-source или коммерческой дистрибуцией отдельно проверить продуктовые условия.
+Используется отдельный `auth.json` в `app_config_dir()` Tauri, рядом с `settings.json`, но не внутри него. Access/refresh/ID tokens, host ID и регистрации сохраняются атомарно через временный файл, fsync и rename, под общей межпроцессной блокировкой. Чтение не следует симлинкам; hard links, чужой владелец, повреждённый JSON и слишком большой файл отклоняются без перезаписи. Экспорт настроек и workspace этот файл не включают. Секреты не передаются в WebView и не пишутся в логи. Защита Unix-права, а не шифрование; Windows ACL отдельно не реализованы. Перед коммерческой дистрибуцией отдельно проверить продуктовые условия.
 
-### Keychain and development rebuilds
+### One-time Keychain migration
 
-Quit Chatmark before rebuilding its bundle, then reopen the new build. The build
-script refuses to overwrite a currently running build executable. macOS Keychain
-uses application identity to authorize access; ad-hoc development builds can
-change that identity on each rebuild. A new build may require approving a new
-Keychain prompt. Stable access across releases requires a stable signing identity;
-the build guard does not replace proper signing.
+Quit the old Chatmark build before opening the new one. On first access to a saved
+provider, its legacy record is read from `com.chatmark.desktop.chatgpt-oauth` and
+copied together with the original host identity. The new file is synchronized and
+read back successfully before copied Keychain entries are deleted. This one-time
+operation can still show macOS permission prompts. New credentials are never
+written to Keychain.
 
-Keychain read failures display their OSStatus and leave the session unknown, not
-signed out. `Retry Keychain access` retries the read without registering a new OAuth
-client, clearing selected models or replacing credentials. Unlock the login
-keychain and approve access for the current Chatmark build when prompted. Never
-disable item access controls or delete credentials just to suppress this error.
+After migration, status checks, model discovery and requests use only the file.
+An unavailable Keychain or malformed legacy entry cannot erase existing data or
+silently register a new client. A failed cleanup leaves a warning and the old copy
+intact; the file remains authoritative, including after sign-out, so stale tokens
+are never restored from Keychain. `Retry session check` retries a failed read.
+Corrupted auth.json is never replaced with Keychain data. The build guard still
+requires closing the running app before overwriting its bundle.
 # Model catalog and connection verification (2026-10-23)
 
 The ChatGPT Plan provider can fetch the signed-in account's current model catalog,
 preserving server order and using `display_name` for labels and `slug` for requests.
 Hidden models and manual model IDs are not offered. Selected models and their names
-are saved in ordinary provider settings; OAuth credentials remain in Keychain.
+are saved in ordinary provider settings; OAuth credentials remain in the separate auth.json file.
 
 `Test connection` makes one explicit, short Responses request with the preferred
 selected model. It consumes plan usage, sends no conversation history, and only

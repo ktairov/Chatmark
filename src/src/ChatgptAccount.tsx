@@ -53,11 +53,11 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
     {!saved?<p>Save settings first, then reopen this connection to sign in.</p>:<>
       <div className="chatgpt-account-summary"><div>
         <strong title={session?.email||undefined}>{!session?"Account not checked":session.email||(session.signed_in?"Verified ChatGPT account":"Not signed in")}</strong>
-        <span>{busy==="load"?"Checking…":!session?"Unavailable — could not read Keychain":session.signed_in?(session.expired?"Expired — reconnect or renew":`Signed in · ${session.plan_enabled?"Plan enabled":"Plan permission not granted"}`):"Not signed in"}</span>
+        <span>{busy==="load"?"Checking…":!session?"Unavailable — could not read credentials":session.signed_in?(session.expired?"Expired — reconnect or renew":`Signed in · ${session.plan_enabled?"Plan enabled":"Plan permission not granted"}`):"Not signed in"}</span>
       </div>
       <div className="chatgpt-account-actions">
         {!session?.signed_in&&<button className="primary" disabled={!!busy||!session} onClick={()=>void perform("sign-in")}><LogIn/>{session?.registered?"Reconnect with ChatGPT":"Continue with ChatGPT"}</button>}
-        {!session&&!!error&&<button disabled={!!busy} onClick={()=>void perform("load")}><RefreshCw/>Retry Keychain access</button>}
+        {!session&&!!error&&<button disabled={!!busy} onClick={()=>void perform("load")}><RefreshCw/>Retry session check</button>}
         {session?.signed_in&&<>
           {session.can_refresh&&<button className="icon" title="Check session" aria-label="Check session" disabled={!!busy} onClick={()=>void perform("refresh")}><RefreshCw/></button>}
           <button className="icon" title="Sign out" aria-label="Sign out" disabled={!!busy} onClick={()=>void perform("sign-out")}><LogOut/></button>
@@ -66,7 +66,7 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
       </div></div>
       <details className="chatgpt-account-details"><summary>Account details</summary>
         <dl><dt>Plan permission</dt><dd>{!session?"Unknown":session.signed_in?(session.plan_enabled?"Granted":"Not granted"):"Not authorized"}</dd></dl>
-        <p>Credentials stay in macOS Keychain, outside your workspace and settings backup.</p>
+        <p>Credentials are stored in auth.json in your local Chatmark settings folder, outside your workspace and settings export. The file is not encrypted and is readable only by your OS user account. Browser localStorage is not used.</p>
         {session?.signed_in&&<button disabled={!!busy} onClick={()=>void perform("sign-in")}><LogIn/>Reconnect with ChatGPT</button>}
         <p>Signing in alone does not verify inference or available plan usage. Tools and binary attachments are not supported by this connection yet; turn Tools off for text chat.</p>
         <p>Add a separate ChatGPT Plan connection for another account or workspace.</p>

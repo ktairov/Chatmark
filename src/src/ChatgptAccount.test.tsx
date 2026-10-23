@@ -37,10 +37,10 @@ it("distinguishes inaccessible Keychain from sign-out and retries without replac
   const changed=vi.fn();
   vi.mocked(api.chatgptSession).mockRejectedValueOnce("Cannot read credentials (OSStatus -25293).").mockResolvedValueOnce(connected);
   await act(async()=>root.render(<ChatgptAccount providerId="provider" saved onAccountChange={changed}/>));
-  expect(host.textContent).toContain("Unavailable — could not read Keychain");
+  expect(host.textContent).toContain("Unavailable — could not read credentials");
   expect(host.textContent).not.toContain("Not signed in");
   expect([...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="Continue with ChatGPT")?.disabled).toBe(true);
-  await click("Retry Keychain access");
+  await click("Retry session check");
   expect(api.chatgptSession).toHaveBeenCalledTimes(2);expect(host.textContent).toContain("person@example.com");
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(api.chatgptSignIn).not.toHaveBeenCalled();expect(changed).not.toHaveBeenCalled();
