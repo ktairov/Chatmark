@@ -19,10 +19,18 @@ pub(crate) struct Failure {
 }
 impl Failure {
     fn local(message: impl Into<String>) -> Self {
-        Self { message: message.into(), retryable: false, after: None }
+        Self {
+            message: message.into(),
+            retryable: false,
+            after: None,
+        }
     }
     fn network() -> Self {
-        Self { message: "ChatGPT connection interrupted before response.completed.".into(), retryable: true, after: None }
+        Self {
+            message: "ChatGPT connection interrupted before response.completed.".into(),
+            retryable: true,
+            after: None,
+        }
     }
 }
 
@@ -37,15 +45,28 @@ pub(crate) struct Output {
 }
 
 fn client(timeout: Duration) -> Result<Client, String> {
-    Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(timeout).build()
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .build()
         .map_err(|_| "Cannot initialize ChatGPT transport.".into())
 }
 
 fn diagnostic(value: &Value, status: Option<u16>, request_id: &str) -> Failure {
-    let error = value.get("error").or_else(|| value.get("response").and_then(|response| response.get("error"))).unwrap_or(value);
+    let error = value
+        .get("error")
+        .or_else(|| {
+            value
+                .get("response")
+                .and_then(|response| response.get("error"))
+        })
+        .unwrap_or(value);
     let code = error["code"].as_str().unwrap_or("request_failed");
     let param = error["param"].as_str().unwrap_or("");
-    let message = error["message"].as_str().or_else(|| value["detail"].as_str()).unwrap_or("The request could not be completed.");
+    let message = error["message"]
+        .as_str()
+        .or_else(|| value["detail"].as_str())
+        .unwrap_or("The request could not be completed.");
     let guidance = match code {
         "subscription_sharing_usage_limit_exceeded" => "Check ChatGPT Settings → Usage; an application-specific limit may apply. No reset time was reported.",
         "subscription_sharing_user_not_eligible" => "Plan usage is unavailable for this account, workspace or policy.",
@@ -54,16 +75,31 @@ fn diagnostic(value: &Value, status: Option<u16>, request_id: &str) -> Failure {
         "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => "Check the selected account and its granted plan permission.",
         _ => "No API-key fallback was used.",
     };
-    let retryable = matches!(code, "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable")
-        || (code == "request_failed" && status.is_some_and(|status| matches!(status, 429 | 502 | 503 | 504)));
+    let retryable = matches!(
+        code,
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable"
+    ) || (code == "request_failed"
+        && status.is_some_and(|status| matches!(status, 429 | 502 | 503 | 504)));
     Failure { message: format!("ChatGPT request failed (HTTP {}, code {code}, param {param}, request {request_id}): {} {guidance}", status.map(|status| status.to_string()).unwrap_or_else(|| "stream".into()), message.chars().take(800).collect::<String>()), retryable, after: None }
 }
 
 async fn http_failure(response: Response, token: &str) -> Failure {
     let status = response.status().as_u16();
-    let request_id = response.headers().get("x-request-id").and_then(|value| value.to_str().ok()).unwrap_or("unavailable").to_owned();
-    let after = response.headers().get("retry-after").and_then(|value| value.to_str().ok()).and_then(|value| value.parse::<u64>().ok()).map(Duration::from_secs);
-    let value = bounded_json(response).await.unwrap_or_else(|_| json!({"detail":"Non-JSON or oversized error response."}));
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unavailable")
+        .to_owned();
+    let after = response
+        .headers()
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(Duration::from_secs);
+    let value = bounded_json(response)
+        .await
+        .unwrap_or_else(|_| json!({"detail":"Non-JSON or oversized error response."}));
     let mut failure = diagnostic(&value, Some(status), &request_id);
     failure.message = failure.message.replace(token, "[redacted]");
     failure.after = after;
@@ -75,42 +111,94 @@ async fn bounded_json(response: Response) -> Result<Value, String> {
     let mut body = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| "Cannot read ChatGPT response.")?;
-        if body.len() + chunk.len() > MAX_EVENT { return Err("ChatGPT response is too large.".into()); }
+        if body.len() + chunk.len() > MAX_EVENT {
+            return Err("ChatGPT response is too large.".into());
+        }
         body.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&body).map_err(|_| "Invalid ChatGPT JSON response.".into())
 }
 
 pub(crate) async fn catalog(token: &str, timeout: Duration) -> Result<Value, String> {
-    let response = client(timeout)?.get(format!("{API}/models")).bearer_auth(token).send().await
+    let response = client(timeout)?
+        .get(format!("{API}/models"))
+        .bearer_auth(token)
+        .send()
+        .await
         .map_err(|_| "Cannot reach the ChatGPT model catalog.")?;
-    if !response.status().is_success() { return Err(http_failure(response, token).await.message); }
+    if !response.status().is_success() {
+        return Err(http_failure(response, token).await.message);
+    }
     bounded_json(response).await
 }
 
 impl Output {
-    fn event(&mut self, data: &str, emit: &mut impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), Failure> {
+    fn event(
+        &mut self,
+        data: &str,
+        emit: &mut impl FnMut(&str, &str) -> Result<(), String>,
+    ) -> Result<(), Failure> {
         // [DONE] is not a success marker on the Responses route.
-        if data == "[DONE]" { return Ok(()); }
-        let event: Value = serde_json::from_str(data).map_err(|_| Failure::local("Invalid ChatGPT stream event."))?;
+        if data == "[DONE]" {
+            return Ok(());
+        }
+        let event: Value = serde_json::from_str(data)
+            .map_err(|_| Failure::local("Invalid ChatGPT stream event."))?;
         match event["type"].as_str().unwrap_or("") {
-            "response.output_text.delta" | "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+            "response.output_text.delta"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_text.delta" => {
                 let text = event["delta"].as_str().unwrap_or("");
-                let kind = if event["type"] == "response.output_text.delta" { "content" } else { "reasoning" };
-                if kind == "content" { self.text.push_str(text); } else { self.reasoning.push_str(text); }
+                let kind = if event["type"] == "response.output_text.delta" {
+                    "content"
+                } else {
+                    "reasoning"
+                };
+                if kind == "content" {
+                    self.text.push_str(text);
+                } else {
+                    self.reasoning.push_str(text);
+                }
                 emit(kind, text).map_err(Failure::local)?;
             }
-            "response.output_item.added" | "response.output_item.done" if event["item"]["type"].as_str().is_some_and(|kind| kind.ends_with("_call")) => {
+            "response.output_item.added" | "response.output_item.done"
+                if event["item"]["type"]
+                    .as_str()
+                    .is_some_and(|kind| kind.ends_with("_call")) =>
+            {
                 return Err(Failure::local("ChatGPT Plan tool calling is not enabled yet. Disable Tools for this provider."));
             }
             "response.failed" | "error" => return Err(diagnostic(&event, None, "unavailable")),
-            "response.incomplete" => return Err(Failure::local(format!("ChatGPT response incomplete: {}.", event["response"]["incomplete_details"]["reason"].as_str().unwrap_or("unspecified")))),
+            "response.incomplete" => {
+                return Err(Failure::local(format!(
+                    "ChatGPT response incomplete: {}.",
+                    event["response"]["incomplete_details"]["reason"]
+                        .as_str()
+                        .unwrap_or("unspecified")
+                )))
+            }
             "response.completed" => {
-                if event["response"]["status"].as_str().is_some_and(|status| status != "completed") {
-                    return Err(Failure::local("ChatGPT terminal response was not completed."));
+                if event["response"]["status"]
+                    .as_str()
+                    .is_some_and(|status| status != "completed")
+                {
+                    return Err(Failure::local(
+                        "ChatGPT terminal response was not completed.",
+                    ));
                 }
-                if event["response"]["output"].as_array().is_some_and(|output| output.iter().any(|item| item["type"].as_str().is_some_and(|kind| kind.ends_with("_call")))) {
-                    return Err(Failure::local("ChatGPT returned an unsupported tool call instead of an answer."));
+                if event["response"]["output"]
+                    .as_array()
+                    .is_some_and(|output| {
+                        output.iter().any(|item| {
+                            item["type"]
+                                .as_str()
+                                .is_some_and(|kind| kind.ends_with("_call"))
+                        })
+                    })
+                {
+                    return Err(Failure::local(
+                        "ChatGPT returned an unsupported tool call instead of an answer.",
+                    ));
                 }
                 self.completed = true;
                 self.input_tokens = event["response"]["usage"]["input_tokens"].as_u64();
@@ -122,72 +210,151 @@ impl Output {
     }
 }
 
-pub(crate) async fn run(token: &str, body: &Value, timeout: Duration, stop: &mut watch::Receiver<bool>, emit: impl FnMut(&str, &str) -> Result<(), String>) -> Output {
+pub(crate) async fn run(
+    token: &str,
+    body: &Value,
+    timeout: Duration,
+    stop: &mut watch::Receiver<bool>,
+    emit: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Output {
     run_at(API, token, body, timeout, stop, emit).await
 }
 
-async fn run_at(api: &str, token: &str, body: &Value, timeout: Duration, stop: &mut watch::Receiver<bool>, mut emit: impl FnMut(&str, &str) -> Result<(), String>) -> Output {
+async fn run_at(
+    api: &str,
+    token: &str,
+    body: &Value,
+    timeout: Duration,
+    stop: &mut watch::Receiver<bool>,
+    mut emit: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Output {
     let mut output = Output::default();
-    if *stop.borrow() { return output; }
-    let http = match client(timeout) { Ok(client) => client, Err(error) => { output.failure = Some(Failure::local(error)); return output; } };
+    if *stop.borrow() {
+        return output;
+    }
+    let http = match client(timeout) {
+        Ok(client) => client,
+        Err(error) => {
+            output.failure = Some(Failure::local(error));
+            return output;
+        }
+    };
     let response = tokio::select! {
         result = http.post(format!("{api}/responses")).bearer_auth(token).json(body).send() => result,
         _ = stop.changed() => return output,
     };
     let response = match response {
         Ok(response) => response,
-        Err(_) => { output.failure = Some(Failure::network()); return output; }
+        Err(_) => {
+            output.failure = Some(Failure::network());
+            return output;
+        }
     };
     if !response.status().is_success() {
-        output.failure = Some(tokio::select! { failure = http_failure(response, token) => failure, _ = stop.changed() => return output });
+        output.failure = Some(
+            tokio::select! { failure = http_failure(response, token) => failure, _ = stop.changed() => return output },
+        );
         return output;
     }
-    let request_id = response.headers().get("x-request-id").and_then(|value| value.to_str().ok()).unwrap_or("unavailable").to_owned();
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("unavailable")
+        .to_owned();
     let mut stream = response.bytes_stream();
     let mut pending = Vec::new();
     let mut data = String::new();
     'stream: loop {
         let chunk = tokio::select! { chunk = stream.next() => chunk, _ = stop.changed() => break };
         let Some(chunk) = chunk else { break };
-        let chunk = match chunk { Ok(chunk) => chunk, Err(_) => { output.failure = Some(Failure::network()); break; } };
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                output.failure = Some(Failure::network());
+                break;
+            }
+        };
         pending.extend_from_slice(&chunk);
         while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
             let line: Vec<_> = pending.drain(..=end).collect();
-            let line = match std::str::from_utf8(&line) { Ok(line) => line.trim_end_matches(['\n', '\r']), Err(_) => { output.failure = Some(Failure::local("Invalid UTF-8 in ChatGPT stream.")); break 'stream; } };
+            let line = match std::str::from_utf8(&line) {
+                Ok(line) => line.trim_end_matches(['\n', '\r']),
+                Err(_) => {
+                    output.failure = Some(Failure::local("Invalid UTF-8 in ChatGPT stream."));
+                    break 'stream;
+                }
+            };
             if let Some(value) = line.strip_prefix("data:") {
-                if !data.is_empty() { data.push('\n'); }
+                if !data.is_empty() {
+                    data.push('\n');
+                }
                 data.push_str(value.strip_prefix(' ').unwrap_or(value));
             } else if line.is_empty() && !data.is_empty() {
                 if let Err(mut failure) = output.event(&data, &mut emit) {
-                    failure.message = format!("{} Request ID: {request_id}", failure.message.replace(token, "[redacted]"));
-                    output.failure = Some(failure); break 'stream;
+                    failure.message = format!(
+                        "{} Request ID: {request_id}",
+                        failure.message.replace(token, "[redacted]")
+                    );
+                    output.failure = Some(failure);
+                    break 'stream;
                 }
                 data.clear();
-                if output.completed { break 'stream; }
+                if *stop.borrow() {
+                    break 'stream;
+                }
+                if output.completed {
+                    break 'stream;
+                }
             }
-            if data.len() > MAX_EVENT { output.failure = Some(Failure::local("ChatGPT stream event is too large.")); break 'stream; }
+            if data.len() > MAX_EVENT {
+                output.failure = Some(Failure::local("ChatGPT stream event is too large."));
+                break 'stream;
+            }
         }
-        if pending.len() > MAX_EVENT { output.failure = Some(Failure::local("ChatGPT stream line is too large.")); break; }
+        if pending.len() > MAX_EVENT {
+            output.failure = Some(Failure::local("ChatGPT stream line is too large."));
+            break;
+        }
     }
-    if !output.completed && output.failure.is_none() && !*stop.borrow() { output.failure = Some(Failure::network()); }
-    if output.completed && output.text.trim().is_empty() { output.failure = Some(Failure::local("ChatGPT completed without a text answer.")); }
+    if !output.completed && output.failure.is_none() && !*stop.borrow() {
+        output.failure = Some(Failure::network());
+    }
+    if output.completed && output.text.trim().is_empty() {
+        output.failure = Some(Failure::local("ChatGPT completed without a text answer."));
+    }
     output
 }
 
 #[derive(Serialize)]
-pub(crate) struct ConnectionTest { model: String, message: String }
+pub(crate) struct ConnectionTest {
+    model: String,
+    message: String,
+}
 
 #[tauri::command]
-pub(crate) async fn chatgpt_test_connection(provider_id: String, model: String, app: AppHandle) -> Result<ConnectionTest, String> {
+pub(crate) async fn chatgpt_test_connection(
+    provider_id: String,
+    model: String,
+    app: AppHandle,
+) -> Result<ConnectionTest, String> {
     let connection = crate::settings::provider(&app, &provider_id)?;
-    if !matches!(connection.kind, crate::settings::ProviderKind::Chatgpt) { return Err("This connection is not a ChatGPT Plan provider.".into()); }
+    if !matches!(connection.kind, crate::settings::ProviderKind::Chatgpt) {
+        return Err("This connection is not a ChatGPT Plan provider.".into());
+    }
     let models = crate::provider_catalog::chatgpt_models(&app, &connection).await?;
-    if !models.iter().any(|candidate| candidate.id == model) { return Err("Choose a model from the current ChatGPT account catalog.".into()); }
+    if !models.iter().any(|candidate| candidate.id == model) {
+        return Err("Choose a model from the current ChatGPT account catalog.".into());
+    }
     let token = crate::chatgpt_auth::access_for_app(&app, &provider_id).await?;
     let (_sender, mut stop) = watch::channel(false);
     let output = run(&token, &json!({"model":model,"input":[{"role":"user","content":"Reply with exactly OK."}],"store":false,"stream":true}), Duration::from_secs(30), &mut stop, |_, _| Ok(())).await;
-    if let Some(failure) = output.failure { return Err(failure.message); }
-    if !output.completed { return Err("ChatGPT connection test did not complete.".into()); }
+    if let Some(failure) = output.failure {
+        return Err(failure.message);
+    }
+    if !output.completed {
+        return Err("ChatGPT connection test did not complete.".into());
+    }
     Ok(ConnectionTest { model, message: "Connection verified: a text response completed successfully. This does not guarantee remaining usage for future requests.".into() })
 }
 
@@ -196,8 +363,130 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
-    fn event(value: Value) -> String { format!("data: {value}\n\n") }
-    fn done() -> String { event(json!({"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":11,"output_tokens":3}}})) }
+    fn event(value: Value) -> String {
+        format!("data: {value}\n\n")
+    }
+    fn done() -> String {
+        event(
+            json!({"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":11,"output_tokens":3}}}),
+        )
+    }
+
+    fn mock_response(status: u16, body: String) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("Missing mock request: {error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                headers.push(byte[0]);
+            }
+            let headers = String::from_utf8(headers).unwrap();
+            let length: usize = headers
+                .lines()
+                .find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse().ok())
+                })
+                .unwrap();
+            let mut payload = vec![0; length];
+            socket.read_exact(&mut payload).unwrap();
+            let _=write!(socket,"HTTP/1.1 {status} Mock\r\nContent-Type: text/event-stream\r\nx-request-id: req-mock\r\nRetry-After: 12\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+        });
+        (url, worker)
+    }
+
+    #[tokio::test]
+    async fn eof_after_partial_output_is_recoverable_but_never_completed() {
+        let (url, worker) = mock_response(
+            200,
+            event(json!({"type":"response.output_text.delta","delta":"Partial answer"})),
+        );
+        let (_sender, mut stop) = watch::channel(false);
+        let output = run_at(
+            &url,
+            "mock-secret",
+            &json!({}),
+            Duration::from_secs(5),
+            &mut stop,
+            |_, _| Ok(()),
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(output.text, "Partial answer");
+        assert!(!output.completed);
+        assert!(output.failure.unwrap().retryable);
+    }
+
+    #[tokio::test]
+    async fn http_usage_limit_does_not_retry_and_redacts_the_credential() {
+        let (url,worker)=mock_response(429,json!({"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Denied mock-secret"}}).to_string());
+        let (_sender, mut stop) = watch::channel(false);
+        let output = run_at(
+            &url,
+            "mock-secret",
+            &json!({}),
+            Duration::from_secs(5),
+            &mut stop,
+            |_, _| Ok(()),
+        )
+        .await;
+        worker.join().unwrap();
+        let error = output.failure.unwrap();
+        assert!(!error.retryable);
+        assert_eq!(error.after, Some(Duration::from_secs(12)));
+        assert!(error.message.contains("req-mock"));
+        assert!(!error.message.contains("mock-secret"));
+    }
+
+    #[tokio::test]
+    async fn stop_after_a_text_delta_preserves_partial_output_without_claiming_completion() {
+        let (url, worker) = mock_response(
+            200,
+            format!(
+                "{}{}",
+                event(json!({"type":"response.output_text.delta","delta":"Partial"})),
+                done()
+            ),
+        );
+        let (sender, mut stop) = watch::channel(false);
+        let output = run_at(
+            &url,
+            "mock-secret",
+            &json!({}),
+            Duration::from_secs(5),
+            &mut stop,
+            |_, _| {
+                sender.send(true).unwrap();
+                Ok(())
+            },
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(output.text, "Partial");
+        assert!(!output.completed);
+        assert!(output.failure.is_none());
+    }
 
     #[tokio::test]
     async fn streams_split_utf8_and_waits_for_completed_with_usage() {
@@ -207,35 +496,80 @@ mod tests {
         let expected = body.clone();
         let worker = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") { let mut byte = [0];socket.read_exact(&mut byte).unwrap();headers.push(byte[0]); }
+            while !headers.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                headers.push(byte[0]);
+            }
             let headers = String::from_utf8(headers).unwrap();
-            assert!(headers.to_lowercase().contains("authorization: bearer mock-secret"));
-            let length: usize = headers.lines().find_map(|line| line.to_lowercase().strip_prefix("content-length:").and_then(|value| value.trim().parse().ok())).unwrap();
-            let mut payload = vec![0;length];socket.read_exact(&mut payload).unwrap();
+            assert!(headers
+                .to_lowercase()
+                .contains("authorization: bearer mock-secret"));
+            let length: usize = headers
+                .lines()
+                .find_map(|line| {
+                    line.to_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse().ok())
+                })
+                .unwrap();
+            let mut payload = vec![0; length];
+            socket.read_exact(&mut payload).unwrap();
             assert_eq!(serde_json::from_slice::<Value>(&payload).unwrap(), expected);
-            let text = format!("{}{}{}", event(json!({"type":"response.reasoning_summary_text.delta","delta":"Checking"})), event(json!({"type":"response.output_text.delta","delta":"Hello 🦀"})), done());
+            let text = format!(
+                "{}{}{}",
+                event(json!({"type":"response.reasoning_summary_text.delta","delta":"Checking"})),
+                event(json!({"type":"response.output_text.delta","delta":"Hello 🦀"})),
+                done()
+            );
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",text.len()).unwrap();
-            for byte in text.bytes() { socket.write_all(&[byte]).unwrap(); }
+            for byte in text.bytes() {
+                socket.write_all(&[byte]).unwrap();
+            }
         });
         let (_sender, mut stop) = watch::channel(false);
         let mut chunks = Vec::new();
-        let output = run_at(&url,"mock-secret",&body,Duration::from_secs(5),&mut stop,|kind,text| { chunks.push((kind.to_owned(),text.to_owned()));Ok(()) }).await;
+        let output = run_at(
+            &url,
+            "mock-secret",
+            &body,
+            Duration::from_secs(5),
+            &mut stop,
+            |kind, text| {
+                chunks.push((kind.to_owned(), text.to_owned()));
+                Ok(())
+            },
+        )
+        .await;
         worker.join().unwrap();
-        assert!(output.completed);assert!(output.failure.is_none());
-        assert_eq!(output.text,"Hello 🦀");assert_eq!(output.reasoning,"Checking");
-        assert_eq!(output.input_tokens,Some(11));assert_eq!(output.output_tokens,Some(3));
-        assert_eq!(chunks.len(),2);
+        assert!(output.completed);
+        assert!(output.failure.is_none());
+        assert_eq!(output.text, "Hello 🦀");
+        assert_eq!(output.reasoning, "Checking");
+        assert_eq!(output.input_tokens, Some(11));
+        assert_eq!(output.output_tokens, Some(3));
+        assert_eq!(chunks.len(), 2);
     }
 
     #[test]
     fn partial_text_is_not_success_when_usage_error_arrives_later() {
-        let mut output=Output::default();let mut emit=|_:&str,_:&str|Ok(());
-        output.event(&json!({"type":"response.output_text.delta","delta":"Partial"}).to_string(),&mut emit).unwrap();
+        let mut output = Output::default();
+        let mut emit = |_: &str, _: &str| Ok(());
+        output
+            .event(
+                &json!({"type":"response.output_text.delta","delta":"Partial"}).to_string(),
+                &mut emit,
+            )
+            .unwrap();
         let failure=output.event(&json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Limit reached"}}}).to_string(),&mut emit).unwrap_err();
-        assert!(!failure.retryable);assert!(failure.message.contains("Settings → Usage"));
-        assert!(!output.completed);assert_eq!(output.text,"Partial");
+        assert!(!failure.retryable);
+        assert!(failure.message.contains("Settings → Usage"));
+        assert!(!output.completed);
+        assert_eq!(output.text, "Partial");
     }
 
     #[test]
@@ -247,27 +581,62 @@ mod tests {
             json!({"type":"response.completed","response":{"status":"incomplete"}}),
             json!({"type":"response.completed","response":{"output":[{"type":"function_call"}]}}),
         ] {
-            let mut output=Output::default();
-            assert!(output.event(&event.to_string(), &mut |_,_|Ok(())).is_err());
+            let mut output = Output::default();
+            assert!(output
+                .event(&event.to_string(), &mut |_, _| Ok(()))
+                .is_err());
             assert!(!output.completed);
         }
-        let mut output=Output::default();output.event("[DONE]",&mut |_,_|Ok(())).unwrap();assert!(!output.completed);
+        let mut output = Output::default();
+        output.event("[DONE]", &mut |_, _| Ok(())).unwrap();
+        assert!(!output.completed);
     }
 
     #[test]
     fn distinguishes_admission_permission_usage_and_temporary_failures() {
-        let restricted=diagnostic(&json!({"detail":"Region restricted"}),Some(403),"req-1");
-        assert!(!restricted.retryable);assert!(restricted.message.contains("Region restricted"));assert!(restricted.message.contains("req-1"));
-        for code in ["subscription_sharing_user_not_eligible","subscription_sharing_usage_limit_exceeded","subscription_sharing_unsupported_capability","chatpass_v2_scope_not_authorized"] {
-            assert!(!diagnostic(&json!({"error":{"code":code,"param":"tools"}}),Some(429),"req").retryable);
+        let restricted = diagnostic(&json!({"detail":"Region restricted"}), Some(403), "req-1");
+        assert!(!restricted.retryable);
+        assert!(restricted.message.contains("Region restricted"));
+        assert!(restricted.message.contains("req-1"));
+        for code in [
+            "subscription_sharing_user_not_eligible",
+            "subscription_sharing_usage_limit_exceeded",
+            "subscription_sharing_unsupported_capability",
+            "chatpass_v2_scope_not_authorized",
+        ] {
+            assert!(
+                !diagnostic(
+                    &json!({"error":{"code":code,"param":"tools"}}),
+                    Some(429),
+                    "req"
+                )
+                .retryable
+            );
         }
-        assert!(diagnostic(&json!({"error":{"code":"subscription_sharing_usage_unavailable"}}),None,"req").retryable);
+        assert!(
+            diagnostic(
+                &json!({"error":{"code":"subscription_sharing_usage_unavailable"}}),
+                None,
+                "req"
+            )
+            .retryable
+        );
     }
 
     #[tokio::test]
     async fn stop_before_request_never_contacts_the_server() {
-        let (sender,mut stop)=watch::channel(false);sender.send(true).unwrap();
-        let result=run_at("http://127.0.0.1:1","secret",&json!({}),Duration::from_secs(1),&mut stop,|_,_|panic!("No delta expected")).await;
-        assert!(!result.completed);assert!(result.failure.is_none());
+        let (sender, mut stop) = watch::channel(false);
+        sender.send(true).unwrap();
+        let result = run_at(
+            "http://127.0.0.1:1",
+            "secret",
+            &json!({}),
+            Duration::from_secs(1),
+            &mut stop,
+            |_, _| panic!("No delta expected"),
+        )
+        .await;
+        assert!(!result.completed);
+        assert!(result.failure.is_none());
     }
 }

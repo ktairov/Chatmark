@@ -568,6 +568,15 @@ async fn renew_registration(provider_id: &str, mut registration: Registration) -
 // credentials so concurrent chat requests cannot reuse a consumed refresh token.
 pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     uuid::Uuid::parse_str(provider_id).map_err(|_| "Invalid ChatGPT provider ID.")?;
+    let directory = directory.to_path_buf();
+    let provider_id = provider_id.to_owned();
+    // Stop may cancel a caller while the token endpoint is rotating a refresh
+    // token. Finish the transaction and persist the replacement regardless.
+    tokio::spawn(async move { access_token_locked(&directory, &provider_id).await })
+        .await.map_err(|_| "ChatGPT credential renewal could not finish.".to_string())?
+}
+
+async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     let _lock = storage::lock_at(directory).await?;
     let registration = load(provider_id.into()).await?.ok_or("Sign in with ChatGPT first.")?;
     if !view(Some(&registration)).plan_enabled {

@@ -5,6 +5,7 @@ mod stream;
 mod retry;
 mod tool_session;
 mod tool_markup;
+mod chatgpt;
 
 use checkpoint::{save_completion, save_failure, StreamCheckpoint};
 use request::chat_request;

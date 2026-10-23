@@ -114,7 +114,7 @@ async fn fetch_provider_models(
     timeout: Duration,
 ) -> Result<Vec<ModelOption>, String> {
     if matches!(connection.kind, ProviderKind::Chatgpt) {
-        return Err("ChatGPT Plan model discovery is not enabled yet. Use Continue with ChatGPT to connect your account.".into());
+        return Err("ChatGPT model discovery requires the saved account's OAuth credentials.".into());
     }
     let mut request_headers = headers(connection)?;
     let url = match connection.kind {

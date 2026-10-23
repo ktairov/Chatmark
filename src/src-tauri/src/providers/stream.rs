@@ -360,6 +360,9 @@ pub(super) async fn stream_completion(
     environment: StreamEnvironment<'_>,
     mut checkpoint: Option<StreamCheckpoint<'_>>,
 ) -> Result<CompletionResult, String> {
+    if matches!(connection.kind, crate::settings::ProviderKind::Chatgpt) {
+        return super::chatgpt::stream_completion(connection, conversation, request, model, environment, checkpoint).await;
+    }
     let StreamEnvironment {
         execution,
         event_id,
@@ -367,9 +370,6 @@ pub(super) async fn stream_completion(
         mut stop,
         tools: tool_access,
     } = environment;
-    if matches!(connection.kind, crate::settings::ProviderKind::Chatgpt) {
-        return Err("ChatGPT Plan sign-in is available, but inference is not enabled in this version. No API-key fallback was used.".into());
-    }
     if !connection.local && connection.api_key.is_empty() {
         return Err("This provider requires an API key.".into());
     }

@@ -8,6 +8,7 @@ type EventCallback = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub(crate) struct ExecutionContext {
     pub python_folder: PathBuf,
     pub cache_folder: PathBuf,
+    pub chatgpt_auth_folder: Option<PathBuf>,
     emitter: Option<EventCallback>,
 }
 
@@ -24,6 +25,7 @@ impl ExecutionContext {
                 .app_cache_dir()
                 .map_err(|error| error.to_string())?
                 .join("python-wasm"),
+            chatgpt_auth_folder: Some(app.path().app_data_dir().map_err(|error| error.to_string())?.join("chatgpt-auth")),
             emitter: Some(Arc::new(move |event, payload| {
                 let _ = handle.emit(event, payload);
             })),
@@ -35,12 +37,13 @@ impl ExecutionContext {
         Self {
             python_folder,
             cache_folder,
+            chatgpt_auth_folder: None,
             emitter: None,
         }
     }
 
     pub(crate) fn headless_with_events(python_folder: PathBuf, cache_folder: PathBuf, callback: impl Fn(&str, Value) + Send + Sync + 'static) -> Self {
-        Self { python_folder, cache_folder, emitter: Some(Arc::new(callback)) }
+        Self { python_folder, cache_folder, chatgpt_auth_folder: None, emitter: Some(Arc::new(callback)) }
     }
 
     pub(crate) fn emit<T: Serialize>(&self, event: &str, value: T) {

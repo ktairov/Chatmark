@@ -22,11 +22,12 @@ export function TaskExecutionSettings({task,settings,skills,busy,onChange,onRead
   },[key,task.provider_id,task.model]);
   const options=capabilities?.key===key?capabilities.options:null;
   const mode=task.thinking_mode||"auto";
-  const choices=settings?.providers.flatMap(provider=>modelEntries(provider).map(model=>({value:JSON.stringify([provider.id,model.id]),label:`${provider.name} · ${model.displayName}`})))||[];
+  const choices=settings?.providers.filter(provider=>provider.kind!=="chatgpt").flatMap(provider=>modelEntries(provider).map(model=>({value:JSON.stringify([provider.id,model.id]),label:`${provider.name} · ${model.displayName}`})))||[];
   const ready=!!options&&options.modes.includes(mode)&&choices.some(choice=>choice.value===key)&&!task.skill_ids.some(id=>!skills.some(skill=>skill.id===id&&!skill.error));
   useEffect(()=>onReady(ready),[ready,onReady]);
   const tools=task.files_enabled||task.web_enabled;
   return <fieldset className="task-execution"><legend>Execution</legend>
+    {settings?.providers.some(provider=>provider.id===task.provider_id&&provider.kind==="chatgpt")&&<p role="alert">ChatGPT Plan scheduled execution is not enabled yet. Choose another provider for this task.</p>}
     <label>Model<select aria-label="Task model" value={key} disabled={busy} onChange={event=>{const [provider_id,model]=JSON.parse(event.target.value) as string[];onChange({...task,provider_id,model,thinking_mode:"auto"});}}>
       {!choices.some(choice=>choice.value===key)&&<option value={key} disabled>{task.model} (not configured)</option>}
       {choices.map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}

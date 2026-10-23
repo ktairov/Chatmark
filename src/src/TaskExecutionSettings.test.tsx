@@ -15,6 +15,14 @@ let host:HTMLDivElement;let root:Root;
 beforeEach(()=>{vi.resetAllMocks();Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement("div");document.body.append(host);root=createRoot(host);vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","off","on"],status:"verified"});});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 async function choose(label:string,value:string){await act(async()=>{const select=host.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;select.value=value;select.dispatchEvent(new Event("change",{bubbles:true}));});}
+it("does not offer ChatGPT Plan for scheduled execution and rejects an inherited selection",async()=>{
+  const provider={...settings.providers[0],id:"chatgpt",kind:"chatgpt" as const,name:"ChatGPT Plan",models:["account-model"]};
+  await act(async()=>root.render(<TaskExecutionSettings task={{...task,provider_id:"chatgpt",model:"account-model"}} settings={{...settings,providers:[...settings.providers,provider]}} skills={[]} busy={false} onChange={changed} onReady={ready}/>));
+  expect(ready).toHaveBeenLastCalledWith(false);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("scheduled execution is not enabled");
+  const options=[...host.querySelectorAll<HTMLOptionElement>('[aria-label="Task model"] option')];
+  expect(options.some(option=>option.value===JSON.stringify(["chatgpt","account-model"])&&!option.disabled)).toBe(false);
+});
 it("edits model, supported thinking, skills and unified tools without modifying app settings",async()=>{
   await act(async()=>root.render(<Harness/>));
   expect(host.textContent).toContain("Readable model");
