@@ -14,6 +14,9 @@ pub(crate) async fn list_provider_models(
     app: AppHandle,
 ) -> Result<Vec<String>, String> {
     let connection = provider(&app, &provider_id)?;
+    if matches!(connection.kind, ProviderKind::Chatgpt) {
+        return Ok(chatgpt_models(&app, &connection).await?.into_iter().map(|model| model.id).collect());
+    }
     Ok(
         fetch_provider_models(&connection, Duration::from_secs(connection.timeout_seconds))
             .await?
@@ -28,6 +31,12 @@ pub(crate) async fn preview_provider_models(
     input: ProviderInput,
     app: AppHandle,
 ) -> Result<Vec<ModelOption>, String> {
+    if matches!(input.kind, ProviderKind::Chatgpt) {
+        let id = input.id.as_deref().ok_or("Save the ChatGPT provider before loading models.")?;
+        let connection = provider(&app, id)?;
+        if !matches!(connection.kind, ProviderKind::Chatgpt) { return Err("Save the ChatGPT provider before loading models.".into()); }
+        return chatgpt_models(&app, &connection).await;
+    }
     let saved_key = input
         .id
         .as_deref()
@@ -153,6 +162,13 @@ async fn fetch_provider_models(
 
 pub(crate) fn model_options_from_response(kind: &ProviderKind, value: &Value) -> Vec<ModelOption> {
     let mut models: Vec<ModelOption> = match kind {
+        ProviderKind::Chatgpt => value.get("models").and_then(Value::as_array).into_iter().flatten()
+            .filter(|model| model["visibility"] == "list")
+            .filter_map(|model| {
+                let id = model["slug"].as_str()?.trim();
+                if id.is_empty() { return None; }
+                Some(ModelOption { id: id.into(), name: model["display_name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(id).into() })
+            }).collect(),
         ProviderKind::Gemini => value
             .get("models")
             .and_then(Value::as_array)
@@ -189,7 +205,35 @@ pub(crate) fn model_options_from_response(kind: &ProviderKind, value: &Value) ->
             })
             .collect(),
     };
+    if matches!(kind, ProviderKind::Chatgpt) {
+        let mut seen = std::collections::HashSet::new();
+        models.retain(|model| seen.insert(model.id.clone()));
+        return models;
+    }
     models.sort_by(|a, b| a.id.cmp(&b.id));
     models.dedup_by(|a, b| a.id == b.id);
     models
+}
+
+pub(crate) async fn chatgpt_models(app: &AppHandle, connection: &ProviderConnection) -> Result<Vec<ModelOption>, String> {
+    let token = crate::chatgpt_auth::access_for_app(app, &connection.id).await?;
+    let value = crate::chatgpt_inference::catalog(&token, Duration::from_secs(connection.timeout_seconds.clamp(1, 30))).await?;
+    if !value["models"].is_array() { return Err("ChatGPT returned an invalid model catalog.".into()); }
+    Ok(model_options_from_response(&ProviderKind::Chatgpt, &value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chatgpt_catalog_preserves_server_order_and_uses_slugs_and_display_names() {
+        let models = model_options_from_response(&ProviderKind::Chatgpt, &serde_json::json!({"models":[
+            {"slug":"z-model","display_name":"Friendly Z","visibility":"list"},
+            {"slug":"hidden","visibility":"hide"},{"slug":"a-model","visibility":"list"},
+            {"slug":"z-model","display_name":"Duplicate","visibility":"list"},{"slug":"","visibility":"list"}
+        ]}));
+        assert_eq!(models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["z-model", "a-model"]);
+        assert_eq!(models[0].name, "Friendly Z");
+        assert_eq!(models[1].name, "a-model");
+    }
 }

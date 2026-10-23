@@ -46,6 +46,9 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
   const [loadError, setLoadError] = useState("");
   const [manualModel, setManualModel] = useState("");
   const [accountRevision, setAccountRevision] = useState(0);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState("");
+  const testRevision = useRef(0);
   const selected = draft.providers.find(provider => provider.id === selectedId) || null;
   const selectedIndex = draft.providers.findIndex(provider => provider.id === selectedId);
   const savedProvider = saved.find(provider => provider.id === selectedId);
@@ -55,11 +58,29 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
   const catalog = selected ? catalogs[selected.id || ""] || backgroundCatalog : undefined;
   const models = useMemo(() => {
     if (!selected) return [];
-    return modelEntries(selected, catalog).sort((a, b) => (selected.kind === "openrouter" ? a.displayName.localeCompare(b.displayName) : a.id.localeCompare(b.id)) || a.id.localeCompare(b.id));
+    const entries = modelEntries(selected, catalog);
+    return selected.kind === "chatgpt" ? entries : entries.sort((a, b) => (selected.kind === "openrouter" ? a.displayName.localeCompare(b.displayName) : a.id.localeCompare(b.id)) || a.id.localeCompare(b.id));
   }, [catalog, selectedModels, selected?.kind, selected?.model_names]);
   const filtered = models.filter(model => (!showSelected || model.selected) && `${model.displayName} ${model.id}`.toLowerCase().includes(query.trim().toLowerCase()));
 
-  useEffect(() => { setQuery(""); setShowSelected(false); setLoadError(""); }, [selectedId]);
+  useEffect(() => { setQuery(""); setShowSelected(false); setLoadError("");setTestResult("");setTesting(false);testRevision.current++; return ()=>{testRevision.current++;}; }, [selectedId]);
+
+  function accountChanged() {
+    if(!selected)return;
+    testRevision.current++;setTesting(false);setTestResult("");setLoadError("");
+    setCatalogs(current=>{const next={...current};delete next[selected.id!];return next;});
+    replaceProvider({...selected,models:[],model_names:{},default_model:null});
+  }
+
+  async function testConnection() {
+    if(!selected?.id)return;
+    const model=selected.default_model||selected.models[0];
+    if(!model)return;
+    const revision=++testRevision.current;setTesting(true);setTestResult("");setLoadError("");
+    try {const result=await api.chatgptTestConnection(selected.id,model);if(testRevision.current===revision)setTestResult(result.message);}
+    catch(error){if(testRevision.current===revision)setLoadError(errorMessage(error));}
+    finally {if(testRevision.current===revision)setTesting(false);}
+  }
 
   function replaceProvider(next: ProviderInput) {
     if (selected && (next.kind !== selected.kind || next.base_url !== selected.base_url || next.api_key !== selected.api_key || next.remove_api_key !== selected.remove_api_key || JSON.stringify(next.headers) !== JSON.stringify(selected.headers))) {
@@ -115,11 +136,12 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
   async function loadModels() {
     if (!selected) return;
     setLoading(true); setLoadError("");
+    const revision=testRevision.current;
     try {
       const result = await api.previewProviderModels(selected);
       const current = draftRef.current;
       const provider = current.providers.find(item => item.id === selected.id);
-      if (provider && provider.kind === selected.kind && provider.base_url === selected.base_url && provider.api_key === selected.api_key && provider.remove_api_key === selected.remove_api_key && JSON.stringify(provider.headers) === JSON.stringify(selected.headers)) {
+      if (revision===testRevision.current && provider && provider.kind === selected.kind && provider.base_url === selected.base_url && provider.api_key === selected.api_key && provider.remove_api_key === selected.remove_api_key && JSON.stringify(provider.headers) === JSON.stringify(selected.headers)) {
         setCatalogs(catalogs => ({ ...catalogs, [selected.id || ""]: result }));
         const names = {...provider.model_names};
         const discovered = new Map(result.map(model => [model.id, model.name]));
@@ -131,7 +153,7 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
           onChange({...current, providers: current.providers.map(item => item.id === provider.id ? {...item, model_names: names} : item)});
         }
       }
-    } catch (error) { setLoadError(errorMessage(error)); }
+    } catch (error) { if(revision===testRevision.current)setLoadError(errorMessage(error)); }
     finally { setLoading(false); }
   }
 
@@ -147,13 +169,15 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
       <div className="provider-details">{selected ? <>
         <div className="provider-summary"><div><h4>{selected.name}</h4><p>{selected.base_url || "Set a Base URL to load models"}</p></div><button onClick={() => setEditing(true)}><Settings2/> Configure</button></div>
         {loadError && <p className="provider-error" role="alert">{loadError}</p>}
-        {selected.kind==="chatgpt"?<ChatgptAccount key={`${selected.id}:${savedProvider?.kind==="chatgpt"}:${accountRevision}`} providerId={selected.id!} saved={savedProvider?.kind==="chatgpt"}/>:<>
+        {selected.kind==="chatgpt"&&<ChatgptAccount key={`${selected.id}:${savedProvider?.kind==="chatgpt"}:${accountRevision}`} providerId={selected.id!} saved={savedProvider?.kind==="chatgpt"} onAccountChange={accountChanged}/>}
+        {(selected.kind!=="chatgpt"||savedProvider?.kind==="chatgpt")&&<>
         <div className="provider-model-bar"><div className="provider-search"><Search/><input aria-label="Search models" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search available models…"/></div><button title="Refresh model catalog" aria-label="Refresh models" onClick={() => void loadModels()} disabled={loading || !selected.base_url}><RefreshCw className={loading ? "spinning" : ""}/></button></div>
         <div className="provider-model-meta"><span>{catalog ? `${catalog.length} available · ` : ""}{selectedModels.length} selected</span>{!catalog ? <button onClick={() => void loadModels()} disabled={loading || !selected.base_url}>{loading ? "Loading…" : "Load catalog"}</button> : <button onClick={() => setShowSelected(value => !value)} className={showSelected ? "active" : ""}>{showSelected ? "Show all" : "Selected only"}</button>}</div>
         {!catalog && !selectedModels.length && !loading && <div className="provider-empty"><p>Load the catalog to choose models from this provider.</p><button onClick={() => void loadModels()} disabled={!selected.base_url}>Load available models</button></div>}
         <div className="provider-model-list">{filtered.map(model => <label key={model.id} className="provider-model-row"><input type="checkbox" checked={model.selected} onChange={() => toggleModel(model.id)}/><span className="provider-model-label" title={model.id}><strong>{model.displayName}</strong>{model.displayName !== model.id && <small>{model.id}</small>}</span>{model.selected && <Check/>}</label>)}{(catalog || selectedModels.length > 0) && !filtered.length && <p className="provider-no-results">No models match this search.</p>}</div>
-        <form className="provider-manual" onSubmit={event => { event.preventDefault(); const model = manualModel.trim(); if (model && !selectedModels.includes(model)) toggleModel(model); setManualModel(""); }}><input aria-label="Model ID" placeholder="Or enter a model ID manually" value={manualModel} onChange={event => setManualModel(event.target.value)}/><button disabled={!manualModel.trim()}>Add</button></form>
+        {selected.kind!=="chatgpt"&&<form className="provider-manual" onSubmit={event => { event.preventDefault(); const model = manualModel.trim(); if (model && !selectedModels.includes(model)) toggleModel(model); setManualModel(""); }}><input aria-label="Model ID" placeholder="Or enter a model ID manually" value={manualModel} onChange={event => setManualModel(event.target.value)}/><button disabled={!manualModel.trim()}>Add</button></form>}
         {!!selectedModels.length && <label className="provider-specific-default">Preferred model for this provider<select value={selected.default_model || ""} onChange={event => replaceProvider({ ...selected, default_model: event.target.value || null })}><option value="">No preference</option>{selectedModels.map(model => <option key={model} value={model}>{modelLabel(selected, model)}</option>)}</select></label>}
+        {selected.kind==="chatgpt"&&<div className="chatgpt-connection-test"><button disabled={testing||!selectedModels.length} onClick={()=>void testConnection()}>{testing?"Testing connection…":"Test connection"}</button><p>Sends one short text request using the preferred model (or the first selected model). Uses ChatGPT plan usage; no conversation content is sent.</p>{testResult&&<p role="status">{testResult}</p>}</div>}
         {!!selectedModels.length && <details className="provider-context-overrides"><summary>Context window overrides</summary><p>Optional fallback when the provider does not report its allocated context. Tokens, not characters.</p>{selectedModels.map(model => <label key={model}><span title={model}>{model}</span><input type="number" min="1" step="1" placeholder="Unknown" aria-label={`Context window for ${model}`} value={selected.context_windows?.[model] || ""} onChange={event => setContextWindow(model, event.target.value)}/></label>)}</details>}
         </>}
       </> : <div className="provider-empty"><p>Select a provider or add a new one.</p></div>}</div>

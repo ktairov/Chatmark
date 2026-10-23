@@ -4,7 +4,7 @@ import { api, type ChatgptSession } from "./api";
 import { errorMessage } from "./model";
 import "./chatgpt-account.css";
 
-export function ChatgptAccount({providerId, saved}:{providerId:string;saved:boolean}) {
+export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:string;saved:boolean;onAccountChange?:()=>void}) {
   const [session,setSession] = useState<ChatgptSession|null>(null);
   const [busy,setBusy] = useState<"load"|"sign-in"|"refresh"|"sign-out"|null>(saved?"load":null);
   const [error,setError] = useState("");
@@ -31,7 +31,7 @@ export function ChatgptAccount({providerId, saved}:{providerId:string;saved:bool
     signingIn.current=action==="sign-in";
     try {
       const result=await (action==="sign-in"?api.chatgptSignIn(providerId):action==="refresh"?api.chatgptRefresh(providerId):api.chatgptSignOut(providerId));
-      if(revision.current===current)setSession(result);
+      if(revision.current===current){setSession(result);if(action!=="refresh")onAccountChange?.();}
     } catch(error) {
       if(revision.current===current){
         const message=errorMessage(error);
@@ -56,7 +56,7 @@ export function ChatgptAccount({providerId, saved}:{providerId:string;saved:bool
       <dl>
         <dt>Account</dt><dd>{session?.email||(session?.signed_in?"Verified ChatGPT account":"Not signed in")}</dd>
         <dt>Session</dt><dd>{busy==="load"?"Checking…":session?.signed_in?(session.expired?"Expired — reconnect or renew":"Signed in"):"Not signed in"}</dd>
-        <dt>Plan permission</dt><dd>{session?.signed_in?(session.plan_enabled?"Granted — inference not verified":"Not granted"):("Not authorized")}</dd>
+        <dt>Plan permission</dt><dd>{session?.signed_in?(session.plan_enabled?"Granted":"Not granted"):("Not authorized")}</dd>
       </dl>
       <div className="chatgpt-account-actions">
         <button className="primary" disabled={!!busy} onClick={()=>void perform("sign-in")}><LogIn/>{session?.registered?"Reconnect with ChatGPT":"Continue with ChatGPT"}</button>
@@ -70,7 +70,7 @@ export function ChatgptAccount({providerId, saved}:{providerId:string;saved:bool
       {busy==="sign-out"&&<p role="status">Signing out and revoking the renewable session…</p>}
       {busy==="refresh"&&<p role="status">Checking session renewal…</p>}
     </>}
-    <p className="chatgpt-stage-note">Account sign-in is available in this version. Model selection and generation are not enabled yet. Signing in does not verify model access or available plan usage.</p>
+    <p className="chatgpt-stage-note">Load the account's model catalog below, select a model and save settings to use it in chat. Signing in alone does not verify inference or available plan usage. Tools and binary attachments are not supported by this connection yet; turn Tools off for text chat.</p>
     <p>Add a separate ChatGPT Plan connection for another account or workspace.</p>
     {info&&<p role="status">{info}</p>}
     {session?.warning&&<p role="status">{session.warning}</p>}

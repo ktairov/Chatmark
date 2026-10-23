@@ -27,8 +27,8 @@ it("requires saving the provider before opening an authorization session",async(
 it("signs in and distinguishes plan consent from verified inference",async()=>{
   await mount();await click("Continue with ChatGPT");
   expect(api.chatgptSignIn).toHaveBeenCalledWith("provider");
-  expect(host.textContent).toContain("person@example.com");expect(host.textContent).toContain("Granted — inference not verified");
-  expect(host.textContent).toContain("generation are not enabled yet");expect(host.querySelector('input[type="password"]')).toBeNull();
+  expect(host.textContent).toContain("person@example.com");expect(host.textContent).toContain("Granted");
+  expect(host.textContent).toContain("Signing in alone does not verify inference");expect(host.querySelector('input[type="password"]')).toBeNull();
 });
 it("retains identity-only sign-in without claiming plan access",async()=>{
   vi.mocked(api.chatgptSignIn).mockResolvedValue({...connected,plan_enabled:false});

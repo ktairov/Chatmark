@@ -66,3 +66,17 @@
 ## Решение по хранению
 
 Для первого этапа выбрано macOS Keychain: настройки подключения остаются в конфиге, access/refresh/ID tokens и регистрация — в защищённом хранилище ОС, а не в Markdown workspace. Для других ОС ещё нужен отдельный защищённый backend без plaintext fallback. Перед не-open-source или коммерческой дистрибуцией отдельно проверить продуктовые условия.
+# Model catalog and connection verification (2026-10-23)
+
+The ChatGPT Plan provider can fetch the signed-in account's current model catalog,
+preserving server order and using `display_name` for labels and `slug` for requests.
+Hidden models and manual model IDs are not offered. Selected models and their names
+are saved in ordinary provider settings; OAuth credentials remain in Keychain.
+
+`Test connection` makes one explicit, short Responses request with the preferred
+selected model. It consumes plan usage, sends no conversation history, and only
+reports success after `response.completed` and nonempty text. Signing in or loading
+the catalog alone never claims verified inference or remaining quota. Admission,
+scope, usage-limit, incomplete-response and interrupted-stream failures are shown
+without an API-key fallback. Tests use local mock servers, not real accounts.
+

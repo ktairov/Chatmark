@@ -4,6 +4,7 @@ use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 mod attachments;
 mod chatgpt_auth;
+mod chatgpt_inference;
 mod conversation_format;
 mod conversations;
 mod crypto;
@@ -93,6 +94,7 @@ pub fn run() {
             chatgpt_auth::chatgpt_cancel_sign_in,
             chatgpt_auth::chatgpt_refresh,
             chatgpt_auth::chatgpt_sign_out,
+            chatgpt_inference::chatgpt_test_connection,
             conversations::resolve_conversation_path,
             memory::commands::list_memory,
             memory::commands::update_memory,

@@ -103,7 +103,11 @@ pub(super) async fn lock(app: &AppHandle) -> Result<File, String> {
         .app_data_dir()
         .map_err(|_| "Chatmark application data is unavailable.")?
         .join("chatgpt-auth");
-    let file = lock_file(&directory)?;
+    lock_at(&directory).await
+}
+
+pub(super) async fn lock_at(directory: &Path) -> Result<File, String> {
+    let file = lock_file(directory)?;
     let started = std::time::Instant::now();
     loop {
         if file.try_lock().is_ok() {

@@ -27,6 +27,7 @@ export const api={
   chatgptCancelSignIn:(providerId:string)=>invoke<void>("chatgpt_cancel_sign_in",{providerId}),
   chatgptRefresh:(providerId:string)=>invoke<ChatgptSession>("chatgpt_refresh",{providerId}),
   chatgptSignOut:(providerId:string)=>invoke<ChatgptSession>("chatgpt_sign_out",{providerId}),
+  chatgptTestConnection:(providerId:string,model:string)=>invoke<{model:string;message:string}>("chatgpt_test_connection",{providerId,model}),
   resolveConversationPath:(workspaceRoot:string,path:string)=>invoke<ConversationMeta>("resolve_conversation_path",{workspaceRoot,path}),
   memory:(workspaceRoot:string)=>invoke<MemoryEntry[]>("list_memory",{workspaceRoot}),
   updateMemory:(workspaceRoot:string,entry:MemoryEntry)=>invoke<MemoryEntry>("update_memory",{workspaceRoot,input:{id:entry.id,expected_revision:entry.revision,title:entry.title,content:entry.content,tags:entry.tags,scope:entry.scope}}),

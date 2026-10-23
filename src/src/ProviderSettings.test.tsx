@@ -5,19 +5,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderSettings } from "./ProviderSettings";
 import { api } from "./api";
 import { settingsFixture } from "./test/fixtures";
-import type { SettingsInput } from "./model";
+import type { Provider, SettingsInput } from "./model";
 
-vi.mock("./api", () => ({ api: { previewProviderModels: vi.fn() } }));
+vi.mock("./api", () => ({ api: { previewProviderModels: vi.fn(),chatgptSession:vi.fn(),chatgptTestConnection:vi.fn(),chatgptSignOut:vi.fn() } }));
 
 let host: HTMLDivElement;
 let root: Root;
 let latest: SettingsInput;
 const initial = (): SettingsInput => ({ ...structuredClone(settingsFixture), providers: settingsFixture.providers.map(({ has_api_key: _hasKey, ...provider }) => ({ ...provider, api_key: "", remove_api_key: false })) });
 
-function Harness({value = initial()}: {value?: SettingsInput}) {
+function Harness({value = initial(),saved=settingsFixture.providers}: {value?: SettingsInput;saved?:Provider[]}) {
   const [draft, setDraft] = useState(() => value);
   latest = draft;
-  return <ProviderSettings draft={draft} saved={settingsFixture.providers} onChange={setDraft}/>;
+  return <ProviderSettings draft={draft} saved={saved} onChange={setDraft}/>;
 }
 
 async function click(selector: string) {
@@ -34,6 +34,22 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 describe("provider model selection", () => {
+  it("selects account models in server order and tests the preferred model without sending conversation content", async () => {
+    const provider={...settingsFixture.providers[0],id:"chatgpt-provider",name:"ChatGPT Plan",kind:"chatgpt" as const,models:[],model_names:{},default_model:null,local:false,base_url:"https://api.openai.com/v1"};
+    vi.mocked(api.chatgptSession).mockResolvedValue({registered:true,signed_in:true,plan_enabled:true,expired:false,email:"person@example.com",expires_at:null,earliest_refresh_at:null,can_refresh:false,warning:null});
+    vi.mocked(api.previewProviderModels).mockResolvedValue([{id:"z-model",name:"Friendly Z"},{id:"a-model",name:"Friendly A"}]);
+    vi.mocked(api.chatgptTestConnection).mockResolvedValue({model:"z-model",message:"Connection verified."});
+    await act(async()=>{root.unmount();root=createRoot(host);root.render(<Harness value={{...initial(),providers:[{...provider,api_key:"",remove_api_key:false}]}} saved={[provider]}/>)});
+    await click('[aria-label="Refresh models"]');
+    expect([...host.querySelectorAll(".provider-model-row strong")].map(node=>node.textContent)).toEqual(["Friendly Z","Friendly A"]);
+    await click('.provider-model-row input');
+    expect(latest.providers[0]).toMatchObject({models:["z-model"],model_names:{"z-model":"Friendly Z"},default_model:"z-model"});
+    expect(host.querySelector('[aria-label="Model ID"]')).toBeNull();
+    expect(host.textContent).toContain("no conversation content is sent");
+    await click('.chatgpt-connection-test button');
+    expect(api.chatgptTestConnection).toHaveBeenCalledWith("chatgpt-provider","z-model");
+    expect(host.textContent).toContain("Connection verified.");
+  });
   it("adds ChatGPT Plan without an API key or premature model selection", async () => {
     await click(".provider-heading button");
     const type=host.querySelector<HTMLSelectElement>(".provider-editor-body select")!;

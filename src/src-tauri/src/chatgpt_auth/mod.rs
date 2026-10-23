@@ -14,6 +14,8 @@ use tokio::{
     sync::watch,
 };
 use zeroize::Zeroize;
+use std::path::Path;
+use tauri::Manager;
 
 #[derive(Default)]
 pub(crate) struct AuthState(Mutex<HashMap<String, watch::Sender<bool>>>);
@@ -507,9 +509,14 @@ pub(crate) async fn chatgpt_refresh(
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
     let _lock = storage::lock(&app).await?;
-    let mut registration = load(provider_id.clone())
+    let registration = load(provider_id.clone())
         .await?
         .ok_or("Sign in with ChatGPT first.")?;
+    let registration = renew_registration(&provider_id, registration).await?;
+    Ok(view(Some(&registration)))
+}
+
+async fn renew_registration(provider_id: &str, mut registration: Registration) -> Result<Registration, String> {
     let tokens = registration
         .tokens
         .as_ref()
@@ -519,10 +526,10 @@ pub(crate) async fn chatgpt_refresh(
         .earliest_refresh_at
         .is_some_and(|earliest| earliest > now)
     {
-        return Ok(view(Some(&registration)));
+        return Ok(registration);
     }
     if tokens.expires_at > now + 120 {
-        return Ok(view(Some(&registration)));
+        return Ok(registration);
     }
     let refresh = tokens
         .refresh
@@ -553,9 +560,34 @@ pub(crate) async fn chatgpt_refresh(
     }
     let replacement = token_set(&value, Some(tokens))?;
     registration.tokens = Some(replacement);
-    let result = view(Some(&registration));
-    save(provider_id, registration).await?;
-    Ok(result)
+    save(provider_id.into(), registration.clone()).await?;
+    Ok(registration)
+}
+
+// Tokens never cross the IPC boundary. The lock covers loading and rotating
+// credentials so concurrent chat requests cannot reuse a consumed refresh token.
+pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    uuid::Uuid::parse_str(provider_id).map_err(|_| "Invalid ChatGPT provider ID.")?;
+    let _lock = storage::lock_at(directory).await?;
+    let registration = load(provider_id.into()).await?.ok_or("Sign in with ChatGPT first.")?;
+    if !view(Some(&registration)).plan_enabled {
+        return Err("ChatGPT plan permission was not granted. Reconnect and enable plan usage.".into());
+    }
+    let registration = renew_registration(provider_id, registration).await?;
+    let tokens = registration.tokens.as_ref().ok_or("Reconnect this ChatGPT account.")?;
+    if tokens.expires_at <= chrono::Utc::now().timestamp() {
+        return Err("ChatGPT session has expired. Reconnect or wait until renewal is permitted.".into());
+    }
+    if !view(Some(&registration)).plan_enabled {
+        return Err("ChatGPT plan permission is no longer granted. Reconnect the account.".into());
+    }
+    Ok(zeroize::Zeroizing::new(tokens.access.clone()))
+}
+
+pub(crate) async fn access_for_app(app: &AppHandle, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    check_provider(app, provider_id)?;
+    let directory = app.path().app_data_dir().map_err(|_| "Chatmark application data is unavailable.")?.join("chatgpt-auth");
+    access_token(&directory, provider_id).await
 }
 
 #[tauri::command]

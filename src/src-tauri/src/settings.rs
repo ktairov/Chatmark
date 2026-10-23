@@ -515,7 +515,7 @@ pub(crate) fn save_settings(
         .map(|value| {
             let id = value.id.unwrap_or_else(|| Uuid::new_v4().to_string());
             let chatgpt = matches!(value.kind, ProviderKind::Chatgpt);
-            let selected_models = if chatgpt {vec![]} else {value.models};
+            let selected_models = value.models;
             let model_names = value
                 .model_names
                 .into_iter()
@@ -547,7 +547,7 @@ pub(crate) fn save_settings(
                     .into_iter()
                     .filter(|(_, limit)| *limit > 0)
                     .collect(),
-                default_model: if chatgpt {None} else {value.default_model},
+                default_model: value.default_model,
                 headers: if chatgpt {BTreeMap::new()} else {value.headers},
                 timeout_seconds: value.timeout_seconds.max(1),
                 thinking_modes: value.thinking_modes,
