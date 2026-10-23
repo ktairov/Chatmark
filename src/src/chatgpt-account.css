@@ -14,5 +14,7 @@
 .chatgpt-account dd { margin: 0; overflow-wrap: anywhere; }
 .chatgpt-account-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chatgpt-account-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.chatgpt-account-actions button.icon { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; gap: 0; }
+.chatgpt-account-actions button.icon svg { display: block; margin: 0; }
 .chatgpt-account-actions svg { width: 14px; height: 14px; flex-shrink: 0; }
 .chatgpt-stage-note { border-top: 1px solid var(--line); padding-top: 14px; }
