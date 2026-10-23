@@ -694,6 +694,85 @@ mod tests {
             json!({"model":"account-model","instructions":"Application instructions","store":false,"stream":true,"input":[{"role":"developer","content":"Recovery instruction"},{"role":"user","content":"First"},{"role":"assistant","content":"Answer"},{"role":"user","content":"Next"}]})
         );
     }
+
+    #[tokio::test]
+    async fn scheduled_report_and_monitor_use_native_tools_and_save_real_outcomes() {
+        use crate::{
+            conversations::{create_conversation, load_from_root, save_loaded, NewConversation},
+            crypto::UnlockedChats,
+            state::WorkspaceState,
+        };
+        use tauri::Manager;
+        for (mode, failed) in [("report", false), ("monitor", false), ("report", true)] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            crate::conversations::ensure_layout(root).unwrap();
+            let app = tauri::test::mock_app();
+            app.manage(WorkspaceState::new(root.into()));
+            app.manage(UnlockedChats::default());
+            let mut chat = create_conversation(
+                NewConversation {
+                    title: Some("Scheduled OAuth report".into()),
+                    parent_conversation_id: None,
+                    forked_from_message_id: None,
+                    default_provider: Some("mock".into()),
+                    default_model: Some("mock-model".into()),
+                    system_prompt: None,
+                    folder: String::new(),
+                    tags: vec![],
+                },
+                app.state(),
+            )
+            .unwrap();
+            let task:crate::tasks::ScheduledTask=serde_json::from_value(json!({"id":"native-task","name":"Report","conversation_id":chat.meta.id,"prompt":"Check the computer clock","provider_id":"mock","model":"mock-model","thinking_mode":"auto","files_enabled":true,"web_enabled":false,"include_last_result":false,"result_mode":mode,"enabled":true,"schedule":{"frequency":"daily","time":"09:00","days":[]}})).unwrap();
+            chat.messages.push(serde_json::from_value(json!({"id":"task-native-task-run-user","role":"user","content":task.prompt,"created_at":"2026-10-23T00:00:00Z"})).unwrap());
+            save_loaded(root, &chat, &UnlockedChats::default()).unwrap();
+            let last = if failed {
+                format!(
+                    "{}{}",
+                    event(json!({"type":"response.output_text.delta","delta":"Partial report."})),
+                    event(
+                        json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"Limit reached"}}})
+                    )
+                )
+            } else {
+                response("The clock was checked.", vec![])
+            };
+            let (url, requests, worker) = server(vec![
+                response("", vec![call("clock", "get_current_datetime", json!({}))]),
+                last,
+            ]);
+            let mut execution = ExecutionContext::headless(root.into(), root.into());
+            execution.chatgpt_test_transport = Some((url, "mock-token".into()));
+            let (_sender, stop) = tokio::sync::watch::channel(false);
+            let result = crate::providers::generate_scheduled_reply(
+                root,
+                chat.clone(),
+                &task,
+                "run",
+                &connection(),
+                "",
+                &execution,
+                stop,
+            )
+            .await;
+            worker.join().unwrap();
+            assert_eq!(requests.lock().unwrap().len(), 2);
+            assert_eq!(result.is_err(), failed);
+            let saved = load_from_root(root, &chat.meta.id).unwrap();
+            let answer = saved.messages.last().unwrap();
+            assert_eq!(
+                answer.content,
+                if failed {
+                    "Partial report."
+                } else {
+                    "The clock was checked."
+                }
+            );
+            assert_eq!(answer.interrupted, failed);
+            assert_eq!(answer.error.is_some(), failed);
+        }
+    }
     #[test]
     fn rejects_unsupported_options_instead_of_silently_dropping_context() {
         assert!(request_body(&ChatRequest::from_user("Hello"), "model", "high").is_err());

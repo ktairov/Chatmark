@@ -266,6 +266,12 @@ struct LaunchPaths {
     resources: PathBuf,
     cache: PathBuf,
 }
+impl LaunchPaths {
+    fn auth_folder(&self) -> Result<PathBuf,String> {
+        self.config.canonicalize().map_err(|error|format!("Cannot locate application settings for ChatGPT credentials: {error}"))?
+            .parent().map(Path::to_path_buf).ok_or_else(||"Application settings have no parent folder.".into())
+    }
+}
 fn launch_paths(app: &AppHandle) -> Result<LaunchPaths, String> {
     Ok(LaunchPaths {
         exe: std::env::current_exe().map_err(|e| e.to_string())?,
@@ -682,7 +688,9 @@ async fn execute(
         chat.messages.push(message);chat.meta.updated_at=Utc::now().to_rfc3339();if task.result_mode != "monitor" {save_loaded(root,&chat,&UnlockedChats::default())?;}
     let progress=ProgressRecorder::new(root,id,&run.id)?;
     let events=progress.clone();
-    let execution=ExecutionContext::headless_with_events(p.resources.clone(),p.cache.clone(),move |event,payload|events.event(event,payload));let(tx,rx)=tokio::sync::watch::channel(false);
+    let mut execution=ExecutionContext::headless_with_events(p.resources.clone(),p.cache.clone(),move |event,payload|events.event(event,payload));
+    if matches!(connection.kind,settings::ProviderKind::Chatgpt) {execution.chatgpt_auth_folder=Some(p.auth_folder()?);}
+    let(tx,rx)=tokio::sync::watch::channel(false);
     let future=crate::providers::generate_scheduled_reply(root,chat,&task,&run.id,&connection,&key,&execution,rx);tokio::pin!(future);
     let stopped=async {loop {if stop_requested(root,id,&run.id)? {return Ok::<(),String>(());}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};tokio::pin!(stopped);
     let output=tokio::select! {
@@ -795,6 +803,15 @@ pub(crate) fn cli(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chatgpt_task_credentials_are_resolved_beside_application_settings() {
+        let directory=tempfile::tempdir().unwrap();
+        let config=directory.path().join("user-settings/settings.json");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();fs::write(&config,"{}").unwrap();
+        let paths=LaunchPaths {exe:"/tmp/chatmark".into(),config:config.clone(),resources:directory.path().join("resources"),cache:directory.path().join("cache")};
+        assert_eq!(paths.auth_folder().unwrap(),config.canonicalize().unwrap().parent().unwrap());
+        assert!(!paths.auth_folder().unwrap().join("auth.json").exists());
+    }
     use crate::conversations::{
         create_conversation, ensure_layout, save_conversation, NewConversation,
     };
@@ -1100,6 +1117,17 @@ mod tests {
         };
         write_task(root, &task).unwrap();
         (app, task)
+    }
+    #[tokio::test]
+    async fn chatgpt_task_without_local_credentials_fails_without_keychain_or_network() {
+        let directory=tempfile::tempdir().unwrap();let root=directory.path().join("workspace");
+        let (_app,mut task)=fixture(&root);task.provider_id=uuid::Uuid::new_v4().to_string();write_task(&root,&task).unwrap();
+        let config=directory.path().join("settings.json");
+        fs::write(&config,serde_json::json!({"workspace_root":root,"providers":[{"id":task.provider_id,"name":"ChatGPT Plan","kind":"chatgpt","base_url":"https://api.openai.com/v1","timeout_seconds":1}]}).to_string()).unwrap();
+        let paths=LaunchPaths {exe:"/tmp/chatmark".into(),config,resources:directory.path().join("runtime"),cache:directory.path().join("cache")};
+        let run=execute(&root,&task.id,false,&paths).await.unwrap();
+        assert_eq!(run.status,"failed");assert!(run.error.unwrap().contains("account settings"));
+        assert!(!directory.path().join("auth.json").exists());assert!(!root.join("auth.json").exists());
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn simultaneous_tasks_in_different_chats_finish_without_scan_races() {

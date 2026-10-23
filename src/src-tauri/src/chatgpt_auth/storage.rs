@@ -263,6 +263,13 @@ pub(super) fn load(directory: &Path, id: &str) -> Result<Option<Registration>, S
     load_from(directory, id, &Keychain)
 }
 
+// Inference, including unattended tasks, must never prompt for Keychain access.
+// Legacy migration is an explicit foreground account-settings operation.
+pub(super) fn load_local(directory: &Path, id: &str) -> Result<Option<Registration>, String> {
+    uuid::Uuid::parse_str(id).map_err(|_| "Invalid ChatGPT provider ID.")?;
+    Ok(read_auth(directory)?.registrations.remove(id))
+}
+
 pub(super) fn save(directory: &Path, id: &str, registration: &Registration) -> Result<(), String> {
     uuid::Uuid::parse_str(id).map_err(|_| "Invalid ChatGPT provider ID.")?;
     let mut auth = read_auth(directory)?;
@@ -423,6 +430,16 @@ mod tests {
                 earliest_refresh_at: None,
             }),
         }
+    }
+
+    #[test]
+    fn inference_reads_only_local_credentials_without_attempting_migration() {
+        let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();
+        assert!(load_local(directory.path(),&id).unwrap().is_none());
+        assert!(!directory.path().join("auth.json").exists());
+        save(directory.path(),&id,&registration()).unwrap();
+        assert_eq!(load_local(directory.path(),&id).unwrap().unwrap().tokens.unwrap().access,"test-access");
+        assert!(load_local(directory.path(),&uuid::Uuid::new_v4().to_string()).unwrap().is_none());
     }
 
     #[test]

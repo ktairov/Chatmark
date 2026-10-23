@@ -1,6 +1,6 @@
 # План интеграции ChatGPT OAuth
 
-Обновлено: 2026-10-23. Реализованы OAuth-вход, каталог моделей аккаунта, явная проверка подключения и потоковый текстовый чат на macOS. Реальный запрос конкретного аккаунта требует ручной проверки. Tools, бинарные вложения и scheduled tasks для ChatGPT Plan пока не включены. Основа: [предыдущее исследование](oauth-research.md) и официальная документация OpenAI, указанная ниже. Реализация не зависит от токенов OpenCode или недокументированных endpoints ChatGPT.
+Обновлено: 2026-10-23. Реализованы OAuth-вход, каталог моделей аккаунта, явная проверка подключения, потоковый текстовый чат, локальные Tools и scheduled tasks на macOS. Tools и фоновые задачи проверены мок-тестами; доступность для конкретного аккаунта требует ручной проверки. Бинарные вложения пока не поддерживаются. Основа: [предыдущее исследование](oauth-research.md) и официальная документация OpenAI, указанная ниже. Реализация не зависит от токенов OpenCode или недокументированных endpoints ChatGPT.
 
 ## Реализовано: первый этап
 
@@ -26,14 +26,49 @@
 
 1. После входа нажать **Load catalog** или Refresh models. Выбрать нужные модели; предпочтительная модель используется для проверки подключения.
 2. Нажать **Test connection**: это один короткий запрос за счёт лимита плана, без истории разговоров. Успех относится только к этому запросу и выбранной модели.
-3. **Save settings**. В обычном чате выбрать модель подключения **ChatGPT Plan**, выключить Tools и оставить Thinking: Auto.
+3. **Save settings**. В обычном чате выбрать модель подключения **ChatGPT Plan**, при необходимости включить Tools и оставить Thinking: Auto.
 4. Отправить короткий текст, затем второй вопрос по первому ответу. Проверить потоковый вывод, Stop и сохранение частичного ответа. При ошибке лимита не должно быть платного API-key fallback.
 
 ### Текстовая генерация
 
-Используется публичный `POST /v1/responses`, `store:false`, `stream:true`, полный текстовый контекст в `input[]`, `instructions` и роли `developer` вместо явных system-items. Не отправляются неподдерживаемые sampling-параметры, max-output-параметры, инструменты или previous response ID. Успех требует `response.completed` и непустого ответа. `response.failed`, `response.incomplete` и EOF до завершения сохраняют частичный текст с ошибкой, Stop — с отметкой прерывания. Временные сбои допускают максимум два автоматических повтора с продолжением частичного текста; ошибки разрешений и лимита плана не повторяются. Служебная tool-разметка допускает один корректирующий повтор, но никогда не исполняется.
+Используется публичный `POST /v1/responses`, `store:false`, `stream:true`, полный текстовый контекст в `input[]`, `instructions` и роли `developer` вместо явных system-items. Не отправляются неподдерживаемые sampling-параметры, max-output-параметры или previous response ID. Итоговый успех требует `response.completed` и непустого ответа. Промежуточный завершённый ответ может содержать только native function calls. `response.failed`, `response.incomplete` и EOF до завершения сохраняют частичный текст с ошибкой, Stop — с отметкой прерывания. Временные сбои допускают максимум два автоматических повтора с продолжением частичного текста; ошибки разрешений и лимита плана не повторяются. Служебная tool-разметка допускает один корректирующий повтор, но никогда не исполняется.
 
-Существующие desktop Continue/Compact используют общий текстовый транспорт, но отдельная проверка реальным аккаунтом ещё нужна. Для Tools, бинарных вложений, дополнительных режимов Thinking и фонового CLI пока возвращается явная ошибка до отправки запроса.
+Desktop Generate/Continue/Compact и scheduled tasks используют один транспорт; проверка Tools и фонового запуска реальным аккаунтом ещё нужна. Для бинарных вложений и дополнительных режимов Thinking возвращается явная ошибка до отправки запроса.
+
+### Local tools and scheduled execution
+
+Local function definitions are sent inside the `chatmark` namespace, with JSON schemas
+and `strict:false`. This is client-side tool calling, not hosted web search, hosted
+Python, or hosted MCP. Existing workspace permissions, skill/resource access,
+memory scope, tool progress, Stop, result-size limits and the 25-call budget apply.
+Only finalized native calls from a successfully completed response may execute.
+Unknown namespaces, unoffered tools, malformed arguments and duplicate call IDs are
+rejected before executing the batch. Protocol text is never interpreted as a call.
+
+Each next request replays completed output items, including encrypted reasoning,
+and `function_call_output` items matched by `call_id`, alongside the full original
+input. Tool-only responses continue automatically. Exhausting the common budget
+requests a final answer with tools removed. Recovery cannot repeat a completed
+mutation. Encrypted reasoning is held only for the current generation and is not
+saved as readable conversation content. This follows the documented
+[plan tool restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+and [function-calling protocol](https://developers.openai.com/api/docs/guides/function-calling).
+
+Tasks offer configured ChatGPT Plan models, Auto Thinking, Skills and Tools. The
+headless runner locates `auth.json` beside its canonical application settings file,
+not in the workspace or runtime cache. Requests read only local credentials and
+refresh them under the shared cross-process lock; unattended execution never
+attempts legacy Keychain migration or launches a login browser. A missing/expired
+session produces a task error with instructions to reconnect in account settings.
+Report/monitor modes, clean run context, queuing, partial checkpoints, progress and
+Stop use the existing task lifecycle; there is no API-key fallback.
+
+Manual verification: enable Tools and ask for the current date plus a workspace
+file listing; verify actual tool rows and the final answer. Then create a one-minute
+task with that model and Tools enabled, test Run now and a scheduled launch with
+the GUI closed, and inspect its saved result/progress. Finally test Stop and a
+missing session. These requests consume plan usage; mock tests do not verify account
+eligibility, quota or model-specific tool support.
 
 ## Цель и границы
 
@@ -82,8 +117,8 @@
 
 ### One-time Keychain migration
 
-Quit the old Chatmark build before opening the new one. On first access to a saved
-provider, its legacy record is read from `com.chatmark.desktop.chatgpt-oauth` and
+Quit the old Chatmark build before opening the new one. On the first foreground
+account-settings check, its legacy record is read from `com.chatmark.desktop.chatgpt-oauth` and
 copied together with the original host identity. The new file is synchronized and
 read back successfully before copied Keychain entries are deleted. This one-time
 operation can still show macOS permission prompts. New credentials are never

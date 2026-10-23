@@ -587,7 +587,8 @@ pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<
 
 async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     let _lock = storage::lock_at(directory).await?;
-    let registration = load(directory, provider_id.into()).await?.ok_or("Sign in with ChatGPT first.")?;
+    let folder=directory.to_path_buf();let id=provider_id.to_owned();
+    let registration = tokio::task::spawn_blocking(move || storage::load_local(&folder,&id)).await.map_err(|_|"Cannot read ChatGPT credentials.")??.ok_or("Open ChatGPT Plan account settings and sign in or finish credential migration before running chats or tasks.")?;
     if !view(Some(&registration)).plan_enabled {
         return Err("ChatGPT plan permission was not granted. Reconnect and enable plan usage.".into());
     }
