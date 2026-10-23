@@ -1,5 +1,6 @@
 use super::checkpoint::StreamCheckpoint;
 use super::retry;
+use super::tool_markup::leaked_tool_markup;
 use super::request::prepare_tool_request;
 use super::tool_session::{
     execute_tool_round, finish_from_tool_results, malformed_provider_tool_call,
@@ -71,6 +72,109 @@ mod tests {
     }
     async fn run(connection: &ProviderConnection, execution: &ExecutionContext, stop: watch::Receiver<bool>, tools: Option<ToolAccess<'_>>) -> Result<CompletionResult, String> {
         stream_completion(connection, &conversation(), ChatRequest::new(vec![ChatMessage::user("Complete the task")]), "mock-model", StreamEnvironment { execution, event_id:"chat", message_id:"reply", stop, tools }, None).await
+    }
+    const LEAKED_DSML: &str = "Let me read the sources.\n<|DSML|tool_calls><|DSML|invoke name=\"read_web_page\"><|DSML|parameter name=\"url\">https://example.com/news</|DSML|parameter></|DSML|invoke></|DSML|tool_calls>";
+
+    #[tokio::test]
+    async fn corrects_leaked_markup_even_when_split_across_stream_chunks() {
+        let first = format!("{}{}", sse(json!({"content":"Let me read the sources.\n<｜DS"}), false), sse(json!({"content":"ML｜tool_calls><｜DSML｜invoke name=\"read_web_page\">"}), true));
+        let (connection, requests, worker) = server(vec![(200, first), (200, sse(json!({"content":"Here is the verified report."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap();
+        worker.join().unwrap();
+        assert!(result.failure.is_none());
+        assert!(result.content.contains("verified report"));
+        assert!(!result.content.contains("DSML"));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1]["messages"].to_string().contains("only format-correction retry"));
+        assert!(requests[1]["messages"].to_string().contains("Tools are unavailable"));
+    }
+
+    #[tokio::test]
+    async fn preserves_partial_text_and_fails_after_one_markup_correction() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":LEAKED_DSML}), true)), (200, sse(json!({"content":"<|DSML|tool_calls>"}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap();
+        worker.join().unwrap();
+        assert!(result.interrupted);
+        assert!(result.failure.unwrap().contains("after one correction"));
+        assert_eq!(result.content, "Let me read the sources.\n");
+        assert_eq!(requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn accepts_a_real_tool_call_after_markup_without_executing_the_markup() {
+        let call = json!({"tool_calls":[{"index":0,"id":"clock","type":"function","function":{"name":"get_current_datetime","arguments":"{}"}}]});
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":LEAKED_DSML}), true)), (200, sse(call, true)), (200, sse(json!({"content":"The current date was checked."}), true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let activities = Arc::new(Mutex::new(vec![]));let captured = activities.clone();
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |name, payload| {
+            if name == "tool-activity" { captured.lock().unwrap().push(payload); }
+        });
+        let (_sender, stop) = watch::channel(false);
+        let access = ToolAccess { root: directory.path(), brave_key:"", files_enabled:true, web_enabled:false };
+        let result = run(&connection, &execution, stop, Some(access)).await.unwrap();
+        worker.join().unwrap();
+        assert!(result.failure.is_none());
+        assert!(result.content.contains("date was checked"));
+        assert!(!result.content.contains("DSML"));
+        let activities = activities.lock().unwrap();
+        assert!(activities.iter().any(|event| event["name"] == "get_current_datetime" && event["status"] == "completed"));
+        assert!(!activities.iter().any(|event| event["name"] == "read_web_page"));
+        assert_eq!(requests.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn does_not_accept_another_promise_as_a_corrected_final_answer() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":LEAKED_DSML}), true)), (200, sse(json!({"content":"Let me read those pages."}), true))]);
+        let directory = tempfile::tempdir().unwrap();let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap();worker.join().unwrap();
+        assert!(result.failure.is_some());assert!(result.interrupted);
+        assert_eq!(requests.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn format_correction_does_not_repeat_a_completed_file_write() {
+        let write = json!({"tool_calls":[{"index":0,"id":"write","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"outputs/note.txt\",\"content\":\"Saved once\"}"}}]});
+        let (connection, requests, worker) = server(vec![(200, sse(write.clone(), true)), (200, sse(json!({"content":LEAKED_DSML}), true)), (200, sse(write, true))]);
+        let directory = tempfile::tempdir().unwrap();let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let access = ToolAccess { root:directory.path(), brave_key:"", files_enabled:true, web_enabled:false };
+        let result = run(&connection, &execution, stop, Some(access)).await.unwrap();worker.join().unwrap();
+        assert!(result.failure.unwrap().contains("already completed"));
+        assert_eq!(std::fs::read_to_string(directory.path().join(".chatmark/outputs/note.txt")).unwrap(), "Saved once");
+        let requests = requests.lock().unwrap();assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2]["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "tool").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_protocol_examples_inside_code() {
+        let answer = "Example syntax:\n```xml\n<|DSML|tool_calls>\n```";
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":answer}), true))]);
+        let directory = tempfile::tempdir().unwrap();let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, None).await.unwrap();worker.join().unwrap();
+        assert!(result.failure.is_none());assert_eq!(result.content, answer);
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stop_prevents_the_format_correction_request() {
+        let (connection, requests, worker) = server(vec![(200, sse(json!({"content":LEAKED_DSML}), true))]);
+        let directory = tempfile::tempdir().unwrap();let (sender, stop) = watch::channel(false);
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |_, event| {
+            if event["kind"] == "status" && event["delta"] == "Correcting tool-call format · 1/1" {let _ = sender.send(true);}
+        });
+        let result = run(&connection, &execution, stop, None).await.unwrap();worker.join().unwrap();
+        assert!(result.interrupted);assert!(result.failure.is_none());
+        assert!(!result.content.contains("DSML"));
+        assert_eq!(requests.lock().unwrap().len(), 1);
     }
     fn compact_source() -> Conversation {
         let mut source = conversation();
@@ -301,6 +405,7 @@ pub(super) async fn stream_completion(
     let mut final_answer_only = false;
     let mut recovery_attempts = 0;
     let mut recovered = false;
+    let mut markup_retry_used = false;
     // Allow single-call rounds, a plan retry for each, recovery, and the final answer.
     for _ in 0..((MAX_TOOL_CALLS * 2 + 4) * (retry::MAX_RETRIES + 1)) {
         if *stop.borrow() { break; }
@@ -500,6 +605,36 @@ pub(super) async fn stream_completion(
                 );
             }
         }
+        if let Some(start) = leaked_tool_markup(&content[round_content_start..]) {
+            // Keep useful partial prose but remove non-executed protocol from
+            // the live preview and checkpoint. A retry or explicit failure is
+            // mandatory: stripping markup alone must never count as success.
+            content.truncate(round_content_start + start);
+            if let Some(value) = checkpoint.as_mut() {
+                value.save(&content, &reasoning, true)?;
+            }
+            execution.emit("generation-chunk", GenerationChunk {
+                conversation_id: event_id.into(), kind: "content-reset".into(), delta: content.clone(),
+            });
+            if *stop.borrow() || stream_failure.is_some() { break; }
+            if markup_retry_used {
+                stream_failure = Some("The model returned tool-call markup instead of a valid tool call or final answer after one correction. The partial response was saved; the requested tool calls were not executed.".into());
+                break;
+            }
+            markup_retry_used = true;
+            recovered = true;
+            let action = if tool_access.is_some() && !final_answer_only {
+                "Use the native structured tool-calling API with one of the offered tools if more evidence is needed. Otherwise provide the final answer from the results already available."
+            } else {
+                "Tools are unavailable for the rest of this response. Provide the final answer using only the results already available, and state any limitations."
+            };
+            let existing_system = request.system.take().unwrap_or_default();
+            request.system = Some(format!("{existing_system}\n\nYour previous output contained leaked tool protocol markup, not executable tool calls. Those markup calls were NOT executed. Do not output DSML, XML tool-call tags, or another promise to use tools. {action} Do not repeat the partial prose already shown. This is the only format-correction retry."));
+            execution.emit("generation-chunk", GenerationChunk {
+                conversation_id: event_id.into(), kind: "status".into(), delta: "Correcting tool-call format · 1/1".into(),
+            });
+            continue;
+        }
         if stream_failure
             .as_deref()
             .is_some_and(malformed_provider_tool_call)
@@ -531,6 +666,11 @@ pub(super) async fn stream_completion(
             );
         }
         if calls.is_empty() {
+            if markup_retry_used && (content[round_content_start..].trim().is_empty()
+                || unfinished_tool_plan(&content[round_content_start..])) {
+                stream_failure = Some("The model did not return a valid tool call or final answer after the format correction. The partial response was saved.".into());
+                break;
+            }
             if final_answer_only && content[round_content_start..].trim().is_empty() {
                 stream_failure = Some("The model could not answer from the available tool results after tool use ended.".into());
                 break;

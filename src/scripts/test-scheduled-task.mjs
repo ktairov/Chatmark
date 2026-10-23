@@ -12,6 +12,8 @@ const exec = promisify(execFile);
 const testToolBudget = process.argv.includes("--tool-budget");
 const testMonitor = process.argv.includes("--monitor");
 const testStop = process.argv.includes("--stop");
+const testMarkupFailure = process.argv.includes("--tool-markup-failure");
+const testMarkup = testMarkupFailure || process.argv.includes("--tool-markup");
 const binary = path.resolve(process.argv.slice(2).find(value=>!value.startsWith("--")) || "src-tauri/target/release/bundle/macos/Chatmark.app/Contents/MacOS/chatmark");
 const prompt = testToolBudget ? "Create 30 numbered text files in outputs and summarize the completed files." : "Say hello";
 const directory = await mkdtemp(path.join(tmpdir(), "chatmark-task-smoke-"));
@@ -27,6 +29,16 @@ const server = createServer(async (request, response) => {
   assert(system.includes("Timezone:"));
   assert(system.includes("UTC offset:"));
   requests++;
+  if(testMarkup){
+    assert(requests<=2,"Tool markup must allow only one corrective request");
+    if(requests===2)assert(system.includes("only format-correction retry"));
+    if(requests===1||testMarkupFailure){
+      const content="Hello from the bundled CLI.\n<|DSML|tool_calls><|DSML|invoke name=\"read_web_page\"><|DSML|parameter name=\"url\">https://example.com/news</|DSML|parameter></|DSML|invoke></|DSML|tool_calls>";
+      response.writeHead(200,{"Content-Type":"text/event-stream"});
+      response.end(`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{content},finish_reason:null}]})}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+  }
   if(testStop){
     response.writeHead(200,{"Content-Type":"text/event-stream"});
     response.write(`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{role:"assistant",content:"Hello from the bundled CLI."},finish_reason:null}]})}\n\n`);
@@ -73,7 +85,12 @@ try {
   const config = path.join(directory,"settings.json");
   await writeFile(config,JSON.stringify({workspace_root:root,providers:[{id:"mock",name:"Mock",kind:"openai_compatible",base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:"test-key",local:true}]}));
   const args = ["run-task","--workspace",root,"--task",id,"--config",config,"--scheduled"];
-  const attempt=exec(binary,args,{timeout:20000});
+  const executeTask=arguments_=>exec(binary,arguments_,{timeout:20000}).catch(error=>{
+    if(!testMarkupFailure)throw error;
+    assert.equal(error.code,1,"A failed scheduled run must exit with status 1");
+    return error;
+  });
+  const attempt=executeTask(args);
   if(testStop){
     const deadline=Date.now()+10000;let signalled=false;
     while(Date.now()<deadline){
@@ -87,7 +104,8 @@ try {
     assert(signalled,"Streaming progress should be visible before stopping");
   }
   const first = JSON.parse((await attempt).stdout);
-  assert.equal(first.status,testStop?"stopped":"completed");
+  assert.equal(first.status,testMarkupFailure?"failed":testStop?"stopped":"completed");
+  if(testMarkupFailure)assert(first.error.includes("after one correction"));
   if(testMonitor){
     const file=(await readdir(root)).find(file=>file.endsWith(".md"));
     const before=await readFile(path.join(root,file),"utf8");
@@ -98,15 +116,23 @@ try {
     assert.equal(withoutRuns(after),withoutRuns(before));
     assert.equal(after.match(/<!-- chatmark:task-run /g)?.length,2);
   }
-  const repeated = JSON.parse((await exec(binary,args,{timeout:20000})).stdout);
+  const repeated = JSON.parse((await executeTask(args)).stdout);
   assert.equal(repeated.id,first.id);
-  assert.equal(requests,testToolBudget||testMonitor?2:1);
+  assert.equal(requests,testToolBudget||testMonitor||testMarkup?2:1);
   if(testToolBudget)assert.equal((await readdir(path.join(root,".chatmark/outputs"))).length,25);
   const files = (await readdir(root)).filter(file=>file.endsWith(".md"));
   assert.equal(files.length,1);
   const markdown = await readFile(path.join(root,files[0]),"utf8");
   assert.equal(markdown.match(/<!-- chatmark:message /g)?.length,2);
   assert(markdown.includes("Hello from the bundled CLI."));
+  if(testMarkup){
+    assert(!markdown.includes("DSML"),"Tool protocol must not remain in the saved response");
+    if(testMarkupFailure){
+      assert(markdown.includes("after one correction"));
+      assert(markdown.includes('"interrupted":true'));
+      assert(markdown.includes('"status":"failed"'));
+    }
+  }
   assert(markdown.includes("Scheduled task: CLI example"));
   assert.equal(markdown.match(/<!-- chatmark:task-run /g)?.length,testMonitor?2:1);
   assert(markdown.includes('"task_id":'));
@@ -115,6 +141,7 @@ try {
   await assert.rejects(readFile(path.join(taskDirectory,"task.json")));
   if(testMonitor)console.log("Monitoring test passed: no duplicate messages, one additional run marker, temporary state cleaned.");
   if(testStop)console.log("Stop test passed: stalled stream cancelled promptly, partial output saved, no duplicate provider request.");
+  if(testMarkup)console.log(testMarkupFailure?"Tool markup failure test passed: one correction, partial response and error persisted, run marked failed, duplicate launch prevented.":"Tool markup recovery test passed: one correction, final response saved without protocol markup.");
   console.log(testToolBudget?"Bundled CLI tool-budget test passed: 30 requested calls, 25 executions, 5 limit responses, and a completed final answer.":"Bundled CLI smoke test passed: persisted response, no duplicate calendar run, no GUI or LaunchAgent.");
 } finally {
   await new Promise(resolve=>server.close(resolve));

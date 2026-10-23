@@ -4,6 +4,7 @@ mod request;
 mod stream;
 mod retry;
 mod tool_session;
+mod tool_markup;
 
 use checkpoint::{save_completion, save_failure, StreamCheckpoint};
 use request::chat_request;

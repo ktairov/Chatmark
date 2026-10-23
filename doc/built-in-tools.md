@@ -83,4 +83,8 @@ Each answer allows at most 25 tool executions in total. There is no separate bat
 
 A persistent animated activity indicator remains below the active reply while tools execute and while the model waits for or generates its next response. It identifies page/file reading and other tool activity, remains visible after tool checkmarks appear, and disappears when generation completes, stops or fails. The same indicator is used for continuation and live scheduled-task results; it represents ongoing work, not a measured completion percentage.
 
+If a model leaks DSML or XML tool-call protocol into its visible response instead of native structured calls, the generation pipeline detects it, removes the non-executed protocol from the preview and checkpoint, and makes at most one format-correction retry per response. The retry retains the existing tool results and permission/budget restrictions. Raw protocol is never executed as a tool call. If correction fails, any useful partial prose is retained with an explicit error; a scheduled run is marked failed, not completed. Markdown fenced and inline code examples are excluded from detection. This is a conservative marker check, not a general parser for every model-specific protocol.
+
+Bundled CLI regressions can be checked with `node scripts/test-scheduled-task.mjs --tool-markup` and `--tool-markup-failure` from `src/`. They use a temporary workspace and local mock provider, without installing a scheduler or calling real services.
+
 Follow-ups: provider capability checks, manual search for models without tool calling, and optional external MCP interoperability. General workspace writes and scheduling are intentionally not included.
