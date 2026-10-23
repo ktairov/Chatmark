@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { runningBuildTargets } from "./build-preflight.mjs";
 
 test("detects only exact build executables, including paths with spaces", () => {
