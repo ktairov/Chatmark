@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Plus, RefreshCw, Search, Settings2, Trash2, X } from "lucide-react";
 import { api } from "./api";
 import { errorMessage, type Provider, type ProviderInput, type ProviderKind, type ProviderModelOption, type SettingsInput } from "./model";
@@ -44,6 +44,8 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
   const [catalogs, setCatalogs] = useState<Record<string, ProviderModelOption[]>>({});
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const catalogScroll = useRef<number|null>(null);
   const [manualModel, setManualModel] = useState("");
   const [accountRevision, setAccountRevision] = useState(0);
   const [testing, setTesting] = useState(false);
@@ -56,6 +58,11 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
   const backgroundCatalog = selected && savedProvider && selected.kind === savedProvider.kind && selected.base_url === savedProvider.base_url && !selected.api_key && !selected.remove_api_key && JSON.stringify(selected.headers) === JSON.stringify(savedProvider.headers)
     ? availableModels[selected.id || ""]?.map(id => ({id, name:id})) : undefined;
   const catalog = selected ? catalogs[selected.id || ""] || backgroundCatalog : undefined;
+  useLayoutEffect(()=>{
+    // Catalog rows must not move the controls above them via native scroll anchoring.
+    if(detailsRef.current&&catalogScroll.current!==null)detailsRef.current.scrollTop=catalogScroll.current;
+    catalogScroll.current=null;
+  },[loading,catalog,loadError]);
   const models = useMemo(() => {
     if (!selected) return [];
     const entries = modelEntries(selected, catalog);
@@ -137,6 +144,7 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
 
   async function loadModels() {
     if (!selected) return;
+    catalogScroll.current=detailsRef.current?.scrollTop??null;
     setLoading(true); setLoadError("");
     const revision=testRevision.current;
     try {
@@ -156,7 +164,11 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
         }
       }
     } catch (error) { if(revision===testRevision.current)setLoadError(errorMessage(error)); }
-    finally { setLoading(false); }
+    finally {
+      // Capture the current position, including any scrolling while the request was pending.
+      catalogScroll.current=detailsRef.current?.scrollTop??null;
+      setLoading(false);
+    }
   }
 
   const defaultValue = draft.default_provider && draft.default_model ? JSON.stringify([draft.default_provider, draft.default_model]) : "";
@@ -168,7 +180,7 @@ export function ProviderSettings({ draft, saved, availableModels = {}, onChange 
     }}><option value="">Choose when starting a chat</option>{draft.providers.filter(provider => provider.id && provider.models.length).map(provider => <optgroup key={provider.id!} label={provider.name}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.id, model])}>{modelLabel(provider, model)}</option>)}</optgroup>)}</select></div>
     <div className="provider-browser">
       <nav className="provider-nav" aria-label="Connections">{draft.providers.map(provider => <button key={provider.id} className={selectedId === provider.id ? "selected" : ""} onClick={() => setSelectedId(provider.id || null)}><span className="provider-nav-name">{provider.name}<small>{labels[provider.kind]} · {provider.models.length} selected</small></span><ChevronRight/></button>)}{!draft.providers.length && <p>No providers yet. Add one to get started.</p>}</nav>
-      <div className="provider-details">{selected ? <>
+      <div className="provider-details" ref={detailsRef}>{selected ? <>
         <div className="provider-summary"><div><h4>{selected.name}</h4>{selected.kind!=="chatgpt"&&<p>{selected.base_url || "Set a Base URL to load models"}</p>}</div><button onClick={() => setEditing(true)}><Settings2/> Configure</button></div>
         {loadError && <p className="provider-error" role="alert">{loadError}</p>}
         {selected.kind==="chatgpt"&&<ChatgptAccount key={`${selected.id}:${savedProvider?.kind==="chatgpt"}:${accountRevision}`} providerId={selected.id!} saved={savedProvider?.kind==="chatgpt"} onAccountChange={accountChanged}/>}

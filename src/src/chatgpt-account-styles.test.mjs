@@ -2,6 +2,13 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
+it("disables native anchoring when catalog rows change below the search bar",()=>{
+  const style=document.createElement("style");style.textContent=readFileSync("src/provider-settings.css","utf8");document.head.append(style);
+  const panel=document.createElement("div");panel.className="provider-details";document.body.append(panel);
+  try {expect(getComputedStyle(panel).getPropertyValue("overflow-anchor")).toBe("none");expect(getComputedStyle(panel).scrollbarGutter).toBe("stable");}
+  finally {panel.remove();style.remove();}
+});
+
 it("uses the same border-box height for the model dropdown and Test button", () => {
   const style=document.createElement("style");style.textContent=readFileSync("src/provider-settings.css","utf8");document.head.append(style);
   const row=document.createElement("div");row.className="provider-model-choice";

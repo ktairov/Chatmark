@@ -34,6 +34,23 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 describe("provider model selection", () => {
+  it("preserves the search control and current panel scroll while a catalog loads",async()=>{
+    const pending=deferred<{id:string;name:string}[]>();
+    vi.mocked(api.previewProviderModels).mockReturnValueOnce(pending.promise);
+    const panel=host.querySelector<HTMLDivElement>(".provider-details")!;
+    const search=host.querySelector<HTMLInputElement>('[aria-label="Search models"]')!;
+    let scrollTop=120;
+    const restored=vi.fn((value:number)=>{scrollTop=value;});
+    Object.defineProperty(panel,"scrollTop",{configurable:true,get:()=>scrollTop,set:restored});
+    await click('[aria-label="Refresh models"]');
+    expect(restored).toHaveBeenLastCalledWith(120);
+    // The user can continue scrolling during the request; do not restore the old position.
+    scrollTop=180;
+    await act(async()=>pending.resolve(Array.from({length:100},(_,index)=>({id:`model-${index}`,name:`Model ${index}`}))));
+    expect(restored).toHaveBeenLastCalledWith(180);
+    expect(host.querySelector('[aria-label="Search models"]')).toBe(search);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Refresh models"]')?.disabled).toBe(false);
+  });
   it("selects account models in server order and tests the preferred model without sending conversation content", async () => {
     const provider={...settingsFixture.providers[0],id:"chatgpt-provider",name:"ChatGPT Plan",kind:"chatgpt" as const,models:[],model_names:{},default_model:null,local:false,base_url:"https://api.openai.com/v1"};
     vi.mocked(api.chatgptSession).mockResolvedValue({registered:true,signed_in:true,plan_enabled:true,expired:false,email:"person@example.com",expires_at:null,earliest_refresh_at:null,can_refresh:false,warning:null});
