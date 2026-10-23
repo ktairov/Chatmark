@@ -18,11 +18,20 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealTimers()});
 async function mount(saved=true){await act(async()=>root.render(<ChatgptAccount providerId="provider" saved={saved}/>))}
-async function click(text:string){await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent===text)!.click())}
+async function click(text:string){await act(async()=>[...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent===text||button.getAttribute("aria-label")===text)!.click())}
 
 it("requires saving the provider before opening an authorization session",async()=>{
   await mount(false);expect(host.textContent).toContain("Save settings first");
   expect(api.chatgptSession).not.toHaveBeenCalled();expect(host.querySelector("button")).toBeNull();
+});
+it("keeps account details collapsed and exposes compact account actions",async()=>{
+  vi.mocked(api.chatgptSession).mockResolvedValue(connected);
+  await mount();
+  expect(host.querySelector<HTMLDetailsElement>(".chatgpt-account-details")?.open).toBe(false);
+  expect(host.querySelector("h4")).toBeNull();
+  expect(host.querySelector(".chatgpt-account-summary")?.textContent).toContain("Signed in · Plan enabled");
+  expect(host.querySelector('button[aria-label="Sign out"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label="Check session"]')).not.toBeNull();
 });
 it("distinguishes inaccessible Keychain from sign-out and retries without replacing the account",async()=>{
   const changed=vi.fn();

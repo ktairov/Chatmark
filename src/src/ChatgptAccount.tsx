@@ -50,29 +50,31 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
   },[session,busy,refreshBlocked]);
 
   return <section className="chatgpt-account" aria-label="ChatGPT account">
-    <h4>ChatGPT Plan</h4>
-    <p>Sign in through your browser. Credentials stay in macOS Keychain, outside your workspace and settings backup.</p>
     {!saved?<p>Save settings first, then reopen this connection to sign in.</p>:<>
-      <dl>
-        <dt>Account</dt><dd>{!session?"Unknown — session not checked":session.email||(session.signed_in?"Verified ChatGPT account":"Not signed in")}</dd>
-        <dt>Session</dt><dd>{busy==="load"?"Checking…":!session?"Unavailable — could not read Keychain":session.signed_in?(session.expired?"Expired — reconnect or renew":"Signed in"):"Not signed in"}</dd>
-        <dt>Plan permission</dt><dd>{!session?"Unknown":session.signed_in?(session.plan_enabled?"Granted":"Not granted"):("Not authorized")}</dd>
-      </dl>
+      <div className="chatgpt-account-summary"><div>
+        <strong title={session?.email||undefined}>{!session?"Account not checked":session.email||(session.signed_in?"Verified ChatGPT account":"Not signed in")}</strong>
+        <span>{busy==="load"?"Checking…":!session?"Unavailable — could not read Keychain":session.signed_in?(session.expired?"Expired — reconnect or renew":`Signed in · ${session.plan_enabled?"Plan enabled":"Plan permission not granted"}`):"Not signed in"}</span>
+      </div>
       <div className="chatgpt-account-actions">
-        <button className="primary" disabled={!!busy||!session} onClick={()=>void perform("sign-in")}><LogIn/>{session?.registered?"Reconnect with ChatGPT":"Continue with ChatGPT"}</button>
+        {!session?.signed_in&&<button className="primary" disabled={!!busy||!session} onClick={()=>void perform("sign-in")}><LogIn/>{session?.registered?"Reconnect with ChatGPT":"Continue with ChatGPT"}</button>}
         {!session&&!!error&&<button disabled={!!busy} onClick={()=>void perform("load")}><RefreshCw/>Retry Keychain access</button>}
         {session?.signed_in&&<>
-          {session.can_refresh&&<button disabled={!!busy} onClick={()=>void perform("refresh")}><RefreshCw/>Check session</button>}
-          <button disabled={!!busy} onClick={()=>void perform("sign-out")}><LogOut/>Sign out</button>
+          {session.can_refresh&&<button className="icon" title="Check session" aria-label="Check session" disabled={!!busy} onClick={()=>void perform("refresh")}><RefreshCw/></button>}
+          <button className="icon" title="Sign out" aria-label="Sign out" disabled={!!busy} onClick={()=>void perform("sign-out")}><LogOut/></button>
         </>}
         {busy==="sign-in"&&<button onClick={()=>void api.chatgptCancelSignIn(providerId).catch(error=>setError(errorMessage(error)))}>Cancel sign-in</button>}
-      </div>
+      </div></div>
+      <details className="chatgpt-account-details"><summary>Account details</summary>
+        <dl><dt>Plan permission</dt><dd>{!session?"Unknown":session.signed_in?(session.plan_enabled?"Granted":"Not granted"):"Not authorized"}</dd></dl>
+        <p>Credentials stay in macOS Keychain, outside your workspace and settings backup.</p>
+        {session?.signed_in&&<button disabled={!!busy} onClick={()=>void perform("sign-in")}><LogIn/>Reconnect with ChatGPT</button>}
+        <p>Signing in alone does not verify inference or available plan usage. Tools and binary attachments are not supported by this connection yet; turn Tools off for text chat.</p>
+        <p>Add a separate ChatGPT Plan connection for another account or workspace.</p>
+      </details>
       {busy==="sign-in"&&<p role="status">Complete sign-in in your browser. Waiting for the local callback…</p>}
       {busy==="sign-out"&&<p role="status">Signing out and revoking the renewable session…</p>}
       {busy==="refresh"&&<p role="status">Checking session renewal…</p>}
     </>}
-    <p className="chatgpt-stage-note">Load the account's model catalog below, select a model and save settings to use it in chat. Signing in alone does not verify inference or available plan usage. Tools and binary attachments are not supported by this connection yet; turn Tools off for text chat.</p>
-    <p>Add a separate ChatGPT Plan connection for another account or workspace.</p>
     {info&&<p role="status">{info}</p>}
     {session?.warning&&<p role="status">{session.warning}</p>}
     {error&&<p className="provider-error" role="alert">{error}</p>}

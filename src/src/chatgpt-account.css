@@ -1,7 +1,15 @@
-.chatgpt-account { padding: 14px 0; }
+.settings-body .chatgpt-account { padding: 0 0 12px; margin-bottom: 12px; }
+.chatgpt-account-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chatgpt-account-summary>div:first-child { display: grid; gap: 4px; min-width: 0; }
+.chatgpt-account-summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.chatgpt-account-summary span { color: var(--muted); font-size: 11px; }
+.chatgpt-account-details { margin-top: 8px; color: var(--muted); font-size: 11px; }
+.chatgpt-account-details summary { cursor: pointer; }
+.chatgpt-account-details>button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); font-size: 11px; }
+.chatgpt-account-details>button svg { width: 13px; height: 13px; }
 .chatgpt-account h4 { margin: 0 0 8px; }
 .chatgpt-account p { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
-.chatgpt-account dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; margin: 18px 0; }
+.chatgpt-account dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; margin: 10px 0; }
 .chatgpt-account dt { color: var(--muted); }
 .chatgpt-account dd { margin: 0; overflow-wrap: anywhere; }
 .chatgpt-account-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
