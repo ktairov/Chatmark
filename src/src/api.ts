@@ -7,6 +7,7 @@ import type { NativeMenuState, MenuAction } from "./appMenu";
 export type { MenuAction } from "./appMenu";
 
 export type ModelCatalog = {provider_id:string;models:string[]};
+export type ChatgptSession = {registered:boolean;signed_in:boolean;plan_enabled:boolean;expired:boolean;email:string|null;expires_at:number|null;earliest_refresh_at:number|null;can_refresh:boolean;warning:string|null};
 export type ScheduledTask = {id:string;name:string;conversation_id:string;prompt:string;provider_id:string;model:string;thinking_mode:string|null;skill_ids:string[];files_enabled:boolean;web_enabled:boolean;context_references?:Attachment[];include_last_result?:boolean;result_mode?:"report"|"monitor";enabled:boolean;schedule:{frequency:"daily"|"weekly"|"interval";time:string;days:number[];interval_minutes?:number};created_at:string;updated_at:string;seen_run_id?:string|null};
 export type TaskRun = {id:string;started_at:string;finished_at:string|null;status:"queued"|"running"|"completed"|"failed"|"skipped"|"unchanged"|"stopped";error:string|null;progress?:TaskProgress|null};
 export type TaskView = ScheduledTask & {next_run:string|null;last_run:TaskRun|null;scheduler_registered:boolean;unread?:boolean};
@@ -21,6 +22,11 @@ export type NewConversation = { title?:string|null;parent_conversation_id?:strin
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
+  chatgptSession:(providerId:string)=>invoke<ChatgptSession>("chatgpt_session",{providerId}),
+  chatgptSignIn:(providerId:string)=>invoke<ChatgptSession>("chatgpt_sign_in",{providerId}),
+  chatgptCancelSignIn:(providerId:string)=>invoke<void>("chatgpt_cancel_sign_in",{providerId}),
+  chatgptRefresh:(providerId:string)=>invoke<ChatgptSession>("chatgpt_refresh",{providerId}),
+  chatgptSignOut:(providerId:string)=>invoke<ChatgptSession>("chatgpt_sign_out",{providerId}),
   resolveConversationPath:(workspaceRoot:string,path:string)=>invoke<ConversationMeta>("resolve_conversation_path",{workspaceRoot,path}),
   memory:(workspaceRoot:string)=>invoke<MemoryEntry[]>("list_memory",{workspaceRoot}),
   updateMemory:(workspaceRoot:string,entry:MemoryEntry)=>invoke<MemoryEntry>("update_memory",{workspaceRoot,input:{id:entry.id,expected_revision:entry.revision,title:entry.title,content:entry.content,tags:entry.tags,scope:entry.scope}}),

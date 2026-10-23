@@ -191,6 +191,7 @@ fn adapter_kind(kind: &ProviderKind) -> AdapterKind {
         ProviderKind::Anthropic => AdapterKind::Anthropic,
         ProviderKind::Gemini => AdapterKind::Gemini,
         ProviderKind::Openai | ProviderKind::OpenaiCompatible => AdapterKind::OpenAI,
+        ProviderKind::Chatgpt => AdapterKind::OpenAIResp,
     }
 }
 

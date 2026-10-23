@@ -1,0 +1,10 @@
+.chatgpt-account { padding: 14px 0; }
+.chatgpt-account h4 { margin: 0 0 8px; }
+.chatgpt-account p { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+.chatgpt-account dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; margin: 18px 0; }
+.chatgpt-account dt { color: var(--muted); }
+.chatgpt-account dd { margin: 0; overflow-wrap: anywhere; }
+.chatgpt-account-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chatgpt-account-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.chatgpt-account-actions svg { width: 14px; height: 14px; flex-shrink: 0; }
+.chatgpt-stage-note { border-top: 1px solid var(--line); padding-top: 14px; }

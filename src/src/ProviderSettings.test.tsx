@@ -34,6 +34,17 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 
 describe("provider model selection", () => {
+  it("adds ChatGPT Plan without an API key or premature model selection", async () => {
+    await click(".provider-heading button");
+    const type=host.querySelector<HTMLSelectElement>(".provider-editor-body select")!;
+    await act(async()=>{type.value="chatgpt";type.dispatchEvent(new Event("change",{bubbles:true}))});
+    expect(latest.providers.at(-1)).toMatchObject({kind:"chatgpt",api_key:"",remove_api_key:true,models:[],local:false,headers:{}});
+    expect(host.querySelector('.provider-editor input[type="password"]')).toBeNull();
+    await click(".provider-editor footer .primary");
+    expect(host.querySelector('[aria-label="ChatGPT account"]')?.textContent).toContain("Save settings first");
+    expect(host.querySelector('[aria-label="Model ID"]')).toBeNull();
+    expect(api.previewProviderModels).not.toHaveBeenCalled();
+  });
   it("loads a large catalog without selecting it, then preserves only chosen models", async () => {
     const catalog = Array.from({ length: 500 }, (_, index) => {
       const id = `vendor/model-${String(index).padStart(3, "0")}`;

@@ -3,6 +3,7 @@ use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 mod attachments;
+mod chatgpt_auth;
 mod conversation_format;
 mod conversations;
 mod crypto;
@@ -82,10 +83,16 @@ pub fn run() {
         .manage(LifecycleState::default())
         .manage(GenerationState::default())
         .manage(SettingsWriteState::default())
+        .manage(chatgpt_auth::AuthState::default())
         .manage(UnlockedChats::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            chatgpt_auth::chatgpt_session,
+            chatgpt_auth::chatgpt_sign_in,
+            chatgpt_auth::chatgpt_cancel_sign_in,
+            chatgpt_auth::chatgpt_refresh,
+            chatgpt_auth::chatgpt_sign_out,
             conversations::resolve_conversation_path,
             memory::commands::list_memory,
             memory::commands::update_memory,

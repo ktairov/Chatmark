@@ -28,7 +28,7 @@ export type Conversation = ConversationMeta & {
   system_prompt:string; messages:Message[];
   context:{include_system_prompt:boolean;include_summaries:boolean;excluded_message_ids:string[];skill_ids?:string[]};
 };
-export type ProviderKind = "ollama"|"openrouter"|"openai"|"anthropic"|"gemini"|"openai_compatible";
+export type ProviderKind = "ollama"|"openrouter"|"openai"|"chatgpt"|"anthropic"|"gemini"|"openai_compatible";
 export type ProviderModelOption = {id:string;name:string};
 export type Provider = {
   id:string; name:string; kind:ProviderKind; base_url:string; has_api_key:boolean;
