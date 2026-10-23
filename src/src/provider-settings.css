@@ -55,6 +55,7 @@
 .provider-context-overrides input { min-width: 0; }
 .provider-model-choice { display: flex; align-items: flex-end; gap: 8px; }
 .provider-model-choice .provider-specific-default { flex: 1; min-width: 0; }
+.provider-model-choice select, .provider-model-choice .provider-test { box-sizing: border-box; height: 36px; }
 .provider-test { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 76px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); font-size: 12px; }
 .provider-test.passed { color: var(--accent); }
 .provider-test.failed { color: var(--danger); }

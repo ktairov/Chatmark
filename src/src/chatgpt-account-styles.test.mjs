@@ -2,6 +2,14 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
+it("uses the same border-box height for the model dropdown and Test button", () => {
+  const style=document.createElement("style");style.textContent=readFileSync("src/provider-settings.css","utf8");document.head.append(style);
+  const row=document.createElement("div");row.className="provider-model-choice";
+  const select=document.createElement("select");const button=document.createElement("button");button.className="provider-test";row.append(select,button);document.body.append(row);
+  try {expect(getComputedStyle(select).height).toBe("36px");expect(getComputedStyle(button).height).toBe("36px");expect(getComputedStyle(select).boxSizing).toBe("border-box");expect(getComputedStyle(button).boxSizing).toBe("border-box");}
+  finally{row.remove();style.remove();}
+});
+
 it("centers account icons despite the generic inline-flex button style", () => {
   const style = document.createElement("style");
   style.textContent = readFileSync("src/chatgpt-account.css", "utf8");
