@@ -32,6 +32,7 @@ it("keeps account details collapsed and exposes compact account actions",async()
   expect(host.querySelector(".chatgpt-account-summary")?.textContent).toContain("Signed in · Plan enabled");
   expect(host.querySelector('button[aria-label="Sign out"]')?.classList.contains("icon")).toBe(true);
   expect(host.querySelector('button[aria-label="Check session"]')?.classList.contains("icon")).toBe(true);
+  expect(host.textContent).not.toMatch(/auth\.json|localStorage|credentials are stored/i);
 });
 it("distinguishes inaccessible Keychain from sign-out and retries without replacing the account",async()=>{
   const changed=vi.fn();
