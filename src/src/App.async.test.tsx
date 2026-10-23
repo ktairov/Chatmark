@@ -47,6 +47,7 @@ vi.mock("./api", () => ({
     openSkillsFolder: vi.fn(),
     list: vi.fn(),
     folders: vi.fn(),
+    createFolder: vi.fn(),
     load: vi.fn(),
     search: vi.fn(),
     refreshOllamaModels: vi.fn(),
@@ -218,6 +219,58 @@ afterEach(async () => {
 });
 
 describe("asynchronous application state", () => {
+  it.each(["Projects/Research", ""])("uses the clicked document's folder %j for new documents and folders",async folder=>{
+    const target={...second,folder};
+    vi.mocked(api.list).mockResolvedValue([first,target]);
+    vi.mocked(api.load).mockImplementation(async id=>structuredClone(id===target.id?target:first));
+    vi.mocked(api.folders).mockResolvedValue([{path:"Elsewhere",name:"Elsewhere"},{path:"Projects",name:"Projects"},{path:"Projects/Research",name:"Research"}]);
+    vi.mocked(api.createFolder).mockResolvedValue({path:folder?`${folder}/Child`:"Child",name:"Child"});
+    await mount();
+    if(folder) {
+      for(const name of ["Projects","Research"]) {
+        const row=[...host.querySelectorAll<HTMLElement>(".folder-row")].find(row=>row.querySelector("span")?.textContent===name)!;
+        await act(async()=>row.querySelector<HTMLButtonElement>(".disclosure")!.click());
+      }
+    }
+    const elsewhere=[...host.querySelectorAll<HTMLElement>(".folder-row")].find(row=>row.textContent?.includes("Elsewhere"))!;
+    await act(async()=>elsewhere.click());
+    await clickConversation(target.title);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="New folder"]')?.title).toBe(folder?`New folder inside ${folder}`:"New folder");
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    const title=host.querySelector<HTMLInputElement>(".title-input")!;
+    await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(title,"New document");title.dispatchEvent(new Event("input",{bubbles:true}));});
+    await act(async()=>title.dispatchEvent(new FocusEvent("focusout",{bubbles:true})));
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({folder}));
+    // Select the source again so folder creation follows the document, not the new draft.
+    await act(async()=>elsewhere.click());
+    await clickConversation(target.title);
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="New folder"]')!.click());
+    const dialog=host.querySelector<HTMLElement>('[role="dialog"][aria-label="New folder"]')!;
+    await act(async()=>{const input=dialog.querySelector<HTMLInputElement>("input")!;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"Child");input.dispatchEvent(new Event("input",{bubbles:true}));});
+    await act(async()=>dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(api.createFolder).toHaveBeenCalledWith(folder,"Child");
+  });
+  it("selects a locked pinned document's folder before its content can be loaded",async()=>{
+    const locked={...second,folder:"Private",pinned:true,encrypted:true};
+    vi.mocked(api.list).mockResolvedValue([first,locked]);
+    vi.mocked(api.folders).mockResolvedValue([{path:"Private",name:"Private"}]);
+    vi.mocked(api.load).mockImplementation(async id=>{if(id===locked.id)throw new Error("Locked");return structuredClone(first);});
+    await mount();await clickConversation(locked.title);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="New folder"]')?.title).toBe("New folder inside Private");
+    expect(host.querySelector(".folder-row.selected")?.textContent).toContain("Private");
+  });
+  it("keeps the latest document's folder when an older load finishes later",async()=>{
+    const older={...first,folder:"Older",pinned:true};const latest={...second,folder:"Latest",pinned:true};
+    vi.mocked(api.list).mockResolvedValue([older,latest]);
+    vi.mocked(api.folders).mockResolvedValue([{path:"Older",name:"Older"},{path:"Latest",name:"Latest"}]);
+    await mount();
+    const slow=deferred<Conversation>();const fast=deferred<Conversation>();
+    vi.mocked(api.load).mockImplementation(id=>id===older.id?slow.promise:fast.promise);
+    await clickConversation(older.title);await clickConversation(latest.title);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="New folder"]')?.title).toBe("New folder inside Latest");
+    await act(async()=>fast.resolve(latest));await act(async()=>slow.resolve(older));
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="New folder"]')?.title).toBe("New folder inside Latest");
+  });
   it("shows folder creation before conversation creation in the sidebar header", async () => {
     await mount();
     const actions = [...host.querySelectorAll<HTMLButtonElement>(".brand-actions button")];

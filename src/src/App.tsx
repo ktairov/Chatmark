@@ -215,6 +215,8 @@ export function App(){
     return()=>{cancelled=true};
   },[]);
   const select=async(id:string,messageId?:string|null,resolvedMeta?:ConversationMeta)=>{
+    const targetMeta=resolvedMeta?.id===id?resolvedMeta:items.find(item=>item.id===id);
+    if(targetMeta)setSelectedFolder(targetMeta.folder);
     pendingSelectionRef.current=id;
     if(id!==conversation?.id){setUndoSnapshot(null);setEditingMessage(null);setCompactSelection([])}
     pendingMessageJump.current=messageId?{conversationId:id,messageId}:null;
@@ -230,6 +232,7 @@ export function App(){
       let loaded:Conversation;
       try{loaded=await api.load(id)}catch(error){if(!current())return;const meta=resolvedMeta?.id===id?resolvedMeta:items.find(item=>item.id===id);if(!meta?.encrypted)throw error;draftIdRef.current=null;draftInitialRef.current=null;activeIdRef.current=id;setActiveId(id);setConversation(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setLockedTarget({id,title:meta.title});localStorage.setItem("chatmark-active-conversation",id);return}
       if(!current())return;
+      setSelectedFolder(loaded.folder);
       draftIdRef.current=null;draftInitialRef.current=null;
       activeIdRef.current=id;setConversation(withPreferredThinkingMode(loaded));setLockedTarget(null);setActiveId(id);setComposer("");setPendingAttachments([]);setPendingImages([]);localStorage.setItem("chatmark-active-conversation",id);
       if(messageId)setMessageJumpRevision(value=>value+1);
