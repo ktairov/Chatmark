@@ -240,18 +240,31 @@ async fn token_response(response: reqwest::Response) -> Result<Value, String> {
     }
     let status = response.status();
     let value = json(response).await.unwrap_or_default();
-    let code = value["error"]
-        .as_str()
+    Err(token_error_message(status,&value))
+}
+
+fn token_error_code(value: &Value) -> &str {
+    value["error"].as_str().or_else(||value.pointer("/error/code").and_then(Value::as_str))
         .filter(|value| {
-            value.len() <= 80
+            !value.is_empty() && value.len() <= 80
                 && value
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         })
-        .unwrap_or("oauth_request_failed");
-    Err(format!(
+        .unwrap_or("oauth_request_failed")
+}
+
+fn token_error_message(status: reqwest::StatusCode, value: &Value) -> String {
+    let code=token_error_code(value);
+    format!(
         "ChatGPT authorization failed ({status}, {code}). Reconnect if authorization has expired."
-    ))
+    )
+}
+
+fn unusable_refresh(status: reqwest::StatusCode, code: &str) -> bool {
+    matches!(status.as_u16(),400|401|403) && matches!(code,
+        "invalid_grant"|"invalid_refresh_token"|"token_expired"|"refresh_token_expired"|
+        "refresh_token_invalidated"|"refresh_token_reused")
 }
 
 async fn callback(
@@ -525,7 +538,11 @@ pub(crate) async fn chatgpt_refresh(
     Ok(view(Some(&registration)))
 }
 
-async fn renew_registration(directory: &Path, provider_id: &str, mut registration: Registration) -> Result<Registration, String> {
+async fn renew_registration(directory: &Path, provider_id: &str, registration: Registration) -> Result<Registration, String> {
+    renew_registration_at(directory,provider_id,registration,TOKEN).await
+}
+
+async fn renew_registration_at(directory: &Path, provider_id: &str, mut registration: Registration, endpoint: &str) -> Result<Registration,String> {
     let tokens = registration
         .tokens
         .as_ref()
@@ -546,7 +563,7 @@ async fn renew_registration(directory: &Path, provider_id: &str, mut registratio
         .ok_or("This ChatGPT session cannot be renewed. Reconnect the account.")?;
     let http = client()?;
     let response = http
-        .post(TOKEN)
+        .post(endpoint)
         .form(&[
             ("grant_type", "refresh_token"),
             ("client_id", &registration.client_id),
@@ -556,7 +573,20 @@ async fn renew_registration(directory: &Path, provider_id: &str, mut registratio
         .send()
         .await
         .map_err(|_| "Cannot renew the ChatGPT session. Existing credentials were not changed.")?;
-    let value = token_response(response).await?;
+    let status=response.status();
+    if !status.is_success() {
+        let value=json(response).await.unwrap_or_default();
+        let code=token_error_code(&value);
+        if unusable_refresh(status,code) {
+            // The caller holds the cross-process lock. Retain registration and
+            // identity, but never reuse a token set confirmed to be unusable.
+            registration.tokens=None;
+            save(directory,provider_id.into(),registration.clone()).await?;
+            return Err(format!("ChatGPT session is no longer valid ({code}). Reconnect with ChatGPT in provider settings. Your account registration was preserved."));
+        }
+        return Err(token_error_message(status,&value));
+    }
+    let value = json(response).await?;
     if let Some(token) = value["id_token"].as_str() {
         identity(
             &http,
@@ -589,6 +619,7 @@ async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zero
     let _lock = storage::lock_at(directory).await?;
     let folder=directory.to_path_buf();let id=provider_id.to_owned();
     let registration = tokio::task::spawn_blocking(move || storage::load_local(&folder,&id)).await.map_err(|_|"Cannot read ChatGPT credentials.")??.ok_or("Open ChatGPT Plan account settings and sign in or finish credential migration before running chats or tasks.")?;
+    if registration.tokens.is_none() {return Err("ChatGPT session is disconnected. Reconnect with ChatGPT in provider settings.".into());}
     if !view(Some(&registration)).plan_enabled {
         return Err("ChatGPT plan permission was not granted. Reconnect and enable plan usage.".into());
     }
@@ -685,6 +716,78 @@ mod tests {
             host_id: "urn:uuid:host".into(),
             tokens: Some(token_set(&value, None).unwrap()),
         }
+    }
+
+    fn token_server(status:u16,body:String)->(String,std::thread::JoinHandle<()>) {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let url=format!("http://{}",listener.local_addr().unwrap());
+        let worker=std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();let deadline=std::time::Instant::now()+Duration::from_secs(8);
+            let mut socket=loop {match listener.accept(){Ok((socket,_))=>break socket,Err(error) if error.kind()==std::io::ErrorKind::WouldBlock&&std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(5)),Err(error)=>panic!("Missing token request: {error}")}};
+            socket.set_nonblocking(false).unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut headers=vec![];while !headers.ends_with(b"\r\n\r\n"){let mut byte=[0];socket.read_exact(&mut byte).unwrap();headers.push(byte[0]);}
+            let headers=String::from_utf8(headers).unwrap();
+            let length=headers.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|value|value.trim().parse::<usize>().ok())).unwrap();
+            let mut payload=vec![0;length];socket.read_exact(&mut payload).unwrap();let form=String::from_utf8(payload).unwrap();
+            assert!(form.contains("grant_type=refresh_token"));assert!(form.contains("client_id=oaiapp_test"));assert!(form.contains("refresh_token=secret-refresh"));
+            write!(socket,"HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        });(url,worker)
+    }
+
+    fn expiring_registration()->Registration {
+        let mut value=registration(protocol::SCOPES);value.tokens.as_mut().unwrap().expires_at=chrono::Utc::now().timestamp()+30;value
+    }
+
+    #[tokio::test]
+    async fn terminal_refresh_errors_clear_only_tokens_and_preserve_account_registration() {
+        for code in ["invalid_grant","invalid_refresh_token","token_expired","refresh_token_expired","refresh_token_invalidated","refresh_token_reused"] {
+            for nested in [false,true] {
+                let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let other_id=uuid::Uuid::new_v4().to_string();
+                let before=expiring_registration();let other=registration(protocol::SCOPES);
+                let _lock=storage::lock_at(directory.path()).await.unwrap();
+                storage::save(directory.path(),&id,&before).unwrap();storage::save(directory.path(),&other_id,&other).unwrap();
+                let body=if nested {json!({"error":{"code":code,"message":"private response details"}})}else{json!({"error":code,"error_description":"private response details"})};
+                let (endpoint,worker)=token_server(if nested{401}else{400},body.to_string());
+                let error=renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.err().unwrap();worker.join().unwrap();
+                assert!(error.contains("Reconnect with ChatGPT"));assert!(error.contains(code));assert!(!error.contains("private response details"));
+                let stored=storage::load_local(directory.path(),&id).unwrap().unwrap();assert!(stored.tokens.is_none());
+                assert_eq!(stored.client_id,before.client_id);assert_eq!(stored.host_id,before.host_id);
+                assert_eq!(serde_json::to_value(&stored.identity).unwrap(),serde_json::to_value(&before.identity).unwrap());
+                let session=view(Some(&stored));assert!(session.registered);assert!(!session.signed_in);assert!(!session.can_refresh);assert_eq!(session.email.as_deref(),Some("person@example.com"));
+                assert_eq!(serde_json::to_value(storage::load_local(directory.path(),&other_id).unwrap()).unwrap(),serde_json::to_value(Some(&other)).unwrap());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_unknown_and_client_errors_never_erase_saved_tokens() {
+        for (status,body) in [(503,json!({"error":"invalid_grant"}).to_string()),(400,json!({"error":"invalid_client"}).to_string()),(429,json!({"error":"invalid_refresh_token"}).to_string()),(401,json!({"error":"unknown_error"}).to_string()),(502,"<html>Unavailable</html>".into()),(400,json!({"error_description":"invalid_grant"}).to_string())] {
+            let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let before=expiring_registration();
+            let _lock=storage::lock_at(directory.path()).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
+            let (endpoint,worker)=token_server(status,body);assert!(renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.is_err());worker.join().unwrap();
+            assert_eq!(serde_json::to_value(storage::load_local(directory.path(),&id).unwrap()).unwrap(),serde_json::to_value(Some(&before)).unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn network_failure_preserves_credentials_and_success_rotates_them() {
+        let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let before=expiring_registration();
+        let _lock=storage::lock_at(directory.path()).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let endpoint=format!("http://{}",listener.local_addr().unwrap());drop(listener);
+        assert!(renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.is_err());
+        assert_eq!(storage::load_local(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("secret-refresh"));
+        let (endpoint,worker)=token_server(200,json!({"access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":3600,"token_type":"Bearer"}).to_string());
+        let renewed=renew_registration_at(directory.path(),&id,before,&endpoint).await.unwrap();worker.join().unwrap();
+        assert_eq!(renewed.tokens.as_ref().unwrap().access,"rotated-access");
+        assert_eq!(storage::load_local(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("rotated-refresh"));
+    }
+
+    #[tokio::test]
+    async fn disconnected_registration_requests_reconnect_without_using_network() {
+        let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let mut saved=registration(protocol::SCOPES);saved.tokens=None;
+        storage::save(directory.path(),&id,&saved).unwrap();
+        assert!(access_token(directory.path(),&id).await.err().unwrap().contains("Reconnect with ChatGPT"));
+        assert!(storage::load_local(directory.path(),&id).unwrap().unwrap().tokens.is_none());
     }
     #[test]
     fn identity_only_sign_in_does_not_enable_plan_permission() {

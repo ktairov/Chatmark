@@ -88,6 +88,17 @@ it("renews near expiry and does not silently retry a failed refresh forever",asy
   await mount();await act(async()=>vi.advanceTimersByTime(11000));
   expect(api.chatgptRefresh).toHaveBeenCalledTimes(1);expect(host.querySelector('[role="alert"]')?.textContent).toContain("Reconnect");
   await act(async()=>vi.advanceTimersByTime(60000));expect(api.chatgptRefresh).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[aria-label="Sign out"]')).not.toBeNull();
+});
+it("offers reconnect after refresh clears an invalid session without starting OAuth automatically",async()=>{
+  vi.mocked(api.chatgptSession).mockResolvedValueOnce(connected).mockResolvedValueOnce({...empty,registered:true,email:connected.email});
+  vi.mocked(api.chatgptRefresh).mockRejectedValue("ChatGPT session is no longer valid (invalid_grant). Reconnect with ChatGPT in provider settings.");
+  await mount();await click("Check session");
+  expect(api.chatgptSession).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain("Reconnect with ChatGPT");expect(host.textContent).toContain("Not signed in");
+  expect(host.querySelector('[aria-label="Sign out"]')).toBeNull();expect(api.chatgptSignIn).not.toHaveBeenCalled();
+  await act(async()=>vi.advanceTimersByTime(120000));expect(api.chatgptRefresh).toHaveBeenCalledTimes(1);
+  await click("Reconnect with ChatGPT");expect(api.chatgptSignIn).toHaveBeenCalledWith("provider");
 });
 it("does not apply a late account status to a different provider",async()=>{
   const old=deferred<ChatgptSession>();vi.mocked(api.chatgptSession).mockReturnValueOnce(old.promise).mockResolvedValueOnce(empty);

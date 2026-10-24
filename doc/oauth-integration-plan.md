@@ -1,6 +1,6 @@
 # План интеграции ChatGPT OAuth
 
-Обновлено: 2026-10-23. Реализованы OAuth-вход, каталог моделей аккаунта, явная проверка подключения, потоковый текстовый чат, локальные Tools и scheduled tasks на macOS. Tools и фоновые задачи проверены мок-тестами; доступность для конкретного аккаунта требует ручной проверки. Бинарные вложения пока не поддерживаются. Основа: [предыдущее исследование](oauth-research.md) и официальная документация OpenAI, указанная ниже. Реализация не зависит от токенов OpenCode или недокументированных endpoints ChatGPT.
+Обновлено: 2026-10-24. Реализованы OAuth-вход, каталог моделей аккаунта, явная проверка подключения, потоковый текстовый чат, локальные Tools, scheduled tasks, выбор Thinking по модели и очистка подтверждённо недействительных токенов на macOS. Tools и фоновые задачи проверены мок-тестами; доступность для конкретного аккаунта требует ручной проверки. Бинарные вложения пока не поддерживаются. Основа: [предыдущее исследование](oauth-research.md) и официальная документация OpenAI, указанная ниже. Реализация не зависит от токенов OpenCode или недокументированных endpoints ChatGPT.
 
 ## Реализовано: первый этап
 
@@ -73,6 +73,17 @@ not in the workspace or runtime cache. Requests read only local credentials and
 refresh them under the shared cross-process lock; unattended execution never
 attempts legacy Keychain migration or launches a login browser. A missing/expired
 session produces a task error with instructions to reconnect in account settings.
+Confirmed refresh errors (`invalid_grant`, `invalid_refresh_token`, `token_expired`,
+`refresh_token_expired`, `refresh_token_invalidated`, `refresh_token_reused`) on
+HTTP 400/401/403 clear only that registration's access/refresh/ID token set under
+the existing lock. Identity, issued client ID, host ID and other accounts remain
+intact. Plain OAuth error strings and nested error codes are handled; error
+descriptions are never logged or displayed. Network failures, 5xx, rate limiting,
+unknown errors, malformed responses and `invalid_client` preserve credentials.
+The account screen re-reads public session state after failed renewal and offers
+Reconnect without automatically launching OAuth. Background runs fail with the
+same reconnect guidance; they never start browser sign-in. This follows
+[OpenAI's refresh recovery guidance](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery).
 Report/monitor modes, clean run context, queuing, partial checkpoints, progress and
 Stop use the existing task lifecycle; there is no API-key fallback.
 

@@ -37,6 +37,12 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
         const message=errorMessage(error);
         if(action==="sign-in"&&message==="ChatGPT sign-in was cancelled.")setInfo("Sign-in cancelled.");else setError(message);
         setRefreshBlocked(true);
+        if(action==="refresh") {
+          // Refresh may have cleared an unusable token set. Re-read the public
+          // state so Reconnect is offered without reopening settings.
+          const status=await api.chatgptSession(providerId).catch(()=>null);
+          if(revision.current===current&&status)setSession(status);
+        }
       }
     } finally {if(revision.current===current){signingIn.current=false;setBusy(null);}}
   }
