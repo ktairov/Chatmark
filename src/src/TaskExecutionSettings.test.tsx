@@ -16,12 +16,16 @@ beforeEach(()=>{vi.resetAllMocks();Object.assign(globalThis,{IS_REACT_ACT_ENVIRO
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
 async function choose(label:string,value:string){await act(async()=>{const select=host.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!;select.value=value;select.dispatchEvent(new Event("change",{bubbles:true}));});}
 it("offers ChatGPT Plan for scheduled execution with supported thinking and tools",async()=>{
+  vi.mocked(api.modelThinkingOptions).mockResolvedValue({modes:["auto","low","medium","high","xhigh","max"],status:"verified"});
   const provider={...settings.providers[0],id:"chatgpt",kind:"chatgpt" as const,name:"ChatGPT Plan",models:["account-model"]};
   await act(async()=>root.render(<TaskExecutionSettings task={{...task,provider_id:"chatgpt",model:"account-model"}} settings={{...settings,providers:[...settings.providers,provider]}} skills={[]} busy={false} onChange={changed} onReady={ready}/>));
   expect(ready).toHaveBeenLastCalledWith(true);
   expect(host.querySelector('[role="alert"]')).toBeNull();
   const options=[...host.querySelectorAll<HTMLOptionElement>('[aria-label="Task model"] option')];
   expect(options.some(option=>option.value===JSON.stringify(["chatgpt","account-model"])&&!option.disabled)).toBe(true);
+  expect([...host.querySelectorAll<HTMLOptionElement>('[aria-label="Task thinking mode"] option')].map(option=>option.value)).toEqual(["auto","low","medium","high","xhigh","max"]);
+  await choose("Task thinking mode","high");
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({thinking_mode:"high"}));
   await act(async()=>host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({files_enabled:true,web_enabled:true}));
 });

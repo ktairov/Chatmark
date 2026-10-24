@@ -1131,6 +1131,17 @@ mod tests {
         assert_eq!(serde_json::to_value(&unavailable).unwrap()["status"], "unavailable");
     }
 
+    #[tokio::test]
+    async fn chatgpt_thinking_modes_are_model_specific_not_user_overrides() {
+        let connection:ProviderConnection=serde_json::from_value(serde_json::json!({"id":"chatgpt","name":"Plan","kind":"chatgpt","base_url":"https://api.openai.com/v1","thinking_modes":["on","off","invalid"]})).unwrap();
+        let known=resolve_thinking_capabilities(&connection,"gpt-6.1-sol").await;
+        assert_eq!(known.modes,["auto","low","medium","high","xhigh","max"]);
+        assert_eq!(known.status,CapabilityStatus::Verified);
+        assert!(known.validate("off").is_err());
+        let unknown=resolve_thinking_capabilities(&connection,"unknown-model").await;
+        assert_eq!(unknown.modes,["auto"]);assert_eq!(unknown.status,CapabilityStatus::Unknown);
+    }
+
     #[test]
     fn configured_modes_remain_unverified_but_are_allowed() {
         let capabilities = ThinkingCapabilities::configured(&["off".into(), "low".into(), "low".into()]);
@@ -1474,6 +1485,13 @@ async fn resolve_thinking_capabilities(connection: &ProviderConnection, model: &
     fetch_thinking_capabilities(connection, model).await.unwrap_or_else(|_| ThinkingCapabilities::unavailable())
 }
 
+fn openai_thinking_capabilities(model: &str) -> ThinkingCapabilities {
+    match openai_thinking_registry::modes(model) {
+        Some(modes) => ThinkingCapabilities::known(modes.iter().map(|mode| (*mode).into())),
+        None => ThinkingCapabilities::unknown(),
+    }
+}
+
 async fn fetch_thinking_capabilities(connection: &ProviderConnection, model: &str) -> Result<ThinkingCapabilities, String> {
     match connection.kind {
         ProviderKind::Ollama => ollama_thinking_capabilities_for(connection, model).await,
@@ -1502,10 +1520,7 @@ async fn fetch_thinking_capabilities(connection: &ProviderConnection, model: &st
             let details: Value = response.json().await.map_err(|error| error.to_string())?;
             Ok(openrouter_thinking_capabilities(details.get("data").unwrap_or(&details)))
         }
-        ProviderKind::Openai => Ok(match openai_thinking_registry::modes(model) {
-            Some(modes) => ThinkingCapabilities::known(modes.iter().map(|mode| (*mode).into())),
-            None => ThinkingCapabilities::unknown(),
-        }),
+        ProviderKind::Openai | ProviderKind::Chatgpt => Ok(openai_thinking_capabilities(model)),
         _ => Ok(ThinkingCapabilities::configured(&connection.thinking_modes)),
     }
 }

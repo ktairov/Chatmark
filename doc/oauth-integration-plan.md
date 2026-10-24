@@ -26,14 +26,21 @@
 
 1. После входа нажать **Load catalog** или Refresh models. Выбрать нужные модели; предпочтительная модель используется для проверки подключения.
 2. Нажать **Test connection**: это один короткий запрос за счёт лимита плана, без истории разговоров. Успех относится только к этому запросу и выбранной модели.
-3. **Save settings**. В обычном чате выбрать модель подключения **ChatGPT Plan**, при необходимости включить Tools и оставить Thinking: Auto.
+3. **Save settings**. В обычном чате выбрать модель подключения **ChatGPT Plan**, при необходимости включить Tools и выбрать Thinking из доступных для модели уровней (Auto оставляет значение провайдера).
 4. Отправить короткий текст, затем второй вопрос по первому ответу. Проверить потоковый вывод, Stop и сохранение частичного ответа. При ошибке лимита не должно быть платного API-key fallback.
 
 ### Текстовая генерация
 
 Используется публичный `POST /v1/responses`, `store:false`, `stream:true`, полный текстовый контекст в `input[]`, `instructions` и роли `developer` вместо явных system-items. Не отправляются неподдерживаемые sampling-параметры, max-output-параметры или previous response ID. Итоговый успех требует `response.completed` и непустого ответа. Промежуточный завершённый ответ может содержать только native function calls. `response.failed`, `response.incomplete` и EOF до завершения сохраняют частичный текст с ошибкой, Stop — с отметкой прерывания. Временные сбои допускают максимум два автоматических повтора с продолжением частичного текста; ошибки разрешений и лимита плана не повторяются. Служебная tool-разметка допускает один корректирующий повтор, но никогда не исполняется.
 
-Desktop Generate/Continue/Compact и scheduled tasks используют один транспорт; проверка Tools и фонового запуска реальным аккаунтом ещё нужна. Для бинарных вложений и дополнительных режимов Thinking возвращается явная ошибка до отправки запроса.
+Desktop Generate/Continue/Compact и scheduled tasks используют один транспорт; проверка Tools и фонового запуска реальным аккаунтом ещё нужна. Для бинарных вложений и неподдерживаемых моделью уровней Thinking возвращается явная ошибка до отправки запроса.
+
+Thinking options use the same conservative, officially documented model registry
+for OpenAI API and ChatGPT Plan. Known models expose only their supported levels;
+unknown models expose Auto only. Auto omits `reasoning.effort`; Off maps to `none`
+only for models that support it. Explicit effort is validated before inference
+and preserved across tool rounds and scheduled execution. This registry describes
+model capabilities, not account eligibility or remaining usage.
 
 ### Local tools and scheduled execution
 
@@ -60,7 +67,7 @@ saved as readable conversation content. This follows the documented
 [plan tool restrictions](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
 and [function-calling protocol](https://developers.openai.com/api/docs/guides/function-calling).
 
-Tasks offer configured ChatGPT Plan models, Auto Thinking, Skills and Tools. The
+Tasks offer configured ChatGPT Plan models, model-specific Thinking, Skills and Tools. The
 headless runner locates `auth.json` beside its canonical application settings file,
 not in the workspace or runtime cache. Requests read only local credentials and
 refresh them under the shared cross-process lock; unattended execution never

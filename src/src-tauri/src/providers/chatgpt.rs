@@ -16,9 +16,12 @@ fn request_body(request: &ChatRequest, model: &str, thinking: &str) -> Result<Va
     if model.trim().is_empty() {
         return Err("Choose a ChatGPT model first.".into());
     }
-    if !matches!(thinking, "" | "auto") {
-        return Err("ChatGPT Plan currently supports automatic Thinking only. Select Auto.".into());
-    }
+    let thinking = if thinking.is_empty() {
+        "auto"
+    } else {
+        thinking
+    };
+    super::openai_thinking_capabilities(model).validate(thinking)?;
     let mut input = Vec::new();
     for message in &request.messages {
         let role = match message.role {
@@ -42,6 +45,9 @@ fn request_body(request: &ChatRequest, model: &str, thinking: &str) -> Result<Va
         }
     }
     let mut body = json!({"model":model,"input":input,"store":false,"stream":true});
+    if thinking != "auto" {
+        body["reasoning"] = json!({"effort":if thinking=="off"{"none"}else{thinking}});
+    }
     if let Some(system) = &request.system {
         body["instructions"] = system.clone().into();
     }
@@ -517,6 +523,14 @@ mod tests {
         responses: Vec<String>,
         tools: bool,
     ) -> (Result<CompletionResult, String>, Vec<Value>, Vec<Value>) {
+        run_mock_with_thinking(responses, tools, "mock-model", "auto").await
+    }
+    async fn run_mock_with_thinking(
+        responses: Vec<String>,
+        tools: bool,
+        model: &str,
+        thinking: &str,
+    ) -> (Result<CompletionResult, String>, Vec<Value>, Vec<Value>) {
         let (url, requests, worker) = server(responses);
         let directory = tempfile::tempdir().unwrap();
         let activities = Arc::new(Mutex::new(vec![]));
@@ -532,11 +546,13 @@ mod tests {
         );
         execution.chatgpt_test_transport = Some((url, "mock-token".into()));
         let (_sender, stop) = tokio::sync::watch::channel(false);
+        let mut chat = conversation();
+        chat.meta.thinking_mode = thinking.into();
         let result = stream_completion(
             &connection(),
-            &conversation(),
+            &chat,
             ChatRequest::from_user("Check the workspace"),
-            "mock-model",
+            model,
             StreamEnvironment {
                 execution: &execution,
                 event_id: "chat",
@@ -843,6 +859,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn thinking_uses_the_same_model_allowlist_as_the_picker() {
+        let request = ChatRequest::from_user("Hello");
+        for model in [
+            "gpt-6.1-sol",
+            "gpt-6-astra",
+            "gpt-6-sol",
+            "gpt-6-luna",
+            "gpt-5.4",
+            "gpt-4.1",
+            "unknown-model",
+        ] {
+            let capabilities = super::super::openai_thinking_capabilities(model);
+            for mode in [
+                "auto", "off", "minimal", "low", "medium", "high", "xhigh", "max", "on", "invalid",
+            ] {
+                let body = request_body(&request, model, mode);
+                assert_eq!(
+                    body.is_ok(),
+                    capabilities.validate(mode).is_ok(),
+                    "{model}: {mode}"
+                );
+                if let Ok(body) = body {
+                    if mode == "auto" {
+                        assert!(body.get("reasoning").is_none());
+                    } else {
+                        assert_eq!(
+                            body["reasoning"]["effort"],
+                            if mode == "off" { "none" } else { mode }
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn chosen_thinking_effort_is_preserved_through_tool_rounds() {
+        let (result, requests, _) = run_mock_with_thinking(
+            vec![
+                response("", vec![call("clock", "get_current_datetime", json!({}))]),
+                response("Clock checked.", vec![]),
+            ],
+            true,
+            "gpt-6.1-sol",
+            "high",
+        )
+        .await;
+        assert!(result.unwrap().failure.is_none());
+        assert_eq!(requests.len(), 2);
+        for request in requests {
+            assert_eq!(request["reasoning"], json!({"effort":"high"}));
+        }
+    }
+
     #[tokio::test]
     async fn scheduled_report_and_monitor_use_native_tools_and_save_real_outcomes() {
         use crate::{
@@ -872,7 +943,7 @@ mod tests {
                 app.state(),
             )
             .unwrap();
-            let task:crate::tasks::ScheduledTask=serde_json::from_value(json!({"id":"native-task","name":"Report","conversation_id":chat.meta.id,"prompt":"Check the computer clock","provider_id":"mock","model":"mock-model","thinking_mode":"auto","files_enabled":true,"web_enabled":false,"include_last_result":false,"result_mode":mode,"enabled":true,"schedule":{"frequency":"daily","time":"09:00","days":[]}})).unwrap();
+            let task:crate::tasks::ScheduledTask=serde_json::from_value(json!({"id":"native-task","name":"Report","conversation_id":chat.meta.id,"prompt":"Check the computer clock","provider_id":"mock","model":"gpt-6.1-sol","thinking_mode":"high","files_enabled":true,"web_enabled":false,"include_last_result":false,"result_mode":mode,"enabled":true,"schedule":{"frequency":"daily","time":"09:00","days":[]}})).unwrap();
             chat.messages.push(serde_json::from_value(json!({"id":"task-native-task-run-user","role":"user","content":task.prompt,"created_at":"2026-10-23T00:00:00Z"})).unwrap());
             save_loaded(root, &chat, &UnlockedChats::default()).unwrap();
             let last = if failed {
@@ -906,6 +977,7 @@ mod tests {
             .await;
             worker.join().unwrap();
             assert_eq!(requests.lock().unwrap().len(), 2);
+            for request in requests.lock().unwrap().iter() {assert_eq!(request["reasoning"],json!({"effort":"high"}));}
             assert_eq!(result.is_err(), failed);
             let saved = load_from_root(root, &chat.meta.id).unwrap();
             let answer = saved.messages.last().unwrap();
