@@ -687,7 +687,6 @@ dependencies = [
  "reqwest",
  "ring",
  "scraper",
- "security-framework",
  "serde",
  "serde_json",
  "serde_yaml",

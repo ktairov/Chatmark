@@ -139,22 +139,17 @@ eligibility, quota or model-specific tool support.
 
 Используется отдельный `auth.json` в `app_config_dir()` Tauri, рядом с `settings.json`, но не внутри него. Access/refresh/ID tokens, host ID и регистрации сохраняются атомарно через временный файл, fsync и rename, под общей межпроцессной блокировкой. Чтение не следует симлинкам; hard links, чужой владелец, повреждённый JSON и слишком большой файл отклоняются без перезаписи. Экспорт настроек и workspace этот файл не включают. Секреты не передаются в WebView и не пишутся в логи. Защита Unix-права, а не шифрование; Windows ACL отдельно не реализованы. Перед коммерческой дистрибуцией отдельно проверить продуктовые условия.
 
-### One-time Keychain migration
+### File-only credential storage
 
-Quit the old Chatmark build before opening the new one. On the first foreground
-account-settings check, its legacy record is read from `com.chatmark.desktop.chatgpt-oauth` and
-copied together with the original host identity. The new file is synchronized and
-read back successfully before copied Keychain entries are deleted. This one-time
-operation can still show macOS permission prompts. New credentials are never
-written to Keychain.
-
-After migration, status checks, model discovery and requests use only the file.
-An unavailable Keychain or malformed legacy entry cannot erase existing data or
-silently register a new client. A failed cleanup leaves a warning and the old copy
-intact; the file remains authoritative, including after sign-out, so stale tokens
-are never restored from Keychain. `Retry session check` retries a failed read.
-Corrupted auth.json is never replaced with Keychain data. The build guard still
-requires closing the running app before overwriting its bundle.
+The temporary Keychain migration backend has been removed. Account settings,
+sign-in, refresh, sign-out, inference and scheduled tasks all use `auth.json` only;
+none reads, writes or deletes OAuth Keychain entries. Existing file-based sessions
+and host identity remain unchanged. Obsolete migration fields in an existing file
+are ignored and disappear on its next normal save; no startup conversion is needed.
+Old Keychain entries are left untouched. An installation that still has credentials
+only in Keychain must sign in again. `Retry session check` retries a failed file
+read without clearing credentials or registering a new client. The build guard
+still requires closing the running app before overwriting its bundle.
 # Model catalog and connection verification (2026-10-23)
 
 The ChatGPT Plan provider can fetch the signed-in account's current model catalog,

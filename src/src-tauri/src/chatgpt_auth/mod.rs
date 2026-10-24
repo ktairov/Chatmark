@@ -350,9 +350,7 @@ pub(crate) async fn chatgpt_session(
     check_provider(&app, &provider_id)?;
     let directory = storage::directory(&app)?;
     let _lock = storage::lock(&app).await?;
-    let mut result = view(load(&directory, provider_id).await?.as_ref());
-    result.warning = tokio::task::spawn_blocking(move || storage::migration_warning(&directory)).await.map_err(|_| "Cannot inspect credential migration status.")??;
-    Ok(result)
+    Ok(view(load(&directory, provider_id).await?.as_ref()))
 }
 
 struct Pending<'a> {
@@ -618,7 +616,7 @@ pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<
 async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     let _lock = storage::lock_at(directory).await?;
     let folder=directory.to_path_buf();let id=provider_id.to_owned();
-    let registration = tokio::task::spawn_blocking(move || storage::load_local(&folder,&id)).await.map_err(|_|"Cannot read ChatGPT credentials.")??.ok_or("Open ChatGPT Plan account settings and sign in or finish credential migration before running chats or tasks.")?;
+    let registration = tokio::task::spawn_blocking(move || storage::load(&folder,&id)).await.map_err(|_|"Cannot read ChatGPT credentials.")??.ok_or("Open ChatGPT Plan account settings and sign in before running chats or tasks.")?;
     if registration.tokens.is_none() {return Err("ChatGPT session is disconnected. Reconnect with ChatGPT in provider settings.".into());}
     if !view(Some(&registration)).plan_enabled {
         return Err("ChatGPT plan permission was not granted. Reconnect and enable plan usage.".into());
@@ -750,11 +748,11 @@ mod tests {
                 let (endpoint,worker)=token_server(if nested{401}else{400},body.to_string());
                 let error=renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.err().unwrap();worker.join().unwrap();
                 assert!(error.contains("Reconnect with ChatGPT"));assert!(error.contains(code));assert!(!error.contains("private response details"));
-                let stored=storage::load_local(directory.path(),&id).unwrap().unwrap();assert!(stored.tokens.is_none());
+                let stored=storage::load(directory.path(),&id).unwrap().unwrap();assert!(stored.tokens.is_none());
                 assert_eq!(stored.client_id,before.client_id);assert_eq!(stored.host_id,before.host_id);
                 assert_eq!(serde_json::to_value(&stored.identity).unwrap(),serde_json::to_value(&before.identity).unwrap());
                 let session=view(Some(&stored));assert!(session.registered);assert!(!session.signed_in);assert!(!session.can_refresh);assert_eq!(session.email.as_deref(),Some("person@example.com"));
-                assert_eq!(serde_json::to_value(storage::load_local(directory.path(),&other_id).unwrap()).unwrap(),serde_json::to_value(Some(&other)).unwrap());
+                assert_eq!(serde_json::to_value(storage::load(directory.path(),&other_id).unwrap()).unwrap(),serde_json::to_value(Some(&other)).unwrap());
             }
         }
     }
@@ -765,7 +763,7 @@ mod tests {
             let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let before=expiring_registration();
             let _lock=storage::lock_at(directory.path()).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
             let (endpoint,worker)=token_server(status,body);assert!(renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.is_err());worker.join().unwrap();
-            assert_eq!(serde_json::to_value(storage::load_local(directory.path(),&id).unwrap()).unwrap(),serde_json::to_value(Some(&before)).unwrap());
+            assert_eq!(serde_json::to_value(storage::load(directory.path(),&id).unwrap()).unwrap(),serde_json::to_value(Some(&before)).unwrap());
         }
     }
 
@@ -775,11 +773,11 @@ mod tests {
         let _lock=storage::lock_at(directory.path()).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
         let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let endpoint=format!("http://{}",listener.local_addr().unwrap());drop(listener);
         assert!(renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.is_err());
-        assert_eq!(storage::load_local(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("secret-refresh"));
+        assert_eq!(storage::load(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("secret-refresh"));
         let (endpoint,worker)=token_server(200,json!({"access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":3600,"token_type":"Bearer"}).to_string());
         let renewed=renew_registration_at(directory.path(),&id,before,&endpoint).await.unwrap();worker.join().unwrap();
         assert_eq!(renewed.tokens.as_ref().unwrap().access,"rotated-access");
-        assert_eq!(storage::load_local(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("rotated-refresh"));
+        assert_eq!(storage::load(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("rotated-refresh"));
     }
 
     #[tokio::test]
@@ -787,7 +785,7 @@ mod tests {
         let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let mut saved=registration(protocol::SCOPES);saved.tokens=None;
         storage::save(directory.path(),&id,&saved).unwrap();
         assert!(access_token(directory.path(),&id).await.err().unwrap().contains("Reconnect with ChatGPT"));
-        assert!(storage::load_local(directory.path(),&id).unwrap().unwrap().tokens.is_none());
+        assert!(storage::load(directory.path(),&id).unwrap().unwrap().tokens.is_none());
     }
     #[test]
     fn identity_only_sign_in_does_not_enable_plan_permission() {

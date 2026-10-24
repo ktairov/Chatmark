@@ -44,9 +44,6 @@ lopdf = { version = "0.42", default-features = false }
 wasmtime = { version = "=49.0.0", default-features = false, features = ["std", "runtime", "cranelift", "parallel-compilation", "cache"] }
 wasmtime-wasi = { version = "=49.0.0", default-features = false, features = ["p1"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = "3"
-
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
