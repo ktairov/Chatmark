@@ -363,6 +363,7 @@ pub(super) async fn stream_completion(
                 break;
             }
             plan_retry = true;
+            recovered = true;
             wire_input.extend(output.items);
             request.system.get_or_insert_with(String::new).push_str("\nYour last response only described work or had no visible answer. Call a real offered function now, or provide the final answer based on known results. Do not repeat a plan.");
             content.truncate(round_start);
@@ -374,6 +375,10 @@ pub(super) async fn stream_completion(
                 json!({"conversation_id":event_id,"kind":"content-reset","delta":content}),
             );
             continue;
+        }
+        if content[round_start..].trim().is_empty() {
+            failure = Some("ChatGPT completed without a final text answer.".into());
+            break;
         }
         if markup_retry && super::tool_session::unfinished_tool_plan(&content[round_start..]) {
             failure =
@@ -589,6 +594,149 @@ mod tests {
             2
         );
     }
+    #[tokio::test]
+    async fn executes_finalized_stream_calls_when_terminal_output_is_empty_without_duplicates() {
+        let reasoning = json!({"type":"reasoning","id":"rs_test","encrypted_content":"final-reasoning","summary":[]});
+        let clock = call("clock", "get_current_datetime", json!({}));
+        for terminal in [vec![], vec![reasoning.clone(), clock.clone()]] {
+            let first = format!(
+                "{}{}{}",
+                event(
+                    json!({"type":"response.output_item.done","output_index":0,"item":reasoning})
+                ),
+                event(json!({"type":"response.output_item.done","output_index":1,"item":clock})),
+                response("", terminal)
+            );
+            let (result, requests, activities) = run_mock(
+                vec![first, response("The clock was checked.", vec![])],
+                true,
+            )
+            .await;
+            assert!(result.as_ref().unwrap().failure.is_none());
+            assert_eq!(result.unwrap().content, "The clock was checked.");
+            assert_eq!(requests.len(), 2);
+            let input = requests[1]["input"].as_array().unwrap();
+            assert_eq!(
+                input
+                    .iter()
+                    .filter(|item| item["type"] == "function_call")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                input
+                    .iter()
+                    .filter(
+                        |item| item["type"] == "function_call_output" && item["call_id"] == "clock"
+                    )
+                    .count(),
+                1
+            );
+            assert!(input.contains(&reasoning));
+            assert_eq!(
+                activities
+                    .iter()
+                    .filter(|item| item["status"] == "completed")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn reasoning_only_turn_gets_one_correction_then_executes_a_real_call() {
+        let reasoning = json!({"type":"reasoning","id":"rs_plan","encrypted_content":"opaque-plan","summary":[]});
+        let (result, requests, activities) = run_mock(
+            vec![
+                response("", vec![reasoning.clone()]),
+                response("", vec![call("clock", "get_current_datetime", json!({}))]),
+                response("The current date was checked.", vec![]),
+            ],
+            true,
+        )
+        .await;
+        assert!(result.unwrap().failure.is_none());
+        assert_eq!(requests.len(), 3);
+        assert!(requests[1]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Call a real offered function now"));
+        assert!(requests[1]["input"]
+            .as_array()
+            .unwrap()
+            .contains(&reasoning));
+        assert_eq!(
+            activities
+                .iter()
+                .filter(|item| item["status"] == "completed")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_empty_turns_fail_after_one_correction_without_running_any_tool() {
+        let (result, requests, activities) =
+            run_mock(vec![response("", vec![]), response("", vec![])], true).await;
+        assert!(result.err().unwrap().contains("after a correction"));
+        assert_eq!(requests.len(), 2);
+        assert!(activities.is_empty());
+        let (result, requests, activities) = run_mock(vec![response("", vec![])], false).await;
+        assert!(result
+            .err()
+            .unwrap()
+            .contains("without a final text answer"));
+        assert_eq!(requests.len(), 1);
+        assert!(activities.is_empty());
+    }
+
+    #[tokio::test]
+    async fn correction_after_an_empty_turn_does_not_repeat_a_completed_write() {
+        let args = json!({"path":"outputs/note.txt","content":"Saved once"});
+        let (result, requests, activities) = run_mock(
+            vec![
+                response("", vec![call("write", "write_file", args.clone())]),
+                response("", vec![]),
+                response("", vec![call("repeat", "write_file", args)]),
+            ],
+            true,
+        )
+        .await;
+        assert!(result.err().unwrap().contains("already completed"));
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            activities
+                .iter()
+                .filter(|item| item["status"] == "completed")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn incomplete_stream_items_never_execute_as_a_fallback() {
+        let first = format!(
+            "{}{}{}",
+            event(
+                json!({"type":"response.output_item.added","output_index":0,"item":call("write","write_file",json!({"path":"outputs/note.txt","content":"Never write"}))})
+            ),
+            event(
+                json!({"type":"response.function_call_arguments.done","output_index":0,"item_id":"fc_write","arguments":"{}"})
+            ),
+            response("", vec![])
+        );
+        let (result, requests, activities) =
+            run_mock(vec![first, response("No file was written.", vec![])], true).await;
+        assert_eq!(result.unwrap().content, "No file was written.");
+        assert_eq!(requests.len(), 2);
+        assert!(activities.is_empty());
+        assert!(!requests[1]["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["type"] == "function_call"));
+    }
+
     #[tokio::test]
     async fn budget_exhaustion_requests_a_final_answer_without_tools() {
         let calls = (0..26)

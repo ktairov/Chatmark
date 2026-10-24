@@ -189,6 +189,9 @@ impl Output {
                 }
                 self.items = event["response"]["output"]
                     .as_array()
+                    // Some terminal events omit items already delivered as done.
+                    // An empty array must not erase finalized tool calls or reasoning.
+                    .filter(|items| !items.is_empty())
                     .cloned()
                     .unwrap_or_else(|| self.completed_items.values().cloned().collect());
                 self.completed = true;
@@ -323,15 +326,8 @@ async fn run_at(
     if !output.completed && output.failure.is_none() && !*stop.borrow() {
         output.failure = Some(Failure::network());
     }
-    if output.completed
-        && output.text.trim().is_empty()
-        && !output
-            .items
-            .iter()
-            .any(|item| item["type"] == "function_call")
-    {
-        output.failure = Some(Failure::local("ChatGPT completed without a text answer."));
-    }
+    // A completed transport turn need not contain text. The generation driver
+    // decides whether to execute calls, request one correction, or fail the answer.
     output
 }
 
@@ -372,6 +368,9 @@ pub(crate) async fn chatgpt_test_connection(
     }
     if !output.completed {
         return Err("ChatGPT connection test did not complete.".into());
+    }
+    if output.text.trim().is_empty() {
+        return Err("ChatGPT connection test completed without a text answer.".into());
     }
     Ok(ConnectionTest { model, message: "Connection verified: a text response completed successfully. This does not guarantee remaining usage for future requests.".into() })
 }
@@ -631,6 +630,25 @@ mod tests {
             .unwrap();
         assert!(output.completed);
         assert_eq!(output.items, vec![reasoning, call]);
+    }
+
+    #[test]
+    fn empty_terminal_output_does_not_discard_finalized_calls_or_reasoning() {
+        let reasoning = json!({"type":"reasoning","id":"rs_test","encrypted_content":"final-reasoning","summary":[]});
+        let call = json!({"type":"function_call","id":"fc_test","call_id":"clock","name":"get_current_datetime","arguments":"{}"});
+        for terminal in [
+            json!([]),
+            Value::Null,
+            json!([reasoning.clone(), call.clone()]),
+        ] {
+            let mut output = Output::default();
+            for (index, item) in [reasoning.clone(), call.clone()].into_iter().enumerate() {
+                output.event(&json!({"type":"response.output_item.done","output_index":index,"item":item}).to_string(),&mut |_,_|Ok(())).unwrap();
+            }
+            output.event(&json!({"type":"response.completed","response":{"status":"completed","output":terminal}}).to_string(),&mut |_,_|Ok(())).unwrap();
+            assert!(output.completed);
+            assert_eq!(output.items, vec![reasoning.clone(), call.clone()]);
+        }
     }
 
     #[test]

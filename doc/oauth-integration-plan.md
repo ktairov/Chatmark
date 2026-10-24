@@ -42,6 +42,12 @@ and `strict:false`. This is client-side tool calling, not hosted web search, hos
 Python, or hosted MCP. Existing workspace permissions, skill/resource access,
 memory scope, tool progress, Stop, result-size limits and the 25-call budget apply.
 Only finalized native calls from a successfully completed response may execute.
+An empty terminal `output` does not erase items already received through
+`response.output_item.done`. A reasoning-only or empty completed turn may request
+one correction before failing; it is not immediately treated as a transport
+failure. Connection verification and the final answer still require actual text.
+Corrections never repeat completed mutations, and in-progress items or finalized
+arguments alone are never executed as a fallback.
 Unknown namespaces, unoffered tools, malformed arguments and duplicate call IDs are
 rejected before executing the batch. Protocol text is never interpreted as a call.
 
