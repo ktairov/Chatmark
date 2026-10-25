@@ -92,7 +92,7 @@ App держит draft настроек, preview оформления, выбр�
 
 Команда `get_model_context` для Ollama обращается к нативным `/api/ps` и `/api/show`. Первое значение — реально выделенное окно только для запущенной модели, второе — максимум по метаданным модели. Размер не угадывается по имени: когда выделенное окно недоступно, UI берёт необязательный ручной `context_windows[model]` из настроек провайдера; без него строка Estimated context показывает только оценку, без знаменателя. Запрос выполняется при открытии панели, смене модели, завершении генерации и ручном обновлении.
 
-Каждый content/reasoning chunk дописывается в ответ, сохраняется через `StreamCheckpoint` и передаётся в событии `generation-chunk`. Интерфейс накапливает эти строки в отдельной streaming-карточке. После завершения возвращается сохранённый Conversation со статистикой.
+Content/reasoning chunks update an in-memory `StreamDraft` and are emitted immediately through `generation-chunk`. The conversation file is saved only when generation finishes, is stopped, or fails, including its partial text, reasoning and terminal metadata. A new empty assistant message is not persisted before the request. Continue preserves its existing text/reasoning prefix. Abrupt process termination can lose the entire current unsaved answer; this is an intentional trade-off, not crash recovery.
 
 Markdown-рендерер мемоизирован по тексту и обработчику ссылок: chunks текущего ответа не заставляют повторно разбирать текст завершённых сообщений. Обработчик ошибки ссылки в App имеет стабильную идентичность. Частота UI-обновлений не ограничена. Методика и результаты профилирования находятся в [streaming-ui-measurements.md](streaming-ui-measurements.md).
 
@@ -102,7 +102,7 @@ Markdown-рендерер мемоизирован по тексту и обра
 
 Continue дописывает ответ с сохранением префикса. Compact использует отдельный ID операции `compact:<conversation-id>` и изменяет исходный разговор только после успешного summary. Выбранные для Compact провайдер и модель передаются отдельно от настроек чата и сохраняются в summary; проверка согласия для зашифрованного чата использует именно выбранного провайдера. Диапазон проверяется среди видимых активных сообщений до запроса и повторно перед записью. Во время Compact интерфейс показывает временную карточку Summary на месте выбранного диапазона с потоковым текстом, thinking и текущей скоростью; завершённая карточка сохраняет reasoning и итоговую скорость. Остановка или ошибка убирает превью без изменения исходных сообщений.
 
-После ошибки UI повторно загружает сохранённый partial только для актуальной операции. Фоновый ответ не подменяет выбранную беседу; завершённая генерация зашифрованного фонового чата блокирует его. Запись происходит на каждый chunk; это повышает частоту файловых операций и шифрования на длинных ответах и остаётся отдельной задачей оптимизации.
+После ошибки UI повторно загружает сохранённый partial только для актуальной операции. Фоновый ответ не подменяет выбранную беседу; завершённая генерация зашифрованного фонового чата блокирует его. Streaming no longer rewrites or re-encrypts the conversation on every chunk. Scheduled-task runtime/progress journals remain separate from the conversation's terminal-only saving policy.
 
 ## Встроенные инструменты и Python
 

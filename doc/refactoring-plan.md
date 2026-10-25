@@ -6,6 +6,8 @@
 
 ## Ход выполнения
 
+Update, 2026-10-25: streamed replies now accumulate in memory and persist only at completion, Stop or error, including partial content and reasoning. Empty assistant placeholders and per-chunk conversation writes are removed. Losing the current unsaved response on abrupt process termination is an accepted product decision. The checkpoint batching item below is superseded by this terminal-only policy; task progress journals remain separate.
+
 Первый пакет изменений, 2026-10-01:
 
 - Воспроизведены четыре ошибки на исходном App: зависимость запуска от discovery Ollama, поздний результат выбора чата, устаревший поиск и загрузка чата после смены workspace. Все четыре regression-теста падали до исправлений.

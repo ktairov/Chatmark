@@ -1,5 +1,5 @@
 use super::{
-    checkpoint::StreamCheckpoint,
+    checkpoint::StreamDraft,
     retry,
     stream::{CompletionResult, StreamEnvironment},
     tool_markup::leaked_tool_markup,
@@ -148,7 +148,7 @@ pub(super) async fn stream_completion(
     mut request: ChatRequest,
     model: &str,
     environment: StreamEnvironment<'_>,
-    mut checkpoint: Option<StreamCheckpoint<'_>>,
+    mut draft: Option<StreamDraft<'_>>,
 ) -> Result<CompletionResult, String> {
     let StreamEnvironment {
         execution,
@@ -203,8 +203,8 @@ pub(super) async fn stream_completion(
             } else {
                 reasoning.push_str(text);
             }
-            if let Some(checkpoint) = checkpoint.as_mut() {
-                checkpoint.save(&content, &reasoning, true)?;
+            if let Some(draft) = draft.as_mut() {
+                draft.update(&content, &reasoning, true)?;
             }
             execution.emit(
                 "generation-chunk",
@@ -218,8 +218,8 @@ pub(super) async fn stream_completion(
         }
         if let Some(offset) = leaked_tool_markup(&content[round_start..]) {
             content.truncate(round_start + offset);
-            if let Some(checkpoint) = checkpoint.as_mut() {
-                checkpoint.save(&content, &reasoning, true)?;
+            if let Some(draft) = draft.as_mut() {
+                draft.update(&content, &reasoning, true)?;
             }
             execution.emit(
                 "generation-chunk",
@@ -240,8 +240,8 @@ pub(super) async fn stream_completion(
             let system = request.system.take().unwrap_or_default();
             request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. This is the only format-correction retry: use a real offered function call if available, otherwise return a normal final answer or explain what is missing. Never print raw tool protocol or just promise to fetch information."));
             content.truncate(round_start);
-            if let Some(checkpoint) = checkpoint.as_mut() {
-                checkpoint.save(&content, &reasoning, true)?;
+            if let Some(draft) = draft.as_mut() {
+                draft.update(&content, &reasoning, true)?;
             }
             execution.emit(
                 "generation-chunk",
@@ -373,8 +373,8 @@ pub(super) async fn stream_completion(
             wire_input.extend(output.items);
             request.system.get_or_insert_with(String::new).push_str("\nYour last response only described work or had no visible answer. Call a real offered function now, or provide the final answer based on known results. Do not repeat a plan.");
             content.truncate(round_start);
-            if let Some(checkpoint) = checkpoint.as_mut() {
-                checkpoint.save(&content, &reasoning, true)?;
+            if let Some(draft) = draft.as_mut() {
+                draft.update(&content, &reasoning, true)?;
             }
             execution.emit(
                 "generation-chunk",
@@ -410,8 +410,8 @@ pub(super) async fn stream_completion(
             }
         }));
     }
-    if let Some(checkpoint) = checkpoint.as_mut() {
-        checkpoint.save(&content, &reasoning, interrupted)?;
+    if let Some(draft) = draft.as_mut() {
+        draft.update(&content, &reasoning, interrupted)?;
     }
     // Usage for a recovered final request does not describe earlier partial text.
     let measured = if attempts == 0 { output_tokens } else { None }.unwrap_or_else(|| {

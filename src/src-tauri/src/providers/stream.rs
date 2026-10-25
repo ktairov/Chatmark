@@ -1,4 +1,4 @@
-use super::checkpoint::StreamCheckpoint;
+use super::checkpoint::StreamDraft;
 use super::retry;
 use super::tool_markup::leaked_tool_markup;
 use super::request::prepare_tool_request;
@@ -337,10 +337,10 @@ pub(super) async fn stream_completion(
     mut request: ChatRequest,
     model: &str,
     environment: StreamEnvironment<'_>,
-    mut checkpoint: Option<StreamCheckpoint<'_>>,
+    mut draft: Option<StreamDraft<'_>>,
 ) -> Result<CompletionResult, String> {
     if matches!(connection.kind, crate::settings::ProviderKind::Chatgpt) {
-        return super::chatgpt::stream_completion(connection, conversation, request, model, environment, checkpoint).await;
+        return super::chatgpt::stream_completion(connection, conversation, request, model, environment, draft).await;
     }
     let StreamEnvironment {
         execution,
@@ -505,8 +505,8 @@ pub(super) async fn stream_completion(
                 buffering_tool_text = false;
                 let visible = std::mem::take(&mut pending_tool_text);
                 content.push_str(&visible);
-                if let Some(value) = checkpoint.as_mut() {
-                    value.save(&content, &reasoning, true)?
+                if let Some(value) = draft.as_mut() {
+                    value.update(&content, &reasoning, true)?
                 }
                 execution.emit(
                     "generation-chunk",
@@ -523,8 +523,8 @@ pub(super) async fn stream_completion(
             } else {
                 reasoning.push_str(&text);
             }
-            if let Some(value) = checkpoint.as_mut() {
-                value.save(&content, &reasoning, true)?
+            if let Some(value) = draft.as_mut() {
+                value.update(&content, &reasoning, true)?
             }
             execution.emit(
                 "generation-chunk",
@@ -574,8 +574,8 @@ pub(super) async fn stream_completion(
                 calls.push(call);
             } else {
                 content.push_str(&pending_tool_text);
-                if let Some(value) = checkpoint.as_mut() {
-                    value.save(&content, &reasoning, true)?
+                if let Some(value) = draft.as_mut() {
+                    value.update(&content, &reasoning, true)?
                 }
                 execution.emit(
                     "generation-chunk",
@@ -589,11 +589,11 @@ pub(super) async fn stream_completion(
         }
         if let Some(start) = leaked_tool_markup(&content[round_content_start..]) {
             // Keep useful partial prose but remove non-executed protocol from
-            // the live preview and checkpoint. A retry or explicit failure is
+            // the live preview and draft. A retry or explicit failure is
             // mandatory: stripping markup alone must never count as success.
             content.truncate(round_content_start + start);
-            if let Some(value) = checkpoint.as_mut() {
-                value.save(&content, &reasoning, true)?;
+            if let Some(value) = draft.as_mut() {
+                value.update(&content, &reasoning, true)?;
             }
             execution.emit("generation-chunk", GenerationChunk {
                 conversation_id: event_id.into(), kind: "content-reset".into(), delta: content.clone(),
@@ -671,8 +671,8 @@ pub(super) async fn stream_completion(
                     content[round_content_start..].to_owned(),
                 ));
                 content.truncate(round_content_start);
-                if let Some(value) = checkpoint.as_mut() {
-                    value.save(&content, &reasoning, true)?
+                if let Some(value) = draft.as_mut() {
+                    value.update(&content, &reasoning, true)?
                 }
                 execution.emit(
                     "generation-chunk",
@@ -748,8 +748,8 @@ pub(super) async fn stream_completion(
             "Provider returned an empty response.".into()
         });
     }
-    if let Some(value) = checkpoint.as_mut() {
-        value.save(&content, &reasoning, interrupted)?
+    if let Some(value) = draft.as_mut() {
+        value.update(&content, &reasoning, interrupted)?
     }
     let measured_output_tokens = output_tokens.unwrap_or_else(|| {
         ((content.chars().count() + reasoning.chars().count()) as u64).div_ceil(4)

@@ -21,6 +21,7 @@ pub(super) fn save_completion(
     message.tokens_per_second = completion.tokens_per_second;
     message.error = completion.failure.clone();
     message.interrupted = completion.interrupted;
+    conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
     save_loaded(root, conversation, unlocks)?;
     Ok(if completion.failure.is_some() {
         "failed"
@@ -44,20 +45,21 @@ pub(super) fn save_failure(
         .ok_or("Streaming response disappeared from the conversation.")?;
     message.error = Some(error.into());
     message.interrupted = true;
+    conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
     save_loaded(root, conversation, unlocks)
 }
 
-pub(super) struct StreamCheckpoint<'a> {
-    pub(super) root: &'a Path,
+pub(super) struct StreamDraft<'a> {
     pub(super) conversation: &'a mut Conversation,
     pub(super) message_index: usize,
-    pub(super) unlocks: &'a UnlockedChats,
     pub(super) prefix: String,
     pub(super) reasoning_prefix: String,
 }
 
-impl StreamCheckpoint<'_> {
-    pub(super) fn save(
+impl StreamDraft<'_> {
+    // Keep all streamed output in memory, including partial text on error paths.
+    // Only save_completion/save_failure persist the conversation at termination.
+    pub(super) fn update(
         &mut self,
         generated: &str,
         reasoning: &str,
@@ -71,7 +73,6 @@ impl StreamCheckpoint<'_> {
         message.content = format!("{}{}", self.prefix, generated);
         message.reasoning = format!("{}{}", self.reasoning_prefix, reasoning);
         message.interrupted = interrupted;
-        self.conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
-        save_loaded(self.root, self.conversation, self.unlocks)
+        Ok(())
     }
 }

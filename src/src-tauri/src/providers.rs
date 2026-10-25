@@ -11,7 +11,7 @@ mod tool_session;
 mod tool_markup;
 mod chatgpt;
 
-use checkpoint::{save_completion, save_failure, StreamCheckpoint};
+use checkpoint::{save_completion, save_failure, StreamDraft};
 use request::chat_request;
 use crate::execution::ExecutionContext;
 use stream::{stream_completion, StreamEnvironment};
@@ -70,12 +70,11 @@ pub(crate) async fn generate_scheduled_reply(
     conversation.meta.updated_at=chrono::Utc::now().to_rfc3339();
     let index = conversation.messages.len() - 1;
     let response_id = conversation.messages[index].id.clone();
-    if !monitoring {save_loaded(root, &conversation, &unlocks)?;}
     let completion = stream_completion(connection, &request, prepared, &task.model,
         StreamEnvironment { execution, event_id: &task.conversation_id, message_id: &response_id, stop,
             tools: (task.files_enabled || task.web_enabled).then_some(ToolAccess { root, brave_key,
                 files_enabled:task.files_enabled, web_enabled:task.web_enabled }) },
-        if monitoring {None} else {Some(StreamCheckpoint { root, conversation:&mut conversation, message_index:index, unlocks:&unlocks,
+        if monitoring {None} else {Some(StreamDraft { conversation:&mut conversation, message_index:index,
             prefix:String::new(), reasoning_prefix:String::new() })},
     ).await;
     match completion {
@@ -101,11 +100,13 @@ use tokio::sync::watch;
 #[cfg(test)]
 use std::fs;
 #[cfg(test)]
+use crate::conversations::save_loaded;
+#[cfg(test)]
 use genai::chat::{ChatMessage, ChatRequest};
 
 use crate::{
     conversations::{
-        apply_compact, compact_positions, load_from_root, raw_for_id, require_editable, save_loaded, Conversation, Message, MessageRole,
+        apply_compact, compact_positions, load_from_root, raw_for_id, require_editable, Conversation, Message, MessageRole,
         MessageState,
     },
     crypto::UnlockedChats,
@@ -328,7 +329,6 @@ pub(crate) async fn generate_reply(
     conversation.messages.push(response);
     let message_index = conversation.messages.len() - 1;
     let response_id = conversation.messages[message_index].id.clone();
-    save_loaded(&root, &conversation, &unlocks)?;
     let execution = ExecutionContext::desktop(&app)?;
     let completion = stream_completion(
         &connection,
@@ -336,11 +336,9 @@ pub(crate) async fn generate_reply(
         prepared,
         &model,
         StreamEnvironment { execution: &execution, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
-        Some(StreamCheckpoint {
-            root: &root,
+        Some(StreamDraft {
             conversation: &mut conversation,
             message_index,
-            unlocks: &unlocks,
             prefix: String::new(),
             reasoning_prefix: String::new(),
         }),
@@ -495,11 +493,9 @@ pub(crate) async fn continue_reply(
         prepared,
         &model,
         StreamEnvironment { execution: &execution, event_id: &conversation_id, message_id: &response_id, stop, tools: (tools_enabled || web_tools_enabled).then_some(ToolAccess { root: &root, brave_key: &brave_key, files_enabled: tools_enabled, web_enabled: web_tools_enabled }) },
-        Some(StreamCheckpoint {
-            root: &root,
+        Some(StreamDraft {
             conversation: &mut conversation,
             message_index: index,
-            unlocks: &unlocks,
             prefix,
             reasoning_prefix,
         }),
@@ -869,51 +865,75 @@ mod tests {
     }
 
     #[test]
-    fn streaming_checkpoint_persists_partial_and_final_answer() {
+    fn streaming_drafts_write_only_at_termination_for_new_and_continued_answers() {
         use tauri::Manager;
-        let directory = tempfile::tempdir().unwrap();
-        crate::conversations::ensure_layout(directory.path()).unwrap();
-        let app = tauri::test::mock_app();
-        app.manage(WorkspaceState::new(directory.path().to_path_buf()));
-        let unlocks = UnlockedChats::default();
-        let mut conversation = crate::conversations::create_conversation(
-            crate::conversations::NewConversation {
-                title: Some("Checkpoint".into()), parent_conversation_id: None,
-                forked_from_message_id: None, default_provider: None, default_model: None,
-                system_prompt: None, folder: String::new(), tags: vec![],
-            }, app.state(),
-        ).unwrap();
-        conversation.messages.push(serde_json::from_value(serde_json::json!({
-            "id":"answer", "role":"assistant", "content":"", "created_at":"2026-10-03T00:00:00Z"
-        })).unwrap());
-        save_loaded(directory.path(), &conversation, &unlocks).unwrap();
-        let id = conversation.meta.id.clone();
-        let mut checkpoint = StreamCheckpoint {
-            root: directory.path(), conversation: &mut conversation, message_index: 0,
-            unlocks: &unlocks, prefix: String::new(), reasoning_prefix: String::new(),
-        };
-        checkpoint.save("partial", "reasoning", true).unwrap();
-        let partial = load_from_root(directory.path(), &id).unwrap();
-        assert_eq!(partial.messages[0].content, "partial");
-        assert!(partial.messages[0].interrupted);
-        checkpoint.save("partial answer", "reasoning", false).unwrap();
-        let complete = load_from_root(directory.path(), &id).unwrap();
-        assert_eq!(complete.messages[0].content, "partial answer");
-        assert!(!complete.messages[0].interrupted);
-        let completion = stream::CompletionResult {
-            content: "partial answer".into(), reasoning: "reasoning".into(),
-            interrupted: false, failure: None, input_tokens: Some(12),
-            output_tokens: Some(3), tokens_per_second: Some(6.0),
-        };
-        assert_eq!(save_completion(directory.path(), &mut conversation, 0, &completion, &unlocks).unwrap(), "completed");
-        let complete = load_from_root(directory.path(), &id).unwrap();
-        assert_eq!(complete.messages[0].output_tokens, Some(3));
-        assert_eq!(complete.messages[0].tokens_per_second, Some(6.0));
-        save_failure(directory.path(), &mut conversation, 0, "Connection closed", &unlocks).unwrap();
-        let failed = load_from_root(directory.path(), &id).unwrap();
-        assert_eq!(failed.messages[0].content, "partial answer");
-        assert!(failed.messages[0].interrupted);
-        assert_eq!(failed.messages[0].error.as_deref(), Some("Connection closed"));
+        for encrypted in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            crate::conversations::ensure_layout(directory.path()).unwrap();
+            let app = tauri::test::mock_app();
+            app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+            app.manage(UnlockedChats::default());
+            let mut baseline = crate::conversations::create_conversation(
+                crate::conversations::NewConversation {
+                    title: Some("Streaming draft".into()), parent_conversation_id: None,
+                    forked_from_message_id: None, default_provider: None, default_model: None,
+                    system_prompt: None, folder: String::new(), tags: vec![],
+                }, app.state(),
+            ).unwrap();
+            baseline.messages.push(serde_json::from_value(serde_json::json!({
+                "id":"existing", "role":"assistant", "content":"Existing answer",
+                "reasoning":"Existing reasoning", "created_at":"2026-10-03T00:00:00Z"
+            })).unwrap());
+            save_loaded(directory.path(), &baseline, &app.state()).unwrap();
+            if encrypted {
+                baseline = crate::crypto::encrypt_conversation(baseline.meta.id.clone(), "test password".into(), app.state(), app.state()).unwrap();
+            }
+            for continuation in [false, true] {
+                for status in ["completed", "stopped", "failed"] {
+                    save_loaded(directory.path(), &baseline, &app.state()).unwrap();
+                    let path = raw_for_id(directory.path(), &baseline.meta.id).unwrap().0;
+                    let before = fs::read(&path).unwrap();
+                    let mut conversation = baseline.clone();
+                    if !continuation {
+                        conversation.messages.push(serde_json::from_value(serde_json::json!({
+                            "id":"new", "role":"assistant", "content":"", "created_at":"2026-10-03T00:00:00Z"
+                        })).unwrap());
+                    }
+                    let index = conversation.messages.len() - 1;
+                    {
+                        let mut draft = StreamDraft {
+                            conversation: &mut conversation, message_index: index,
+                            prefix: if continuation {"Existing answer ".into()} else {String::new()},
+                            reasoning_prefix: if continuation {"Existing reasoning ".into()} else {String::new()},
+                        };
+                        draft.update("discarded retry", "discarded reasoning", true).unwrap();
+                        for _ in 0..20 { draft.update("New text", "New reasoning", true).unwrap(); }
+                    }
+                    assert_eq!(fs::read(&path).unwrap(), before, "Streaming must not touch the conversation file");
+                    if status == "failed" {
+                        save_failure(directory.path(), &mut conversation, index, "Connection closed", &app.state()).unwrap();
+                    } else {
+                        let completion = stream::CompletionResult {
+                            content:"New text".into(), reasoning:"New reasoning".into(),
+                            interrupted:status == "stopped", failure:None,
+                            input_tokens:Some(12), output_tokens:Some(3), tokens_per_second:Some(6.0),
+                        };
+                        assert_eq!(save_completion(directory.path(), &mut conversation, index, &completion, &app.state()).unwrap(), status);
+                    }
+                    let saved = crate::conversations::load_conversation(baseline.meta.id.clone(), app.state(), app.state()).unwrap();
+                    let message = &saved.messages[index];
+                    assert_eq!(message.content, if continuation {"Existing answer New text"} else {"New text"});
+                    assert_eq!(message.reasoning, if continuation {"Existing reasoning New reasoning"} else {"New reasoning"});
+                    assert_eq!(message.interrupted, status != "completed");
+                    assert_eq!(message.error.as_deref(), (status == "failed").then_some("Connection closed"));
+                    if status != "failed" {
+                        assert_eq!(message.output_tokens, Some(3));
+                        assert_eq!(message.tokens_per_second, Some(6.0));
+                    }
+                    if encrypted { assert!(!fs::read_to_string(&path).unwrap().contains("New text")); }
+                }
+            }
+        }
     }
 
     #[test]
