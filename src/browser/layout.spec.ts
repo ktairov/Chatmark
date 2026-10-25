@@ -1,0 +1,67 @@
+import { test, expect, type Locator } from "@playwright/test";
+
+async function box(locator: Locator) {
+  await expect(locator).toBeVisible();
+  return (await locator.boundingBox())!;
+}
+const center = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
+
+test("composer follows the message column and shares its right gutter", async ({ page }) => {
+  await page.goto("/browser/fixture.html");
+  const message = await box(page.locator(".message-main"));
+  const composer = await box(page.locator(".composer"));
+  near(composer.x, message.x);
+  near(composer.x + composer.width, message.x + message.width);
+});
+
+test("generating status and token speed stay vertically centered together", async ({ page }) => {
+  await page.goto("/browser/fixture.html?view=activity");
+  const activity = await box(page.getByRole("status"));
+  const speed = await box(page.getByText("19.8 tok/s"));
+  near(center(activity).y, center(speed).y);
+  expect(activity.x + activity.width).toBeLessThanOrEqual(speed.x);
+});
+
+test("task icons do not shrink and schedule controls align in both modes", async ({ page }) => {
+  await page.goto("/browser/fixture.html?view=tasks");
+  // The modal covers the list, but its underlying layout must remain measurable.
+  const icons = page.locator(".task-status-icon");
+  const first = (await icons.nth(0).boundingBox())!;
+  const second = (await icons.nth(1).boundingBox())!;
+  near(first.width, second.width);
+  near(first.height, second.height);
+  expect(second.width).toBeGreaterThan(12);
+  for (const mode of ["daily", "interval"]) {
+    await page.getByRole("combobox", { name: "Repeat", exact: true }).selectOption(mode);
+    const repeat = await box(page.locator(".task-calendar select"));
+    const input = await box(page.locator(".task-calendar input"));
+    near(repeat.height, input.height);
+    near(repeat.y, input.y);
+    near(repeat.width, input.width);
+  }
+});
+
+test("account controls align and refreshing the catalog does not move search", async ({ page }) => {
+  await page.goto("/browser/fixture.html?view=providers");
+  await page.getByRole("button", { name: "Providers", exact: true }).click();
+  const select = await box(page.locator(".provider-model-choice select"));
+  const button = await box(page.getByRole("button", { name: "Test connection", exact: true }));
+  near(select.height, button.height);
+  near(select.y, button.y);
+  for (const name of ["Check session", "Sign out"]) {
+    const control = page.getByRole("button", { name, exact: true });
+    const outer = center(await box(control));
+    const inner = center(await box(control.locator("svg")));
+    near(inner.x, outer.x); near(inner.y, outer.y);
+  }
+  const panel = page.locator(".provider-details");
+  await panel.evaluate(element => { element.scrollTop = 70; });
+  const search = page.getByRole("textbox", { name: "Search models" });
+  const before = await box(search);
+  await page.getByRole("button", { name: "Refresh models" }).click();
+  near((await box(search)).y, before.y);
+  await page.evaluate(() => (window as unknown as {releaseCatalog:()=>void}).releaseCatalog());
+  await expect(page.getByText("Model 79", {exact:true})).toBeAttached();
+  near((await box(search)).y, before.y);
+});
