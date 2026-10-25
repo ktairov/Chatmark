@@ -437,10 +437,7 @@ mod tests {
     use super::*;
     use crate::{execution::ExecutionContext, tools::ToolAccess};
     use genai::chat::ChatMessage;
-    use std::{
-        io::{Read, Write},
-        sync::{Arc, Mutex},
-    };
+    use std::sync::{Arc, Mutex};
 
     fn event(value: Value) -> String {
         format!("data: {value}\n\n")
@@ -457,59 +454,13 @@ mod tests {
     fn call(id: &str, name: &str, args: Value) -> Value {
         json!({"type":"function_call","id":format!("fc_{id}"),"call_id":id,"namespace":"chatmark","name":name,"arguments":args.to_string()})
     }
-    fn server(
-        responses: Vec<String>,
-    ) -> (String, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+    fn server(responses: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
+        use crate::test_support::{serve, Response};
         let requests = Arc::new(Mutex::new(vec![]));
         let captured = requests.clone();
-        let worker = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            for body in responses {
-                let deadline = Instant::now() + Duration::from_secs(8);
-                let mut socket = loop {
-                    match listener.accept() {
-                        Ok((socket, _)) => break socket,
-                        Err(error)
-                            if error.kind() == std::io::ErrorKind::WouldBlock
-                                && Instant::now() < deadline =>
-                        {
-                            std::thread::sleep(Duration::from_millis(5))
-                        }
-                        Err(error) => panic!("Missing mock request: {error}"),
-                    }
-                };
-                socket.set_nonblocking(false).unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut header = vec![];
-                while !header.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    socket.read_exact(&mut byte).unwrap();
-                    header.push(byte[0]);
-                }
-                let header = String::from_utf8(header).unwrap();
-                assert!(header
-                    .to_ascii_lowercase()
-                    .contains("authorization: bearer mock-token"));
-                let length = header
-                    .lines()
-                    .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|value| value.trim().parse::<usize>().ok())
-                    })
-                    .unwrap();
-                let mut payload = vec![0; length];
-                socket.read_exact(&mut payload).unwrap();
-                captured
-                    .lock()
-                    .unwrap()
-                    .push(serde_json::from_slice(&payload).unwrap());
-                write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-            }
+        let (url, worker) = serve(responses.into_iter().map(Response::sse).collect(), move |request| {
+            assert_eq!(request.header("authorization"), Some("Bearer mock-token"));
+            captured.lock().unwrap().push(request.json());
         });
         (url, requests, worker)
     }

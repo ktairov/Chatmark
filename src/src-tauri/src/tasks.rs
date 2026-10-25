@@ -1131,7 +1131,7 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn simultaneous_tasks_in_different_chats_finish_without_scan_races() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let directory = tempfile::tempdir().unwrap();let root = directory.path().join("workspace");
         let mut tasks = vec![];
         for _ in 0..4 {
@@ -1147,14 +1147,7 @@ mod tests {
             while workers.len() < 4 && std::time::Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut socket, _)) => workers.push(std::thread::spawn(move || {
-                        socket.set_nonblocking(false).unwrap();
-                        socket.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-                        socket.set_write_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-                        let mut header = vec![];
-                        while !header.ends_with(b"\r\n\r\n") {let mut byte = [0];socket.read_exact(&mut byte).unwrap();header.push(byte[0]);}
-                        let header = String::from_utf8(header).unwrap();
-                        let size = header.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|value| value.trim().parse::<usize>().ok())).unwrap();
-                        socket.read_exact(&mut vec![0;size]).unwrap();
+                        crate::test_support::read_request(&mut socket);
                         write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
                         for _ in 0..80 {
                             let event = serde_json::json!({"id":"parallel","object":"chat.completion.chunk","created":0,"model":"mock-model","choices":[{"index":0,"delta":{"content":"Report evidence. "},"finish_reason":null}]});
@@ -1188,7 +1181,7 @@ mod tests {
 
     #[tokio::test]
     async fn headless_run_appends_messages_and_does_not_repeat_a_calendar_slot() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().join("workspace");
         let (app, task) = fixture(&root);
@@ -1196,28 +1189,8 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut header = vec![];
-            while !header.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                socket.read_exact(&mut byte).unwrap();
-                header.push(byte[0]);
-            }
-            let header = String::from_utf8(header).unwrap();
-            let size = header
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|n| n.trim().parse::<usize>().ok())
-                })
-                .unwrap();
-            let mut body = vec![0; size];
-            socket.read_exact(&mut body).unwrap();
-            let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let mut socket = crate::test_support::accept(&listener);
+            let request = crate::test_support::read_request(&mut socket).json();
             assert_eq!(request["model"], "mock-model");
             assert!(request["messages"]
                 .as_array()

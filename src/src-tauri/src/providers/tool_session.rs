@@ -529,6 +529,8 @@ mod tests {
     #[tokio::test]
     async fn oversized_batch_executes_twenty_five_and_responds_to_every_call(){
         let root=tempfile::tempdir().unwrap();let mut request=ChatRequest::new(vec![]);let mut budget=ToolBudget::new(false);
+        assert_eq!(budget.remaining_calls,25);
+        assert_eq!(ToolBudget::new(true).remaining_chars,120_000);
         assert!(!run_batch(root.path(),&mut request,30,&mut budget).await);
         let results=responses(&request);assert_eq!(results.len(),30);assert_eq!(budget.remaining_calls,0);assert!(request.tools.is_none());
         for (index,result) in results.iter().enumerate(){assert_eq!(result.call_id,format!("call-{index}"));assert_eq!(result.fn_name.as_deref(),Some("write_file"));if index<25{assert!(root.path().join(format!(".chatmark/outputs/file-{index}.txt")).exists());assert!(serde_json::from_str::<Value>(&result.content).unwrap()["bytes_written"].as_u64().unwrap()>0);}else{assert!(!root.path().join(format!(".chatmark/outputs/file-{index}.txt")).exists());assert!(result.content.contains("Tool budget exhausted"));}}

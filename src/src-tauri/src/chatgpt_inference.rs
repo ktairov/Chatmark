@@ -378,7 +378,7 @@ pub(crate) async fn chatgpt_test_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::Write;
 
     fn event(value: Value) -> String {
         format!("data: {value}\n\n")
@@ -390,47 +390,11 @@ mod tests {
     }
 
     fn mock_response(status: u16, body: String) -> (String, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let worker = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let mut socket = loop {
-                match listener.accept() {
-                    Ok((socket, _)) => break socket,
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::WouldBlock
-                            && std::time::Instant::now() < deadline =>
-                    {
-                        std::thread::sleep(Duration::from_millis(5))
-                    }
-                    Err(error) => panic!("Missing mock request: {error}"),
-                }
-            };
-            socket.set_nonblocking(false).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                socket.read_exact(&mut byte).unwrap();
-                headers.push(byte[0]);
-            }
-            let headers = String::from_utf8(headers).unwrap();
-            let length: usize = headers
-                .lines()
-                .find_map(|line| {
-                    line.to_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|value| value.trim().parse().ok())
-                })
-                .unwrap();
-            let mut payload = vec![0; length];
-            socket.read_exact(&mut payload).unwrap();
-            let _=write!(socket,"HTTP/1.1 {status} Mock\r\nContent-Type: text/event-stream\r\nx-request-id: req-mock\r\nRetry-After: 12\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
-        });
-        (url, worker)
+        use crate::test_support::{serve, Response};
+        serve(vec![Response::new(status, "text/event-stream", body)
+            .header("x-request-id", "req-mock")
+            .header("Retry-After", "12")
+            .allow_disconnect()], |_| {})
     }
 
     #[tokio::test]
@@ -512,31 +476,10 @@ mod tests {
         let body = json!({"model":"mock","input":[{"role":"user","content":"Hello"}],"store":false,"stream":true});
         let expected = body.clone();
         let worker = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                socket.read_exact(&mut byte).unwrap();
-                headers.push(byte[0]);
-            }
-            let headers = String::from_utf8(headers).unwrap();
-            assert!(headers
-                .to_lowercase()
-                .contains("authorization: bearer mock-secret"));
-            let length: usize = headers
-                .lines()
-                .find_map(|line| {
-                    line.to_lowercase()
-                        .strip_prefix("content-length:")
-                        .and_then(|value| value.trim().parse().ok())
-                })
-                .unwrap();
-            let mut payload = vec![0; length];
-            socket.read_exact(&mut payload).unwrap();
-            assert_eq!(serde_json::from_slice::<Value>(&payload).unwrap(), expected);
+            let mut socket = crate::test_support::accept(&listener);
+            let request = crate::test_support::read_request(&mut socket);
+            assert_eq!(request.header("authorization"), Some("Bearer mock-secret"));
+            assert_eq!(request.json(), expected);
             let text = format!(
                 "{}{}{}",
                 event(json!({"type":"response.reasoning_summary_text.delta","delta":"Checking"})),

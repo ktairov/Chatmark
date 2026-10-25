@@ -31,40 +31,19 @@ struct GenerationChunk {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
-    use std::{io::{Read, Write}, sync::{Arc, Mutex}};
+    use std::sync::{Arc, Mutex};
 
     fn sse(delta: Value, complete: bool) -> String {
         let chunk = json!({"id":"mock","object":"chat.completion.chunk","created":0,"model":"mock-model","choices":[{"index":0,"delta":delta,"finish_reason":null}]});
         format!("data: {chunk}\n\n{}", if complete {"data: [DONE]\n\n"} else {""})
     }
     fn server(responses: Vec<(u16, String)>) -> (ProviderConnection, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
+        use crate::test_support::{serve, Response};
         let requests = Arc::new(Mutex::new(vec![]));
         let captured = requests.clone();
-        let worker = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            for (status, body) in responses {
-                let deadline = Instant::now() + Duration::from_secs(20);
-                let mut socket = loop {
-                    match listener.accept() {
-                        Ok((socket, _)) => break socket,
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-                        Err(error) => panic!("Mock provider did not receive its request: {error}"),
-                    }
-                };
-                socket.set_nonblocking(false).unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut header = vec![];
-                while !header.ends_with(b"\r\n\r\n") { let mut byte = [0]; socket.read_exact(&mut byte).unwrap(); header.push(byte[0]); }
-                let header = String::from_utf8(header).unwrap();
-                let length = header.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|value| value.trim().parse::<usize>().ok())).unwrap();
-                let mut payload = vec![0; length]; socket.read_exact(&mut payload).unwrap();
-                captured.lock().unwrap().push(serde_json::from_slice(&payload).unwrap());
-                write!(socket, "HTTP/1.1 {status} Mock\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", if status == 200 {"text/event-stream"} else {"application/json"}, body.len()).unwrap();
-            }
-        });
-        let connection = serde_json::from_value(json!({"id":"mock","name":"Mock","kind":"openai_compatible","base_url":format!("http://{address}/v1"),"local":true,"api_key":"test-key","timeout_seconds":10})).unwrap();
+        let responses = responses.into_iter().map(|(status, body)| Response::new(status, if status == 200 { "text/event-stream" } else { "application/json" }, body)).collect();
+        let (url, worker) = serve(responses, move |request| captured.lock().unwrap().push(request.json()));
+        let connection = serde_json::from_value(json!({"id":"mock","name":"Mock","kind":"openai_compatible","base_url":format!("{url}/v1"),"local":true,"api_key":"test-key","timeout_seconds":10})).unwrap();
         (connection, requests, worker)
     }
     fn conversation() -> Conversation {

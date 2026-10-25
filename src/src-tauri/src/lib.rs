@@ -21,6 +21,8 @@ mod execution;
 mod runtime_context;
 mod tasks;
 mod tools;
+#[cfg(test)]
+mod test_support;
 
 use attachments::{attach_file, attach_image, read_image_attachment};
 use conversations::{

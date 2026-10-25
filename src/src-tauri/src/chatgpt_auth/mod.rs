@@ -716,20 +716,14 @@ mod tests {
         }
     }
 
-    fn token_server(status:u16,body:String)->(String,std::thread::JoinHandle<()>) {
-        use std::io::{Read,Write};
-        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let url=format!("http://{}",listener.local_addr().unwrap());
-        let worker=std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();let deadline=std::time::Instant::now()+Duration::from_secs(8);
-            let mut socket=loop {match listener.accept(){Ok((socket,_))=>break socket,Err(error) if error.kind()==std::io::ErrorKind::WouldBlock&&std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(5)),Err(error)=>panic!("Missing token request: {error}")}};
-            socket.set_nonblocking(false).unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut headers=vec![];while !headers.ends_with(b"\r\n\r\n"){let mut byte=[0];socket.read_exact(&mut byte).unwrap();headers.push(byte[0]);}
-            let headers=String::from_utf8(headers).unwrap();
-            let length=headers.lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").and_then(|value|value.trim().parse::<usize>().ok())).unwrap();
-            let mut payload=vec![0;length];socket.read_exact(&mut payload).unwrap();let form=String::from_utf8(payload).unwrap();
-            assert!(form.contains("grant_type=refresh_token"));assert!(form.contains("client_id=oaiapp_test"));assert!(form.contains("refresh_token=secret-refresh"));
-            write!(socket,"HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-        });(url,worker)
+    fn token_server(status: u16, body: String) -> (String, std::thread::JoinHandle<()>) {
+        use crate::test_support::{serve, Response};
+        serve(vec![Response::new(status, "application/json", body)], |request| {
+            let form = std::str::from_utf8(&request.body).unwrap();
+            assert!(form.contains("grant_type=refresh_token"));
+            assert!(form.contains("client_id=oaiapp_test"));
+            assert!(form.contains("refresh_token=secret-refresh"));
+        })
     }
 
     fn expiring_registration()->Registration {

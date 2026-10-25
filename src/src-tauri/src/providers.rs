@@ -14,7 +14,7 @@ use stream::{stream_completion, StreamEnvironment};
 #[cfg(test)]
 use request::{reference_content, MAX_REFERENCE_CONTEXT_CHARS};
 #[cfg(test)]
-use tool_session::{display_tool_arguments, may_be_text_tool_call, text_tool_call, tool_result_summary, tool_target, unfinished_tool_plan, ToolBudget};
+use tool_session::{display_tool_arguments, may_be_text_tool_call, text_tool_call, tool_result_summary, tool_target, unfinished_tool_plan};
 
 use genai::{
     adapter::AdapterKind,
@@ -1005,21 +1005,7 @@ mod tests {
         assert_eq!(remaining, 0);
     }
 
-    #[test]
-    fn tool_budget_limits_total_calls_and_result_size_not_batch_size() {
-        let mut budget = ToolBudget::new(false);
-        assert_eq!(budget.remaining_calls,25);
-        assert!(budget.can_run());
-        budget.rounds = 20;
-        budget.remaining_calls = 1;
-        assert!(budget.can_run());
-        budget.remaining_calls=0;
-        assert!(!budget.can_run());
-        budget.remaining_calls=1;
-        budget.remaining_chars = 0;
-        assert!(!budget.can_run());
-        assert_eq!(ToolBudget::new(true).remaining_chars, 120_000);
-    }
+
 
     #[test]
     fn prior_textual_tool_calls_do_not_contaminate_new_prompts() {
