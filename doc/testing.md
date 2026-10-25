@@ -1,0 +1,79 @@
+# Test suites
+
+Run commands from `src/`. Default tests are deterministic and do not use a real
+provider, account, or public website. HTTP protocol tests use a bounded local
+server from `src-tauri/src/test_support.rs`.
+
+## Fast regression tests
+
+```sh
+npm test
+npx tsc --noEmit
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+```
+
+App integration tests are grouped into navigation, menus, composer, sidebar,
+providers, encryption, generation, and Compact. They share `src/test/appHarness.tsx`.
+Import that harness before App or API modules so its native-boundary mocks take
+effect before those modules load. Use `recreateRoot()` when simulating a restart.
+
+Keep detailed keyboard/filtering matrices in component tests. App tests should
+cover wiring, persisted state, asynchronous races, and complete user workflows.
+Do not repeat every component case through App.
+
+## Browser layout regressions
+
+```sh
+npx playwright install chromium
+npm run test:layout
+npx tsc --noEmit -p browser/tsconfig.json
+```
+
+Four scenarios run at compact and wide viewports: composer alignment, generation
+footer alignment, task icons/schedule controls, and account controls/catalog
+refresh stability. Fixtures render production React components and CSS while
+stubbing only native operations. They do not sign in or contact providers.
+
+Measure element bounds for layout regressions instead of asserting CSS source
+strings. These Chromium checks complement, rather than replace, desktop WebView
+checks. Browser fixtures are not included in the production Vite build.
+
+## Streaming profile
+
+```sh
+npm run test:profile
+npx tsc --noEmit -p profiles/tsconfig.json
+```
+
+This explicitly runs the sixty-message/twenty-five-chunk React profile, outside
+the normal test suite. It prints render measurements and verifies that completed
+Markdown is not reparsed. Durations are diagnostic, not timing pass/fail thresholds.
+
+## Optional live smoke tests
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --lib --features live-tests live_tests -- --ignored --nocapture
+```
+
+These tests are separately located in `src-tauri/src/live_tests/`. They access
+public PDF/HTML pages and a local Ollama model; availability and model output are
+not deterministic. `CHATMARK_SMOKE_OLLAMA_URL` overrides the Ollama base URL
+(default `http://127.0.0.1:11434/v1`); `CHATMARK_SMOKE_MODEL` overrides the model
+(default `gpt-oss:20b`). No real workspace is used.
+
+To compile and list optional tests without making requests:
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --lib --features live-tests,runtime-benchmarks -- --list
+```
+
+## Python startup benchmark
+
+```sh
+node scripts/prepare-python-wasi.mjs
+node scripts/benchmark-python-wasi.mjs
+```
+
+The script enables `runtime-benchmarks` and runs the separate ignored benchmark
+in `src-tauri/src/benchmarks/python.rs`, using a disposable cache. It measures
+cold compilation and cached restart, not LLM latency.

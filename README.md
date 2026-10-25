@@ -52,6 +52,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
+Test suite structure, browser layout checks, optional live smoke tests, and
+profiling commands are documented in [Testing](doc/testing.md).
+
 Сборка macOS:
 
 ```sh

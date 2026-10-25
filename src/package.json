@@ -10,6 +10,7 @@
     "build": "tsc && vite build",
     "test": "vitest run",
     "test:layout": "playwright test",
+    "test:profile": "vitest run --config vitest.profile.config.ts --silent=false",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build:app": "node scripts/build-app.mjs"

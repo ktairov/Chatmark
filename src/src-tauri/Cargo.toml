@@ -9,6 +9,10 @@ edition = "2021"
 name = "chatmark_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+live-tests = []
+runtime-benchmarks = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

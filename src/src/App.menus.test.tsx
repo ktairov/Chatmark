@@ -238,15 +238,14 @@ describe("application menus", () => {
     expect(host.querySelector(".context-panel")).not.toBeNull();
   });
 
-  it("keeps Branch and Regenerate without Other model or Alternative actions", async () => {
+  it("regenerates an answer after excluding the previous version", async () => {
     const answered={...first,messages:[first.messages[0],{...first.messages[0],id:"answer",role:"assistant" as const,content:"An answer"}]};
     vi.mocked(api.load).mockResolvedValue(answered);
     await mount();
-    const actions=[...host.querySelectorAll<HTMLButtonElement>(".message-assistant .message-actions button")].map(button=>button.textContent);
-    expect(actions).toContain("Branch");
-    expect(actions).toContain("Regenerate");
-    expect(actions).not.toContain("Other model");
-    expect(actions).not.toContain("Alternative");
+    const regenerate=[...host.querySelectorAll<HTMLButtonElement>(".message-assistant .message-actions button")].find(button=>button.textContent?.includes("Regenerate"))!;
+    await act(async()=>regenerate.click());
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({messages:[answered.messages[0],expect.objectContaining({id:"answer",state:"excluded"})]}));
+    expect(api.generate).toHaveBeenCalledExactlyOnceWith("first");
   });
 
   it("exports from the conversation toolbox without opening details", async () => {

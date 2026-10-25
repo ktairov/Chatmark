@@ -1,3 +1,7 @@
+#[cfg(all(test, feature = "runtime-benchmarks"))]
+#[path = "benchmarks/python.rs"]
+mod benchmarks;
+
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Arc, OnceLock}, time::{Duration, Instant}};
 use wasmtime::{Cache, CacheConfig, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
@@ -118,22 +122,6 @@ fn run_blocking(runtime: &Runtime, code: &str, cancelled: Arc<AtomicBool>) -> Re
 mod tests {
     use super::*;
 
-    #[test]
-    #[ignore = "Measures runtime startup; run with scripts/benchmark-python-wasi.mjs."]
-    fn benchmark_runtime_startup() {
-        let cache = std::env::var_os("CHATMARK_PYTHON_BENCH_CACHE").map(PathBuf::from);
-        let started = Instant::now();
-        let runtime = prepare(&bundled_folder(), cache.as_deref()).unwrap();
-        let preparation_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let mut executions_ms = Vec::new();
-        for _ in 0..5 {
-            let started = Instant::now();
-            let output = run_blocking(&runtime, "import json, math\nprint(json.dumps({'value': math.isqrt(81)}))", Arc::new(AtomicBool::new(false))).unwrap();
-            assert!(output.contains("value"));
-            executions_ms.push(started.elapsed().as_secs_f64() * 1000.0);
-        }
-        println!("PYTHON_BENCHMARK {}", json!({"preparation_ms":preparation_ms,"executions_ms":executions_ms}));
-    }
 
     fn bundled_folder() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/python-wasi")

@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["vite/client"], "moduleResolution": "Bundler" },
+  "include": ["./**/*.tsx", "../vitest.profile.config.ts"]
+}

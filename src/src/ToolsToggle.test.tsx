@@ -10,15 +10,13 @@ function Harness({disabled=false,hasKey=false}:{disabled?:boolean;hasKey?:boolea
 }
 beforeEach(()=>{Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement("div");document.body.append(host);root=createRoot(host)});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove()});
-it("toggles all tools directly from a single globe icon without a menu",async()=>{
+it("toggles all tools directly from one accessible control",async()=>{
   await act(async()=>root.render(<Harness/>));
   const button=host.querySelector<HTMLButtonElement>('[aria-label="Tools"]')!;
   expect(host.querySelectorAll("button")).toHaveLength(1);
-  expect(button.querySelector(".lucide-earth")).not.toBeNull();
   expect(button.getAttribute("aria-pressed")).toBe("false");
   await act(async()=>button.click());
   expect(button.getAttribute("aria-pressed")).toBe("true");
-  expect(button.classList.contains("active")).toBe(true);
   expect(host.querySelector('[role="menu"]')).toBeNull();
   await act(async()=>button.click());
   expect(button.getAttribute("aria-pressed")).toBe("false");

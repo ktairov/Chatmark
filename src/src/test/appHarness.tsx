@@ -1,25 +1,18 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 import { App } from "../App";
 import { api } from "../api";
 import {
   conversationFixture,
-  deferred,
   settingsFixture,
 } from "./fixtures";
-import type { Conversation, ConversationMeta } from "../model";
-import type { ModelCatalog, ToolActivity } from "../api";
+import type { ToolActivity } from "../api";
 
 const menuHarness=vi.hoisted(()=>({handler:null as ((action:string)=>void)|null}));
 const generationHarness=vi.hoisted(()=>({handler:null as ((event:{conversation_id:string;kind:"content"|"content-reset"|"reasoning"|"reasoning-reset"|"status";delta:string})=>void)|null}));
 const toolHarness=vi.hoisted(()=>({handler:null as ((event:ToolActivity)=>void)|null}));
-
-vi.mock("react-markdown", async importOriginal => {
-  const actual = await importOriginal<typeof import("react-markdown")>();
-  return import.meta.env.VITE_PROFILE_STREAMING ? { ...actual, default: vi.fn(actual.default) } : actual;
-});
 
 vi.mock("../api", () => ({
   api: {

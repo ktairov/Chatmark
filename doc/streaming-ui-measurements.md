@@ -7,7 +7,7 @@ Measured on 2026-10-09 on an Apple M4 Pro with React's development Profiler in V
 From `src/`:
 
 ```sh
-VITE_PROFILE_STREAMING=1 npm test -- --run src/App.async.test.tsx -t 'profiles streaming' --silent=false
+npm run test:profile
 ```
 
 The test prints `STREAM_PROFILE` with the actual React render duration, commit count, and number of calls to `react-markdown` for completed messages. Instrumentation is enabled only for this command. The profile also verifies that the live answer remains visible and that completed messages are not reparsed.

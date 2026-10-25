@@ -8,7 +8,7 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const cache = await mkdtemp(path.join(tmpdir(), "chatmark-python-benchmark-"));
 try {
   for (const scenario of ["cold_cache", "cached_restart"]) {
-    const result = spawnSync("cargo", ["test", "--release", "--lib", "python_tool::tests::benchmark_runtime_startup", "--", "--ignored", "--nocapture"], {
+    const result = spawnSync("cargo", ["test", "--release", "--features", "runtime-benchmarks", "--lib", "python_tool::benchmarks::benchmark_runtime_startup", "--", "--ignored", "--nocapture"], {
       cwd: path.join(projectRoot, "src-tauri"),
       env: { ...process.env, CHATMARK_PYTHON_BENCH_CACHE: cache },
       encoding: "utf8",
