@@ -278,6 +278,7 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
     })
 }
 
+#[cfg(test)]
 pub(crate) fn parse(markdown: &str) -> Result<Conversation, String> {
     let meta = parse_meta(markdown)?;
     if meta.encrypted {

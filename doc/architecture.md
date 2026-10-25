@@ -116,7 +116,9 @@ CPython 3.14.7 и стандартная библиотека входят в р
 
 ## Файлы и безопасность
 
-Все команды работы с разговором используют активный `WorkspaceState`. Формат версии 1 описан в [storage.md](storage.md). SQLite и watcher изменений файлов не реализованы: поиск и поиск файла по ID сканируют workspace.
+Все команды работы с разговором используют активный `WorkspaceState`. Формат версии 1 описан в [storage.md](storage.md). SQLite и watcher изменений файлов не реализованы. Listing and text search still scan Markdown. ID-based loading and saving use a disposable in-memory path index in `conversations/path_index.rs`.
+
+The index stores only `workspace → ID → path`, never message text or metadata snapshots. Listings and ID scans populate it; create/import/fork, rename, moves, archive/restore and deletion update or invalidate affected hints. Every hit checks path components for symlinks, reads the current file and verifies its frontmatter ID. A missing path or changed ID falls back to the normal scan, so external moves, edits, deletions and changes made by a separate scheduled process are discovered without a watcher. Misses are not cached. The index is bounded to eight recently used workspace roots and 50,000 paths per root; eviction only triggers a later scan, not a limit on workspace size. No database or index file is created, and restarting rebuilds hints from Markdown.
 
 Запись отдельных Markdown-файлов и настроек выполняется через временный файл и замену. Это не транзакция для группы «чат + assets + папка»: ошибку посреди такой операции нужно рассматривать отдельно.
 

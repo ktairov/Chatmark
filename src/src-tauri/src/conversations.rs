@@ -12,9 +12,16 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 use crate::crypto::UnlockedChats;
-use crate::conversation_format::{parse, FORMAT_VERSION};
+use crate::conversation_format::FORMAT_VERSION;
+#[cfg(test)]
+use crate::conversation_format::parse;
 pub(crate) use crate::conversation_format::{parse_body, parse_meta, render, render_body, render_frontmatter, split_frontmatter};
 use crate::state::WorkspaceState;
+
+mod path_index;
+#[cfg(test)]
+mod path_lookup_tests;
+use path_index::{PathIndex, PATHS};
 
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -476,13 +483,56 @@ pub(crate) fn raw_for_id(
     root: &Path,
     id: &str,
 ) -> Result<(PathBuf, ConversationMeta, String), String> {
-    for path in files(root)? {
+    raw_for_id_using(root, id, &PATHS, files)
+}
+
+fn cached_path_is_regular(root: &Path, path: &Path) -> Result<bool, String> {
+    let Ok(relative) = path.strip_prefix(root) else { return Ok(false); };
+    let mut candidate = root.to_path_buf();
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        if !matches!(component, std::path::Component::Normal(_)) { return Ok(false); }
+        candidate.push(component);
+        let metadata = match fs::symlink_metadata(&candidate) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(format!("Cannot inspect cached conversation path {}: {error}", candidate.display())),
+        };
+        if metadata.file_type().is_symlink() { return Ok(false); }
+        if components.peek().is_some() {
+            if !metadata.is_dir() { return Ok(false); }
+        } else { return Ok(metadata.is_file()); }
+    }
+    Ok(false)
+}
+
+fn raw_for_id_using(root: &Path, id: &str, index: &PathIndex, scan: impl FnOnce(&Path) -> Result<Vec<PathBuf>, String>) -> Result<(PathBuf, ConversationMeta, String), String> {
+    if let Some(path) = index.get(root, id) {
+        if cached_path_is_regular(root, &path)? {
+            match fs::read_to_string(&path) {
+                Ok(markdown) => {
+                    if let Ok(mut meta) = parse_meta(&markdown) {
+                        if meta.id == id {
+                            if !meta.archived { meta.folder = folder_for_path(root, &path); }
+                            let (_, body) = split_frontmatter(&markdown)?;
+                            return Ok((path, meta, body.into()));
+                        }
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                Err(error) => return Err(format!("Cannot read conversation {}: {error}", path.display())),
+            }
+        }
+        index.forget_path(root, &path);
+    }
+    for path in scan(root)? {
         let markdown = match fs::read_to_string(&path) {
             Ok(markdown) => markdown,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(format!("Cannot read conversation {}: {error}", path.display())),
         };
         if let Ok(mut meta) = parse_meta(&markdown) {
+            index.remember(root, &meta.id, &path);
             if meta.id == id {
                 if !meta.archived {
                     meta.folder = folder_for_path(root, &path);
@@ -527,16 +577,10 @@ fn has_tag(meta: &ConversationMeta, tag: &str) -> bool {
 }
 
 fn find(root: &Path, id: &str) -> Result<(PathBuf, Conversation), String> {
-    for path in files(root)? {
-        let Ok(markdown) = fs::read_to_string(&path) else { continue };
-        if !parse_meta(&markdown).is_ok_and(|meta| meta.id == id) { continue; }
-        let mut conversation = parse(&markdown).map_err(|error| format!("Cannot read conversation {}: {error}", path.display()))?;
-        if !conversation.meta.archived {
-            conversation.meta.folder = folder_for_path(root, &path);
-        }
-        return Ok((path, conversation));
-    }
-    Err("Conversation not found.".into())
+    let (path, meta, body) = raw_for_id(root, id)?;
+    if meta.encrypted { return Err("This conversation is encrypted and must be unlocked first.".into()); }
+    let conversation = parse_body(meta, &body).map_err(|error| format!("Cannot read conversation {}: {error}", path.display()))?;
+    Ok((path, conversation))
 }
 
 pub(crate) fn load_from_root(root: &Path, id: &str) -> Result<Conversation, String> {
@@ -594,6 +638,7 @@ fn write_existing(root: &Path, old_path: &Path, conversation: &Conversation) -> 
     if new_path != old_path && old_path.exists() {
         fs::remove_file(old_path).map_err(|e| e.to_string())?;
     }
+    PATHS.remember(root, &conversation.meta.id, &new_path);
     Ok(())
 }
 
@@ -625,6 +670,7 @@ pub(crate) fn list_conversations(
                 .ok()
                 .and_then(|markdown| parse_meta(&markdown).ok())
                 .map(|mut meta| {
+                    PATHS.remember(&root, &meta.id, &path);
                     if !meta.archived {
                         meta.folder = folder_for_path(&root, &path);
                     }
@@ -759,6 +805,7 @@ fn relocate_conversation_folder(
         return Err("A folder with this name already exists.".into());
     }
     fs::rename(&source, &destination).map_err(|error| error.to_string())?;
+    PATHS.relocate(root, &source, &destination);
     let from = relative.to_string_lossy().replace('\\', "/");
     let to = destination_relative.to_string_lossy().replace('\\', "/");
     for file in files(root)? {
@@ -837,6 +884,7 @@ pub(crate) fn delete_conversation_folder(
         .filter_map(|markdown| parse_meta(&markdown).ok().map(|meta| meta.id))
         .collect();
     trash::delete(&source).map_err(|error| error.to_string())?;
+    PATHS.forget_path(&root, &source);
     for id in &removed_ids {
         let assets = assets_dir(&root).join(id);
         if assets.exists() {
@@ -886,6 +934,7 @@ pub(crate) fn rename_conversation(
     if destination != path && path.exists() {
         fs::remove_file(path).map_err(|error| error.to_string())?;
     }
+    PATHS.remember(&root, &meta.id, &destination);
     Ok(meta)
 }
 
@@ -935,6 +984,7 @@ pub(crate) fn move_conversation_to_folder(
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             fs::rename(&old_path, &destination).map_err(|error| error.to_string())?;
+            PATHS.remember(&root, &conversation.meta.id, &destination);
         }
     } else {
         write_existing(&root, &old_path, &conversation)?;
@@ -1184,6 +1234,7 @@ pub(crate) fn create_conversation(
     };
     let path = destination_for_meta(&root, &conversation.meta, None)?;
     atomic_write(&path, &render(&conversation)?)?;
+    PATHS.remember(&root, &conversation.meta.id, &path);
     Ok(conversation)
 }
 
@@ -1305,6 +1356,7 @@ fn set_archive_status_in_root(root: &Path, id: &str, archived: bool) -> Result<(
     if destination != path && path.exists() {
         fs::remove_file(path).map_err(|error| error.to_string())?;
     }
+    PATHS.remember(root, &meta.id, &destination);
     Ok(())
 }
 
@@ -1319,7 +1371,8 @@ fn apply_archive_status(meta: &mut ConversationMeta, archived: bool) {
 pub(crate) fn delete_conversation(id: String, state: State<WorkspaceState>) -> Result<(), String> {
     let root = state.root_for_conversation(&id)?;
     let (path, _, _) = raw_for_id(&root, &id)?;
-    trash::delete(path).map_err(|e| e.to_string())?;
+    trash::delete(&path).map_err(|e| e.to_string())?;
+    PATHS.forget_path(&root, &path);
     let assets = assets_dir(&root).join(id);
     if assets.exists() {
         trash::delete(assets).map_err(|e| e.to_string())?
@@ -1395,6 +1448,7 @@ pub(crate) fn fork_conversation(
             &unlocks,
         )?;
         crate::crypto::save_unlocked(&root, &encrypted_fork, &unlocks)?;
+        PATHS.remember(&root, &encrypted_fork.meta.id, &path);
         Ok(encrypted_fork)
     } else {
         crate::attachments::copy_assets_for_fork(
@@ -1406,6 +1460,7 @@ pub(crate) fn fork_conversation(
             &unlocks,
         )?;
         atomic_write(&path, &render(&fork)?)?;
+        PATHS.remember(&root, &fork.meta.id, &path);
         Ok(fork)
     }
 }
@@ -1597,6 +1652,7 @@ pub(crate) fn import_conversation(
     let target = destination_for_meta(&root, &ConversationMeta { folder: String::new(), ..meta.clone() }, None)?;
     let (_,body)=split_frontmatter(&markdown)?;
     atomic_write(&target, &format!("{}{}",render_frontmatter(&meta)?,body))?;
+    PATHS.remember(&root, &meta.id, &target);
     if let Some(assets) = import_asset_directory(source_path, &meta.id) {
         copy_asset_directory(&assets, &assets_dir(&root).join(&meta.id), None)?
     }
