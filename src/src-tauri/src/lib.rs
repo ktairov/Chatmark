@@ -182,6 +182,7 @@ pub fn run() {
         })
         .setup(|app| {
             app.set_menu(build_app_menu(app.handle(), &menu::NativeMenuState::default())?)?;
+            app.manage(menu::MenuSyncState::default());
             let root = settings::initialize(app.handle()).map_err(std::io::Error::other)?;
             app.manage(WorkspaceState::new(root));
             show(app.handle());

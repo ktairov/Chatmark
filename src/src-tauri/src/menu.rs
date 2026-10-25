@@ -1,13 +1,13 @@
 use crate::WorkspaceState;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Mutex};
 use tauri::{
-    menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
+    menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder, MenuItemKind, Submenu, SubmenuBuilder},
     AppHandle, Runtime, State,
 };
 use tauri_plugin_opener::OpenerExt;
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, PartialEq)]
 pub(crate) struct NativeMenuState {
     #[serde(default)]
     items: BTreeMap<String, ItemState>,
@@ -17,10 +17,45 @@ pub(crate) struct NativeMenuState {
     workspace_switch_enabled: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 struct ItemState {
     enabled: bool,
     text: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct MenuSyncState(Mutex<NativeMenuState>);
+
+const RECENT_MENU_ID: &str = "chatmark.workspace.recent-menu";
+
+struct MenuChanges {
+    items: BTreeMap<String, ItemState>,
+    recent_workspaces: Option<Vec<String>>,
+    workspace_switch_enabled: Option<bool>,
+}
+
+impl MenuChanges {
+    fn between(previous: &NativeMenuState, next: &NativeMenuState) -> Self {
+        Self {
+            items: next
+                .items
+                .iter()
+                .filter(|(id, value)| previous.items.get(*id) != Some(value))
+                .map(|(id, value)| (id.clone(), value.clone()))
+                .collect(),
+            recent_workspaces: (previous.recent_workspaces != next.recent_workspaces)
+                .then(|| next.recent_workspaces.clone()),
+            workspace_switch_enabled: (previous.workspace_switch_enabled
+                != next.workspace_switch_enabled)
+                .then_some(next.workspace_switch_enabled),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+            && self.recent_workspaces.is_none()
+            && self.workspace_switch_enabled.is_none()
+    }
 }
 
 fn item<R: Runtime>(
@@ -74,7 +109,7 @@ pub(crate) fn build_app_menu<R: Runtime>(
             Some("CmdOrCtrl+Q"),
         )?)
         .build()?;
-    let mut recent = SubmenuBuilder::new(app, "Recent Workspaces");
+    let mut recent = SubmenuBuilder::with_id(app, RECENT_MENU_ID, "Recent Workspaces");
     if state.recent_workspaces.is_empty() {
         recent = recent.item(
             &MenuItemBuilder::with_id("recent-empty", "No Other Workspaces")
@@ -252,10 +287,154 @@ pub(crate) fn build_app_menu<R: Runtime>(
 }
 
 #[tauri::command]
-pub(crate) fn update_app_menu(app: AppHandle, state: NativeMenuState) -> Result<(), String> {
-    let menu = build_app_menu(&app, &state).map_err(|error| error.to_string())?;
-    app.set_menu(menu).map_err(|error| error.to_string())?;
+pub(crate) fn update_app_menu(
+    app: AppHandle,
+    state: NativeMenuState,
+    sync: State<MenuSyncState>,
+) -> Result<(), String> {
+    let mut previous = sync
+        .0
+        .lock()
+        .map_err(|_| "Menu synchronization lock is unavailable.")?;
+    let changes = MenuChanges::between(&previous, &state);
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let menu = app.menu().ok_or("The application menu is unavailable.")?;
+    update_menu_items(
+        &app,
+        menu.items().map_err(|error| error.to_string())?,
+        &changes,
+        &state,
+    )
+    .map_err(|error| error.to_string())?;
+    *previous = state;
     Ok(())
+}
+
+fn update_menu_items<R: Runtime>(
+    app: &AppHandle<R>,
+    items: Vec<MenuItemKind<R>>,
+    changes: &MenuChanges,
+    state: &NativeMenuState,
+) -> tauri::Result<()> {
+    for item in items {
+        match item {
+            MenuItemKind::MenuItem(item) => {
+                if let Some(value) = changes.items.get(item.id().as_ref()) {
+                    if item.is_enabled()? != value.enabled {
+                        item.set_enabled(value.enabled)?;
+                    }
+                    if let Some(text) = &value.text {
+                        if item.text()? != *text {
+                            item.set_text(text)?;
+                        }
+                    }
+                }
+            }
+            MenuItemKind::Submenu(submenu) if submenu.id().as_ref() == RECENT_MENU_ID => {
+                update_recent_workspaces(app, &submenu, changes, state)?;
+            }
+            MenuItemKind::Submenu(submenu) => {
+                update_menu_items(app, submenu.items()?, changes, state)?
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn update_recent_workspaces<R: Runtime>(
+    app: &AppHandle<R>,
+    submenu: &Submenu<R>,
+    changes: &MenuChanges,
+    state: &NativeMenuState,
+) -> tauri::Result<()> {
+    // Keep the menu bar and its submenus installed. Only workspace list changes
+    // require replacing rows; chat selection changes labels and availability.
+    if let Some(paths) = &changes.recent_workspaces {
+        while submenu.remove_at(0)?.is_some() {}
+        if paths.is_empty() {
+            submenu.append(
+                &MenuItemBuilder::with_id("recent-empty", "No Other Workspaces")
+                    .enabled(false)
+                    .build(app)?,
+            )?;
+        } else {
+            for path in paths {
+                submenu.append(
+                    &MenuItemBuilder::with_id(format!("chatmark.workspace.recent:{path}"), path)
+                        .enabled(state.workspace_switch_enabled)
+                        .build(app)?,
+                )?;
+            }
+        }
+    } else if let Some(enabled) = changes.workspace_switch_enabled {
+        for item in submenu.items()? {
+            if let MenuItemKind::MenuItem(item) = item {
+                if item.id().as_ref().starts_with("chatmark.workspace.recent:")
+                    && item.is_enabled()? != enabled
+                {
+                    item.set_enabled(enabled)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_changes_update_commands_without_replacing_workspace_rows() {
+        let previous: NativeMenuState = serde_json::from_value(serde_json::json!({
+            "items":{"chatmark.conversation.pin":{"enabled":true,"text":"Pin Conversation"}},
+            "recent_workspaces":["/workspace/other"],"workspace_switch_enabled":true
+        }))
+        .unwrap();
+        assert!(MenuChanges::between(&previous, &previous).is_empty());
+        let mut next = previous.clone();
+        next.items
+            .get_mut("chatmark.conversation.pin")
+            .unwrap()
+            .text = Some("Unpin Conversation".into());
+        let changes = MenuChanges::between(&previous, &next);
+        assert_eq!(
+            changes.items["chatmark.conversation.pin"].text.as_deref(),
+            Some("Unpin Conversation")
+        );
+        assert!(changes.recent_workspaces.is_none());
+        assert!(changes.workspace_switch_enabled.is_none());
+        next.items
+            .get_mut("chatmark.conversation.pin")
+            .unwrap()
+            .enabled = false;
+        assert!(!MenuChanges::between(&previous, &next).items["chatmark.conversation.pin"].enabled);
+    }
+
+    #[test]
+    fn workspace_availability_changes_do_not_replace_rows_but_new_paths_do() {
+        let previous = NativeMenuState {
+            recent_workspaces: vec!["/workspace/other".into()],
+            workspace_switch_enabled: true,
+            ..Default::default()
+        };
+        let mut next = previous.clone();
+        next.workspace_switch_enabled = false;
+        let changes = MenuChanges::between(&previous, &next);
+        assert!(changes.items.is_empty());
+        assert!(changes.recent_workspaces.is_none());
+        assert_eq!(changes.workspace_switch_enabled, Some(false));
+        for paths in [vec!["/workspace/new".into()], vec![]] {
+            next.recent_workspaces = paths.clone();
+            assert_eq!(
+                MenuChanges::between(&previous, &next).recent_workspaces,
+                Some(paths)
+            );
+        }
+    }
 }
 
 #[tauri::command]
