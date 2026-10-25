@@ -30,6 +30,21 @@ it("navigates slash skills and selects the highlighted item with Enter",async()=
   expect(host.querySelector('[role="listbox"]')).toBeNull();
   expect(document.activeElement).toBe(host.querySelector("textarea"));
 });
+it("dismisses both button and slash pickers on outside click and reopens after editing the query",async()=>{
+  await act(async()=>root.render(<Harness kind="skills" initial=""/>));
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Skills"]')!.click());
+  expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+  await act(async()=>document.body.dispatchEvent(new Event("pointerdown",{bubbles:true})));
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  const input=host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await type(input,"/al");
+  expect(host.querySelector('[role="listbox"]')?.textContent).toContain("Alpha");
+  await act(async()=>document.body.dispatchEvent(new Event("pointerdown",{bubbles:true})));
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  await type(input,"/alp");
+  await key("Enter");
+  expect(addSkill).toHaveBeenCalledExactlyOnceWith("alpha");
+});
 it("reopens the slash picker after each selection, including the same shortcut text",async()=>{
   await act(async()=>root.render(<Harness kind="skills" initial="/"/>));
   const input=host.querySelector<HTMLTextAreaElement>("textarea")!;
