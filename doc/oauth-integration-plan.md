@@ -1,6 +1,6 @@
 # План интеграции ChatGPT OAuth
 
-Обновлено: 2026-10-24. Реализованы OAuth-вход, каталог моделей аккаунта, явная проверка подключения, потоковый текстовый чат, локальные Tools, scheduled tasks, выбор Thinking по модели и очистка подтверждённо недействительных токенов на macOS. Tools и фоновые задачи проверены мок-тестами; доступность для конкретного аккаунта требует ручной проверки. Бинарные вложения пока не поддерживаются. Основа: [предыдущее исследование](oauth-research.md) и официальная документация OpenAI, указанная ниже. Реализация не зависит от токенов OpenCode или недокументированных endpoints ChatGPT.
+Updated: 2026-10-25. Implemented: OAuth sign-in, account model catalog, explicit connection test, streamed text and image input, local tools, scheduled tasks, model-specific Thinking and terminal refresh-token recovery on macOS. Protocol behavior is covered by mock tests; access for a particular account/model still needs manual verification. Image support does not include generated image output or arbitrary binary file uploads. See the [original research](oauth-research.md) and official documentation linked below. The implementation does not depend on OpenCode tokens or undocumented ChatGPT endpoints.
 
 ## Реализовано: первый этап
 
@@ -33,7 +33,17 @@
 
 Используется публичный `POST /v1/responses`, `store:false`, `stream:true`, полный текстовый контекст в `input[]`, `instructions` и роли `developer` вместо явных system-items. Не отправляются неподдерживаемые sampling-параметры, max-output-параметры или previous response ID. Итоговый успех требует `response.completed` и непустого ответа. Промежуточный завершённый ответ может содержать только native function calls. `response.failed`, `response.incomplete` и EOF до завершения сохраняют частичный текст с ошибкой, Stop — с отметкой прерывания. Временные сбои допускают максимум два автоматических повтора с продолжением частичного текста; ошибки разрешений и лимита плана не повторяются. Служебная tool-разметка допускает один корректирующий повтор, но никогда не исполняется.
 
-Desktop Generate/Continue/Compact и scheduled tasks используют один транспорт; проверка Tools и фонового запуска реальным аккаунтом ещё нужна. Для бинарных вложений и неподдерживаемых моделью уровней Thinking возвращается явная ошибка до отправки запроса.
+Desktop Generate/Continue/Compact and scheduled tasks share the transport. Unsupported Thinking modes and binary types fail explicitly before inference. Real-account checks remain necessary for model-specific vision, tools and unattended execution.
+
+### Image input
+
+Copied PNG, JPEG, WebP and GIF attachments (up to 10,000,000 decoded bytes each) are passed as user `input_image` parts with a base64 data URL and `detail:auto`. Mixed messages use an ordered array of `input_text` and `input_image`; text-only history retains its existing wire format. Multiple images and image-only messages are supported. The selected model must accept image input; provider rejection is surfaced rather than dropping the attachment or switching to an API key. GIFs must meet the provider's non-animated-image requirements.
+
+The existing attachment reader applies workspace path checks and decrypts copied assets for unlocked encrypted chats; the existing external-provider consent still applies. Plaintext image bytes exist in memory for inference, not in a new persistent cache. Original multimodal history is replayed through tool rounds and stream recovery. Remote binary URLs, non-user image parts, empty/malformed base64 and other binary types are rejected locally without including their payloads in errors. PDFs and other workspace documents remain accessible through file-reading tools, not direct binary uploads.
+
+This follows the official [plan input limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) and [Responses image-input format](https://developers.openai.com/api/docs/guides/images-vision?api-mode=responses); the Files upload API is not used.
+
+Manual check: choose a vision-capable ChatGPT Plan model, paste a screenshot, send a question (also try no text), and then ask a follow-up referring to it. Try multiple images and a tool-assisted question. Check an encrypted conversation after granting external-provider consent. Local tests verify payloads, history/recovery, bounds and decryption; they do not prove a particular account's vision access.
 
 Thinking options use the same conservative, officially documented model registry
 for OpenAI API and ChatGPT Plan. Known models expose only their supported levels;

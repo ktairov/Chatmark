@@ -5,9 +5,32 @@ use super::{
     tool_markup::leaked_tool_markup,
 };
 use crate::{chatgpt_inference, conversations::Conversation, settings::ProviderConnection};
-use genai::chat::{ChatRequest, ChatRole, ContentPart, ToolCall, ToolName};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use genai::chat::{Binary, BinarySource, ChatRequest, ChatRole, ContentPart, ToolCall, ToolName};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+#[path = "chatgpt_images_tests.rs"]
+mod image_tests;
+
+fn input_image(binary: Binary) -> Result<Value, String> {
+    let mime = binary.content_type.trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif") {
+        return Err("ChatGPT Plan image attachments must be PNG, JPEG, WebP or GIF. Use file-reading tools for other documents.".into());
+    }
+    let BinarySource::Base64(data) = binary.source else {
+        return Err("ChatGPT Plan images must be attached as local copies, not remote image URLs.".into());
+    };
+    const MAX_BYTES: usize = 10_000_000;
+    if data.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err("Image exceeds the 10 MB limit.".into());
+    }
+    let bytes = STANDARD.decode(data.as_bytes()).map_err(|_| "Image contains invalid base64 data.")?;
+    if bytes.is_empty() { return Err("Image is empty.".into()); }
+    if bytes.len() > MAX_BYTES { return Err("Image exceeds the 10 MB limit.".into()); }
+    Ok(json!({"type":"input_image","image_url":format!("data:{mime};base64,{data}"),"detail":"auto"}))
+}
 
 // Build from an allowlist rather than forwarding API-key adapter parameters.
 // In particular, system items, temperature, max_output_tokens and persistent
@@ -30,18 +53,25 @@ fn request_body(request: &ChatRequest, model: &str, thinking: &str) -> Result<Va
             ChatRole::Assistant => "assistant",
             ChatRole::Tool => return Err("ChatGPT Plan tool history is not supported yet.".into()),
         };
-        let mut text = Vec::new();
+        let mut content = Vec::new();
+        let mut has_images = false;
         for part in message.content.clone().into_parts() {
             match part {
-                ContentPart::Text(value) => text.push(value),
+                ContentPart::Text(value) => content.push(json!({"type":"input_text","text":value})),
                 ContentPart::ReasoningContent(_) | ContentPart::ThoughtSignature(_) => {},
-                ContentPart::Binary(_) => return Err("ChatGPT Plan currently supports text chat only. Remove binary attachments or choose another provider.".into()),
+                ContentPart::Binary(binary) => {
+                    if role != "user" { return Err("ChatGPT Plan image attachments are only supported in user messages.".into()); }
+                    content.push(input_image(binary)?);
+                    has_images = true;
+                }
                 _ => return Err("ChatGPT Plan tool content is not supported yet. Choose another provider for this conversation.".into()),
             }
         }
-        let text = text.join("\n");
-        if !text.is_empty() {
-            input.push(json!({"role":role,"content":text}));
+        if has_images {
+            input.push(json!({"role":role,"content":content}));
+        } else {
+            let text = content.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
+            if !text.is_empty() { input.push(json!({"role":role,"content":text})); }
         }
     }
     let mut body = json!({"model":model,"input":input,"store":false,"stream":true});
@@ -482,6 +512,11 @@ mod tests {
         model: &str,
         thinking: &str,
     ) -> (Result<CompletionResult, String>, Vec<Value>, Vec<Value>) {
+        run_mock_request(responses, tools, model, thinking, ChatRequest::from_user("Check the workspace")).await
+    }
+    async fn run_mock_request(
+        responses: Vec<String>, tools: bool, model: &str, thinking: &str, request: ChatRequest,
+    ) -> (Result<CompletionResult, String>, Vec<Value>, Vec<Value>) {
         let (url, requests, worker) = server(responses);
         let directory = tempfile::tempdir().unwrap();
         let activities = Arc::new(Mutex::new(vec![]));
@@ -502,7 +537,7 @@ mod tests {
         let result = stream_completion(
             &connection(),
             &chat,
-            ChatRequest::from_user("Check the workspace"),
+            request,
             model,
             StreamEnvironment {
                 execution: &execution,
@@ -949,10 +984,32 @@ mod tests {
         assert!(request_body(&ChatRequest::from_user("Hello"), "model", "high").is_err());
         assert!(request_body(&ChatRequest::from_user("Hello"), "", "auto").is_err());
         let request = ChatRequest::new(vec![ChatMessage::user(vec![
-            ContentPart::from_binary_base64("image/png", "AA==", None),
+            ContentPart::from_binary_base64("application/pdf", "AA==", None),
         ])]);
         assert!(request_body(&request, "model", "auto")
             .unwrap_err()
-            .contains("binary attachments"));
+            .contains("Use file-reading tools"));
+    }
+
+    #[tokio::test]
+    async fn retains_images_and_history_through_tools_and_stream_recovery() {
+        let request = ChatRequest::new(vec![
+            ChatMessage::user(vec![ContentPart::from_text("Describe this image"), ContentPart::from_binary_base64("image/png", "iVBORw0KGgo=", None)]),
+            ChatMessage::assistant("Earlier answer"),
+            ChatMessage::user("Check the date, then explain the image again"),
+        ]);
+        let (result, requests, _) = run_mock_request(vec![
+            response("", vec![call("clock", "get_current_datetime", json!({}))]),
+            event(json!({"type":"response.output_text.delta","delta":"Partial description. "})),
+            response("Completed description.", vec![]),
+        ], true, "mock-model", "auto", request).await;
+        assert_eq!(result.unwrap().content, "Partial description. Completed description.");
+        assert_eq!(requests.len(), 3);
+        for request in &requests {
+            assert_eq!(request["input"][0]["content"][1]["image_url"], "data:image/png;base64,iVBORw0KGgo=");
+            assert_eq!(request["input"][1]["content"], "Earlier answer");
+            assert_eq!(request["input"][2]["content"], "Check the date, then explain the image again");
+        }
+        assert!(requests[2]["input"].as_array().unwrap().iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "clock"));
     }
 }

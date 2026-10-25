@@ -73,7 +73,7 @@ export function ChatgptAccount({providerId, saved,onAccountChange}:{providerId:s
       <details className="chatgpt-account-details"><summary>Account details</summary>
         <dl><dt>Plan permission</dt><dd>{!session?"Unknown":session.signed_in?(session.plan_enabled?"Granted":"Not granted"):"Not authorized"}</dd></dl>
         {session?.signed_in&&<button disabled={!!busy} onClick={()=>void perform("sign-in")}><LogIn/>Reconnect with ChatGPT</button>}
-        <p>Signing in alone does not verify inference or available plan usage. Local tools are supported when enabled in the chat. Binary attachments are not supported yet; use file-reading tools for workspace documents.</p>
+        <p>Signing in alone does not verify inference or available plan usage. Images require a vision-capable model. Local tools are available when enabled; use file-reading tools for other workspace documents.</p>
         <p>Add a separate ChatGPT Plan connection for another account or workspace.</p>
       </details>
       {busy==="sign-in"&&<p role="status">Complete sign-in in your browser. Waiting for the local callback…</p>}
