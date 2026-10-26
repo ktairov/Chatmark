@@ -28,6 +28,8 @@ pub(crate) use search::{search_conversations, search_for_tool, tool_search_metad
 use folders::{relocate_conversation_folder, remap_folder};
 #[cfg(test)]
 mod path_lookup_tests;
+#[cfg(all(test, unix))]
+mod folder_symlink_tests;
 use path_index::{PathIndex, PATHS};
 
 
@@ -350,6 +352,30 @@ fn validate_folder_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+// Check existing ancestors as well as the final directory. Missing components
+// remain valid for operations that create a new destination directory.
+fn checked_directory(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let mut path = root.to_path_buf();
+    for component in relative.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err("Folder path must be relative to the workspace.".into());
+        }
+        path.push(component);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err("Conversation folders cannot contain symbolic links.".into());
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err("Conversation folder path contains a non-directory entry.".into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Cannot inspect conversation folder {}: {error}", path.display())),
+        }
+    }
+    Ok(path)
+}
+
 fn filename_for_meta(meta: &ConversationMeta, suffix_length: usize) -> String {
     let title = slug(&meta.title);
     let kind = if meta.parent_conversation_id.is_some() { "br" } else { "or" };
@@ -358,14 +384,13 @@ fn filename_for_meta(meta: &ConversationMeta, suffix_length: usize) -> String {
     format!("{}-{kind}{suffix}.md", if title.is_empty() { "untitled" } else { &title })
 }
 
-fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> PathBuf {
-    let directory = if meta.archived { archive_dir(root) } else { root.to_path_buf() };
+fn conversation_path_for_meta(root: &Path, meta: &ConversationMeta) -> Result<PathBuf, String> {
     let folder = if meta.archived {
-        PathBuf::new()
+        PathBuf::from(".chatmark/archive")
     } else {
-        validate_folder_path(&meta.folder).unwrap_or_default()
+        validate_folder_path(&meta.folder)?
     };
-    directory.join(folder).join(filename_for_meta(meta, 5))
+    Ok(checked_directory(root, &folder)?.join(filename_for_meta(meta, 5)))
 }
 
 fn available_conversation_path(
@@ -385,14 +410,14 @@ fn available_conversation_path(
 }
 
 fn destination_for_meta(root: &Path, meta: &ConversationMeta, current: Option<&Path>) -> Result<PathBuf, String> {
-    let canonical = conversation_path_for_meta(root, meta);
+    let canonical = conversation_path_for_meta(root, meta)?;
     let directory = canonical.parent().ok_or("Conversation directory is unavailable.")?;
     available_conversation_path(directory, meta, current, &HashSet::new())
 }
 
 #[cfg(test)]
 fn conversation_path(root: &Path, conversation: &Conversation) -> PathBuf {
-    conversation_path_for_meta(root, &conversation.meta)
+    conversation_path_for_meta(root, &conversation.meta).unwrap()
 }
 
 
@@ -473,7 +498,7 @@ pub(crate) fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
         }
     }
     for folder in user_folder_roots(root)? { collect_markdown_files(&folder, &mut result)?; }
-    let archive = archive_dir(root);
+    let archive = checked_directory(root, Path::new(".chatmark/archive"))?;
     if archive.exists() {
         for entry in fs::read_dir(&archive).map_err(|error| format!("Cannot scan archive {}: {error}", archive.display()))? {
             let Some((entry, file_type)) = scan_entry(entry, &archive)? else {continue;};
@@ -739,7 +764,7 @@ pub(crate) fn move_conversation_to_folder(
     let folder = validate_folder_path(&folder)?
         .to_string_lossy()
         .replace('\\', "/");
-    if !root.join(&folder).is_dir() && !folder.is_empty() {
+    if !checked_directory(&root, Path::new(&folder))?.is_dir() && !folder.is_empty() {
         return Err("Destination folder does not exist.".into());
     }
     let (old_path, meta, _) = raw_for_id(&root, &id)?;
@@ -1708,7 +1733,7 @@ mod tests {
         meta.encrypted = true;
         let original_body = "```chatmark-encrypted\nopaque-ciphertext\n```\n";
         write_raw(
-            &conversation_path_for_meta(temp.path(), &meta),
+            &conversation_path_for_meta(temp.path(), &meta).unwrap(),
             &meta,
             original_body,
         )

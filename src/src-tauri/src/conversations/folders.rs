@@ -2,9 +2,9 @@ use std::{fs, path::Path};
 use tauri::State;
 use crate::state::WorkspaceState;
 use super::{
-    archive_dir, assets_dir, collect_markdown_files, files, folder_for_path, now,
+    archive_dir, assets_dir, checked_directory, collect_markdown_files, files, folder_for_path, now,
     parse_meta, require_layout, split_frontmatter, user_folder_roots,
-    validate_folder_name, validate_folder_path, write_raw, FolderEntry, PATHS,
+    scan_entry, validate_folder_name, validate_folder_path, write_raw, FolderEntry, PATHS,
 };
 
 fn collect_folders(
@@ -16,10 +16,11 @@ fn collect_folders(
         return Ok(());
     }
     for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let path = entry.map_err(|error| error.to_string())?.path();
-        if !path.is_dir() {
+        let Some((entry, file_type)) = scan_entry(entry, directory)? else { continue; };
+        if !file_type.is_dir() {
             continue;
         }
+        let path = entry.path();
         let relative = path
             .strip_prefix(base)
             .map_err(|error| error.to_string())?
@@ -67,7 +68,7 @@ pub(crate) fn create_conversation_folder(
     let name = validate_folder_name(&name)?;
     let relative = parent.join(name);
     validate_folder_path(&relative.to_string_lossy())?;
-    let path = root.join(&relative);
+    let path = checked_directory(&root, &relative)?;
     fs::create_dir(&path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "A folder with this name already exists.".into()
@@ -105,7 +106,8 @@ pub(super) fn relocate_conversation_folder(
         return Err("The workspace root cannot be moved.".into());
     }
     validate_folder_path(&destination_relative.to_string_lossy())?;
-    let source = root.join(relative);
+    let relative = validate_folder_path(&relative.to_string_lossy())?;
+    let source = checked_directory(root, &relative)?;
     if !source.is_dir() {
         return Err("Folder not found.".into());
     }
@@ -113,7 +115,7 @@ pub(super) fn relocate_conversation_folder(
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or("Invalid folder name.")?;
-    let destination = root.join(destination_relative);
+    let destination = checked_directory(root, destination_relative)?;
     if destination == source {
         return Ok(FolderEntry {
             path: relative.to_string_lossy().replace('\\', "/"),
@@ -197,7 +199,7 @@ pub(crate) fn delete_conversation_folder(
     if relative.as_os_str().is_empty() {
         return Err("The workspace root cannot be deleted.".into());
     }
-    let source = root.join(&relative);
+    let source = checked_directory(&root, &relative)?;
     if !source.is_dir() {
         return Err("Folder not found.".into());
     }
