@@ -1,6 +1,5 @@
 .provider-settings { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .provider-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.provider-heading button, .provider-summary button, .provider-model-bar>button, .provider-manual button, .provider-empty button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 auto; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); padding: 0 10px; font-size: 12px; }
 .provider-heading button svg, .provider-summary button svg { width: 14px; height: 14px; }
 .provider-default { display: grid; grid-template-columns: 1fr minmax(180px, 1.4fr); align-items: center; gap: 12px; margin: 14px 0; font-size: 12px; }
 .provider-default select { min-width: 0; }
@@ -55,8 +54,7 @@
 .provider-context-overrides input { min-width: 0; }
 .provider-model-choice { display: flex; align-items: flex-end; gap: 8px; }
 .provider-model-choice .provider-specific-default { flex: 1; min-width: 0; }
-.provider-model-choice select, .provider-model-choice .provider-test { box-sizing: border-box; height: 36px; }
-.provider-test { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 76px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); font-size: 12px; }
+.provider-test { min-width: 76px; }
 .provider-test.passed { color: var(--accent); }
 .provider-test.failed { color: var(--danger); }
 .provider-editor-backdrop { z-index: 25; }
