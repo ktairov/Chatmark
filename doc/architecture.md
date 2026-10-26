@@ -1,10 +1,10 @@
 # Архитектура и разработка
 
-Карта модулей и описание жизненного цикла проверены по коду 2026-10-09. Дальнейшие работы находятся в [плане рефакторинга](refactoring-plan.md). Расписания и консольный запуск описаны в [Scheduled tasks](scheduled-tasks.md).
+Карта модулей и жизненный цикл актуализированы 2026-10-26 для сборки 0.1.254. Следующие работы находятся в едином [roadmap](roadmap.md). Расписания и консольный запуск описаны в [Scheduled tasks](scheduled-tasks.md).
 
 ## Границы приложения
 
-React/TypeScript управляет экраном и вызывает Tauri-команды. Rust хранит файлы, настройки и ключи, выполняет шифрование и сетевые запросы. Для общения с LLM используется `genai`; собственного HTTP/SSE-парсера генерации в интерфейсе нет. Получение списка моделей реализовано отдельно через `reqwest`.
+React/TypeScript управляет экраном и вызывает Tauri-команды. Rust хранит файлы, настройки и ключи, выполняет шифрование и сетевые запросы. Для обычных API-провайдеров используется `genai`, для ChatGPT Plan — отдельный Rust Responses/SSE-транспорт; собственного HTTP/SSE-парсера генерации в интерфейсе нет. Получение списка моделей реализовано отдельно через `reqwest`.
 
 ```text
 React: App → Sidebar / ConversationView / Composer, Markdown, оформление
@@ -31,7 +31,7 @@ Scheduled tasks обнаруживаются сканированием поля
 | [Composer.tsx](../src/src/Composer.tsx) | Поле ввода, вложения, выбор модели/Thinking, кнопки отправки и Compact |
 | [api.ts](../src/src/api.ts) | Типизированные обёртки Tauri invoke/listen и системных диалогов |
 | [ScheduledTasks.tsx](../src/src/ScheduledTasks.tsx) | Плоский список Tasks, действия задачи и диалог календарного расписания |
-| [tasks.rs](../src/src-tauri/src/tasks.rs) | Определения задач и журналы в `.chatmark/tasks`, календарь launchd, headless runner и CLI |
+| [tasks.rs](../src/src-tauri/src/tasks.rs) | Координация задач, календарь launchd, headless runner и CLI; определения/история — в Markdown, runtime — в .chatmark/tasks/ |
 | [execution.rs](../src/src-tauri/src/execution.rs) | Общий контекст streaming/tools для Tauri и фонового процесса без окна |
 | [model.ts](../src/src/model.ts) | TypeScript-модель, дерево веток, видимые сообщения, редактирование и оценки контекста |
 | [MarkdownContent.tsx](../src/src/MarkdownContent.tsx) | Общий Markdown-рендерер с GFM, remark-math и KaTeX; безопасный перенос `<br>` в ячейках таблиц |
@@ -52,7 +52,7 @@ Scheduled tasks обнаруживаются сканированием поля
 | [providers/request.rs](../src/src-tauri/src/providers/request.rs) | Сборка сообщений, skills, изображений и ссылок в LLM-запрос; общий бюджет ссылок и tool-контекст |
 | [providers/stream.rs](../src/src-tauri/src/providers/stream.rs) | Поток ответа, отмена ожидания, промежуточные события и переход между раундами tools |
 | [providers/tool_session.rs](../src/src-tauri/src/providers/tool_session.rs) | Распознавание tool calls, бюджет и выполнение раунда, события аргументов/результата и восстановление после ошибок |
-| [providers/checkpoint.rs](../src/src-tauri/src/providers/checkpoint.rs) | Сохранение partial, окончательных метаданных и ошибки генерации |
+| [providers/checkpoint.rs](../src/src-tauri/src/providers/checkpoint.rs) | Потоковый draft в памяти и терминальное сохранение ответа/partial/ошибки |
 | [openai_thinking_registry.rs](../src/src-tauri/src/openai_thinking_registry.rs) | Локальные проверенные режимы reasoning для точных ID моделей OpenAI |
 | [settings.rs](../src/src-tauri/src/settings.rs) | Настройки, ключи, представление без секретов и переключение workspace |
 | [crypto.rs](../src/src-tauri/src/crypto.rs) | Пароли, ключи в памяти, шифрование тела и assets |
@@ -96,7 +96,7 @@ Content/reasoning chunks update an in-memory `StreamDraft` and are emitted immed
 
 Markdown-рендерер мемоизирован по тексту и обработчику ссылок: chunks текущего ответа не заставляют повторно разбирать текст завершённых сообщений. Обработчик ошибки ссылки в App имеет стабильную идентичность. Частота UI-обновлений не ограничена. Методика и результаты профилирования находятся в [streaming-ui-measurements.md](streaming-ui-measurements.md).
 
-Подсветка обычных блоков кода включается меткой языка: Python, JavaScript, TypeScript, JSON, Bash, Rust, Go, C, SQL, HTML, CSS и YAML, включая стандартные aliases (`py`, `js`, `ts`, `sh`, `yml`, `golang`). Блоки без метки, plain text и неизвестные языки остаются текстом; автоматическое угадывание выключено. Реестр грамматик создаётся один раз, а подсветка работает с отдельным AST каждого сообщения. Текст кода и пробелы сохраняются для копирования. Цвета синтаксиса определены для каждой темы; контраст относительно фона кода корректируется до 4.5:1. Аргументы tools не проходят через эту подсветку.
+Подсветка обычных блоков кода включается меткой языка: Python, JavaScript, TypeScript, JSON, Bash, Rust, Go, C, C++, SQL, HTML, CSS и YAML, включая стандартные aliases (`py`, `js`, `ts`, `sh`, `yml`, `golang`). Блоки без метки, plain text и неизвестные языки остаются текстом; автоматическое угадывание выключено. Реестр грамматик создаётся один раз, а подсветка работает с отдельным AST каждого сообщения. Текст кода и пробелы сохраняются для копирования. Цвета синтаксиса определены для каждой темы; контраст относительно фона кода корректируется до 4.5:1. Аргументы tools не проходят через эту подсветку.
 
 `generation-status` тоже отправляется из Rust, но сейчас frontend на него не подписан. Управление экраном в основном зависит от завершения invoke. Backend хранит `watch::Sender<bool>` для каждой операции; Stop посылает сигнал, а `tokio::select!` отменяет ожидание открытия stream, следующего chunk или результата tool. Для Python отмена сигнализирует гостевому процессу через epoch interruption. Операция освобождается RAII-guard при возврате, включая ошибки. Backend допускает параллельные беседы, но запрещает две операции над одним разговором, включая сочетание reply/Compact.
 
@@ -106,7 +106,7 @@ Continue дописывает ответ с сохранением префик�
 
 ## Встроенные инструменты и Python
 
-The ChatGPT Plan adapter maps copied user images to Responses `input_image` parts with base64 data URLs. It uses the same asset reader, decryption and external-provider consent as other providers. Text-only history remains text; mixed image messages preserve their ordered parts across stateless tool/retry requests. No Files API upload or remote image URL forwarding is introduced. See [image input](oauth-integration-plan.md#image-input) for formats, limits and verification.
+The ChatGPT Plan adapter maps copied user images to Responses `input_image` parts with base64 data URLs. It uses the same asset reader, decryption and external-provider consent as other providers. Text-only history remains text; mixed image messages preserve their ordered parts across stateless tool/retry requests. No Files API upload or remote image URL forwarding is introduced. See [image input](chatgpt-provider.md#image-input) for formats, limits and verification.
 
 `ToolAccess` задаёт включённые группы файловых и веб-tools; один набор правил используется при выдаче schemas и проверке вызова. `ToolOperationContext` связывает их с workspace и текущей беседой. Чтение внутри `.chatmark` разрешает assets текущей незашифрованной беседы, assets целиком связанных разговоров и конкретные вложения явно связанных сообщений. Остальная служебная папка закрыта. Создание и удаление разрешены только в виртуальном `outputs/`, который соответствует `.chatmark/outputs/`; симлинки и выход за workspace отклоняются. Файлы, оставшиеся в assets после удаления сообщения, сохраняются для Undo/веток и доступны tools текущей беседы.
 

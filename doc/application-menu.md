@@ -18,3 +18,5 @@ Recent Workspaces lists other configured workspace paths. Switching and workspac
 Keyboard shortcuts retain Cmd/Ctrl+N (new conversation), Cmd/Ctrl+, (settings), Cmd/Ctrl+K (search), Cmd/Ctrl+B (sidebar), Cmd/Ctrl+Shift+A (archive/restore), and Cmd/Ctrl+Q (quit). Cmd/Ctrl+O opens a workspace. Composer actions remain in the composer rather than duplicating its controls in the menu.
 
 `appMenu.ts` derives the menu's availability and dynamic labels. The same snapshot guards frontend command dispatch and updates the native Rust menu. Updates are serialized and keyed by menu state rather than streaming content. No documentation or issue-report links are displayed without an established public destination.
+
+The installed native menu is retained while changing chats. Rust changes only existing item labels/enabled flags; identical snapshots do nothing. Recent-workspace rows are replaced only when the path list changes, not when a busy state merely enables/disables workspace switching.
