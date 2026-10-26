@@ -3,10 +3,55 @@ import { host, root, recreateRoot, first, second, mount, clickConversation } fro
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { conversationFixture, settingsFixture } from "./test/fixtures";
-import type { Conversation } from "./model";
+import { conversationFixture, settingsFixture, deferred } from "./test/fixtures";
+import type { Attachment, Conversation } from "./model";
 
 describe("application composer", () => {
+  it.each(["chat", "workspace", "return-to-chat"])("discards a copied attachment after a %s selection change", async change => {
+    const pending=deferred<Attachment>();
+    vi.mocked(api.chooseAttachment).mockResolvedValue("/tmp/reference.txt");
+    vi.mocked(api.attach).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[title="Attach a copy"]')!.click());
+    expect(api.attach).toHaveBeenCalledWith(first.id,"/tmp/reference.txt",true);
+    if(change==="workspace"){
+      vi.mocked(api.switchWorkspace).mockResolvedValue({...settingsFixture,workspace_root:"/workspace/two"});
+      await act(async()=>{
+        const picker=host.querySelector<HTMLSelectElement>('[aria-label="Workspace"]')!;
+        picker.value="/workspace/two";picker.dispatchEvent(new Event("change",{bubbles:true}));
+      });
+    }else{
+      await clickConversation("Second conversation");
+      if(change==="return-to-chat")await clickConversation("First conversation");
+    }
+    await act(async()=>pending.resolve({id:"old-attachment",name:"Old attachment",kind:"file",path:".chatmark/assets/first/reference.txt",copied:true}));
+    expect(host.querySelector(".pending-attachments")).toBeNull();
+  });
+
+  it("does not start copying after the file picker belongs to an old selection", async()=>{
+    const pending=deferred<string|null>();
+    vi.mocked(api.chooseAttachment).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[title="Attach a copy"]')!.click());
+    await clickConversation("Second conversation");
+    await act(async()=>pending.resolve("/tmp/reference.txt"));
+    expect(api.attach).not.toHaveBeenCalled();
+    expect(host.querySelector(".pending-attachments")).toBeNull();
+  });
+
+  it("keeps attachments when materializing the current draft changes its ID", async()=>{
+    vi.mocked(api.chooseAttachment).mockResolvedValue("/tmp/reference.txt");
+    vi.mocked(api.attach).mockResolvedValue({id:"attachment",name:"Draft attachment",kind:"file",path:".chatmark/assets/created/reference.txt",copied:true});
+    const created=conversationFixture("created");
+    vi.mocked(api.load).mockImplementation(async id=>id==="created"?structuredClone(created):structuredClone(first));
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[title="New conversation"]')!.click());
+    vi.mocked(api.list).mockResolvedValue([created,first,second]);
+    await act(async()=>host.querySelector<HTMLButtonElement>('[title="Attach a copy"]')!.click());
+    expect(api.attach).toHaveBeenCalledWith("created","/tmp/reference.txt",true);
+    expect(host.querySelector(".pending-attachments")?.textContent).toContain("Draft attachment");
+  });
+
   it("references another conversation and one of its messages with @", async () => {
     vi.mocked(api.append).mockImplementation(async (_id, input) => ({...first,messages:[...first.messages,{...first.messages[0],id:"new-user",content:input.content,attachments:input.attachments}]}));
     await mount();

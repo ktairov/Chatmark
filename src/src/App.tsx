@@ -309,7 +309,25 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   });
   const {send,generateFor,continueResponse,stop}=generationActions;
   const pasteImage=(event:React.ClipboardEvent<HTMLTextAreaElement>)=>{const files=Array.from(event.clipboardData.items).filter(item=>item.kind==="file"&&item.type.startsWith("image/")).map(item=>item.getAsFile()).filter((file):file is File=>!!file);if(!files.length)return;event.preventDefault();const targetId=conversation?.id;const text=event.clipboardData.getData("text/plain");if(text)setComposer(current=>current+text);void Promise.all(files.map(readImage)).then(images=>{if(activeIdRef.current===targetId)setPendingImages(current=>[...current,...images])}).catch(error=>setError(errorMessage(error)))};
-  const attach=async()=>{if(!conversation)return;try{const source=await api.chooseAttachment();if(source){const wasDraft=draftIdRef.current===conversation.id;const stored=wasDraft?await saveStored(conversation):conversation;const attachment=await api.attach(stored.id,source,true);setPendingAttachments(items=>[...items,attachment]);if(wasDraft)await refresh(stored.id)}}catch(e){setError(errorMessage(e))}};
+  const attach=async()=>{
+    if(!conversation)return;
+    const workspace=workspaceVersion.current;
+    const selection=loadSequence.current;
+    let targetId=conversation.id;
+    const current=()=>workspace===workspaceVersion.current&&selection===loadSequence.current&&activeIdRef.current===targetId;
+    try{
+      const source=await api.chooseAttachment();
+      if(!source||!current())return;
+      const wasDraft=draftIdRef.current===targetId;
+      const stored=wasDraft?await saveStored(conversation):conversation;
+      targetId=stored.id;
+      if(!current())return;
+      const attachment=await api.attach(stored.id,source,true);
+      if(!current())return;
+      setPendingAttachments(items=>[...items,attachment]);
+      if(wasDraft)await refresh(stored.id);
+    }catch(e){if(current())setError(errorMessage(e))}
+  };
   const addReference=(source:ConversationMeta,message?:Message)=>{setPendingAttachments(current=>[...current,{id:crypto.randomUUID(),name:message?`${source.title} · ${message.role}: ${message.content.replace(/\s+/g," ").slice(0,50)}`:source.title,kind:message?"message":"conversation",path:message?`${source.id}/${message.id}`:source.id,copied:false}])};
   const selectedCompactOperation=conversation&&operationFor(conversation.id)?.kind==="compact"?operationFor(conversation.id):null;
   const visibleCompactSelection=selectedCompactOperation?.compactSelection||compactSelection;
