@@ -48,6 +48,7 @@ Scheduled tasks обнаруживаются сканированием поля
 | [styles.css](../src/src/styles.css), [sidebar-menu.css](../src/src/sidebar-menu.css), [markdown.css](../src/src/markdown.css) | Основная раскладка, sidebar/контекстные меню и рендеринг содержимого |
 | [lib.rs](../src/src-tauri/src/lib.rs), [menu.rs](../src/src-tauri/src/menu.rs) | Регистрация команд, жизненный цикл окна и меню |
 | [conversations.rs](../src/src-tauri/src/conversations.rs), [conversation_format.rs](../src/src-tauri/src/conversation_format.rs) | Модель и операции с беседами; отдельно сериализация/парсинг Markdown и метаданных |
+| [conversations/folders.rs](../src/src-tauri/src/conversations/folders.rs), [conversations/search.rs](../src/src-tauri/src/conversations/search.rs) | Операции папок и поиск для UI/tools; общие проверки и запись остаются в repository |
 | [providers.rs](../src/src-tauri/src/providers.rs), [provider_catalog.rs](../src/src-tauri/src/provider_catalog.rs) | Генерация, streaming, thinking и контекст модели; отдельно каталог доступных моделей провайдеров |
 | [providers/request.rs](../src/src-tauri/src/providers/request.rs) | Сборка сообщений, skills, изображений и ссылок в LLM-запрос; общий бюджет ссылок и tool-контекст |
 | [providers/stream.rs](../src/src-tauri/src/providers/stream.rs) | Поток ответа, отмена ожидания, промежуточные события и переход между раундами tools |
@@ -62,7 +63,7 @@ Scheduled tasks обнаруживаются сканированием поля
 | [skills.rs](../src/src-tauri/src/skills.rs) | Каталог стандартных папок skills, загрузка выбранных инструкций и предпочтения workspace |
 | [state.rs](../src/src-tauri/src/state.rs) | Активный корень workspace и разрешение выхода |
 
-App больше не содержит реализацию основных экранов sidebar, сообщений, composer и диалогов настроек/workspace/шифрования, но всё ещё содержит часть небольших диалогов и многие обработчики. Файловый repository, папки и импорт пока остаются в `conversations.rs`. `providers.rs` координирует команды генерации и проверяет модели; запрос, streaming, tool-сессия и сохранение вынесены в отдельные модули.
+App больше не содержит реализацию основных экранов sidebar, сообщений, composer и диалогов настроек/workspace/шифрования, но всё ещё содержит часть небольших диалогов и обработчики навигации. Операции папок и поиск вынесены из `conversations.rs`; модель, запись и импорт пока остаются в нём. `providers.rs` координирует команды генерации и проверяет модели; запрос, streaming, tool-сессия и сохранение вынесены в отдельные модули.
 
 ## Настройки и состояние
 
