@@ -9,6 +9,7 @@ import { appearanceVariables, resolvedMode } from "./appearance";
 import { buildConversationTree, createConversationDraft, draftHasChanges, errorMessage, estimatedTokens, folderMoveDestination, visibleMessages, type AppSettings, type Attachment, type Conversation, type ConversationMeta, type FolderEntry, type Message } from "./model";
 import { mergeModelCatalogs } from "./services/providerModels";
 import { useConversationSearch } from "./hooks/useConversationSearch";
+import { useScheduledTaskPolling } from "./hooks/useScheduledTaskPolling";
 import { useNativeMenu } from "./hooks/useNativeMenu";
 import { appMenuState, menuActionEnabled } from "./appMenu";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
@@ -83,7 +84,6 @@ export function App(){
   const [exportNotice,setExportNotice]=useState<{message:string}|null>(null);
   useNoticeTimeout(taskNotice,()=>setTaskNotice(null),taskNotice?.failed);
   useNoticeTimeout(exportNotice,()=>setExportNotice(null));
-  const [tasks,setTasks]=useState<TaskView[]>([]);
   const [taskDialog,setTaskDialog]=useState<ScheduledTask|null>(null);
   const taskDirty=useRef(false);
   const taskConversationRef=useRef(conversation);
@@ -155,8 +155,7 @@ export function App(){
     const [list,nextFolders]=await Promise.all([api.list(),api.folders()]);
     if(workspace===workspaceVersion.current&&sequence===listSequence.current){setItems(list);setFolders(nextFolders)}
   },[]);
-  const taskUpdateRef=useRef<(next:TaskView[],previous:TaskView[])=>void>(()=>{});
-  taskUpdateRef.current=(next,previous)=>{
+  const handleTaskUpdate=(next:TaskView[],previous:TaskView[])=>{
     const notification=next.find(task=>task.last_run?.finished_at&&["completed","failed"].includes(task.last_run.status)&&previous.find(old=>old.id===task.id)?.last_run?.finished_at!==task.last_run.finished_at);
     if(notification&&!(tasksView&&selectedTaskId===notification.id))setTaskNotice({id:notification.id,name:notification.name,failed:notification.last_run?.status==="failed"});
     const changed=next.some(task=>task.last_run?.finished_at&&previous.find(old=>old.id===task.id)?.last_run?.finished_at!==task.last_run.finished_at);
@@ -169,16 +168,7 @@ export function App(){
     const selection=loadSequence.current;
     void api.load(selected.id).then(loaded=>{if(workspace===workspaceVersion.current&&selection===loadSequence.current&&activeIdRef.current===selected.id&&taskConversationRef.current===selected&&!taskDirty.current&&!operationFor(selected.id))setConversation(withPreferredThinkingMode(loaded))}).catch(reportError);
   };
-  const [taskRevision,setTaskRevision]=useState(0);
-  const taskPollHistory=useRef<{root:string;tasks:TaskView[]}|null>(null);
-  useEffect(()=>{
-    if(!settings?.workspace_root)return;
-    const root=settings.workspace_root;
-    let cancelled=false;let fetching=false;
-    const poll=async()=>{if(fetching)return;fetching=true;try{const next=await api.tasks();if(cancelled)return;const previous=taskPollHistory.current;if(previous?.root===root)taskUpdateRef.current(next,previous.tasks);taskPollHistory.current={root,tasks:next};setTasks(next)}catch(error){if(!cancelled)reportError(error)}finally{fetching=false}};
-    if(taskPollHistory.current?.root!==root)setTasks([]);void poll();const interval=window.setInterval(()=>void poll(),3000);window.addEventListener("focus",poll);
-    return()=>{cancelled=true;window.clearInterval(interval);window.removeEventListener("focus",poll)};
-  },[settings?.workspace_root,taskRevision]);
+  const {tasks,refreshTasks}=useScheduledTaskPolling(settings?.workspace_root,handleTaskUpdate,reportError);
   const scheduledBusy=tasks.some(task=>task.conversation_id===activeId&&task.last_run?.status==="running");
   const allRunningIds=new Set([...runningIds,...tasks.filter(task=>task.last_run?.status==="running").map(task=>task.conversation_id)]);
   const scheduleCurrent=async()=>{
@@ -347,7 +337,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
   const menuTaskAction=async(execute:()=>Promise<void>)=>{
     const workspace=workspaceVersion.current;
     setBusy(true);
-    try{await execute();if(workspace===workspaceVersion.current)setTaskRevision(value=>value+1)}catch(error){if(workspace===workspaceVersion.current)reportError(error)}finally{if(workspace===workspaceVersion.current)setBusy(false)}
+    try{await execute();if(workspace===workspaceVersion.current)refreshTasks()}catch(error){if(workspace===workspaceVersion.current)reportError(error)}finally{if(workspace===workspaceVersion.current)setBusy(false)}
   };
   const menu=(action:MenuAction)=>{
     if(!menuActionEnabled(action,nativeMenuState))return;
@@ -482,7 +472,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
       settings={settings} selectedFolder={selectedFolder} search={search} searchRef={searchRef}
       selectedTags={selectedTags} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
       tasksView={tasksView} onTasksChange={setTasksView}
-      taskList={<TaskList tasks={tasks} activeId={selectedTaskId||""} onSelect={setSelectedTaskId} onEdit={setTaskDialog} onChange={()=>setTaskRevision(value=>value+1)} onError={reportError}/>}
+      taskList={<TaskList tasks={tasks} activeId={selectedTaskId||""} onSelect={setSelectedTaskId} onEdit={setTaskDialog} onChange={()=>refreshTasks()} onError={reportError}/>}
       regularItems={regularItems} tree={tree} folderTree={folderTree} activeId={activeId} runningIds={allRunningIds} unlockedId={unlockedId}
       parents={parents} allTags={allTags} onSettings={() => setSettingsOpen(true)}
       onNewFolder={() => setFolderDialogOpen(true)} onNewConversation={() => void create()}
@@ -497,7 +487,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     />}
     {sidebarOpen&&<div className="sidebar-resizer" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabIndex={0} onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))setSidebarWidth(clampSidebarWidth(event.clientX))}} onPointerUp={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId)}} onKeyDown={event=>{if(event.key==="ArrowLeft")setSidebarWidth(width=>clampSidebarWidth(width-20));if(event.key==="ArrowRight")setSidebarWidth(width=>clampSidebarWidth(width+20))}}/>}
     <section className={`content ${selectedTaskView?"show-task-details":""}`}>
-    {selectedTaskView&&<TaskDetails key={`${settings?.workspace_root}:${selectedTaskView.id}`} task={selectedTaskView} onEdit={setTaskDialog} onOpenConversation={id=>{setTasksView(false);void select(id)}} onChange={()=>setTaskRevision(value=>value+1)} sidebarToggle={<button className="icon header-icon-button" aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose/>:<PanelLeftOpen/>}</button>}/>}
+    {selectedTaskView&&<TaskDetails key={`${settings?.workspace_root}:${selectedTaskView.id}`} task={selectedTaskView} onEdit={setTaskDialog} onOpenConversation={id=>{setTasksView(false);void select(id)}} onChange={()=>refreshTasks()} sidebarToggle={<button className="icon header-icon-button" aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose/>:<PanelLeftOpen/>}</button>}/>}
     <header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-label={sidebarOpen?"Hide sidebar":"Show sidebar"} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen?<PanelLeftClose size={18}/>:<PanelLeftOpen size={18}/>}</button>{conversation?<>
       <div className={`topbar-title-group ${conversation.tags.length ? "has-tags" : ""}`}>
         <div className="topbar-title-field">
@@ -560,7 +550,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
     {pendingBranch&&<EncryptedBranchDialog submit={(encrypted,password)=>createBranch(pendingBranch,encrypted,password)} close={()=>setPendingBranch(null)}/>}
     {sidebarMenu&&<div className="context-menu" style={{left:sidebarMenu.x,top:sidebarMenu.y}} onClick={event=>event.stopPropagation()}>{sidebarMenu.kind!=="conversation"&&<><button onClick={()=>{const folder=sidebarMenu.path;setSidebarMenu(null);void createAtFolder(folder)}}><MessageSquarePlus/>New conversation</button><button onClick={()=>{setSelectedFolder(sidebarMenu.path);setSidebarMenu(null);setFolderDialogOpen(true)}}><FolderPlus/>New folder</button></>}{menuConversation&&<>{!menuConversation.archived&&<><button onClick={()=>{setSidebarForm({operation:"rename-conversation",path:menuConversation.id,value:menuConversation.title});setSidebarMenu(null)}}><Pencil/>Rename</button><button onClick={()=>{setSidebarForm({operation:"move-conversation",path:menuConversation.id,value:menuConversation.folder});setSidebarMenu(null)}}><FolderOpen/>Move to Folder</button><button onClick={()=>{setSidebarMenu(null);void openTagDialog(menuConversation.id)}}><Tag/>Edit Tags</button><button onClick={()=>void togglePinnedFromMenu(menuConversation.id)}><Pin/>{menuConversation.pinned?"Unpin":"Pin"}</button><div className="context-separator"/></>}<button onClick={()=>void archiveFromMenu(menuConversation.id)}>{menuConversation.archived?<ArchiveRestore/>:<Archive/>}{menuConversation.archived?"Restore":"Archive"}</button><div className="context-separator"/><button className="danger" onClick={()=>{setTrashTarget({kind:"conversation",path:menuConversation.id,name:menuConversation.title});setSidebarMenu(null)}}><Trash2/>Move to Trash…</button></>}{menuFolder&&<><div className="context-separator"/><button onClick={()=>{setSidebarForm({operation:"rename-folder",path:menuFolder.path,value:menuFolder.name});setSidebarMenu(null)}}><Pencil/>Rename folder</button><button className="danger" onClick={()=>{setTrashTarget({kind:"folder",path:menuFolder.path,name:menuFolder.name});setSidebarMenu(null)}}><Trash2/>Move to Trash</button></>}</div>}
     {folderDialogOpen&&<NewFolderDialog parent={selectedFolder} busy={folderBusy} submit={name=>void createFolder(name)} close={()=>!folderBusy&&setFolderDialogOpen(false)}/>}
-    {taskDialog&&<TaskDialog key={taskDialog.id} initial={taskDialog} settings={settings} conversations={items} skills={skills} onClose={()=>setTaskDialog(null)} onSaved={()=>{setSelectedTaskId(taskDialog.id);setTaskDialog(null);setTasksView(true);setTaskRevision(value=>value+1)}}/>}
+    {taskDialog&&<TaskDialog key={taskDialog.id} initial={taskDialog} settings={settings} conversations={items} skills={skills} onClose={()=>setTaskDialog(null)} onSaved={()=>{setSelectedTaskId(taskDialog.id);setTaskDialog(null);setTasksView(true);refreshTasks()}}/>}
     {sidebarForm&&<SidebarFormDialog state={sidebarForm} folders={folders} busy={busy} submit={value=>void submitSidebarForm(value)} close={()=>!busy&&setSidebarForm(null)}/>}
     {trashTarget&&<Modal title={draftIdRef.current===trashTarget.path?`Discard “${trashTarget.name}”?`:`Move “${trashTarget.name}” to Trash?`} close={()=>!busy&&setTrashTarget(null)}><div className="settings-body"><p>{draftIdRef.current===trashTarget.path?"This unsaved conversation will be discarded.":trashTarget.kind==="folder"?"The folder and all active conversations inside it will be moved to the system Trash.":"The conversation and its attachments will be moved to the system Trash."}</p></div><footer className="modal-footer"><button onClick={()=>setTrashTarget(null)} disabled={busy}>Cancel</button><button className="danger-button" onClick={()=>void confirmTrash()} disabled={busy}>{busy?"Moving…":draftIdRef.current===trashTarget.path?"Discard":"Move to Trash"}</button></footer></Modal>}
     {tagsOpen&&<Modal title="Manage tags" close={()=>!busy&&setTagsOpen(false)}><div className="settings-body"><p>Tags are stored with conversations in this workspace. Deleting a tag removes it from every conversation, including archived and encrypted ones.</p><div className="tag-manager-list">{allTags.map(item=><div className="tag-manager-row" key={tagKey(item.name)}><Tag/><span>{item.name}</span><small>{item.count} {item.count===1?"conversation":"conversations"}</small><button className="danger-link" disabled={busy} onClick={()=>void deleteTag(item.name)}><Trash2/>Delete</button></div>)}{!allTags.length&&<p>No tags yet. Open a conversation to add one.</p>}</div></div><footer className="modal-footer"><button onClick={()=>{setTagsOpen(false);openTagDialog()}} disabled={!conversation||conversation.archived}>Add to current conversation</button><button onClick={()=>setTagsOpen(false)}>Done</button></footer></Modal>}
