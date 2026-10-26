@@ -1,6 +1,7 @@
 //! Definitions and completed runs live in conversations; only active state lives in `.chatmark/tasks`.
 mod runtime;
 mod repository;
+mod registration;
 use runtime::ProgressRecorder;
 use repository::{read_task,write_task};
 pub(crate) use runtime::TaskProgress;
@@ -182,10 +183,6 @@ fn calendar(s: &Schedule, now: DateTime<Local>, future: bool) -> Option<DateTime
         matches.into_iter().max()
     }
 }
-fn latest_run(root: &Path, id: &str) -> Option<TaskRun> {
-    run_history(root,id).ok()?.into_iter().next()
-}
-
 fn next_run(schedule: &Schedule, last: Option<&TaskRun>, now: DateTime<Local>) -> Option<DateTime<Local>> {
     if schedule.frequency != "interval" {
         return calendar(schedule, now, true);
@@ -252,11 +249,9 @@ pub(crate) fn mark_task_read(id:String,run_id:String,state:tauri::State<Workspac
     definition.seen_run_id=Some(relevant.map(|r|r.id.clone()).unwrap_or(run_id));
     save_loaded(&guard,&chat,&UnlockedChats::default())
 }
-fn is_unread(root:&Path,id:&str,run:Option<&TaskRun>) -> bool {
-    let relevant=run.filter(|r|matches!(r.status.as_str(),"completed"|"failed")).cloned().or_else(||run_history(root,id).ok()?.into_iter().find(|r|matches!(r.status.as_str(),"completed"|"failed")));
-    let Some(run)=relevant else {return false;};
-    let seen=read_task(root,id).ok().and_then(|task|task.seen_run_id);
-    seen.as_deref()!=Some(run.id.as_str())
+fn is_unread(task: &ScheduledTask, runs: &[TaskRun]) -> bool {
+    runs.iter().find(|run| matches!(run.status.as_str(), "completed" | "failed"))
+        .is_some_and(|run| task.seen_run_id.as_deref() != Some(run.id.as_str()))
 }
 
 #[derive(Clone)]
@@ -419,25 +414,36 @@ fn register(root: &Path, task: &ScheduledTask, p: &LaunchPaths, previously_enabl
     let domain = domain()?;
     let service = format!("{domain}/{}", label(root, &task.id));
     let desired = if task.enabled {Some(plist(root, task, p)?)} else {None};
-    sync_registration(&file, &domain, &service, desired.as_deref(), previously_enabled, launchctl)
+    let result = sync_registration(&file, &domain, &service, desired.as_deref(), previously_enabled, launchctl);
+    registration::invalidate(root, &task.id);
+    result
 }
 
 #[tauri::command]
 pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<TaskView>, String> {
     let root = state.read_root()?;
+    collect_task_views(&root, repository::definitions(&root)?, registration::registered)
+}
+
+fn collect_task_views(
+    root: &Path,
+    definitions: Vec<ScheduledTask>,
+    mut registered: impl FnMut(&Path, &str) -> Result<bool, String>,
+) -> Result<Vec<TaskView>, String> {
     let mut tasks = vec![];
-    for task in repository::definitions(&root)? {
+    for task in definitions {
         let id=task.id.clone();
-        if crate::conversations::raw_for_id(&root,&task.conversation_id)?.1.archived {continue;}
-        let last_run=latest_run(&root,&id);
+        if crate::conversations::raw_for_id(root,&task.conversation_id)?.1.archived {continue;}
+        let runs=run_history_for_task(root,&task).unwrap_or_default();
+        let last_run=runs.first().cloned();
         tasks.push(TaskView {
             next_run: task
                 .enabled
                 .then(|| next_run(&task.schedule, last_run.as_ref(), Local::now()).map(|d| d.to_rfc3339()))
                 .flatten(),
-            unread: is_unread(&root,&id,last_run.as_ref()),
+            unread: is_unread(&task,&runs),
             last_run,
-            scheduler_registered: plist_path(&root, &id)?.exists() && launchctl(&["print".into(),format!("{}/{}",domain()?,label(&root,&id))]).is_ok(),
+            scheduler_registered: registered(root,&id)?,
             task,
         })
     }
@@ -451,16 +457,21 @@ pub(crate) fn task_runs(id: String, state: tauri::State<WorkspaceState>) -> Resu
 }
 fn run_history(root: &Path, id: &str) -> Result<Vec<TaskRun>, String> {
     let task=read_task(root,id)?;
+    run_history_for_task(root,&task)
+}
+
+fn run_history_for_task(root: &Path, task: &ScheduledTask) -> Result<Vec<TaskRun>, String> {
+    let id=&task.id;
     let idle=run_lock(root,id)?;let is_idle=idle.try_lock().is_ok();
     let mut runs=runtime::active_records(root,id)?;
     for run in &mut runs {
         if is_idle&&run.finished_at.is_none() {
             run.status="failed".into();run.finished_at=Some(Utc::now().to_rfc3339());run.error=Some("The task process stopped unexpectedly; saved partial output is preserved.".into());
-            capture_progress(root,&task,run)?;runtime::write_active(root,id,run)?;
+            capture_progress(root,task,run)?;runtime::write_active(root,id,run)?;
         }
-        if run.finished_at.is_some() {try_flush_run(root,&task,run)?;}
+        if run.finished_at.is_some() {try_flush_run(root,task,run)?;}
     }
-    for stored in repository::stored_runs(root,&task)? {runs.retain(|run|run.id!=stored.id);runs.push(stored);}
+    for stored in repository::stored_runs(root,task)? {runs.retain(|run|run.id!=stored.id);runs.push(stored);}
     runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
     Ok(runs)
 }
@@ -613,6 +624,7 @@ pub(crate) fn delete_task(id: String, state: tauri::State<WorkspaceState>) -> Re
         ]);
         fs::remove_file(file).map_err(|e| e.to_string())?
     }
+    registration::invalidate(&root, &id);
     repository::remove_task(&root,&task)
 }
 #[tauri::command]
@@ -815,6 +827,37 @@ pub(crate) fn cli(args: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn task_views_reuse_the_definition_snapshot_for_history_and_unread_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let (_, task) = fixture(root);
+        for (id, status, date) in [
+            ("report", "completed", "2026-10-10T09:00:00Z"),
+            ("check", "unchanged", "2026-10-11T09:00:00Z"),
+        ] {
+            write_run(root, &task, &TaskRun {
+                id: id.into(), status: status.into(), started_at: date.into(),
+                finished_at: Some(date.into()), error: None, progress: None,
+            }).unwrap();
+        }
+        let snapshot = repository::definitions(root).unwrap();
+        // A later catalog change must not make an in-flight snapshot rescan it.
+        let mut unrelated = load_from_root(root, &task.conversation_id).unwrap();
+        unrelated.meta.id = uuid::Uuid::new_v4().to_string();
+        unrelated.meta.tasks[0].id = "invalid-task-id".into();
+        unrelated.meta.tasks[0].conversation_id = unrelated.meta.id.clone();
+        atomic_write(&root.join("unrelated.md"), &crate::conversations::render(&unrelated).unwrap()).unwrap();
+        assert!(repository::definitions(root).is_err());
+        let mut probes = 0;
+        let views = collect_task_views(root, snapshot, |_, _| { probes += 1; Ok(true) }).unwrap();
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].last_run.as_ref().unwrap().id, "check");
+        assert!(views[0].unread);
+        assert!(views[0].scheduler_registered);
+        assert_eq!(probes, 1);
+    }
+
+    #[test]
     fn chatgpt_task_credentials_are_resolved_beside_application_settings() {
         let directory=tempfile::tempdir().unwrap();
         let config=directory.path().join("user-settings/settings.json");
@@ -1008,7 +1051,7 @@ mod tests {
         let paths=LaunchPaths {exe:"/tmp/chatmark".into(),config:"/missing/config".into(),resources:"/missing/resources".into(),cache:"/missing/cache".into()};
         let cancel=async {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            let run=latest_run(directory.path(),&task.id).unwrap();assert_eq!(run.status,"queued");
+            let run=run_history(directory.path(),&task.id).unwrap().remove(0);assert_eq!(run.status,"queued");
             assert!(stop_task_run(task.id.clone(),"wrong-run".into(),app.state()).is_err());
             stop_task_run(task.id.clone(),run.id.clone(),app.state()).unwrap();
             assert!(!stop_requested(directory.path(),&task.id,"another-run").unwrap());
@@ -1024,10 +1067,10 @@ mod tests {
         for (id,status,date) in [("report","completed","2026-10-10T09:00:00Z"),("check","unchanged","2026-10-11T09:00:00Z")] {
             write_run(directory.path(),&task,&TaskRun {progress:None,id:id.into(),status:status.into(),started_at:date.into(),finished_at:Some(date.into()),error:None}).unwrap();
         }
-        let last=latest_run(directory.path(),&task.id);
-        assert!(is_unread(directory.path(),&task.id,last.as_ref()));
+        let runs=run_history(directory.path(),&task.id).unwrap();
+        assert!(is_unread(&task,&runs));
         mark_task_read(task.id.clone(),"check".into(),app.state()).unwrap();
-        assert!(!is_unread(directory.path(),&task.id,last.as_ref()));
+        assert!(!is_unread(&read_task(directory.path(),&task.id).unwrap(),&runs));
     }
 
     #[test]
@@ -1222,7 +1265,7 @@ mod tests {
         let held = app.state::<WorkspaceState>().root_for_conversation(&task.conversation_id).unwrap();
         let release = async {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            assert_eq!(latest_run(&root, &task.id).unwrap().status, "queued");
+            assert_eq!(run_history(&root, &task.id).unwrap()[0].status, "queued");
             assert!(load_from_root(&root, &task.conversation_id).unwrap().messages.is_empty());
             drop(held);
         };
