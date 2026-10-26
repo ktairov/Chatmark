@@ -363,8 +363,8 @@ fn list_files_scoped(root: &Path, conversation: Option<&Conversation>, path: &st
             if metadata.is_dir() {
                 if matches { entries.push((label.clone(), json!({"type":"folder","path":format!("{label}/"),"size_bytes":null,"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
                 pending.push(path);
-            } else if metadata.is_file() {
-                if matches { entries.push((label.clone(), json!({"type":"file","path":label,"size_bytes":metadata.len(),"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())}))); }
+            } else if metadata.is_file() && matches {
+                entries.push((label.clone(), json!({"type":"file","path":label,"size_bytes":metadata.len(),"created_at":file_timestamp(metadata.created()),"modified_at":file_timestamp(metadata.modified())})));
             }
             if entries.len() > MAX_LIST_ENTRIES { return Err(format!("Listing exceeds {MAX_LIST_ENTRIES} matching entries. Narrow path or pattern and retry.")); }
         }

@@ -41,16 +41,21 @@ use std::{
     time::Duration,
 };
 
+pub(crate) struct ScheduledReplyEnvironment<'a> {
+    pub connection: &'a ProviderConnection,
+    pub brave_key: &'a str,
+    pub execution: &'a ExecutionContext,
+    pub stop: watch::Receiver<bool>,
+}
+
 pub(crate) async fn generate_scheduled_reply(
     root: &Path,
     mut conversation: Conversation,
     task: &crate::tasks::ScheduledTask,
     run_id: &str,
-    connection: &ProviderConnection,
-    brave_key: &str,
-    execution: &ExecutionContext,
-    stop: watch::Receiver<bool>,
+    environment: ScheduledReplyEnvironment<'_>,
 ) -> Result<bool, String> {
+    let ScheduledReplyEnvironment { connection, brave_key, execution, stop } = environment;
     let unlocks = UnlockedChats::default();
     let request = crate::tasks::execution_context(root, &conversation, task, run_id)?;
     let baseline = task.include_last_result && request.messages[0].content != task.prompt;
@@ -409,6 +414,7 @@ fn validate_continuation_model(
     Ok(())
 }
 
+#[expect(clippy::too_many_arguments, reason = "Tauri injects state separately from the existing IPC arguments.")]
 #[tauri::command]
 pub(crate) async fn continue_reply(
     conversation_id: String,
@@ -516,6 +522,7 @@ pub(crate) async fn continue_reply(
     Ok(conversation)
 }
 
+#[expect(clippy::too_many_arguments, reason = "Tauri injects state separately from the existing IPC arguments.")]
 #[tauri::command]
 pub(crate) async fn compact_range(
     conversation_id: String,
@@ -587,13 +594,15 @@ pub(crate) async fn compact_range(
         &root,
         &conversation_id,
         message_ids,
-        completion.content,
-        prompt,
-        Some(provider_id),
-        Some(model),
-        completion.reasoning,
-        completion.output_tokens,
-        completion.tokens_per_second,
+        crate::conversations::CompactSummary {
+            summary: completion.content,
+            prompt,
+            provider_id: Some(provider_id),
+            model: Some(model),
+            reasoning: completion.reasoning,
+            generated_tokens: completion.output_tokens,
+            tokens_per_second: completion.tokens_per_second,
+        },
         &unlocks,
     )?;
     operation.finish("completed");

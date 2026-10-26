@@ -359,12 +359,14 @@ pub(super) async fn stream_completion(
                 calls,
                 None,
                 &mut budget,
-                access,
-                conversation,
-                execution,
-                event_id,
-                message_id,
-                &mut stop,
+                crate::providers::tool_session::ToolRoundEnvironment {
+                    access,
+                    conversation,
+                    execution,
+                    event_id,
+                    message_id,
+                    stop: &mut stop,
+                },
             )
             .await
             {
@@ -955,10 +957,12 @@ mod tests {
                 chat.clone(),
                 &task,
                 "run",
-                &connection(),
-                "",
-                &execution,
-                stop,
+                crate::providers::ScheduledReplyEnvironment {
+                    connection: &connection(),
+                    brave_key: "",
+                    execution: &execution,
+                    stop,
+                },
             )
             .await;
             worker.join().unwrap();

@@ -10,7 +10,12 @@ server from `src-tauri/src/test_support.rs`.
 npm test
 npx tsc --noEmit
 cargo test --lib --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
+
+Strict Clippy passes without command-line lint exclusions. Two command-local
+`expect(too_many_arguments)` annotations preserve Tauri's existing IPC arguments
+and separately injected state; internal operations use typed parameter groups.
 
 App integration tests are grouped into navigation, menus, composer, sidebar,
 providers, encryption, generation, and Compact. They share `src/test/appHarness.tsx`.

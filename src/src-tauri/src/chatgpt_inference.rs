@@ -569,7 +569,7 @@ mod tests {
         assert!(output.items.is_empty());
         assert!(!output.completed);
         output
-            .event(&done().strip_prefix("data: ").unwrap().trim(), &mut emit)
+            .event(done().strip_prefix("data: ").unwrap().trim(), &mut emit)
             .unwrap();
         assert!(output.completed);
         assert_eq!(output.items, vec![reasoning, call]);

@@ -691,7 +691,18 @@ async fn execute(
     let mut execution=ExecutionContext::headless_with_events(p.resources.clone(),p.cache.clone(),move |event,payload|events.event(event,payload));
     if matches!(connection.kind,settings::ProviderKind::Chatgpt) {execution.chatgpt_auth_folder=Some(p.auth_folder()?);}
     let(tx,rx)=tokio::sync::watch::channel(false);
-    let future=crate::providers::generate_scheduled_reply(root,chat,&task,&run.id,&connection,&key,&execution,rx);tokio::pin!(future);
+    let future=crate::providers::generate_scheduled_reply(
+        root,
+        chat,
+        &task,
+        &run.id,
+        crate::providers::ScheduledReplyEnvironment {
+            connection: &connection,
+            brave_key: &key,
+            execution: &execution,
+            stop: rx,
+        },
+    );tokio::pin!(future);
     let stopped=async {loop {if stop_requested(root,id,&run.id)? {return Ok::<(),String>(());}tokio::time::sleep(std::time::Duration::from_millis(100)).await;}};tokio::pin!(stopped);
     let output=tokio::select! {
         result=&mut future=>result,

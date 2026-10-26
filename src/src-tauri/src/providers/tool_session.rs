@@ -378,18 +378,23 @@ impl ToolBudget {
     }
 }
 
+pub(super) struct ToolRoundEnvironment<'a> {
+    pub access: &'a ToolAccess<'a>,
+    pub conversation: &'a Conversation,
+    pub execution: &'a ExecutionContext,
+    pub event_id: &'a str,
+    pub message_id: &'a str,
+    pub stop: &'a mut watch::Receiver<bool>,
+}
+
 pub(super) async fn execute_tool_round(
     request: &mut ChatRequest,
     calls: Vec<ToolCall>,
     assistant_tool_turn: Option<ChatMessage>,
     budget: &mut ToolBudget,
-    access: &ToolAccess<'_>,
-    conversation: &Conversation,
-    execution: &ExecutionContext,
-    event_id: &str,
-    message_id: &str,
-    stop: &mut watch::Receiver<bool>,
+    environment: ToolRoundEnvironment<'_>,
 ) -> Result<bool, String> {
+    let ToolRoundEnvironment { access, conversation, execution, event_id, message_id, stop } = environment;
     budget.initialize_skills(request, conversation);
     if !calls.is_empty() && budget.can_run() {
         budget.rounds += 1;
@@ -488,11 +493,37 @@ mod tests {
         let mut request = ChatRequest::new(vec![ChatMessage::user("Design an app")]); let mut budget = ToolBudget::new(false);
         let (_sender, mut stop) = watch::channel(false);
         let call = |id:&str,name:&str,args:Value| ToolCall {call_id:id.into(),fn_name:name.into(),fn_arguments:args,thought_signatures:None};
-        execute_tool_round(&mut request, vec![call("load", "load_skill", serde_json::json!({"id":"architect"}))], None, &mut budget, &access, &conversation(), &execution, "chat", "response", &mut stop).await.unwrap();
+        execute_tool_round(
+            &mut request,
+            vec![call("load", "load_skill", serde_json::json!({"id":"architect"}))],
+            None,
+            &mut budget,
+            ToolRoundEnvironment {
+                access: &access,
+                conversation: &conversation(),
+                execution: &execution,
+                event_id: "chat",
+                message_id: "response",
+                stop: &mut stop,
+            },
+        ).await.unwrap();
         assert!(request.system.as_deref().unwrap().contains("ARCHITECT_GUIDANCE"));
         assert!(!request.system.as_deref().unwrap().contains("REFERENCE_EVIDENCE"));
         std::fs::write(base.join("SKILL.md"), "---\nname: Changed\ndescription: Updated\n---\nCHANGED_GUIDANCE").unwrap();
-        execute_tool_round(&mut request, vec![call("again", "load_skill", serde_json::json!({"id":"architect"})), call("read", "read_file", serde_json::json!({"path":".chatmark/skills/architect/references/design.md"})), call("script", "read_file", serde_json::json!({"path":".chatmark/skills/architect/scripts/example.py"}))], None, &mut budget, &access, &conversation(), &execution, "chat", "response", &mut stop).await.unwrap();
+        execute_tool_round(
+            &mut request,
+            vec![call("again", "load_skill", serde_json::json!({"id":"architect"})), call("read", "read_file", serde_json::json!({"path":".chatmark/skills/architect/references/design.md"})), call("script", "read_file", serde_json::json!({"path":".chatmark/skills/architect/scripts/example.py"}))],
+            None,
+            &mut budget,
+            ToolRoundEnvironment {
+                access: &access,
+                conversation: &conversation(),
+                execution: &execution,
+                event_id: "chat",
+                message_id: "response",
+                stop: &mut stop,
+            },
+        ).await.unwrap();
         assert_eq!(request.system.as_deref().unwrap().matches("ARCHITECT_GUIDANCE").count(), 1);
         assert!(!request.system.as_deref().unwrap().contains("CHANGED_GUIDANCE"));
         let values = responses(&request); assert!(values[2].content.contains("REFERENCE_EVIDENCE"));
@@ -517,7 +548,20 @@ mod tests {
     fn responses(request:&ChatRequest)->Vec<ToolResponse>{request.messages.iter().flat_map(|message|message.content.clone().into_parts()).filter_map(|part|match part{ContentPart::ToolResponse(response)=>Some(response),_=>None}).collect()}
     async fn run_batch(root:&std::path::Path,request:&mut ChatRequest,count:usize,budget:&mut ToolBudget)->bool{
         let execution=ExecutionContext::headless(root.join("runtime"),root.join("cache"));let(_sender,mut stop)=watch::channel(false);
-        execute_tool_round(request,calls(count),None,budget,&ToolAccess{root,brave_key:"",files_enabled:true,web_enabled:false},&conversation(),&execution,"chat","response",&mut stop).await.unwrap()
+        execute_tool_round(
+            request,
+            calls(count),
+            None,
+            budget,
+            ToolRoundEnvironment {
+                access: &ToolAccess{root,brave_key:"",files_enabled:true,web_enabled:false},
+                conversation: &conversation(),
+                execution: &execution,
+                event_id: "chat",
+                message_id: "response",
+                stop: &mut stop,
+            },
+        ).await.unwrap()
     }
     #[tokio::test]
     async fn batch_larger_than_five_executes_all_calls_within_the_total_budget(){

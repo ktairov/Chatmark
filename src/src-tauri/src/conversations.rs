@@ -1096,7 +1096,17 @@ pub(crate) fn compact_messages(
     state: State<WorkspaceState>,
     unlocks: State<UnlockedChats>,
 ) -> Result<Conversation, String> {
-    apply_compact(&state.root_for_conversation(&id)?, &id, message_ids, summary, prompt, None, None, String::new(), None, None, &unlocks)
+    apply_compact(
+        &state.root_for_conversation(&id)?,
+        &id,
+        message_ids,
+        CompactSummary {
+            summary,
+            prompt,
+            ..Default::default()
+        },
+        &unlocks,
+    )
 }
 
 pub(crate) fn compact_positions(conversation: &Conversation, message_ids: &[String]) -> Result<Vec<usize>, String> {
@@ -1124,19 +1134,25 @@ pub(crate) fn compact_positions(conversation: &Conversation, message_ids: &[Stri
     Ok(positions)
 }
 
+#[derive(Default)]
+pub(crate) struct CompactSummary {
+    pub summary: String,
+    pub prompt: String,
+    pub provider_id: Option<String>,
+    pub model: Option<String>,
+    pub reasoning: String,
+    pub generated_tokens: Option<u64>,
+    pub tokens_per_second: Option<f64>,
+}
+
 pub(crate) fn apply_compact(
     root: &Path,
     id: &str,
     message_ids: Vec<String>,
-    summary: String,
-    prompt: String,
-    provider_id: Option<String>,
-    model: Option<String>,
-    reasoning: String,
-    generated_tokens: Option<u64>,
-    tokens_per_second: Option<f64>,
+    output: CompactSummary,
     unlocks: &UnlockedChats,
 ) -> Result<Conversation, String> {
+    let CompactSummary { summary, prompt, provider_id, model, reasoning, generated_tokens, tokens_per_second } = output;
     if message_ids.is_empty() || summary.trim().is_empty() {
         return Err("Choose a non-empty message range and summary.".into());
     }
@@ -2178,13 +2194,15 @@ mod tests {
             temp.path(),
             "chat-1",
             vec!["msg-1".into(), "msg-2".into()],
-            "Greeting exchanged.".into(),
-            "Summarize".into(),
-            Some("summary-provider".into()),
-            Some("summary-model".into()),
-            "Reasoning while summarizing.".into(),
-            Some(22),
-            Some(7.5),
+            CompactSummary {
+                summary: "Greeting exchanged.".into(),
+                prompt: "Summarize".into(),
+                provider_id: Some("summary-provider".into()),
+                model: Some("summary-model".into()),
+                reasoning: "Reasoning while summarizing.".into(),
+                generated_tokens: Some(22),
+                tokens_per_second: Some(7.5),
+            },
             &UnlockedChats::default(),
         )
         .unwrap();
@@ -2236,10 +2254,30 @@ mod tests {
         atomic_write(&path, &render(&conversation).unwrap()).unwrap();
 
         let unlocks = UnlockedChats::default();
-        let noncontinuous = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-3".into()], "Invalid".into(), "Prompt".into(), None, None, String::new(), None, None, &unlocks);
+        let noncontinuous = apply_compact(
+            temp.path(),
+            "chat-1",
+            vec!["msg-1".into(), "msg-3".into()],
+            CompactSummary {
+                summary: "Invalid".into(),
+                prompt: "Prompt".into(),
+                ..Default::default()
+            },
+            &unlocks,
+        );
         assert!(noncontinuous.unwrap_err().contains("continuous message range"));
 
-        let compacted = apply_compact(temp.path(), "chat-1", vec!["msg-1".into(), "msg-2".into()], "Valid summary".into(), "Prompt".into(), None, None, String::new(), None, None, &unlocks).unwrap();
+        let compacted = apply_compact(
+            temp.path(),
+            "chat-1",
+            vec!["msg-1".into(), "msg-2".into()],
+            CompactSummary {
+                summary: "Valid summary".into(),
+                prompt: "Prompt".into(),
+                ..Default::default()
+            },
+            &unlocks,
+        ).unwrap();
         let summary = compacted.messages.iter().find(|message| message.role == MessageRole::Summary).unwrap();
         assert_eq!(summary.source_message_ids, vec!["msg-1", "msg-2"]);
         assert_eq!(compacted.messages.iter().filter(|message| message.state == MessageState::Compacted).count(), 2);
