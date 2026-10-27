@@ -1,0 +1,245 @@
+{
+  "actions": [
+    {
+      "id": "chatmark.settings",
+      "label": "Settings",
+      "group": "Application",
+      "shortcut": "CmdOrCtrl+Comma"
+    },
+    {
+      "id": "chatmark.quit",
+      "label": "Quit",
+      "group": "Application",
+      "shortcut": "CmdOrCtrl+Q"
+    },
+    {
+      "id": "chatmark.help.shortcuts",
+      "label": "Keyboard shortcuts",
+      "group": "Application",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.help.skills",
+      "label": "Open skills folder",
+      "group": "Application",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.help.instructions",
+      "label": "Open workspace instructions",
+      "group": "Application",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.new-conversation",
+      "label": "New conversation",
+      "group": "Workspace",
+      "shortcut": "CmdOrCtrl+N"
+    },
+    {
+      "id": "chatmark.new-folder",
+      "label": "New folder",
+      "group": "Workspace",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.workspace.open",
+      "label": "Open workspace",
+      "group": "Workspace",
+      "shortcut": "CmdOrCtrl+O"
+    },
+    {
+      "id": "chatmark.workspace.manage",
+      "label": "Manage workspaces",
+      "group": "Workspace",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.workspace.reveal",
+      "label": "Reveal workspace",
+      "group": "Workspace",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.import",
+      "label": "Import conversation",
+      "group": "Workspace",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.export",
+      "label": "Export conversation",
+      "group": "Workspace",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.search",
+      "label": "Search conversations",
+      "group": "Workspace",
+      "shortcut": "CmdOrCtrl+K"
+    },
+    {
+      "id": "chatmark.composer.submit",
+      "label": "Run selected composer action",
+      "group": "Conversation",
+      "shortcut": "CmdOrCtrl+Enter"
+    },
+    {
+      "id": "chatmark.conversation.rename",
+      "label": "Rename conversation",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.tags",
+      "label": "Edit tags",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.move",
+      "label": "Move conversation",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.pin",
+      "label": "Pin / unpin conversation",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.system",
+      "label": "Show / hide system prompt",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.toggle-context",
+      "label": "Show / hide context panel",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.encrypt",
+      "label": "Encrypt / lock conversation",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.password",
+      "label": "Change password",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.conversation.decrypt",
+      "label": "Remove encryption",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.archive",
+      "label": "Archive / restore conversation",
+      "group": "Conversation",
+      "shortcut": "CmdOrCtrl+Shift+A"
+    },
+    {
+      "id": "chatmark.conversation.trash",
+      "label": "Move conversation to Trash",
+      "group": "Conversation",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.task.schedule",
+      "label": "Schedule current conversation",
+      "group": "Tasks",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.task.edit",
+      "label": "Edit schedule",
+      "group": "Tasks",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.task.run",
+      "label": "Run task now",
+      "group": "Tasks",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.task.stop",
+      "label": "Stop task run",
+      "group": "Tasks",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.task.toggle",
+      "label": "Pause / resume schedule",
+      "group": "Tasks",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.task.remove",
+      "label": "Remove schedule",
+      "group": "Tasks",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.view.conversations",
+      "label": "Show conversations",
+      "group": "View",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.view.archive",
+      "label": "Show archive",
+      "group": "View",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.view.tasks",
+      "label": "Show tasks",
+      "group": "View",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.toggle-sidebar",
+      "label": "Show / hide sidebar",
+      "group": "View",
+      "shortcut": "CmdOrCtrl+B"
+    },
+    {
+      "id": "chatmark.theme.day",
+      "label": "Light theme",
+      "group": "View",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.theme.night",
+      "label": "Dark theme",
+      "group": "View",
+      "shortcut": ""
+    },
+    {
+      "id": "chatmark.theme.settings",
+      "label": "Use theme settings",
+      "group": "View",
+      "shortcut": ""
+    }
+  ],
+  "reserved": [
+    "CmdOrCtrl+A",
+    "CmdOrCtrl+C",
+    "CmdOrCtrl+V",
+    "CmdOrCtrl+X",
+    "CmdOrCtrl+Z",
+    "CmdOrCtrl+Shift+Z",
+    "CmdOrCtrl+Y",
+    "CmdOrCtrl+H",
+    "CmdOrCtrl+Alt+H",
+    "CmdOrCtrl+M",
+    "CmdOrCtrl+W"
+  ]
+}

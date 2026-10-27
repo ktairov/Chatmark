@@ -1,4 +1,5 @@
 import { useRef, type ClipboardEvent } from "react";
+import { matchesBinding } from "./keybindings";
 import { Paperclip, Sparkles, Square, X } from "lucide-react";
 import { ToolsToggle } from "./ToolsToggle";
 import { ModelPicker } from "./ModelPicker";
@@ -82,8 +83,9 @@ export function Composer({
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}
         </div>}
         <textarea ref={inputRef} autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => {
-          if(event.defaultPrevented||event.nativeEvent.isComposing||event.key!=="Enter")return;
-          if(event.metaKey||event.ctrlKey){event.preventDefault();onSend();return}
+          if(event.defaultPrevented||event.nativeEvent.isComposing)return;
+          if(matchesBinding(event.nativeEvent,"chatmark.composer.submit",settings?.keybindings)){event.preventDefault();onSend();return}
+          if(event.key!=="Enter"||event.metaKey||event.ctrlKey||event.altKey)return;
           // Handle only a shortcut typed before the picker could render its key listener.
           if(event.currentTarget.value===text)return;
           const query=skillShortcutQuery(event.currentTarget.value);

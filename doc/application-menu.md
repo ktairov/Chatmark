@@ -15,7 +15,7 @@ Context-dependent commands are disabled without an eligible selection, during co
 
 Recent Workspaces lists other configured workspace paths. Switching and workspace-wide import are disabled while generations or tasks run. Paths not present in the current settings are not accepted as recent-workspace menu actions.
 
-Keyboard shortcuts retain Cmd/Ctrl+N (new conversation), Cmd/Ctrl+, (settings), Cmd/Ctrl+K (search), Cmd/Ctrl+B (sidebar), Cmd/Ctrl+Shift+A (archive/restore), and Cmd/Ctrl+Q (quit). Cmd/Ctrl+O opens a workspace. Composer actions remain in the composer rather than duplicating its controls in the menu.
+Default shortcuts are Cmd/Ctrl+N (new conversation), Cmd/Ctrl+, (settings), Cmd/Ctrl+K (search), Cmd/Ctrl+B (sidebar), Cmd/Ctrl+Shift+A (archive/restore), Cmd/Ctrl+Q (quit), and Cmd/Ctrl+O (open workspace). Settings → Keybindings records, disables or restores application shortcuts and the composer submit action. Standard editing/window shortcuts are reserved; picker keys and message editing remain fixed. Menu accelerators update existing items without rebuilding the menu, and are suspended during dialogs or message editing so shortcut recording does not execute commands. Composer actions remain in the composer rather than duplicating its controls in the menu.
 
 `appMenu.ts` derives the menu's availability and dynamic labels. The same snapshot guards frontend command dispatch and updates the native Rust menu. Updates are serialized and keyed by menu state rather than streaming content. No documentation or issue-report links are displayed without an established public destination.
 

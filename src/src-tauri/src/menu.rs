@@ -15,6 +15,10 @@ pub(crate) struct NativeMenuState {
     recent_workspaces: Vec<String>,
     #[serde(default)]
     workspace_switch_enabled: bool,
+    #[serde(default)]
+    keybindings: BTreeMap<String, String>,
+    #[serde(default)]
+    shortcuts_suspended: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -29,6 +33,7 @@ pub(crate) struct MenuSyncState(Mutex<NativeMenuState>);
 const RECENT_MENU_ID: &str = "chatmark.workspace.recent-menu";
 
 struct MenuChanges {
+    keybindings_changed: bool,
     items: BTreeMap<String, ItemState>,
     recent_workspaces: Option<Vec<String>>,
     workspace_switch_enabled: Option<bool>,
@@ -37,6 +42,7 @@ struct MenuChanges {
 impl MenuChanges {
     fn between(previous: &NativeMenuState, next: &NativeMenuState) -> Self {
         Self {
+            keybindings_changed: previous.keybindings != next.keybindings || previous.shortcuts_suspended != next.shortcuts_suspended,
             items: next
                 .items
                 .iter()
@@ -52,7 +58,7 @@ impl MenuChanges {
     }
 
     fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        !self.keybindings_changed && self.items.is_empty()
             && self.recent_workspaces.is_none()
             && self.workspace_switch_enabled.is_none()
     }
@@ -63,7 +69,6 @@ fn item<R: Runtime>(
     state: &NativeMenuState,
     id: &str,
     text: &str,
-    shortcut: Option<&str>,
 ) -> tauri::Result<MenuItem<R>> {
     let value = state.items.get(id);
     let mut builder = MenuItemBuilder::with_id(
@@ -77,7 +82,7 @@ fn item<R: Runtime>(
             .map(|value| value.enabled)
             .unwrap_or(matches!(id, "chatmark.quit" | "chatmark.help.shortcuts")),
     );
-    if let Some(shortcut) = shortcut {
+    if let Some(shortcut) = (!state.shortcuts_suspended).then(|| crate::keybindings::binding(id, &state.keybindings)).flatten() {
         builder = builder.accelerator(shortcut);
     }
     builder.build(app)
@@ -87,15 +92,11 @@ pub(crate) fn build_app_menu<R: Runtime>(
     app: &AppHandle<R>,
     state: &NativeMenuState,
 ) -> tauri::Result<Menu<R>> {
-    let make = |id, text, shortcut| item(app, state, id, text, shortcut);
+    let make = |id, text| item(app, state, id, text);
     let app_menu = SubmenuBuilder::new(app, "Chatmark")
         .about(None)
         .separator()
-        .item(&make(
-            "chatmark.settings",
-            "Settings…",
-            Some("CmdOrCtrl+,"),
-        )?)
+        .item(&make("chatmark.settings", "Settings…")?)
         .separator()
         .services()
         .separator()
@@ -103,11 +104,7 @@ pub(crate) fn build_app_menu<R: Runtime>(
         .hide_others()
         .show_all()
         .separator()
-        .item(&make(
-            "chatmark.quit",
-            "Quit Chatmark",
-            Some("CmdOrCtrl+Q"),
-        )?)
+        .item(&make("chatmark.quit", "Quit Chatmark")?)
         .build()?;
     let mut recent = SubmenuBuilder::with_id(app, RECENT_MENU_ID, "Recent Workspaces");
     if state.recent_workspaces.is_empty() {
@@ -126,32 +123,16 @@ pub(crate) fn build_app_menu<R: Runtime>(
         }
     }
     let file_menu = SubmenuBuilder::new(app, "File")
-        .item(&make(
-            "chatmark.new-conversation",
-            "New Conversation",
-            Some("CmdOrCtrl+N"),
-        )?)
-        .item(&make("chatmark.new-folder", "New Folder…", None)?)
+        .item(&make("chatmark.new-conversation", "New Conversation")?)
+        .item(&make("chatmark.new-folder", "New Folder…")?)
         .separator()
-        .item(&make(
-            "chatmark.workspace.open",
-            "Open Workspace…",
-            Some("CmdOrCtrl+O"),
-        )?)
+        .item(&make("chatmark.workspace.open", "Open Workspace…")?)
         .item(&recent.build()?)
-        .item(&make(
-            "chatmark.workspace.manage",
-            "Manage Workspaces…",
-            None,
-        )?)
-        .item(&make(
-            "chatmark.workspace.reveal",
-            "Reveal Workspace in Finder",
-            None,
-        )?)
+        .item(&make("chatmark.workspace.manage", "Manage Workspaces…")?)
+        .item(&make("chatmark.workspace.reveal", "Reveal Workspace in Finder")?)
         .separator()
-        .item(&make("chatmark.import", "Import Conversation…", None)?)
-        .item(&make("chatmark.export", "Export Conversation…", None)?)
+        .item(&make("chatmark.import", "Import Conversation…")?)
+        .item(&make("chatmark.export", "Export Conversation…")?)
         .build()?;
     let edit_menu = SubmenuBuilder::new(app, "Edit")
         .undo()
@@ -162,93 +143,45 @@ pub(crate) fn build_app_menu<R: Runtime>(
         .paste()
         .select_all()
         .separator()
-        .item(&make(
-            "chatmark.search",
-            "Search Conversations",
-            Some("CmdOrCtrl+K"),
-        )?)
+        .item(&make("chatmark.search", "Search Conversations")?)
         .build()?;
     let conversation_menu = SubmenuBuilder::new(app, "Conversation")
-        .item(&make("chatmark.conversation.rename", "Rename…", None)?)
-        .item(&make("chatmark.conversation.tags", "Edit Tags…", None)?)
-        .item(&make(
-            "chatmark.conversation.move",
-            "Move to Folder…",
-            None,
-        )?)
-        .item(&make(
-            "chatmark.conversation.pin",
-            "Pin Conversation",
-            None,
-        )?)
+        .item(&make("chatmark.conversation.rename", "Rename…")?)
+        .item(&make("chatmark.conversation.tags", "Edit Tags…")?)
+        .item(&make("chatmark.conversation.move", "Move to Folder…")?)
+        .item(&make("chatmark.conversation.pin", "Pin Conversation")?)
         .separator()
-        .item(&make(
-            "chatmark.conversation.system",
-            "Show System Prompt",
-            None,
-        )?)
-        .item(&make(
-            "chatmark.toggle-context",
-            "Show Context Panel",
-            None,
-        )?)
+        .item(&make("chatmark.conversation.system", "Show System Prompt")?)
+        .item(&make("chatmark.toggle-context", "Show Context Panel")?)
         .separator()
-        .item(&make(
-            "chatmark.conversation.encrypt",
-            "Encrypt Conversation…",
-            None,
-        )?)
-        .item(&make(
-            "chatmark.conversation.password",
-            "Change Password…",
-            None,
-        )?)
-        .item(&make(
-            "chatmark.conversation.decrypt",
-            "Remove Encryption…",
-            None,
-        )?)
+        .item(&make("chatmark.conversation.encrypt", "Encrypt Conversation…")?)
+        .item(&make("chatmark.conversation.password", "Change Password…")?)
+        .item(&make("chatmark.conversation.decrypt", "Remove Encryption…")?)
         .separator()
-        .item(&make(
-            "chatmark.archive",
-            "Archive Conversation",
-            Some("CmdOrCtrl+Shift+A"),
-        )?)
-        .item(&make(
-            "chatmark.conversation.trash",
-            "Move to Trash…",
-            None,
-        )?)
+        .item(&make("chatmark.archive", "Archive Conversation")?)
+        .item(&make("chatmark.conversation.trash", "Move to Trash…")?)
         .build()?;
     let tasks_menu = SubmenuBuilder::new(app, "Tasks")
-        .item(&make(
-            "chatmark.task.schedule",
-            "Schedule Current Conversation…",
-            None,
-        )?)
-        .item(&make("chatmark.task.edit", "Edit Schedule…", None)?)
+        .item(&make("chatmark.task.schedule", "Schedule Current Conversation…")?)
+        .item(&make("chatmark.task.edit", "Edit Schedule…")?)
         .separator()
-        .item(&make("chatmark.task.run", "Run Now", None)?)
-        .item(&make("chatmark.task.stop", "Stop Run", None)?)
+        .item(&make("chatmark.task.run", "Run Now")?)
+        .item(&make("chatmark.task.stop", "Stop Run")?)
         .separator()
-        .item(&make("chatmark.task.toggle", "Pause Schedule", None)?)
-        .item(&make("chatmark.task.remove", "Remove Schedule…", None)?)
+        .item(&make("chatmark.task.toggle", "Pause Schedule")?)
+        .item(&make("chatmark.task.remove", "Remove Schedule…")?)
         .build()?;
     let appearance = SubmenuBuilder::new(app, "Appearance")
-        .item(&make("chatmark.theme.day", "Light", None)?)
-        .item(&make("chatmark.theme.night", "Dark", None)?)
-        .item(&make("chatmark.theme.settings", "Use Settings", None)?)
+        .item(&make("chatmark.theme.day", "Light")?)
+        .item(&make("chatmark.theme.night", "Dark")?)
+        .item(&make("chatmark.theme.settings", "Use Settings")?)
         .build()?;
     let view_menu = SubmenuBuilder::new(app, "View")
-        .item(&make("chatmark.view.conversations", "Conversations", None)?)
-        .item(&make("chatmark.view.archive", "Archive", None)?)
-        .item(&make("chatmark.view.tasks", "Tasks", None)?)
+        .item(&make("chatmark.view.conversations", "Conversations")?)
+        .item(&make("chatmark.view.archive", "Archive")?)
+        .item(&make("chatmark.view.tasks", "Tasks")?)
         .separator()
-        .item(&make(
-            "chatmark.toggle-sidebar",
-            "Hide Sidebar",
-            Some("CmdOrCtrl+B"),
-        )?)
+        .item(&make("chatmark.toggle-sidebar", "Hide Sidebar")?)
         .separator()
         .item(&appearance)
         .separator()
@@ -259,18 +192,10 @@ pub(crate) fn build_app_menu<R: Runtime>(
         .maximize()
         .build()?;
     let help_menu = SubmenuBuilder::new(app, "Help")
-        .item(&make(
-            "chatmark.help.shortcuts",
-            "Keyboard Shortcuts",
-            None,
-        )?)
+        .item(&make("chatmark.help.shortcuts", "Keyboard Shortcuts")?)
         .separator()
-        .item(&make("chatmark.help.skills", "Open Skills Folder", None)?)
-        .item(&make(
-            "chatmark.help.instructions",
-            "Open Workspace Instructions",
-            None,
-        )?)
+        .item(&make("chatmark.help.skills", "Open Skills Folder")?)
+        .item(&make("chatmark.help.instructions", "Open Workspace Instructions")?)
         .build()?;
     MenuBuilder::new(app)
         .items(&[
@@ -292,6 +217,7 @@ pub(crate) fn update_app_menu(
     state: NativeMenuState,
     sync: State<MenuSyncState>,
 ) -> Result<(), String> {
+    crate::keybindings::validate(&state.keybindings)?;
     let mut previous = sync
         .0
         .lock()
@@ -301,6 +227,9 @@ pub(crate) fn update_app_menu(
         return Ok(());
     }
     let menu = app.menu().ok_or("The application menu is unavailable.")?;
+    if changes.keybindings_changed {
+        clear_accelerators(menu.items().map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    }
     update_menu_items(
         &app,
         menu.items().map_err(|error| error.to_string())?,
@@ -309,6 +238,18 @@ pub(crate) fn update_app_menu(
     )
     .map_err(|error| error.to_string())?;
     *previous = state;
+    Ok(())
+}
+
+// Clear the previous assignments before applying new ones, including swaps.
+fn clear_accelerators<R: Runtime>(items: Vec<MenuItemKind<R>>) -> tauri::Result<()> {
+    for item in items {
+        match item {
+            MenuItemKind::MenuItem(item) if crate::keybindings::known(item.id().as_ref()) => item.set_accelerator(None::<&str>)?,
+            MenuItemKind::Submenu(submenu) => clear_accelerators(submenu.items()?)?,
+            _ => {}
+        }
+    }
     Ok(())
 }
 
@@ -321,6 +262,9 @@ fn update_menu_items<R: Runtime>(
     for item in items {
         match item {
             MenuItemKind::MenuItem(item) => {
+                if changes.keybindings_changed && crate::keybindings::known(item.id().as_ref()) && !state.shortcuts_suspended {
+                    item.set_accelerator(crate::keybindings::binding(item.id().as_ref(), &state.keybindings))?;
+                }
                 if let Some(value) = changes.items.get(item.id().as_ref()) {
                     if item.is_enabled()? != value.enabled {
                         item.set_enabled(value.enabled)?;
@@ -386,6 +330,22 @@ fn update_recent_workspaces<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keybinding_and_modal_changes_update_accelerators_without_replacing_menus() {
+        let previous = NativeMenuState::default();
+        let mut next = previous.clone();
+        next.keybindings.insert("chatmark.new-conversation".into(), "CmdOrCtrl+J".into());
+        let changes = MenuChanges::between(&previous, &next);
+        assert!(changes.keybindings_changed);
+        assert!(changes.items.is_empty());
+        assert!(changes.recent_workspaces.is_none());
+        assert!(!changes.is_empty());
+        let mut suspended = next.clone();
+        suspended.shortcuts_suspended = true;
+        assert!(MenuChanges::between(&next, &suspended).keybindings_changed);
+        assert!(MenuChanges::between(&suspended, &next).keybindings_changed);
+    }
+
 
     #[test]
     fn chat_changes_update_commands_without_replacing_workspace_rows() {

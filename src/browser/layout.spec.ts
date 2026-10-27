@@ -7,6 +7,20 @@ async function box(locator: Locator) {
 const center = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
 
+test("keybinding controls fit the settings panel and record a shortcut",async({page})=>{
+  await page.goto("/browser/fixture.html?view=keybindings");
+  await page.getByRole("button",{name:"Keybindings",exact:true}).click();
+  const record=page.getByRole("button",{name:"Change shortcut for New conversation",exact:true});
+  const disable=page.getByRole("button",{name:"Disable shortcut for New conversation",exact:true});
+  near(center(await box(record)).y,center(await box(disable)).y);
+  await record.click();
+  await record.press("Control+j");
+  await expect(record).toContainText(/(?:⌘|Ctrl) J/);
+  const overflow=await page.locator(".settings-body").evaluate(element=>element.scrollWidth>element.clientWidth);
+  expect(overflow).toBe(false);
+  await page.screenshot({path:`/tmp/chatmark-keybindings-${test.info().project.name}.png`});
+});
+
 test("composer follows the message column and shares its right gutter", async ({ page }) => {
   await page.goto("/browser/fixture.html");
   const message = await box(page.locator(".message-main"));

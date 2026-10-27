@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Bot, Brain, FolderOpen, Palette, Sparkles, Type, Upload, BookOpen, Wrench } from "lucide-react";
+import { Bot, Brain, FolderOpen, Palette, Sparkles, Type, Upload, BookOpen, Wrench, Keyboard } from "lucide-react";
+import { KeybindingSettings } from "./KeybindingSettings";
 import { api } from "./api";
 import { appearanceDefaults, fontOptions, type ColorMode, type FontId } from "./appearance";
 import { type AppSettings, type SettingsInput, type ConversationMeta } from "./model";
@@ -14,13 +15,14 @@ import "./settings-dialog.css";
 import defaultCompactPrompt from "../src-tauri/prompts/compact.md?raw";
 
 export function SettingsDialog({value,availableModels,preview,save,close,manageWorkspaces,onSkillsChanged,conversations,onOpenMemorySource}:{value:AppSettings;availableModels:Record<string,string[]>;preview:(value:SettingsInput)=>void;save:(value:SettingsInput)=>void;close:()=>void;manageWorkspaces:()=>void;onSkillsChanged:()=>void;conversations?:ConversationMeta[];onOpenMemorySource?:(id:string,messageId:string|null)=>void}){
-  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact"|"skills"|"tools"|"memory">("general");
+  const [section,setSection]=useState<"general"|"appearance"|"themes"|"providers"|"compact"|"skills"|"tools"|"memory"|"keybindings">("general");
   const [draft,setDraft]=useState<SettingsInput>({...value,brave_search_key:"",remove_brave_search_key:false,providers:value.providers.map(provider=>({...provider,api_key:"",remove_api_key:false}))});
   const change=<Key extends keyof SettingsInput>(key:Key,value:SettingsInput[Key])=>{const next={...draft,[key]:value};setDraft(next);preview(next)};
   const resetAppearance=()=>{const next={...draft,...appearanceDefaults};setDraft(next);preview(next)};
   return <Modal title="Settings" close={close} wide><div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">
     <button className={section==="general"?"selected":""} onClick={()=>setSection("general")}><FolderOpen/>General</button>
     <button className={section==="appearance"?"selected":""} onClick={()=>setSection("appearance")}><Type/>Appearance</button>
+    <button className={section==="keybindings"?"selected":""} onClick={()=>setSection("keybindings")}><Keyboard/>Keybindings</button>
     <button className={section==="themes"?"selected":""} onClick={()=>setSection("themes")}><Palette/>Themes</button>
     <button className={section==="providers"?"selected":""} onClick={()=>setSection("providers")}><Bot/>Providers</button>
     <button className={section==="skills"?"selected":""} onClick={()=>setSection("skills")}><BookOpen/>Skills</button>
@@ -39,6 +41,7 @@ export function SettingsDialog({value,availableModels,preview,save,close,manageW
     </>}
     {section==="themes"&&<><div className="settings-title"><h3>Themes</h3><p>Original Plainmark palettes for Day and Night modes.</p></div>{([['day_theme','Day theme','light'],['night_theme','Night theme','dark']] as const).map(([key,label,mode])=><section className="theme-section" key={key}><div className="theme-section-heading"><h4>{label}</h4></div><div className="theme-grid">{themeOptions.map(option=><button key={option.id} className={`theme-card ${draft[key]===option.id?"selected":""}`} onClick={()=>{const next={...draft,[key]:option.id};setDraft(next);preview({...next,color_mode:mode})}}><span className="theme-swatches">{option[mode==="light"?"day":"night"].map(color=><i key={color} style={{background:color}}/>)}</span><strong>{option.label}</strong>{draft[key]===option.id&&<span>✓</span>}</button>)}</div></section>)}</>}
     {section==="providers"&&<ProviderSettings draft={draft} saved={value.providers} availableModels={availableModels} onChange={setDraft}/>}
+    {section==="keybindings"&&<KeybindingSettings value={draft.keybindings} onChange={keybindings=>setDraft({...draft,keybindings})}/>}
     {section==="skills"&&<SkillSettings onChanged={onSkillsChanged}/>}
     {section==="tools"&&<ToolsSettings draft={draft} saved={value} onChange={setDraft}/>}
     {section==="memory"&&<MemorySettings key={value.workspace_root} workspaceRoot={value.workspace_root} conversations={conversations} onOpenSource={onOpenMemorySource}/>}

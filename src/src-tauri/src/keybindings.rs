@@ -1,0 +1,57 @@
+use serde::Deserialize;
+use std::{collections::{BTreeMap, HashMap}, sync::LazyLock};
+
+#[derive(Deserialize)]
+struct Action { id: String, label: String, shortcut: String }
+#[derive(Deserialize)]
+struct Registry { actions: Vec<Action>, reserved: Vec<String> }
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| serde_json::from_str(include_str!("../../keybindings.json")).expect("Bundled keybinding registry must be valid"));
+
+pub(crate) fn known(id: &str) -> bool { REGISTRY.actions.iter().any(|action| action.id == id) }
+
+pub(crate) fn binding(id: &str, overrides: &BTreeMap<String, String>) -> Option<String> {
+    overrides.get(id).or_else(|| REGISTRY.actions.iter().find(|action| action.id == id).map(|action| &action.shortcut)).filter(|value| !value.is_empty()).cloned()
+}
+
+pub(crate) fn validate(overrides: &BTreeMap<String, String>) -> Result<(), String> {
+    for (id, value) in overrides {
+        if !known(id) { return Err("Unknown shortcut action.".into()); }
+        if value.is_empty() { continue; }
+        let (modifiers, key) = value.rsplit_once('+').ok_or("Invalid shortcut.")?;
+        let valid_key = (key.len() == 1 && key.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()))
+            || key.strip_prefix('F').and_then(|value| value.parse::<u8>().ok()).is_some_and(|number| (1..=24).contains(&number) && key == format!("F{number}"))
+            || ["Enter", "Space", "Backspace", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right", "Comma", "Period", "Slash", "Backslash", "Minus", "Equal", "Semicolon", "Quote", "Backquote", "BracketLeft", "BracketRight"].contains(&key);
+        if !["CmdOrCtrl", "CmdOrCtrl+Alt", "CmdOrCtrl+Shift", "CmdOrCtrl+Alt+Shift"].contains(&modifiers) || !valid_key {
+            return Err("Use Cmd/Ctrl with a supported key.".into());
+        }
+    }
+    let mut seen = HashMap::new();
+    for action in &REGISTRY.actions {
+        let Some(value) = binding(&action.id, overrides) else { continue; };
+        if REGISTRY.reserved.contains(&value) { return Err("This shortcut is reserved for editing or window controls.".into()); }
+        if let Some(previous) = seen.insert(value, &action.label) { return Err(format!("Shortcut is already assigned to {previous}.")); }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn overrides_resolve_defaults_disable_actions_and_reject_conflicts() {
+        let mut bindings = BTreeMap::new();
+        validate(&bindings).unwrap();
+        assert_eq!(binding("chatmark.new-conversation", &bindings).as_deref(), Some("CmdOrCtrl+N"));
+        bindings.insert("chatmark.new-conversation".into(), "CmdOrCtrl+K".into());
+        assert!(validate(&bindings).unwrap_err().contains("already assigned"));
+        bindings.insert("chatmark.search".into(), "".into());
+        validate(&bindings).unwrap();
+        assert!(binding("chatmark.search", &bindings).is_none());
+        for invalid in ["CmdOrCtrl+C", "A", "CmdOrCtrl+Escape", "CmdOrCtrl+F01", "CmdOrCtrl+Shift+Alt+N"] {
+            bindings.insert("chatmark.new-conversation".into(), invalid.into());
+            assert!(validate(&bindings).is_err(), "Must reject {invalid}");
+        }
+        bindings.clear();bindings.insert("unknown".into(), "".into());
+        assert!(validate(&bindings).is_err());
+    }
+}

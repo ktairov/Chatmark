@@ -16,7 +16,7 @@ export type MenuAction =
   | "chatmark.theme.day" | "chatmark.theme.night" | "chatmark.theme.settings"
   | "chatmark.help.shortcuts" | "chatmark.help.skills" | "chatmark.help.instructions";
 
-export type NativeMenuState = { items: Record<string, { enabled: boolean; text?: string }>; recent_workspaces: string[]; workspace_switch_enabled: boolean };
+export type NativeMenuState = { items: Record<string, { enabled: boolean; text?: string }>; recent_workspaces: string[]; workspace_switch_enabled: boolean; keybindings?:Record<string,string>; shortcuts_suspended?:boolean };
 
 export function appMenuState({ settings, conversation, locked, task, busy, conversationRunning, workspaceRunning, sidebarOpen, contextOpen, systemOpen, tasksView }: {
   settings: AppSettings | null; conversation: Conversation | null; locked: ConversationMeta | null;
@@ -64,7 +64,7 @@ export function appMenuState({ settings, conversation, locked, task, busy, conve
   item("chatmark.help.instructions", ready && !workspaceRunning);
   item("chatmark.help.shortcuts", !busy);
   for (const id of ["chatmark.theme.day", "chatmark.theme.night", "chatmark.theme.settings", "chatmark.quit"] as const) item(id, true);
-  return { items, recent_workspaces: (settings?.workspace_roots || []).filter(root => root !== settings?.workspace_root), workspace_switch_enabled: ready && !workspaceRunning };
+  return { items, keybindings:settings?.keybindings || {}, shortcuts_suspended:busy, recent_workspaces: (settings?.workspace_roots || []).filter(root => root !== settings?.workspace_root), workspace_switch_enabled: ready && !workspaceRunning };
 }
 
 export function menuActionEnabled(action: MenuAction, state: NativeMenuState): boolean {

@@ -75,6 +75,8 @@ struct StoredSettings {
     brave_search_key: String,
     #[serde(default = "default_compact_prompt")]
     compact_prompt: String,
+    #[serde(default)]
+    keybindings: BTreeMap<String, String>,
     #[serde(default = "default_color_mode")]
     color_mode: String,
     #[serde(default = "default_day_theme")]
@@ -173,6 +175,7 @@ pub(crate) struct SettingsView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brave_search_key_hint: Option<String>,
     pub compact_prompt: String,
+    pub keybindings: BTreeMap<String, String>,
     pub color_mode: String,
     pub day_theme: String,
     pub night_theme: String,
@@ -224,6 +227,8 @@ pub(crate) struct SettingsInput {
     #[serde(default)]
     pub remove_brave_search_key: bool,
     pub compact_prompt: String,
+    #[serde(default)]
+    pub keybindings: BTreeMap<String, String>,
     pub color_mode: String,
     pub day_theme: String,
     pub night_theme: String,
@@ -297,6 +302,7 @@ fn defaults(app: &AppHandle) -> StoredSettings {
         }],
         brave_search_key: String::new(),
         compact_prompt: DEFAULT_COMPACT_PROMPT.into(),
+        keybindings: BTreeMap::new(),
         color_mode: default_color_mode(),
         day_theme: default_day_theme(),
         night_theme: default_night_theme(),
@@ -352,6 +358,7 @@ fn view(settings: &StoredSettings) -> SettingsView {
         has_brave_search_key: !settings.brave_search_key.is_empty(),
         brave_search_key_hint: brave_key_hint(&settings.brave_search_key),
         compact_prompt: effective_compact_prompt(&settings.compact_prompt).into(),
+        keybindings: settings.keybindings.clone(),
         color_mode: settings.color_mode.clone(),
         day_theme: settings.day_theme.clone(),
         night_theme: settings.night_theme.clone(),
@@ -507,6 +514,7 @@ pub(crate) fn save_settings(
         .0
         .lock()
         .map_err(|_| "Settings lock is unavailable.")?;
+    crate::keybindings::validate(&input.keybindings)?;
     let previous = read(&app)?;
     let root = existing_workspace(&input.workspace_root)?;
     let providers: Vec<_> = input
@@ -590,6 +598,7 @@ pub(crate) fn save_settings(
         } else {
             input.brave_search_key.filter(|key| !key.is_empty()).unwrap_or(previous.brave_search_key.clone())
         },
+        keybindings: input.keybindings,
         compact_prompt: if input.compact_prompt.trim().is_empty() {
             DEFAULT_COMPACT_PROMPT.into()
         } else {
@@ -728,6 +737,17 @@ pub(crate) fn workspace_status(path: String) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn keybindings_default_for_older_settings_and_survive_serialization() {
+        let mut settings: super::StoredSettings = serde_json::from_value(serde_json::json!({"workspace_root":"/test/workspace"})).unwrap();
+        assert!(settings.keybindings.is_empty());
+        settings.keybindings.insert("chatmark.search".into(), "CmdOrCtrl+L".into());
+        settings.keybindings.insert("chatmark.new-conversation".into(), "".into());
+        let saved = serde_json::to_string(&settings).unwrap();
+        let loaded: super::StoredSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(super::view(&loaded).keybindings, settings.keybindings);
+    }
+
+    #[test]
     fn upgrades_only_the_old_default_compact_prompt() {
         assert_eq!(super::effective_compact_prompt(super::LEGACY_COMPACT_PROMPT), super::DEFAULT_COMPACT_PROMPT);
         assert_eq!(super::effective_compact_prompt(""), super::DEFAULT_COMPACT_PROMPT);
@@ -762,6 +782,7 @@ mod tests {
         let settings: StoredSettings = serde_json::from_value(serde_json::json!({
             "workspace_root": "/test/workspace",
             "brave_search_key": "private-brave-key",
+            "keybindings": {"chatmark.search":"CmdOrCtrl+L"},
             "providers": [{
                 "id": "provider-1", "name": "Test", "kind": "ollama",
                 "base_url": "http://localhost:11434/v1",
@@ -781,6 +802,7 @@ mod tests {
         assert_eq!(exported["providers"][0]["has_api_key"], true);
         assert_eq!(exported["has_brave_search_key"], true);
         assert!(exported.get("brave_search_key_hint").is_none());
+        assert_eq!(exported["keybindings"]["chatmark.search"], "CmdOrCtrl+L");
     }
 
     #[test]

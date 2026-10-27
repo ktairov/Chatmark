@@ -9,6 +9,7 @@ mod conversation_format;
 mod conversations;
 mod crypto;
 mod menu;
+mod keybindings;
 mod memory;
 mod providers;
 mod openai_thinking_registry;

@@ -249,13 +249,13 @@ describe("application sidebar", () => {
   it("replaces the search shortcut with a clear button while searching", async () => {
     vi.mocked(api.search).mockResolvedValue([]);
     await mount();
-    expect(host.querySelector(".search kbd")?.textContent).toBe("⌘K");
+    expect(host.querySelector(".search kbd")?.textContent).toMatch(/(?:⌘|Ctrl) K/);
     expect(host.querySelector(".search-clear")).toBeNull();
     await search("example");
     expect(host.querySelector(".search kbd")).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('.search-clear[aria-label="Clear search"]')!.click());
     expect(host.querySelector<HTMLInputElement>(".search input")?.value).toBe("");
-    expect(host.querySelector(".search kbd")?.textContent).toBe("⌘K");
+    expect(host.querySelector(".search kbd")?.textContent).toMatch(/(?:⌘|Ctrl) K/);
     expect(host.querySelector(".search-clear")).toBeNull();
   });
 

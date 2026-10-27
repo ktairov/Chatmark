@@ -55,7 +55,7 @@ describe("application menus", () => {
     await act(async()=>menuHarness.handler?.("chatmark.help.instructions"));
     expect(api.openWorkspaceInstructions).toHaveBeenCalledOnce();
     await act(async()=>menuHarness.handler?.("chatmark.help.shortcuts"));
-    expect(host.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')?.textContent).toContain("⌘ N");
+    expect(host.querySelector('[role="dialog"][aria-label="Keyboard shortcuts"]')?.textContent).toContain("New conversation");
     await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
     expect(host.querySelector('[aria-label="Keyboard shortcuts"]')).toBeNull();
     expect(api.save).not.toHaveBeenCalled();

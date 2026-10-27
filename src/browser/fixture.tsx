@@ -37,6 +37,8 @@ if (view === "tasks") {
   }));
   element = <><aside className="sidebar" style={{ width: 290 }}><TaskList tasks={tasks} activeId="" onSelect={noop} onEdit={noop} onChange={noop} onError={noop}/></aside>
     <TaskDialog initial={task} settings={settingsFixture} onSaved={noop} onClose={noop}/></>;
+} else if (view === "keybindings") {
+  element = <SettingsDialog value={settingsFixture} availableModels={{}} preview={noop} save={noop} close={noop} manageWorkspaces={noop} onSkillsChanged={noop}/>;
 } else if (view === "providers") {
   const provider = { ...settingsFixture.providers[0], id: "chatgpt", name: "ChatGPT Plan", kind: "chatgpt" as const, models: ["layout-model"], default_model: "layout-model" };
   Object.assign(api, { previewProviderModels: () => new Promise(resolve => {

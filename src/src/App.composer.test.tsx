@@ -7,6 +7,25 @@ import { conversationFixture, settingsFixture, deferred } from "./test/fixtures"
 import type { Attachment, Conversation } from "./model";
 
 describe("application composer", () => {
+  it("uses saved keybindings in the composer and native menu instead of the old submit shortcut",async()=>{
+    const keybindings={"chatmark.composer.submit":"CmdOrCtrl+J","chatmark.search":"CmdOrCtrl+L"};
+    vi.mocked(api.settings).mockResolvedValue({...settingsFixture,keybindings});
+    vi.mocked(api.append).mockResolvedValue(structuredClone(first));
+    await mount();
+    expect(api.updateMenu).toHaveBeenLastCalledWith(expect.objectContaining({keybindings}));
+    expect(host.querySelector(".search kbd")?.textContent).toMatch(/(?:⌘|Ctrl) L/);
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Send with a custom shortcut");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    await act(async()=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",metaKey:true,bubbles:true,cancelable:true})));
+    expect(api.append).not.toHaveBeenCalled();
+    await act(async()=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"j",code:"KeyJ",metaKey:true,bubbles:true,cancelable:true})));
+    expect(api.append).toHaveBeenCalledWith(first.id,expect.objectContaining({content:"Send with a custom shortcut"}));
+  });
+
   it.each(["chat", "workspace", "return-to-chat"])("discards a copied attachment after a %s selection change", async change => {
     const pending=deferred<Attachment>();
     vi.mocked(api.chooseAttachment).mockResolvedValue("/tmp/reference.txt");

@@ -2,6 +2,7 @@ import { useEffect, useState, type MouseEvent, type RefObject, type ReactNode } 
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { Download, Folder, FolderPlus, MessageSquarePlus, Search, Settings, Square, Tag, X } from "lucide-react";
 import { tagKey } from "./TagEditor";
+import { displayBinding, effectiveBinding } from "./keybindings";
 import { ChatsRoot, FolderTreeItem, PinnedSection, TreeItem, type FolderNode, type SidebarDrag } from "./SidebarTree";
 import type { AppSettings, ConversationMeta, ConversationNode } from "./model";
 import "./sidebar-search.css";
@@ -79,7 +80,7 @@ export function Sidebar({
         <button className="sidebar-icon-button" title="New conversation" aria-label="New conversation" onClick={onNewConversation}><MessageSquarePlus/></button>
       </nav>
     </header>
-    <div className="search"><Search aria-hidden="true"/><input ref={searchRef} aria-label="Search conversations or tags" value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search or tag:name, name"/>{search ? <button type="button" className="search-clear" aria-label="Clear search" title="Clear search" onClick={() => { onSearchChange(""); searchRef.current?.focus(); }}><X/></button> : <kbd>⌘K</kbd>}</div>
+    <div className="search"><Search aria-hidden="true"/><input ref={searchRef} aria-label="Search conversations or tags" value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search or tag:name, name"/>{search ? <button type="button" className="search-clear" aria-label="Clear search" title="Clear search" onClick={() => { onSearchChange(""); searchRef.current?.focus(); }}><X/></button> : effectiveBinding("chatmark.search",settings?.keybindings)&&<kbd>{displayBinding(effectiveBinding("chatmark.search",settings?.keybindings))}</kbd>}</div>
     <nav className="sidebar-tabs">
       <button className={!archiveView&&!tasksView ? "active" : ""} onClick={() => {onTasksChange?.(false);onArchiveChange(false)}}>Conversations</button>
       <button className={archiveView&&!tasksView ? "active" : ""} onClick={() => {onTasksChange?.(false);onArchiveChange(true)}}>Archive</button>
