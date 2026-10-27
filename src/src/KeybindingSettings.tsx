@@ -20,7 +20,7 @@ export function KeybindingSettings({ value = {}, onChange }: { value?: Keybindin
     <input aria-label="Search keybindings" placeholder="Search commands…" value={query} onChange={event=>setQuery(event.target.value)}/>
     {error&&<p className="keybinding-error" role="alert">{error}</p>}
     {[...new Set(actions.map(action=>action.group))].map(group=><section key={group}><h4>{group}</h4>{actions.filter(action=>action.group===group).map(action=><div className="keybinding-row" key={action.id}>
-      <span>{action.label}</span><button className={`keybinding-record ${recording===action.id?"recording":""}`} aria-label={`Change shortcut for ${action.label}`} aria-pressed={recording===action.id} onBlur={()=>setRecording(current=>current===action.id?null:current)} onClick={()=>{setRecording(action.id);setError("")}} onKeyDown={event=>{
+      <span>{action.label}</span><button className={`keybinding-record ${recording===action.id?"recording":""}`} aria-label={`Change shortcut for ${action.label}`} aria-pressed={recording===action.id} onBlur={()=>setRecording(current=>current===action.id?null:current)} onClick={event=>{event.currentTarget.focus({preventScroll:true});setRecording(action.id);setError("")}} onKeyDown={event=>{
         if(recording!==action.id)return;
         if(event.key==="Tab"){setRecording(null);return}
         event.preventDefault();event.stopPropagation();

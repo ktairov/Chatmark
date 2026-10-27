@@ -33,18 +33,20 @@ Do not repeat every component case through App.
 ## Browser layout regressions
 
 ```sh
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run test:layout
 npx tsc --noEmit -p browser/tsconfig.json
 ```
 
 Six scenarios run at compact and wide viewports: composer send/newline keys, keybinding control alignment/recording, composer alignment, generation
 footer alignment, task icons/schedule controls, and account controls/catalog
-refresh stability. Fixtures render production React components and CSS while
+refresh stability. Shortcut recording also runs in WebKit, using a mouse click
+and page-level keyboard input to catch missing focus and conflicting shortcuts.
+Fixtures render production React components and CSS while
 stubbing only native operations. They do not sign in or contact providers.
 
 Measure element bounds for layout regressions instead of asserting CSS source
-strings. These Chromium checks complement, rather than replace, desktop WebView
+strings. These browser checks complement, rather than replace, desktop WebView
 checks. Browser fixtures are not included in the production Vite build.
 
 ## Streaming profile

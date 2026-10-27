@@ -7,6 +7,21 @@ import type { Keybindings } from "./keybindings";
 import { SettingsDialog } from "./SettingsDialog";
 import { settingsFixture } from "./test/fixtures";
 
+it("focuses the recorder after a click and receives keys sent to the active element",async()=>{
+  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
+  const host=document.createElement("div");document.body.append(host);
+  const root=createRoot(host);const changed=vi.fn();
+  try{
+    await act(async()=>root.render(<KeybindingSettings onChange={changed}/>));
+    const record=host.querySelector<HTMLButtonElement>('[aria-label="Change shortcut for New conversation"]')!;
+    await act(async()=>record.click());
+    expect(record.textContent).toBe("Press shortcut…");
+    expect(document.activeElement).toBe(record);
+    await act(async()=>document.activeElement!.dispatchEvent(new KeyboardEvent("keydown",{key:"j",code:"KeyJ",metaKey:true,bubbles:true,cancelable:true})));
+    expect(changed).toHaveBeenCalledWith({"chatmark.new-conversation":"CmdOrCtrl+J"});
+  }finally{await act(async()=>root.unmount());host.remove()}
+});
+
 it("records assignments, reports conflicts and supports disabling and restoring defaults",async()=>{
   Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
   const host=document.createElement("div");const root=createRoot(host);const changed=vi.fn();

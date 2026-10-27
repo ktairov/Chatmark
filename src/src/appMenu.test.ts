@@ -65,6 +65,6 @@ describe("native menu state", () => {
   });
   it("blocks selection changes while a dialog or operation is pending", () => {
     const state=appMenuState({...base,busy:true});
-    for (const id of ["chatmark.new-conversation","chatmark.workspace.open","chatmark.conversation.rename","chatmark.view.tasks","chatmark.help.shortcuts"] as const) expect(menuActionEnabled(id,state)).toBe(false);
+    for (const id of ["chatmark.new-conversation","chatmark.search","chatmark.workspace.open","chatmark.conversation.rename","chatmark.view.tasks","chatmark.help.shortcuts"] as const) expect(menuActionEnabled(id,state)).toBe(false);
   });
 });

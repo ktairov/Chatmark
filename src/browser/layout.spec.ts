@@ -26,7 +26,11 @@ test("keybinding controls fit the settings panel and record a shortcut",async({p
   const disable=page.getByRole("button",{name:"Disable shortcut for New conversation",exact:true});
   near(center(await box(record)).y,center(await box(disable)).y);
   await record.click();
-  await record.press("Control+j");
+  await expect(record).toBeFocused();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("alert")).toContainText("Shortcut conflict");
+  await expect(record).toBeFocused();
+  await page.keyboard.press("Control+j");
   await expect(record).toContainText(/(?:⌘|Ctrl) J/);
   const overflow=await page.locator(".settings-body").evaluate(element=>element.scrollWidth>element.clientWidth);
   expect(overflow).toBe(false);

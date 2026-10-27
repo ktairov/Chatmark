@@ -33,7 +33,7 @@ pub(crate) struct MenuSyncState(Mutex<NativeMenuState>);
 const RECENT_MENU_ID: &str = "chatmark.workspace.recent-menu";
 
 struct MenuChanges {
-    keybindings_changed: bool,
+    accelerators: BTreeMap<String, Option<String>>,
     items: BTreeMap<String, ItemState>,
     recent_workspaces: Option<Vec<String>>,
     workspace_switch_enabled: Option<bool>,
@@ -42,7 +42,12 @@ struct MenuChanges {
 impl MenuChanges {
     fn between(previous: &NativeMenuState, next: &NativeMenuState) -> Self {
         Self {
-            keybindings_changed: previous.keybindings != next.keybindings || previous.shortcuts_suspended != next.shortcuts_suspended,
+            accelerators: crate::keybindings::native_actions().filter_map(|id| {
+                let effective = |state: &NativeMenuState| (!state.shortcuts_suspended)
+                    .then(|| crate::keybindings::binding(id, &state.keybindings)).flatten();
+                let next_binding = effective(next);
+                (effective(previous) != next_binding).then(|| (id.to_owned(), next_binding))
+            }).collect(),
             items: next
                 .items
                 .iter()
@@ -58,7 +63,7 @@ impl MenuChanges {
     }
 
     fn is_empty(&self) -> bool {
-        !self.keybindings_changed && self.items.is_empty()
+        self.accelerators.is_empty() && self.items.is_empty()
             && self.recent_workspaces.is_none()
             && self.workspace_switch_enabled.is_none()
     }
@@ -227,9 +232,6 @@ pub(crate) fn update_app_menu(
         return Ok(());
     }
     let menu = app.menu().ok_or("The application menu is unavailable.")?;
-    if changes.keybindings_changed {
-        clear_accelerators(menu.items().map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
-    }
     update_menu_items(
         &app,
         menu.items().map_err(|error| error.to_string())?,
@@ -241,30 +243,15 @@ pub(crate) fn update_app_menu(
     Ok(())
 }
 
-// Clear the previous assignments before applying new ones, including swaps.
-fn clear_accelerators<R: Runtime>(items: Vec<MenuItemKind<R>>) -> tauri::Result<()> {
-    for item in items {
-        match item {
-            MenuItemKind::MenuItem(item) if crate::keybindings::known(item.id().as_ref()) => item.set_accelerator(None::<&str>)?,
-            MenuItemKind::Submenu(submenu) => clear_accelerators(submenu.items()?)?,
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 fn update_menu_items<R: Runtime>(
     app: &AppHandle<R>,
     items: Vec<MenuItemKind<R>>,
     changes: &MenuChanges,
     state: &NativeMenuState,
 ) -> tauri::Result<()> {
-    for item in items {
-        match item {
+    for entry in items {
+        match entry {
             MenuItemKind::MenuItem(item) => {
-                if changes.keybindings_changed && crate::keybindings::known(item.id().as_ref()) && !state.shortcuts_suspended {
-                    item.set_accelerator(crate::keybindings::binding(item.id().as_ref(), &state.keybindings))?;
-                }
                 if let Some(value) = changes.items.get(item.id().as_ref()) {
                     if item.is_enabled()? != value.enabled {
                         item.set_enabled(value.enabled)?;
@@ -280,6 +267,18 @@ fn update_menu_items<R: Runtime>(
                 update_recent_workspaces(app, &submenu, changes, state)?;
             }
             MenuItemKind::Submenu(submenu) => {
+                // muda 0.19 on macOS leaves the NSMenuItem key equivalent intact
+                // when set_accelerator(None) is called. Replace only changed rows
+                // so suspended and removed shortcuts really stop intercepting keys.
+                for (index, child) in submenu.items()?.iter().enumerate() {
+                    if let MenuItemKind::MenuItem(child) = child {
+                        if changes.accelerators.contains_key(child.id().as_ref()) {
+                            let replacement = item(app, state, child.id().as_ref(), &child.text()?)?;
+                            submenu.remove_at(index)?;
+                            submenu.insert(&replacement, index)?;
+                        }
+                    }
+                }
                 update_menu_items(app, submenu.items()?, changes, state)?
             }
             _ => {}
@@ -336,14 +335,23 @@ mod tests {
         let mut next = previous.clone();
         next.keybindings.insert("chatmark.new-conversation".into(), "CmdOrCtrl+J".into());
         let changes = MenuChanges::between(&previous, &next);
-        assert!(changes.keybindings_changed);
+        assert_eq!(changes.accelerators, BTreeMap::from([("chatmark.new-conversation".into(), Some("CmdOrCtrl+J".into()))]));
         assert!(changes.items.is_empty());
         assert!(changes.recent_workspaces.is_none());
         assert!(!changes.is_empty());
         let mut suspended = next.clone();
         suspended.shortcuts_suspended = true;
-        assert!(MenuChanges::between(&next, &suspended).keybindings_changed);
-        assert!(MenuChanges::between(&suspended, &next).keybindings_changed);
+        let removed = MenuChanges::between(&next, &suspended).accelerators;
+        assert!(removed.contains_key("chatmark.search"));
+        assert!(removed.values().all(Option::is_none));
+        assert!(!removed.contains_key("chatmark.composer.submit"));
+        let restored = MenuChanges::between(&suspended, &next).accelerators;
+        assert_eq!(removed.len(), restored.len());
+        assert_eq!(restored["chatmark.new-conversation"].as_deref(), Some("CmdOrCtrl+J"));
+        next.keybindings.insert("chatmark.new-conversation".into(), "".into());
+        assert_eq!(MenuChanges::between(&previous, &next).accelerators["chatmark.new-conversation"], None);
+        next.keybindings.insert("chatmark.new-conversation".into(), "CmdOrCtrl+N".into());
+        assert!(MenuChanges::between(&previous, &next).is_empty());
     }
 
 

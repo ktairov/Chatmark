@@ -9,6 +9,10 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| serde_json::from_str(incl
 
 pub(crate) fn known(id: &str) -> bool { REGISTRY.actions.iter().any(|action| action.id == id) }
 
+pub(crate) fn native_actions() -> impl Iterator<Item = &'static str> {
+    REGISTRY.actions.iter().map(|action| action.id.as_str()).filter(|id| !id.starts_with("chatmark.composer."))
+}
+
 pub(crate) fn binding(id: &str, overrides: &BTreeMap<String, String>) -> Option<String> {
     overrides.get(id).or_else(|| REGISTRY.actions.iter().find(|action| action.id == id).map(|action| &action.shortcut)).filter(|value| !value.is_empty()).cloned()
 }

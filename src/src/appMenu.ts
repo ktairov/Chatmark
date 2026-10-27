@@ -40,7 +40,7 @@ export function appMenuState({ settings, conversation, locked, task, busy, conve
   item("chatmark.workspace.open", ready && !workspaceRunning);
   item("chatmark.workspace.manage", ready && !workspaceRunning);
   item("chatmark.workspace.reveal", ready);
-  item("chatmark.search", !!settings);
+  item("chatmark.search", ready);
   item("chatmark.archive", mutable, selected?.archived ? "Restore Conversation" : "Archive Conversation");
   item("chatmark.conversation.rename", editable);
   item("chatmark.conversation.tags", editable);

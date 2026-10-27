@@ -6,6 +6,19 @@ import { api } from "./api";
 import { settingsFixture } from "./test/fixtures";
 
 describe("application menus", () => {
+  it("keeps shortcut recording focused when a stale search menu event arrives", async () => {
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".settings-nav button")].find(button=>button.textContent==="Keybindings")!.click());
+    const record=host.querySelector<HTMLButtonElement>('[aria-label="Change shortcut for New conversation"]')!;
+    await act(async()=>record.click());
+    await act(async()=>menuHarness.handler?.("chatmark.search"));
+    await act(async()=>vi.advanceTimersByTime(20));
+    expect(document.activeElement).toBe(record);
+    expect(record.textContent).toBe("Press shortcut…");
+    expect(api.updateMenu).toHaveBeenLastCalledWith(expect.objectContaining({shortcuts_suspended:true,items:expect.objectContaining({"chatmark.search":{enabled:false}})}));
+  });
+
   it("shows folder creation before conversation creation in the sidebar header", async () => {
     await mount();
     const actions = [...host.querySelectorAll<HTMLButtonElement>(".brand-actions button")];
