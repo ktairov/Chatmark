@@ -4,6 +4,10 @@ Run commands from `src/`. Default tests are deterministic and do not use a real
 provider, account, or public website. HTTP protocol tests use a bounded local
 server from `src-tauri/src/test_support.rs`.
 
+`npm run tauri:build:app` does not require quitting Chatmark first. It builds into
+the existing output directory without stopping or restarting the application.
+Relaunch Chatmark manually after a successful build to use the new version.
+
 ## Fast regression tests
 
 ```sh
