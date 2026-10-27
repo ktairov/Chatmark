@@ -44,6 +44,16 @@ pub(crate) struct Output {
     pub failure: Option<Failure>,
     pub items: Vec<Value>,
     completed_items: std::collections::BTreeMap<u64, Value>,
+    tool_progress: std::collections::BTreeMap<u64, ToolProgress>,
+    progress_events: u64,
+    visible_status: String,
+}
+
+#[derive(Default)]
+struct ToolProgress {
+    name: String,
+    characters: usize,
+    reported: usize,
 }
 
 fn client(timeout: Duration) -> Result<Client, String> {
@@ -135,6 +145,28 @@ pub(crate) async fn catalog(token: &str, timeout: Duration) -> Result<Value, Str
 }
 
 impl Output {
+    fn status(&mut self, text: String, emit: &mut impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), Failure> {
+        if self.visible_status != text {
+            emit("status", &text).map_err(Failure::local)?;
+            self.visible_status = text;
+        }
+        Ok(())
+    }
+
+    fn argument_progress(&mut self, index: u64, delta: &str, emit: &mut impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), Failure> {
+        if delta.is_empty() { return Ok(()); }
+        self.progress_events += 1;
+        let progress = self.tool_progress.entry(index).or_default();
+        progress.characters += delta.chars().count();
+        if progress.reported == 0 || progress.characters.saturating_sub(progress.reported) >= 1024 {
+            progress.reported = progress.characters;
+            let label = if progress.name == "create_article" {"Preparing article…"} else {"Preparing tool call…"};
+            let status = format!("{label} · {} characters", progress.characters);
+            self.status(status, emit)?;
+        }
+        Ok(())
+    }
+
     fn event(
         &mut self,
         data: &str,
@@ -147,10 +179,28 @@ impl Output {
         let event: Value = serde_json::from_str(data)
             .map_err(|_| Failure::local("Invalid ChatGPT stream event."))?;
         match event["type"].as_str().unwrap_or("") {
+            "response.output_item.added" => {
+                self.progress_events += 1;
+                if event["item"]["type"] == "function_call" {
+                    let index = event["output_index"].as_u64().ok_or_else(||Failure::local("Missing ChatGPT output item index."))?;
+                    let name = event["item"]["name"].as_str().unwrap_or("");
+                    let name = name.strip_prefix("chatmark.").unwrap_or(name).to_owned();
+                    let label = if name == "create_article" {"Preparing article…"} else {"Preparing tool call…"};
+                    self.tool_progress.insert(index, ToolProgress {name,..Default::default()});
+                    self.status(label.into(), emit)?;
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                let index = event["output_index"].as_u64().ok_or_else(||Failure::local("Missing ChatGPT tool argument index."))?;
+                self.argument_progress(index, event["delta"].as_str().unwrap_or(""), emit)?;
+            }
+            "response.function_call_arguments.done" => { self.progress_events += 1; }
             "response.output_text.delta"
             | "response.reasoning_summary_text.delta"
             | "response.reasoning_text.delta" => {
                 let text = event["delta"].as_str().unwrap_or("");
+                if !text.is_empty() {self.progress_events += 1;}
+                self.status(String::new(), emit)?;
                 let kind = if event["type"] == "response.output_text.delta" {
                     "content"
                 } else {
@@ -164,6 +214,7 @@ impl Output {
                 emit(kind, text).map_err(Failure::local)?;
             }
             "response.output_item.done" => {
+                self.progress_events += 1;
                 let index = event["output_index"]
                     .as_u64()
                     .ok_or_else(|| Failure::local("Missing ChatGPT output item index."))?;
@@ -195,6 +246,7 @@ impl Output {
                     .cloned()
                     .unwrap_or_else(|| self.completed_items.values().cloned().collect());
                 self.completed = true;
+                self.status(String::new(), emit)?;
                 self.input_tokens = event["response"]["usage"]["input_tokens"].as_u64();
                 self.output_tokens = event["response"]["usage"]["output_tokens"].as_u64();
             }
@@ -238,10 +290,17 @@ async fn run_at(
     if *stop.borrow() {
         return output;
     }
-    let http = match client(timeout) {
+    // The configured timeout limits inactivity, not the whole response: article
+    // Markdown is generated inside function arguments and may take minutes.
+    let http = match Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(timeout.min(Duration::from_secs(30)))
+        .read_timeout(timeout)
+        .timeout(Duration::from_secs(30 * 60))
+        .build() {
         Ok(client) => client,
-        Err(error) => {
-            output.failure = Some(Failure::local(error));
+        Err(_) => {
+            output.failure = Some(Failure::local("Cannot initialize ChatGPT transport."));
             return output;
         }
     };
@@ -271,8 +330,16 @@ async fn run_at(
     let mut stream = response.bytes_stream();
     let mut pending = Vec::new();
     let mut data = String::new();
+    let mut progress_deadline = tokio::time::Instant::now() + timeout;
     'stream: loop {
-        let chunk = tokio::select! { chunk = stream.next() => chunk, _ = stop.changed() => break };
+        let chunk = tokio::select! {
+            chunk = stream.next() => chunk,
+            _ = stop.changed() => break,
+            _ = tokio::time::sleep_until(progress_deadline) => {
+                output.failure = Some(Failure {message:"ChatGPT stream stopped making progress before response.completed.".into(),retryable:true,after:None});
+                break;
+            }
+        };
         let Some(chunk) = chunk else { break };
         let chunk = match chunk {
             Ok(chunk) => chunk,
@@ -297,6 +364,7 @@ async fn run_at(
                 }
                 data.push_str(value.strip_prefix(' ').unwrap_or(value));
             } else if line.is_empty() && !data.is_empty() {
+                let previous_progress = output.progress_events;
                 if let Err(mut failure) = output.event(&data, &mut emit) {
                     failure.message = format!(
                         "{} Request ID: {request_id}",
@@ -305,6 +373,7 @@ async fn run_at(
                     output.failure = Some(failure);
                     break 'stream;
                 }
+                if output.progress_events != previous_progress {progress_deadline = tokio::time::Instant::now() + timeout;}
                 data.clear();
                 if *stop.borrow() {
                     break 'stream;
@@ -382,6 +451,52 @@ mod tests {
 
     fn event(value: Value) -> String {
         format!("data: {value}\n\n")
+    }
+    fn paced_stream(chunks: Vec<String>, pause: Duration) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}",listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let mut socket = crate::test_support::accept(&listener);
+            crate::test_support::read_request(&mut socket);
+            let length: usize = chunks.iter().map(String::len).sum();
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n").unwrap();
+            for chunk in chunks {
+                if socket.write_all(chunk.as_bytes()).is_err() {break;}
+                std::thread::sleep(pause);
+            }
+        });
+        (url,worker)
+    }
+
+    #[tokio::test]
+    async fn active_article_arguments_outlive_timeout_and_report_progress_without_leaking_content() {
+        let arguments = json!({"title":"Article","content":"Private source material. ".repeat(1000)}).to_string();
+        let call = json!({"type":"function_call","id":"fc_article","call_id":"article","name":"create_article","arguments":arguments});
+        let mut chunks = vec![event(json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"create_article","call_id":"article"}}))];
+        for chunk in arguments.as_bytes().chunks(3000) {
+            chunks.push(event(json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":std::str::from_utf8(chunk).unwrap()})));
+        }
+        chunks.push(format!("{}{}",event(json!({"type":"response.output_item.done","output_index":0,"item":call})),done()));
+        let (url,worker) = paced_stream(chunks,Duration::from_millis(100));
+        let (_sender,mut stop) = watch::channel(false);
+        let mut progress = Vec::new();
+        let output = run_at(&url,"mock-secret",&json!({}),Duration::from_millis(500),&mut stop,|kind,text|{progress.push((kind.to_owned(),text.to_owned()));Ok(())}).await;
+        worker.join().unwrap();
+        assert!(output.completed,"{:?}",output.failure);assert!(output.failure.is_none());
+        assert_eq!(output.items,vec![call]);assert!(output.text.is_empty());assert!(output.reasoning.is_empty());
+        assert!(progress.iter().any(|(kind,text)|kind=="status"&&text.starts_with("Preparing article… · ")));
+        assert!(progress.iter().all(|(kind,text)|kind=="status"&&!text.contains("Private source")));
+        assert_eq!(progress.last(),Some(&("status".into(),String::new())));
+    }
+
+    #[tokio::test]
+    async fn keepalive_comments_do_not_hide_a_stalled_response() {
+        let (url,worker) = paced_stream(vec![": keepalive\n\n".into();20],Duration::from_millis(50));
+        let (_sender,mut stop) = watch::channel(false);
+        let output = run_at(&url,"mock-secret",&json!({}),Duration::from_millis(400),&mut stop,|_,_|Ok(())).await;
+        worker.join().unwrap();
+        assert!(!output.completed);assert!(output.items.is_empty());
+        let failure = output.failure.unwrap();assert!(failure.retryable);assert!(failure.message.contains("progress"));
     }
     fn done() -> String {
         event(

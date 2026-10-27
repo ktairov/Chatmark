@@ -33,6 +33,8 @@ Local functions use the `chatmark` namespace and the common permissions, 25-call
 
 Temporary stream failures allow at most two continuation retries per provider turn. Partial text stays in the same answer; completed mutations cannot be repeated. Leaked protocol or empty/reasoning-only turns have bounded corrective handling, not unlimited retries. Failed/incomplete streams remain failed, including in tasks. Conversation text/reasoning is saved at completion, Stop or error, not on each chunk; an abrupt process exit can lose the unsaved response. Task progress journals are separate.
 
+The provider timeout limits stream inactivity rather than the total duration of an active response. Function-argument deltas count as generation progress, so a long `create_article` can finish without repeatedly restarting at the old total request timeout. The UI shows **Preparing article…** with a character count while the model builds the call, then **Saving article…** during local execution. These status events are not message text or reasoning, and unfinished arguments are never executed. Keepalive comments do not reset the progress deadline; requests also retain a 30-minute transport cap and Stop support.
+
 ## Image input
 
 Copied PNG, JPEG, WebP and GIF attachments are sent as user `input_image` parts containing base64 data URLs and `detail:auto`. The local per-image limit is 10,000,000 decoded bytes. Mixed content preserves text/image order; multiple images and image-only messages work. GIFs must meet the provider's non-animated-image requirements. A vision-capable selected model is required; rejection is not hidden by dropping attachments.

@@ -15,6 +15,7 @@ const runningLabels: Record<string, string> = {
   search_files: "Searching files…",
   search_conversations: "Searching conversations…",
   run_python: "Running Python…",
+  create_article: "Saving article…",
 };
 
 export function GenerationActivity({active, tools = [], thinking = false, status = ""}: {

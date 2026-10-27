@@ -227,6 +227,10 @@ pub(super) async fn stream_completion(
         body["input"] = json!(wire_input);
         let round_start = content.len();
         let output = request_turn(connection, execution, &body, &mut stop, |kind, text| {
+            if kind == "status" {
+                execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":text}));
+                return Ok(());
+            }
             first_token.get_or_insert_with(Instant::now);
             if kind == "content" {
                 content.push_str(text);
@@ -243,6 +247,7 @@ pub(super) async fn stream_completion(
             Ok(())
         })
         .await;
+        execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":""}));
         if *stop.borrow() {
             break;
         }
@@ -521,6 +526,7 @@ mod tests {
     ) -> (Result<CompletionResult, String>, Vec<Value>, Vec<Value>) {
         let (url, requests, worker) = server(responses);
         let directory = tempfile::tempdir().unwrap();
+        crate::conversations::ensure_layout(directory.path()).unwrap();
         let activities = Arc::new(Mutex::new(vec![]));
         let captured = activities.clone();
         let mut execution = ExecutionContext::headless_with_events(
@@ -561,6 +567,23 @@ mod tests {
         let activities = activities.lock().unwrap().clone();
         (result, requests, activities)
     }
+    #[tokio::test]
+    async fn streamed_article_arguments_finish_with_one_saved_document_and_a_final_answer() {
+        let args = json!({"title":"Research article","content":"# Research article\n\nDetailed evidence. ".repeat(100),"folder":"Articles"});
+        let first = format!("{}{}{}{}",
+            event(json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"create_article","call_id":"article"}})),
+            event(json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":args.to_string()})),
+            event(json!({"type":"response.output_item.done","output_index":0,"item":call("article","create_article",args)})),
+            event(json!({"type":"response.completed","response":{"status":"completed","output":[]}})));
+        let (result,requests,activities) = run_mock(vec![first,response("The article is ready.",vec![])],true).await;
+        let result = result.unwrap();assert_eq!(result.content,"The article is ready.");
+        assert!(result.reasoning.is_empty());assert!(!result.interrupted);assert!(result.failure.is_none());
+        assert_eq!(requests.len(),2);
+        let saved:Value = serde_json::from_str(requests[1]["input"].as_array().unwrap().iter().find(|item|item["type"]=="function_call_output").unwrap()["output"].as_str().unwrap()).unwrap();
+        assert_eq!(saved["created"],true);assert!(saved["path"].as_str().unwrap().starts_with("Articles/"));
+        assert_eq!(activities.iter().filter(|item|item["name"]=="create_article"&&item["status"]=="completed").count(),1);
+    }
+
     #[tokio::test]
     async fn executes_sequential_native_calls_and_replays_results_and_encrypted_reasoning() {
         let reasoning = json!({"type":"reasoning","id":"rs_test","encrypted_content":"opaque-test-reasoning","summary":[]});
