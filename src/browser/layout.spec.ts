@@ -7,6 +7,18 @@ async function box(locator: Locator) {
 const center = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
 
+test("composer uses Command-Enter for a new line and Enter to send",async({page})=>{
+  await page.goto("/browser/fixture.html?view=composerkeys");
+  const input=page.getByPlaceholder("Message the model…");
+  await input.fill("OneTwo");
+  await input.evaluate(element=>(element as HTMLTextAreaElement).setSelectionRange(3,3));
+  await input.press("Meta+Enter");
+  await expect(input).toHaveValue("One\nTwo");
+  expect(await page.evaluate(()=>(window as unknown as {composerSubmissions:string[]}).composerSubmissions)).toEqual([]);
+  await input.press("Enter");
+  await expect.poll(()=>page.evaluate(()=>(window as unknown as {composerSubmissions:string[]}).composerSubmissions)).toEqual(["One\nTwo"]);
+});
+
 test("keybinding controls fit the settings panel and record a shortcut",async({page})=>{
   await page.goto("/browser/fixture.html?view=keybindings");
   await page.getByRole("button",{name:"Keybindings",exact:true}).click();

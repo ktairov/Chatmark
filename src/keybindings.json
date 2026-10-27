@@ -80,7 +80,13 @@
     },
     {
       "id": "chatmark.composer.submit",
-      "label": "Run selected composer action",
+      "label": "Send message",
+      "group": "Conversation",
+      "shortcut": "Enter"
+    },
+    {
+      "id": "chatmark.composer.newline",
+      "label": "Insert new line",
       "group": "Conversation",
       "shortcut": "CmdOrCtrl+Enter"
     },

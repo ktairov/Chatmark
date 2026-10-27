@@ -83,14 +83,22 @@ export function Composer({
           {pendingImages.map(image => <span className="chip" key={image.id}><img className="pending-image-preview" src={`data:${image.mimeType};base64,${image.data}`} alt=""/>{image.name}<button aria-label={`Remove ${image.name}`} onClick={() => onRemoveImage(image.id)}><X/></button></span>)}
         </div>}
         <textarea ref={inputRef} autoFocus value={text} onChange={event => onTextChange(event.target.value)} onPaste={onPaste} onKeyDown={event => {
-          if(event.defaultPrevented||event.nativeEvent.isComposing)return;
+          if(event.defaultPrevented||event.nativeEvent.isComposing||event.nativeEvent.keyCode===229)return;
+          // Handle a picker shortcut typed before its capture listener rendered.
+          if(event.key==="Enter"&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&event.currentTarget.value!==text){
+            const query=skillShortcutQuery(event.currentTarget.value);
+            const skill=query===null?null:matchingSkills(skills,query)[0];
+            if(skill){event.preventDefault();onAddSkill(skill.id);onTextChange(removeSkillShortcut(event.currentTarget.value));return}
+          }
           if(matchesBinding(event.nativeEvent,"chatmark.composer.submit",settings?.keybindings)){event.preventDefault();onSend();return}
-          if(event.key!=="Enter"||event.metaKey||event.ctrlKey||event.altKey)return;
-          // Handle only a shortcut typed before the picker could render its key listener.
-          if(event.currentTarget.value===text)return;
-          const query=skillShortcutQuery(event.currentTarget.value);
-          const skill=query===null?null:matchingSkills(skills,query)[0];
-          if(skill){event.preventDefault();onAddSkill(skill.id);onTextChange(removeSkillShortcut(event.currentTarget.value))}
+          if(matchesBinding(event.nativeEvent,"chatmark.composer.newline",settings?.keybindings)){
+            event.preventDefault();
+            const input=event.currentTarget;
+            input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");
+            onTextChange(input.value);
+            return;
+          }
+          if(event.key==="Enter")event.preventDefault();
         }} placeholder="Message the model…" disabled={generating||busy}/>
       </>}
       <div className="composer-toolbar"><div>

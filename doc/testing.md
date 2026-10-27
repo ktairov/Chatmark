@@ -38,7 +38,7 @@ npm run test:layout
 npx tsc --noEmit -p browser/tsconfig.json
 ```
 
-Five scenarios run at compact and wide viewports: keybinding control alignment/recording, composer alignment, generation
+Six scenarios run at compact and wide viewports: composer send/newline keys, keybinding control alignment/recording, composer alignment, generation
 footer alignment, task icons/schedule controls, and account controls/catalog
 refresh stability. Fixtures render production React components and CSS while
 stubbing only native operations. They do not sign in or contact providers.

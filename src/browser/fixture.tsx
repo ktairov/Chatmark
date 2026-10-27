@@ -30,6 +30,20 @@ const task: ScheduledTask = {
   schedule: { frequency: "daily", time: "09:00", days: [] }, created_at: "", updated_at: "",
 };
 const view = new URLSearchParams(location.search).get("view");
+if(view === "composerkeys") {
+  let stored=chat;
+  const submissions:string[]=[];
+  Object.assign(window,{composerSubmissions:submissions});
+  Object.assign(api,{
+    save:async(value:typeof chat)=>{stored=value;return stored;},
+    append:async(_id:string,input:Parameters<typeof api.append>[1])=>{
+      submissions.push(input.content);
+      stored={...stored,messages:[...stored.messages,{...stored.messages[0],id:"sent",content:input.content,role:"user"}]};
+      return stored;
+    },
+    generate:async()=>stored,
+  });
+}
 let element;
 if (view === "tasks") {
   const tasks: TaskView[] = ["Short", "A long task title that wraps over several lines without shrinking its status icon"].map((name, index) => ({

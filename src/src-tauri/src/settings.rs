@@ -319,8 +319,10 @@ fn read(app: &AppHandle) -> Result<StoredSettings, String> {
     if !path.exists() {
         return Ok(defaults(app));
     }
-    serde_json::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    let mut settings: StoredSettings = serde_json::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    crate::keybindings::upgrade_composer_bindings(&mut settings.keybindings);
+    Ok(settings)
 }
 
 fn write(app: &AppHandle, settings: &StoredSettings) -> Result<(), String> {

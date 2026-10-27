@@ -127,7 +127,7 @@ describe("application composer", () => {
     expect(host.querySelector<HTMLImageElement>(".message-image")?.src).toContain("data:image/png;base64,");
   });
 
-  it("uses the selected send mode for Command-Enter without running it on selection", async () => {
+  it("uses the selected send mode for Enter without running it on selection", async () => {
     vi.mocked(api.append).mockResolvedValue(structuredClone(first));
     await mount();
     expect(host.querySelector<HTMLButtonElement>(".send-primary")?.textContent).toBe("Send");
@@ -142,9 +142,47 @@ describe("application composer", () => {
       input.dispatchEvent(new Event("input", {bubbles: true}));
     });
     expect(host.querySelector(".send-actions")?.classList.contains("send-actions-disabled")).toBe(false);
-    await act(async () => host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", metaKey: true, bubbles: true})));
+    await act(async () => host.querySelector<HTMLTextAreaElement>(".composer textarea")!.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true,cancelable:true})));
     expect(api.append).toHaveBeenCalledWith("first", expect.objectContaining({content: "Only save this"}));
     expect(api.generate).not.toHaveBeenCalled();
+  });
+
+  it("inserts a new line at the selection with Command-Enter without sending",async()=>{
+    await mount();
+    const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"before selected after");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>{
+      input.setSelectionRange(7,15);
+      input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",metaKey:true,bubbles:true,cancelable:true}));
+    });
+    expect(input.value).toBe("before \n after");
+    expect(input.selectionStart).toBe(8);
+    expect(api.append).not.toHaveBeenCalled();
+    await act(async()=>{
+      input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true,cancelable:true}));
+      input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",keyCode:229,bubbles:true,cancelable:true}));
+    });
+    expect(input.value).toBe("before \n after");
+    expect(api.append).not.toHaveBeenCalled();
+  });
+
+  it("can configure Enter for new lines and Shift-Enter for sending independently",async()=>{
+    vi.mocked(api.settings).mockResolvedValue({...settingsFixture,keybindings:{"chatmark.composer.submit":"Shift+Enter","chatmark.composer.newline":"Enter"}});
+    vi.mocked(api.append).mockResolvedValue(structuredClone(first));
+    await mount();
+    const input=host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Message");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
+    expect(input.value).toBe("Message\n");
+    expect(api.append).not.toHaveBeenCalled();
+    await act(async()=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",shiftKey:true,bubbles:true,cancelable:true})));
+    expect(api.append).toHaveBeenCalledWith(first.id,expect.objectContaining({content:"Message"}));
   });
 
   it("saves a message without generation, then generates its pending response", async () => {

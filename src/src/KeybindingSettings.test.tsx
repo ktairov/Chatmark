@@ -27,6 +27,12 @@ it("records assignments, reports conflicts and supports disabling and restoring 
     expect(changed).toHaveBeenLastCalledWith({"chatmark.new-conversation":""});
     await act(async()=>button("Reset shortcut for New conversation").click());
     expect(changed).toHaveBeenLastCalledWith({});
+    await act(async()=>button("Change shortcut for Send message").click());
+    await act(async()=>button("Change shortcut for Send message").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",shiftKey:true,bubbles:true,cancelable:true})));
+    expect(changed).toHaveBeenLastCalledWith({"chatmark.composer.submit":"Shift+Enter"});
+    await act(async()=>button("Change shortcut for Insert new line").click());
+    await act(async()=>button("Change shortcut for Insert new line").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})));
+    expect(changed).toHaveBeenLastCalledWith({"chatmark.composer.submit":"Shift+Enter","chatmark.composer.newline":"Enter"});
   }finally{await act(async()=>root.unmount())}
 });
 

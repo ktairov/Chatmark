@@ -17,6 +17,7 @@ pub(crate) fn validate(overrides: &BTreeMap<String, String>) -> Result<(), Strin
     for (id, value) in overrides {
         if !known(id) { return Err("Unknown shortcut action.".into()); }
         if value.is_empty() { continue; }
+        if ["chatmark.composer.submit", "chatmark.composer.newline"].contains(&id.as_str()) && ["Enter", "Shift+Enter"].contains(&value.as_str()) { continue; }
         let (modifiers, key) = value.rsplit_once('+').ok_or("Invalid shortcut.")?;
         let valid_key = (key.len() == 1 && key.bytes().all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()))
             || key.strip_prefix('F').and_then(|value| value.parse::<u8>().ok()).is_some_and(|number| (1..=24).contains(&number) && key == format!("F{number}"))
@@ -34,9 +35,37 @@ pub(crate) fn validate(overrides: &BTreeMap<String, String>) -> Result<(), Strin
     Ok(())
 }
 
+// Older settings could explicitly assign Cmd/Ctrl Enter to another action.
+// Keep that assignment and give the newly introduced newline action a free key.
+pub(crate) fn upgrade_composer_bindings(overrides: &mut BTreeMap<String, String>) {
+    if !overrides.contains_key("chatmark.composer.newline") && overrides.values().any(|value| value == "CmdOrCtrl+Enter") {
+        overrides.insert("chatmark.composer.newline".into(), "Shift+Enter".into());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn composer_bindings_allow_enter_and_keep_existing_assignments_conflict_free() {
+        let mut bindings = BTreeMap::from([
+            ("chatmark.composer.submit".into(), "Shift+Enter".into()),
+            ("chatmark.composer.newline".into(), "Enter".into()),
+        ]);
+        validate(&bindings).unwrap();
+        bindings.insert("chatmark.search".into(), "Enter".into());
+        assert!(validate(&bindings).is_err());
+        bindings = BTreeMap::from([("chatmark.composer.submit".into(), "CmdOrCtrl+Enter".into())]);
+        upgrade_composer_bindings(&mut bindings);
+        assert_eq!(bindings["chatmark.composer.newline"], "Shift+Enter");
+        validate(&bindings).unwrap();
+        let mut defaults = BTreeMap::new();
+        upgrade_composer_bindings(&mut defaults);
+        assert!(defaults.is_empty());
+        assert_eq!(binding("chatmark.composer.submit", &defaults).as_deref(), Some("Enter"));
+        assert_eq!(binding("chatmark.composer.newline", &defaults).as_deref(), Some("CmdOrCtrl+Enter"));
+    }
+
     #[test]
     fn overrides_resolve_defaults_disable_actions_and_reject_conflicts() {
         let mut bindings = BTreeMap::new();
