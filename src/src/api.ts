@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { translateDialog } from "./i18n";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -95,15 +96,15 @@ export const api={
   attach:(conversationId:string,source:string,copy=true)=>invoke<Attachment>("attach_file",{conversationId,source,copy}),
   attachImage:(conversationId:string,imageData:string,mimeType:string)=>invoke<Attachment>("attach_image",{conversationId,imageData,mimeType}),
   readImageAttachment:(conversationId:string,attachmentId:string)=>invoke<string>("read_image_attachment",{conversationId,attachmentId}),
-  chooseAttachment:async()=>{const selected=await open({directory:false,multiple:false,title:"Attach a file"});return typeof selected==="string"?selected:null},
+  chooseAttachment:async()=>{const selected=await open({directory:false,multiple:false,title:translateDialog("Attach a file")});return typeof selected==="string"?selected:null},
   importConversation:(source:string)=>invoke<ConversationMeta>("import_conversation",{source}),
   exportConversation:(id:string,directory:string,decrypted:boolean)=>invoke<string>("export_conversation",{id,directory,decrypted}),
-  chooseConversationFile:async()=>{const selected=await open({directory:false,multiple:false,title:"Import Chatmark conversation",filters:[{name:"Markdown",extensions:["md"]}]});return typeof selected==="string"?selected:null},
-  chooseExportFolder:async(title="Export conversation")=>{const selected=await open({directory:true,multiple:false,title});return typeof selected==="string"?selected:null},
+  chooseConversationFile:async()=>{const selected=await open({directory:false,multiple:false,title:translateDialog("Import Chatmark conversation"),filters:[{name:"Markdown",extensions:["md"]}]});return typeof selected==="string"?selected:null},
+  chooseExportFolder:async(title="Export conversation")=>{const selected=await open({directory:true,multiple:false,title:translateDialog(title)});return typeof selected==="string"?selected:null},
   exit:()=>invoke<void>("exit_app"),
   hide:()=>invoke<void>("hide_main_window"),
   chooseWorkspace:async(current?:string,title="Open Chatmark workspace")=>{
-    const selected=await open({directory:true,multiple:false,defaultPath:current,title});
+    const selected=await open({directory:true,multiple:false,defaultPath:current,title:translateDialog(title)});
     return typeof selected==="string"?selected:null;
   },
 };

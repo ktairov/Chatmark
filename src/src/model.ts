@@ -41,7 +41,7 @@ export type ProviderInput = Omit<Provider,"id"|"has_api_key"> & {
   id?:string|null; api_key?:string|null; remove_api_key:boolean;
 };
 export type FolderEntry = { path:string; name:string };
-export type AppSettings = { keybindings?:Record<string,string>; workspace_root:string; workspace_roots:string[]; default_provider?:string|null; default_model?:string|null; providers:Provider[]; has_brave_search_key:boolean; brave_search_key_hint?:string|null; compact_prompt:string;color_mode:string;day_theme:string;night_theme:string;ui_font:string;reading_font:string;sidebar_font_size:number;content_font_size:number;content_width:number };
+export type AppSettings = { language?:"system"|"en"|"ru";keybindings?:Record<string,string>; workspace_root:string; workspace_roots:string[]; default_provider?:string|null; default_model?:string|null; providers:Provider[]; has_brave_search_key:boolean; brave_search_key_hint?:string|null; compact_prompt:string;color_mode:string;day_theme:string;night_theme:string;ui_font:string;reading_font:string;sidebar_font_size:number;content_font_size:number;content_width:number };
 export type SettingsInput = Omit<AppSettings,"providers"|"has_brave_search_key"|"brave_search_key_hint"> & {providers:ProviderInput[];brave_search_key?:string|null;remove_brave_search_key?:boolean};
 
 export type ConversationNode = ConversationMeta & { children:ConversationNode[] };
@@ -95,8 +95,8 @@ export function estimatedTokens(conversation:Conversation):number{
   return Math.ceil((system+messages.reduce((sum,message)=>sum+message.content.length,0))/4);
 }
 
-export function displayDate(value:string):string{
-  const date=new Date(value);return Number.isNaN(date.valueOf())?value:new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}).format(date);
+export function displayDate(value:string,locale?:string):string{
+  const date=new Date(value);return Number.isNaN(date.valueOf())?value:new Intl.DateTimeFormat(locale,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}).format(date);
 }
 
 export function errorMessage(error:unknown):string{

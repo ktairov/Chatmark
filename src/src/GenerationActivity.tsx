@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import type { ToolActivity } from "./api";
 import { GenerationIndicator } from "./GenerationIndicator";
 import "./generation-activity.css";
@@ -24,12 +25,13 @@ export function GenerationActivity({active, tools = [], thinking = false, status
   thinking?: boolean;
   status?: string;
 }) {
+  const {t}=useI18n();
   if (!active) return null;
   const running = tools.filter(tool => tool.status === "started");
   const label = status || (running.length === 1 ? runningLabels[running[0].name] || "Running tool…"
     : running.length > 1 ? "Running tools…"
     : thinking ? "Thinking…" : "Generating response…");
   return <div className="generation-activity" role="status" aria-live="polite">
-    <GenerationIndicator label="Response in progress"/><span>{label}</span>
+    <GenerationIndicator label={t("Response in progress")}/><span>{t(label)}</span>
   </div>;
 }

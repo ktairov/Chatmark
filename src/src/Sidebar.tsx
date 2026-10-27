@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useState, type MouseEvent, type RefObject, type ReactNode } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { Download, Folder, FolderPlus, MessageSquarePlus, Search, Settings, Square, Tag, X } from "lucide-react";
@@ -56,6 +57,7 @@ export function Sidebar({
   onConversationMenu, onFolderMenu, onRootMenu, onOpenParent, onDropConversation, onDropFolder,
   onManageTags, onTagSelect, onSwitchWorkspace, onManageWorkspaces, onImportConversation,
 }: SidebarProps) {
+  const {t}=useI18n();
   const [activeDrag, setActiveDrag] = useState<SidebarDrag | null>(null);
   const [chatsOpen, setChatsOpen] = useState(true);
   useEffect(() => {
@@ -73,36 +75,36 @@ export function Sidebar({
 
   return <aside className="sidebar">
     <header className="brand">
-      <button className="sidebar-icon-button" title="Settings" aria-label="Settings" onClick={onSettings}><Settings/></button>
-      <div><strong>Chatmark</strong><span>Local conversations</span></div>
-      <nav className="brand-actions" aria-label="Create">
-        <button className="sidebar-icon-button" title={selectedFolder ? `New folder inside ${selectedFolder}` : "New folder"} aria-label="New folder" onClick={onNewFolder}><FolderPlus/></button>
-        <button className="sidebar-icon-button" title="New conversation" aria-label="New conversation" onClick={onNewConversation}><MessageSquarePlus/></button>
+      <button className="sidebar-icon-button" title={t("Settings")} aria-label={t("Settings")} onClick={onSettings}><Settings/></button>
+      <div><strong>{t("Chatmark")}</strong><span>{t("Local conversations")}</span></div>
+      <nav className="brand-actions" aria-label={t("Create")}>
+        <button className="sidebar-icon-button" title={selectedFolder ? t("New folder inside {value0}",{value0:selectedFolder}) : t("New folder")} aria-label={t("New folder")} onClick={onNewFolder}><FolderPlus/></button>
+        <button className="sidebar-icon-button" title={t("New conversation")} aria-label={t("New conversation")} onClick={onNewConversation}><MessageSquarePlus/></button>
       </nav>
     </header>
-    <div className="search"><Search aria-hidden="true"/><input ref={searchRef} aria-label="Search conversations or tags" value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search or tag:name, name"/>{search ? <button type="button" className="search-clear" aria-label="Clear search" title="Clear search" onClick={() => { onSearchChange(""); searchRef.current?.focus(); }}><X/></button> : effectiveBinding("chatmark.search",settings?.keybindings)&&<kbd>{displayBinding(effectiveBinding("chatmark.search",settings?.keybindings))}</kbd>}</div>
+    <div className="search"><Search aria-hidden="true"/><input ref={searchRef} aria-label={t("Search conversations or tags")} value={search} onChange={event => onSearchChange(event.target.value)} placeholder={t("Search or tag:name, name")}/>{search ? <button type="button" className="search-clear" aria-label={t("Clear search")} title={t("Clear search")} onClick={() => { onSearchChange(""); searchRef.current?.focus(); }}><X/></button> : effectiveBinding("chatmark.search",settings?.keybindings) && <kbd>{displayBinding(effectiveBinding("chatmark.search",settings?.keybindings))}</kbd>}</div>
     <nav className="sidebar-tabs">
-      <button className={!archiveView&&!tasksView ? "active" : ""} onClick={() => {onTasksChange?.(false);onArchiveChange(false)}}>Conversations</button>
-      <button className={archiveView&&!tasksView ? "active" : ""} onClick={() => {onTasksChange?.(false);onArchiveChange(true)}}>Archive</button>
-      {onTasksChange&&<button className={tasksView?"active":""} onClick={()=>onTasksChange(true)}>Tasks</button>}
-      {!tasksView&&<select title="Sort conversations" value={sortMode} onChange={event => onSortChange(event.target.value as SortMode)}><option value="updated">Updated</option><option value="created">Created</option><option value="title">Title</option></select>}
+      <button className={!archiveView&&!tasksView ? "active" : ""} onClick={() => {onTasksChange?.(false);onArchiveChange(false)}}>{t("Conversations")}</button>
+      <button className={archiveView&&!tasksView ? "active" : ""} onClick={() => {onTasksChange?.(false);onArchiveChange(true)}}>{t("Archive")}</button>
+      {onTasksChange && <button className={tasksView?"active":""} onClick={()=>onTasksChange(true)}>{t("Tasks")}</button>}
+      {!tasksView && <select title={t("Sort conversations")} value={sortMode} onChange={event => onSortChange(event.target.value as SortMode)}><option value="updated">{t("Updated")}</option><option value="created">{t("Created")}</option><option value="title">{t("Title")}</option></select>}
     </nav>
-    {tasksView?taskList:<DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={event => setActiveDrag(event.active.data.current as SidebarDrag)} onDragCancel={() => setActiveDrag(null)} onDragEnd={endDrag}>
+    {tasksView ? taskList : <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={event => setActiveDrag(event.active.data.current as SidebarDrag)} onDragCancel={() => setActiveDrag(null)} onDragEnd={endDrag}>
       <div className="conversation-tree">
         {!!pinnedItems.length && <PinnedSection items={pinnedItems} active={activeId} unlockedId={unlockedId} runningIds={runningIds} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent}/>}
         {!archiveView && (!search.trim() || regularItems.length>0) && <ChatsRoot open={chatsOpen} selected={selectedFolder === ""} select={() => { onSelectFolder(""); setChatsOpen(value => !value); }} menu={onRootMenu}/>}
         {!archiveView && chatsOpen && folderTree.map(folder => <FolderTreeItem key={folder.path} node={folder} items={regularItems} sortMode={sortMode} active={activeId} unlockedId={unlockedId} runningIds={runningIds} activeDrag={activeDrag} selected={selectedFolder} select={onSelect} selectFolder={onSelectFolder} menuConversation={onConversationMenu} menuFolder={onFolderMenu} parents={parents} openParent={onOpenParent}/>)}
         {(archiveView || chatsOpen) && tree.map(node => <TreeItem key={node.id} node={node} active={activeId} unlockedId={unlockedId} runningIds={runningIds} select={onSelect} menu={onConversationMenu} parents={parents} openParent={onOpenParent} draggable={!archiveView}/>)}
-        {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTags.length ? "Nothing found" : archiveView ? "Archive is empty" : "Create your first conversation"}</p>}
+        {!tree.length && !pinnedItems.length && (archiveView || !folderTree.length) && <p className="empty-list">{search || selectedTags.length ? t("Nothing found") : archiveView ? t("Archive is empty") : t("Create your first conversation")}</p>}
       </div>
       <DragOverlay dropAnimation={null}>{activeDrag && <div className="conversation-drag-overlay">{activeDrag.kind === "folder" ? <Folder/> : <MessageSquarePlus/>}<span>{activeDrag.title}</span></div>}</DragOverlay>
     </DndContext>}
-    {!tasksView&&<div className="tag-section"><div className="tag-section-header"><Tag/><span>Tags</span><button onClick={onManageTags}>Manage</button></div><div className="tag-section-list">
-      {allTags.map(item => <button className={`tag-filter ${selectedTags.some(tag=>tagKey(tag)===tagKey(item.name)) ? "active" : ""}`} key={tagKey(item.name)} aria-pressed={selectedTags.some(tag=>tagKey(tag)===tagKey(item.name))} onClick={() => onTagSelect(item.name)} title={`Filter by ${item.name}`}><span>{item.name}</span><small>{item.count}</small></button>)}
-      {!allTags.length && <p className="tag-section-empty">No tags yet</p>}
+    {!tasksView && <div className="tag-section"><div className="tag-section-header"><Tag/><span>{t("Tags")}</span><button onClick={onManageTags}>{t("Manage")}</button></div><div className="tag-section-list">
+      {allTags.map(item => <button className={`tag-filter ${selectedTags.some(tag=>tagKey(tag)===tagKey(item.name)) ? "active" : ""}`} key={tagKey(item.name)} aria-pressed={selectedTags.some(tag=>tagKey(tag)===tagKey(item.name))} onClick={() => onTagSelect(item.name)} title={t("Filter by {value0}",{value0:item.name})}><span>{item.name}</span><small>{item.count}</small></button>)}
+      {!allTags.length && <p className="tag-section-empty">{t("No tags yet")}</p>}
     </div></div>}
-    <footer className="workspace"><Square/><select aria-label="Workspace" title={settings?.workspace_root} value={settings?.workspace_root || ""} onChange={event => onSwitchWorkspace(event.target.value)}>
+    <footer className="workspace"><Square/><select aria-label={t("Workspace")} title={settings?.workspace_root} value={settings?.workspace_root || ""} onChange={event => onSwitchWorkspace(event.target.value)}>
       {settings?.workspace_roots.map(path => <option key={path} value={path}>{path.split("/").pop() || path}{settings.workspace_roots.filter(other => other.split("/").pop() === path.split("/").pop()).length > 1 ? ` — ${path}` : ""}</option>)}
-    </select><button className="icon" title="Manage workspaces" onClick={onManageWorkspaces}><FolderPlus/></button><button className="icon" title="Import conversation" onClick={onImportConversation}><Download/></button></footer>
+    </select><button className="icon" title={t("Manage workspaces")} onClick={onManageWorkspaces}><FolderPlus/></button><button className="icon" title={t("Import conversation")} onClick={onImportConversation}><Download/></button></footer>
   </aside>;
 }

@@ -1,4 +1,5 @@
 import { test, expect, type Locator } from "@playwright/test";
+import russian from "../src/locales/ru.json";
 
 async function box(locator: Locator) {
   await expect(locator).toBeVisible();
@@ -6,6 +7,20 @@ async function box(locator: Locator) {
 }
 const center = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
+
+test("language settings switch immediately and translated controls fit the panel",async({page})=>{
+  await page.goto("/browser/fixture.html?view=keybindings");
+  await page.getByRole("button",{name:"Language",exact:true}).click();
+  await page.getByRole("combobox",{name:"Interface language"}).selectOption("ru");
+  await expect(page.locator("html")).toHaveAttribute("lang","ru");
+  await expect(page.getByRole("button",{name:russian["Save settings"],exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:russian.General,exact:true})).toBeVisible();
+  const overflow=await page.locator(".settings-body").evaluate(element=>element.scrollWidth>element.clientWidth);
+  expect(overflow).toBe(false);
+  await page.screenshot({path:`/tmp/chatmark-language-${test.info().project.name}.png`});
+  await page.getByRole("combobox",{name:russian["Interface language"]}).selectOption("en");
+  await expect(page.getByRole("button",{name:"Save settings",exact:true})).toBeVisible();
+});
 
 test("article card stays inside the message column and exports Markdown",async({page})=>{
   await page.goto("/browser/fixture.html?view=articles");

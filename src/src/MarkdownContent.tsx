@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { memo, useEffect, useRef, useState, type ComponentProps } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -39,6 +40,7 @@ function remarkTableBreaks(){
 }
 
 function CodeBlock(props:ComponentProps<"pre">){
+  const {t}=useI18n();
   const pre=useRef<HTMLPreElement>(null);
   const resetTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const [copied,setCopied]=useState(false);
@@ -56,7 +58,7 @@ function CodeBlock(props:ComponentProps<"pre">){
     }
   };
   return <div className="markdown-code-block">
-    <button type="button" className="markdown-code-copy" aria-label={copied?"Copied code":"Copy code"} title={copied?"Copied":"Copy code"} onClick={()=>void copy()}>{copied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}</button>
+    <button type="button" className="markdown-code-copy" aria-label={copied ? t("Copied code") : t("Copy code")} title={copied ? t("Copied") : t("Copy code")} onClick={()=>void copy()}>{copied ? <Check aria-hidden="true"/> : <Copy aria-hidden="true"/>}</button>
     <pre ref={pre} {...props}/>
   </div>;
 }

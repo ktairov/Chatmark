@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { Download, FileText, ArrowUpRight } from "lucide-react";
 import { api } from "./api";
@@ -22,6 +23,7 @@ export function ArticleResultsProvider({items,workspaceRoot,children}:{items:Con
 }
 
 function ArticleCard({article,workspaceRoot}:{article:ConversationMeta;workspaceRoot:string}) {
+  const {t}=useI18n();
   const navigation=useMarkdownNavigation();
   const [exporting,setExporting]=useState(false);
   const [notice,setNotice]=useState("");
@@ -32,19 +34,19 @@ function ArticleCard({article,workspaceRoot}:{article:ConversationMeta;workspace
       const directory=await api.chooseExportFolder("Export Markdown article");
       if(!directory)return;
       const destination=await api.exportArticle(article.id,workspaceRoot,directory);
-      setNotice(`Exported to ${destination}`);
+      setNotice(t("Exported to {value0}",{value0:destination}));
     } catch(error) {setError(String(error));}
     finally {setExporting(false);}
   };
-  return <section className="article-card" aria-label={`Article: ${article.title}`}>
+  return <section className="article-card" aria-label={t("Article: {value0}",{value0:article.title})}>
     <FileText/>
-    <div className="article-card-content"><strong>{article.title}</strong><small>{article.folder||"Workspace root"}</small>
+    <div className="article-card-content"><strong>{article.title}</strong><small>{article.folder || t("Workspace root")}</small>
       <div className="article-card-actions">
-        <button type="button" disabled={!navigation} onClick={()=>void navigation?.open({id:article.id,messageId:null}).catch(navigation.error)}><ArrowUpRight/>Open</button>
-        <button type="button" disabled={exporting} onClick={()=>void exportMarkdown()}><Download/>{exporting?"Exporting…":"Export Markdown"}</button>
+        <button type="button" disabled={!navigation} onClick={()=>void navigation?.open({id:article.id,messageId:null}).catch(navigation.error)}><ArrowUpRight/>{t("Open")}</button>
+        <button type="button" disabled={exporting} onClick={()=>void exportMarkdown()}><Download/>{exporting ? t("Exporting…") : t("Export Markdown")}</button>
       </div>
-      {notice&&<small role="status">{notice}</small>}
-      {error&&<small className="article-card-error" role="alert">{error}</small>}
+      {notice && <small role="status">{notice}</small>}
+      {error && <small className="article-card-error" role="alert">{error}</small>}
     </div>
   </section>;
 }

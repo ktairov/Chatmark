@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { Check, CircleAlert, CircleMinus, Clock, ClockAlert, Hourglass, Pause, Square } from "lucide-react";
 import type { TaskView } from "./api";
 import { GenerationIndicator } from "./GenerationIndicator";
@@ -21,7 +22,8 @@ const statuses = {
 };
 
 export function TaskStatusIcon({status}: {status: string}) {
-  if (status === "running") return <span className="task-state-icon" title="Running"><GenerationIndicator label="Task running"/></span>;
+  const {t}=useI18n();
+  if (status === "running") return <span className="task-state-icon" title={t("Running")}><GenerationIndicator label={t("Task running")}/></span>;
   const {icon: Icon, label} = statuses[status as keyof typeof statuses] || statuses.scheduled;
-  return <span className={`task-state-icon task-state-${status}`} role="img" aria-label={label} title={label}><Icon aria-hidden="true"/></span>;
+  return <span className={`task-state-icon task-state-${status}`} role="img" aria-label={t(label)} title={t(label)}><Icon aria-hidden="true"/></span>;
 }

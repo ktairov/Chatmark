@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { AtSign, ChevronRight } from "lucide-react";
 import { api } from "./api";
@@ -16,6 +17,7 @@ export function ReferencePicker({ items, currentId, text, onTextChange, onAdd, i
   onAdd: (conversation: ConversationMeta, message?: Message) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
+  const {t}=useI18n();
   const root = useRef<HTMLDivElement>(null);
   const loadSequence = useRef(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -81,18 +83,18 @@ export function ReferencePicker({ items, currentId, text, onTextChange, onAdd, i
     return () => document.removeEventListener("keydown", keyboard, true);
   }, [visible, text, options, active, inputRef]);
   return <div className="reference-picker-anchor" ref={root}>
-    <button type="button" className="attach-button" title="Reference a conversation or message (@)" aria-label="Add reference" onClick={() => { setDismissed(null); if (query === null) onTextChange(`${text}${text && !/\s$/.test(text) ? " " : ""}@`); inputRef.current?.focus(); }}><AtSign/></button>
-    {visible && <div className="reference-picker-menu" role="listbox" aria-label="Conversation references">
-      <p className="reference-picker-heading">Reference a conversation or message</p>
+    <button type="button" className="attach-button" title={t("Reference a conversation or message (@)")} aria-label={t("Add reference")} onClick={() => { setDismissed(null); if (query === null) onTextChange(`${text}${text && !/\s$/.test(text) ? " " : ""}@`); inputRef.current?.focus(); }}><AtSign/></button>
+    {visible && <div className="reference-picker-menu" role="listbox" aria-label={t("Conversation references")}>
+      <p className="reference-picker-heading">{t("Reference a conversation or message")}</p>
       {candidates.map(item => <div key={item.id} className="reference-picker-group">
         <div className="reference-picker-row">
           <button type="button" role="option" aria-selected={options[activeIndex]?.conversation.id === item.id && !options[activeIndex]?.message} onMouseEnter={()=>setActive(options.findIndex(option=>option.conversation.id===item.id&&!option.message))} onClick={() => choose(item)} title={item.title}>{item.title}</button>
-          <button type="button" className="reference-picker-expand" aria-label={`Show messages in ${item.title}`} onClick={() => void expand(item)}><ChevronRight className={expandedId === item.id ? "expanded" : ""}/></button>
+          <button type="button" className="reference-picker-expand" aria-label={t("Show messages in {value0}",{value0:item.title})} onClick={() => void expand(item)}><ChevronRight className={expandedId === item.id ? "expanded" : ""}/></button>
         </div>
-        {expandedId === item.id && messages.map(message => <button type="button" role="option" className="reference-picker-message" aria-selected={options[activeIndex]?.message?.id === message.id} key={message.id} onMouseEnter={()=>setActive(options.findIndex(option=>option.message?.id===message.id))} onClick={() => choose(item, message)}><strong>{message.role}</strong> {message.content.replace(/\s+/g, " ").slice(0, 110) || "Empty message"}</button>)}
+        {expandedId === item.id && messages.map(message => <button type="button" role="option" className="reference-picker-message" aria-selected={options[activeIndex]?.message?.id === message.id} key={message.id} onMouseEnter={()=>setActive(options.findIndex(option=>option.message?.id===message.id))} onClick={() => choose(item, message)}><strong>{message.role}</strong> {message.content.replace(/\s+/g, " ").slice(0, 110) || t("Empty message")}</button>)}
       </div>)}
-      {!candidates.length && <p>No matching conversations</p>}
-      {expanded && !messages.length && !error && <p>No messages in this conversation</p>}
+      {!candidates.length && <p>{t("No matching conversations")}</p>}
+      {expanded && !messages.length && !error && <p>{t("No messages in this conversation")}</p>}
       {error && <p role="alert">{error}</p>}
     </div>}
   </div>;

@@ -1,5 +1,6 @@
 import type { Conversation, ConversationMeta, AppSettings } from "./model";
 import type { TaskView } from "./api";
+import { resolveLanguage, translate } from "./i18n";
 
 export type MenuAction =
   | "chatmark.new-conversation" | "chatmark.new-folder" | "chatmark.import" | "chatmark.export"
@@ -16,7 +17,7 @@ export type MenuAction =
   | "chatmark.theme.day" | "chatmark.theme.night" | "chatmark.theme.settings"
   | "chatmark.help.shortcuts" | "chatmark.help.skills" | "chatmark.help.instructions";
 
-export type NativeMenuState = { items: Record<string, { enabled: boolean; text?: string }>; recent_workspaces: string[]; workspace_switch_enabled: boolean; keybindings?:Record<string,string>; shortcuts_suspended?:boolean };
+export type NativeMenuState = { language?:string;items: Record<string, { enabled: boolean; text?: string }>; recent_workspaces: string[]; workspace_switch_enabled: boolean; keybindings?:Record<string,string>; shortcuts_suspended?:boolean };
 
 export function appMenuState({ settings, conversation, locked, task, busy, conversationRunning, workspaceRunning, sidebarOpen, contextOpen, systemOpen, tasksView }: {
   settings: AppSettings | null; conversation: Conversation | null; locked: ConversationMeta | null;
@@ -24,7 +25,8 @@ export function appMenuState({ settings, conversation, locked, task, busy, conve
   sidebarOpen: boolean; contextOpen: boolean; systemOpen: boolean; tasksView: boolean;
 }): NativeMenuState {
   const items: NativeMenuState["items"] = {};
-  const item = (id: MenuAction, enabled: boolean, text?: string) => { items[id] = { enabled, ...(text ? { text } : {}) }; };
+  const language=resolveLanguage(settings?.language||"system");
+  const item = (id: MenuAction, enabled: boolean, text?: string) => { items[id] = { enabled, ...(text ? { text:translate(text,language) } : {}) }; };
   const ready = !!settings && !busy;
   const selected = tasksView ? null : conversation || locked;
   const loaded = !tasksView && !!conversation;
@@ -64,7 +66,7 @@ export function appMenuState({ settings, conversation, locked, task, busy, conve
   item("chatmark.help.instructions", ready && !workspaceRunning);
   item("chatmark.help.shortcuts", !busy);
   for (const id of ["chatmark.theme.day", "chatmark.theme.night", "chatmark.theme.settings", "chatmark.quit"] as const) item(id, true);
-  return { items, keybindings:settings?.keybindings || {}, shortcuts_suspended:busy, recent_workspaces: (settings?.workspace_roots || []).filter(root => root !== settings?.workspace_root), workspace_switch_enabled: ready && !workspaceRunning };
+  return { language,items, keybindings:settings?.keybindings || {}, shortcuts_suspended:busy, recent_workspaces: (settings?.workspace_roots || []).filter(root => root !== settings?.workspace_root), workspace_switch_enabled: ready && !workspaceRunning };
 }
 
 export function menuActionEnabled(action: MenuAction, state: NativeMenuState): boolean {

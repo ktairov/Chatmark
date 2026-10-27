@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { Archive, Clock, Download, FolderOpen, KeyRound, LockKeyhole, MoreHorizontal, Pin, RotateCcw, Trash2, UnlockKeyhole } from "lucide-react";
 import "./conversation-toolbox.css";
@@ -8,6 +9,7 @@ export function ConversationToolbox({pinned,encrypted,hasHidden,createdAt,update
   onChangePassword:()=>void;onRemoveEncryption:()=>void;onTrash:()=>void;
   onSchedule?:()=>void;
 }){
+  const {t,locale}=useI18n();
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -20,22 +22,22 @@ export function ConversationToolbox({pinned,encrypted,hasHidden,createdAt,update
   },[open]);
   const choose=(action:()=>void)=>{setOpen(false);action()};
   return <div className="conversation-toolbox" ref={root}>
-    <button className="icon" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={open} title="Conversation actions" onClick={()=>setOpen(value=>!value)}><MoreHorizontal/></button>
-    {open&&<div className="conversation-toolbox-menu" role="menu" aria-label="Conversation actions">
-      <button role="menuitem" onClick={()=>choose(onMove)}><FolderOpen/>Move to Folder</button>
-      <button role="menuitem" onClick={()=>choose(onPin)}><Pin/>{pinned?"Unpin":"Pin"}</button>
-      {!encrypted&&onSchedule&&<button role="menuitem" onClick={()=>choose(onSchedule)}><Clock/>Schedule task…</button>}
+    <button className="icon" aria-label={t("Conversation actions")} aria-haspopup="menu" aria-expanded={open} title={t("Conversation actions")} onClick={()=>setOpen(value=>!value)}><MoreHorizontal/></button>
+    {open && <div className="conversation-toolbox-menu" role="menu" aria-label={t("Conversation actions")}>
+      <button role="menuitem" onClick={()=>choose(onMove)}><FolderOpen/>{t("Move to Folder")}</button>
+      <button role="menuitem" onClick={()=>choose(onPin)}><Pin/>{pinned ? t("Unpin") : t("Pin")}</button>
+      {!encrypted&&onSchedule&&<button role="menuitem" onClick={()=>choose(onSchedule)}><Clock/>{t("Schedule task…")}</button>}
       <div className="conversation-toolbox-separator"/>
-      <button role="menuitem" onClick={()=>choose(onArchive)}><Archive/>Archive</button>
-      <button role="menuitem" onClick={()=>choose(onToggleEncryption)}>{encrypted?<UnlockKeyhole/>:<LockKeyhole/>}{encrypted?"Lock now":"Encrypt conversation…"}</button>
+      <button role="menuitem" onClick={()=>choose(onArchive)}><Archive/>{t("Archive")}</button>
+      <button role="menuitem" onClick={()=>choose(onToggleEncryption)}>{encrypted?<UnlockKeyhole/>:<LockKeyhole/>}{encrypted ? t("Lock now") : t("Encrypt conversation…")}</button>
       <div className="conversation-toolbox-separator"/>
-      <button role="menuitem" onClick={()=>choose(onExport)}><Download/>Export Conversation…</button>
+      <button role="menuitem" onClick={()=>choose(onExport)}><Download/>{t("Export Conversation…")}</button>
       {(encrypted||hasHidden)&&<div className="conversation-toolbox-separator"/>}
-      {encrypted&&<><button role="menuitem" onClick={()=>choose(onChangePassword)}><KeyRound/>Change Password…</button><button role="menuitem" onClick={()=>choose(onRemoveEncryption)}><UnlockKeyhole/>Remove Encryption</button></>}
-      {hasHidden&&<button role="menuitem" onClick={()=>choose(onRestoreHidden)}><RotateCcw/>Restore Hidden Messages</button>}
+      {encrypted&&<><button role="menuitem" onClick={()=>choose(onChangePassword)}><KeyRound/>{t("Change Password…")}</button><button role="menuitem" onClick={()=>choose(onRemoveEncryption)}><UnlockKeyhole/>{t("Remove Encryption")}</button></>}
+      {hasHidden&&<button role="menuitem" onClick={()=>choose(onRestoreHidden)}><RotateCcw/>{t("Restore Hidden Messages")}</button>}
       <div className="conversation-toolbox-separator"/>
-      <button role="menuitem" className="danger" onClick={()=>choose(onTrash)}><Trash2/>Move to Trash…</button>
-      <div className="conversation-toolbox-meta">Created {new Date(createdAt).toLocaleDateString()} · Updated {new Date(updatedAt).toLocaleDateString()}</div>
+      <button role="menuitem" className="danger" onClick={()=>choose(onTrash)}><Trash2/>{t("Move to Trash…")}</button>
+      <div className="conversation-toolbox-meta">{t("Created")}{" "}{new Date(createdAt).toLocaleDateString(locale)}{" "}{t("· Updated")}{" "}{new Date(updatedAt).toLocaleDateString(locale)}</div>
     </div>}
   </div>;
 }

@@ -62,6 +62,8 @@ fn default_timeout() -> u64 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredSettings {
+    #[serde(default = "default_language")]
+    language: String,
     workspace_root: String,
     #[serde(default)]
     workspace_roots: Vec<String>,
@@ -98,6 +100,7 @@ struct StoredSettings {
 fn default_compact_prompt() -> String {
     DEFAULT_COMPACT_PROMPT.into()
 }
+fn default_language() -> String { "system".into() }
 fn default_color_mode() -> String {
     "system".into()
 }
@@ -166,6 +169,7 @@ impl From<&ProviderConnection> for ProviderView {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct SettingsView {
+    pub language: String,
     pub workspace_root: String,
     pub workspace_roots: Vec<String>,
     pub default_provider: Option<String>,
@@ -214,6 +218,8 @@ pub(crate) struct ProviderInput {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct SettingsInput {
+    #[serde(default = "default_language")]
+    pub language: String,
     pub workspace_root: String,
     #[serde(default)]
     pub workspace_roots: Vec<String>,
@@ -281,6 +287,7 @@ fn existing_workspace(path: &str) -> Result<PathBuf, String> {
 fn defaults(app: &AppHandle) -> StoredSettings {
     let workspace_root = default_root(app).to_string_lossy().into_owned();
     StoredSettings {
+        language: default_language(),
         workspace_root: workspace_root.clone(),
         workspace_roots: vec![workspace_root],
         default_provider: None,
@@ -352,6 +359,7 @@ fn view(settings: &StoredSettings) -> SettingsView {
     workspace_roots.sort();
     workspace_roots.dedup();
     SettingsView {
+        language: settings.language.clone(),
         workspace_root: settings.workspace_root.clone(),
         workspace_roots,
         default_provider: settings.default_provider.clone(),
@@ -581,6 +589,7 @@ pub(crate) fn save_settings(
         _ => (None, None),
     };
     let settings = StoredSettings {
+        language: allowed(input.language, &["system", "en", "ru"], "system"),
         workspace_root: root.to_string_lossy().into_owned(),
         workspace_roots: {
             let mut roots = input.workspace_roots;
@@ -738,6 +747,20 @@ pub(crate) fn workspace_status(path: String) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn language_defaults_for_existing_settings_and_survives_exports() {
+        let mut settings: StoredSettings = serde_json::from_value(serde_json::json!({"workspace_root":"/test/workspace"})).unwrap();
+        assert_eq!(settings.language,"system");
+        settings.language="ru".into();
+        let saved=serde_json::to_string(&settings).unwrap();
+        let loaded:StoredSettings=serde_json::from_str(&saved).unwrap();
+        assert_eq!(view(&loaded).language,"ru");
+        let folder=tempfile::tempdir().unwrap();
+        let path=write_settings_export(folder.path(),&loaded).unwrap();
+        let exported:serde_json::Value=serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(exported["language"],"ru");
+        assert_eq!(allowed("unsupported".into(),&["system","en","ru"],"system"),"system");
+    }
     #[test]
     fn keybindings_default_for_older_settings_and_survive_serialization() {
         let mut settings: super::StoredSettings = serde_json::from_value(serde_json::json!({"workspace_root":"/test/workspace"})).unwrap();

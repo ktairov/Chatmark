@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useState } from "react";
 import { GitBranch } from "lucide-react";
 import { api } from "./api";
@@ -9,6 +10,7 @@ export function BranchSource({ branch, parent, openParent }: {
   parent?: ConversationMeta;
   openParent: (parent: ConversationMeta, messageId: string | null) => void;
 }) {
+  const {t}=useI18n();
   const [message, setMessage] = useState<string | null>(null);
   const [lookupAttempted, setLookupAttempted] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -27,14 +29,14 @@ export function BranchSource({ branch, parent, openParent }: {
     }
   }
 
-  const source = parent ? `From “${parent.title}”` : "Parent conversation unavailable";
+  const source = parent ? t("From “{title}”",{title:parent.title}) : t("Parent conversation unavailable");
   const tooltip = message
-    ? `${source} · after message: ${message}`
-    : locked ? `${source} · unlock the branch to see the source message`
-      : branch.forked_from_message_id ? `${source} · hover to see the source message` : source;
+    ? t("{source} · after message: {message}",{source,message})
+    : locked ? t("{source} · unlock the branch to see the source message",{source})
+      : branch.forked_from_message_id ? t("{source} · hover to see the source message",{source}) : source;
   const contents = <><GitBranch aria-hidden="true"/><span>{source}</span></>;
   return parent
-    ? <button className="branch-source" type="button" aria-label={`Open parent conversation: ${parent.title}`} title={tooltip}
+    ? <button className="branch-source" type="button" aria-label={t("Open parent conversation: {value0}",{value0:parent.title})} title={tooltip}
         onMouseEnter={() => void loadForkMessage()} onFocus={() => void loadForkMessage()}
         onPointerDown={event => event.stopPropagation()}
         onClick={event => { event.stopPropagation(); openParent(parent, branch.forked_from_message_id ?? null); }}>{contents}</button>

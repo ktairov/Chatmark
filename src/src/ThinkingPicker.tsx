@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronUp } from "lucide-react";
 import "./thinking-picker.css";
@@ -11,6 +12,7 @@ export function ThinkingPicker({ mode, modes, disabled = false, unavailableReaso
   unavailableReason?: string;
   onChange: (mode: string) => void;
 }) {
+  const {t}=useI18n();
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -60,11 +62,11 @@ export function ThinkingPicker({ mode, modes, disabled = false, unavailableReaso
   }
 
   return <div className="thinking-picker-wrap" ref={root} onKeyDown={onKeyDown}>
-    <button ref={trigger} type="button" className="thinking-picker" aria-label="Thinking mode" aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={disabled || !canChoose} onClick={() => open ? setOpen(false) : openMenu()}>
-      <span>Thinking: {modeLabel(visibleMode)}</span><ChevronUp aria-hidden="true"/>
+    <button ref={trigger} type="button" className="thinking-picker" aria-label={t("Thinking mode")} aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={disabled || !canChoose} onClick={() => open ? setOpen(false) : openMenu()}>
+      <span>{t("Thinking:")}{" "}{t(modeLabel(visibleMode))}</span><ChevronUp aria-hidden="true"/>
     </button>
-    {open && <div className="model-picker-popover thinking-picker-popover" role="listbox" aria-label="Thinking modes">
-      {modes.map((option, index) => <button key={option} type="button" role="option" aria-selected={option === visibleMode} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(option)}><span>{modeLabel(option)}</span>{option === visibleMode && <Check/>}</button>)}
+    {open && <div className="model-picker-popover thinking-picker-popover" role="listbox" aria-label={t("Thinking modes")}>
+      {modes.map((option, index) => <button key={option} type="button" role="option" aria-selected={option === visibleMode} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(option)}><span>{t(modeLabel(option))}</span>{option === visibleMode && <Check/>}</button>)}
     </div>}
   </div>;
 }

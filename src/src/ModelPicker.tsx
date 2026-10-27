@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronUp, Star } from "lucide-react";
 import type { Provider } from "./model";
@@ -19,6 +20,7 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
   ariaLabel?: string;
   disabled?: boolean;
 }) {
+  const {t}=useI18n();
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -74,12 +76,12 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
 
   let optionIndex = 0;
   return <div className="model-picker-wrap" ref={root} onKeyDown={onKeyDown}>
-    <button ref={trigger} type="button" className="model-picker" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => open ? setOpen(false) : openMenu()} title={model ? `${selected?.name || "Unavailable provider"} · ${selectedName}` : "Choose model"}>
-      <span>{model ? `${selected?.name || "Unavailable provider"} · ${selectedName}` : "Choose model"}</span><ChevronUp aria-hidden="true"/>
+    <button ref={trigger} type="button" className="model-picker" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} disabled={disabled} onClick={() => open ? setOpen(false) : openMenu()} title={model ? `${selected?.name || "Unavailable provider"} · ${selectedName}` : t("Choose model")}>
+      <span>{model ? `${selected?.name || "Unavailable provider"} · ${selectedName}` : t("Choose model")}</span><ChevronUp aria-hidden="true"/>
     </button>
-    {open && <div className="model-picker-popover" role="listbox" aria-label="Available provider models">
+    {open && <div className="model-picker-popover" role="listbox" aria-label={t("Available provider models")}>
       {groups.map(group => <div className="model-picker-group" role="group" aria-label={group.provider.name} key={group.provider.id}>
-        <div className="model-picker-group-label">{group.provider.local ? "Local · " : ""}{group.provider.name}</div>
+        <div className="model-picker-group-label">{group.provider.local ? t("Local · ") : ""}{group.provider.name}</div>
         {group.models.map(entry => {
           const value = entry.id;
           const index = optionIndex++;
@@ -87,11 +89,11 @@ export function ModelPicker({ providers, providerId, model, defaultProviderId, d
           const isDefault = defaultProviderId === group.provider.id && defaultModel === value;
           return <div className={`model-picker-row ${highlighted === index ? "highlighted" : ""}`} key={value} onMouseEnter={() => setHighlighted(index)}>
             <button type="button" role="option" aria-selected={isSelected} className="model-picker-option" onClick={() => choose({ providerId: group.provider.id, model: value })}><span className="model-picker-check" aria-hidden="true">{isSelected && <Check/>}</span><span className="model-picker-name"><span>{entry.displayName}</span></span></button>
-            {onPin && <button type="button" className={`model-picker-default ${isDefault ? "selected" : ""}`} aria-label={isDefault ? `Remove ${value} as default model` : `Set ${value} as default model for new conversations`} aria-pressed={isDefault} title={isDefault ? "Remove default model" : "Make default for new conversations"} disabled={pinning} onClick={() => onPin(group.provider.id, value, !isDefault)}><Star aria-hidden="true" fill={isDefault ? "currentColor" : "none"}/></button>}
+            {onPin && <button type="button" className={`model-picker-default ${isDefault ? "selected" : ""}`} aria-label={isDefault ? t("Remove {value0} as default model",{value0:value}) : t("Set {value0} as default model for new conversations",{value0:value})} aria-pressed={isDefault} title={isDefault ? t("Remove default model") : t("Make default for new conversations")} disabled={pinning} onClick={() => onPin(group.provider.id, value, !isDefault)}><Star aria-hidden="true" fill={isDefault ? "currentColor" : "none"}/></button>}
           </div>;
         })}
       </div>)}
-      {!groups.length && <div className="model-picker-empty">No models configured. Add one in Providers.</div>}
+      {!groups.length && <div className="model-picker-empty">{t("No models configured. Add one in Providers.")}</div>}
     </div>}
   </div>;
 }

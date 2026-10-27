@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { BookOpen, X } from "lucide-react";
 import type { Skill } from "./api";
@@ -19,16 +20,17 @@ export function SkillChips({ skills, permanent, once, onRemove, onToggle }:{
   skills:Skill[]; permanent:string[]; once:string[];
   onRemove:(id:string)=>void; onToggle:(id:string)=>void;
 }) {
+  const {t}=useI18n();
   const selected=[...new Set([...permanent,...once])];
   if (!selected.length) return null;
   return <div className="skill-chips">{selected.map(id=>{
     const skill=skills.find(skill=>skill.id===id&&!skill.error);
     const available=!!skill;
     const persistent=permanent.includes(id);
-    return <span className={`skill-chip ${available?"":"missing"}`} key={id} title={available?"":"Skill is unavailable in this workspace"}>
-      <BookOpen/><span>{skill?.name||id}{!available&&" · missing"}</span>
-      <button type="button" onClick={()=>onToggle(id)} title={persistent?"Use for next reply only":"Use throughout this conversation"}>{persistent?"Conversation":"Next reply"}</button>
-      <button type="button" aria-label={`Remove ${id}`} onClick={()=>onRemove(id)}><X/></button>
+    return <span className={`skill-chip ${available?"":"missing"}`} key={id} title={available ? "" : t("Skill is unavailable in this workspace")}>
+      <BookOpen/><span>{skill?.name || id}{!available && t(" · missing")}</span>
+      <button type="button" onClick={()=>onToggle(id)} title={persistent ? t("Use for next reply only") : t("Use throughout this conversation")}>{persistent ? t("Conversation") : t("Next reply")}</button>
+      <button type="button" aria-label={t("Remove {value0}",{value0:id})} onClick={()=>onRemove(id)}><X/></button>
     </span>;
   })}</div>;
 }
@@ -38,6 +40,7 @@ export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd
   onTextChange:(text:string)=>void; onAdd:(id:string)=>void;
   inputRef:RefObject<HTMLTextAreaElement|null>;
 }) {
+  const {t}=useI18n();
   const [open,setOpen]=useState(false);
   const [query,setQuery]=useState("");
   const [active,setActive]=useState(0);
@@ -76,11 +79,11 @@ export function SkillPicker({ skills, permanent, once, text, onTextChange, onAdd
   useEffect(()=>setActive(0),[filter,visible]);
   useEffect(()=>{if(visible)root.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView?.({block:"nearest"})},[index,visible,filter]);
   return <div className="skill-picker-anchor" ref={root}>
-      <button type="button" className="attach-button skill-picker-button" aria-label="Skills" aria-haspopup="listbox" aria-expanded={visible} onClick={()=>visible?close():setOpen(true)} title="Select skills (/)"><BookOpen/></button>
-      {visible&&<div className="skill-picker-menu" role="listbox" aria-label="Skills">
-        {shortcut===null&&<input autoFocus placeholder="Search skills" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Escape")close()}}/>}
+      <button type="button" className="attach-button skill-picker-button" aria-label={t("Skills")} aria-haspopup="listbox" aria-expanded={visible} onClick={()=>visible?close():setOpen(true)} title={t("Select skills (/)")}><BookOpen/></button>
+      {visible && <div className="skill-picker-menu" role="listbox" aria-label={t("Skills")}>
+        {shortcut===null&&<input autoFocus placeholder={t("Search skills")} value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Escape")close()}}/>}
         {matches.map((skill,position)=><button type="button" role="option" aria-selected={selected.includes(skill.id)} data-highlighted={position===index} key={skill.id} onMouseEnter={()=>setActive(position)} onClick={()=>choose(skill.id)}><strong>{skill.name}</strong><small>{skill.description}</small></button>)}
-        {!matches.length&&<p>No matching skills. Add one in Settings → Skills.</p>}
+        {!matches.length&&<p>{t("No matching skills. Add one in Settings → Skills.")}</p>}
       </div>}
   </div>;
 }

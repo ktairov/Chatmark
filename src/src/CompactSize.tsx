@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import type { Message } from "./model";
 
 export function compactSourceCharacters(messages: Message[], summary: Message): number | undefined {
@@ -9,9 +10,9 @@ export function compactSourceCharacters(messages: Message[], summary: Message): 
 }
 
 export function CompactSize({ input, content }: { input: number; content: string }) {
+  const {t,locale}=useI18n();
   const output = [...content].length;
   const retained = input ? Math.round(output / input * 100) : 0;
-  return <span className="chip" title={`${retained}% of source text length retained; length does not guarantee fidelity`}>
-    {input.toLocaleString()} → {output.toLocaleString()} chars
-  </span>;
+  return <span className="chip" title={t("{value0}% of source text length retained; length does not guarantee fidelity",{value0:retained})}>
+    {input.toLocaleString(locale)} → {output.toLocaleString(locale)}{" "}{t("chars")}</span>;
 }

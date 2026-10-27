@@ -10,6 +10,8 @@ use tauri_plugin_opener::OpenerExt;
 #[derive(Clone, Default, Deserialize, PartialEq)]
 pub(crate) struct NativeMenuState {
     #[serde(default)]
+    language: String,
+    #[serde(default)]
     items: BTreeMap<String, ItemState>,
     #[serde(default)]
     recent_workspaces: Vec<String>,
@@ -31,6 +33,23 @@ struct ItemState {
 pub(crate) struct MenuSyncState(Mutex<NativeMenuState>);
 
 const RECENT_MENU_ID: &str = "chatmark.workspace.recent-menu";
+
+fn translated(text: &str, language: &str) -> String {
+    static RUSSIAN: std::sync::LazyLock<BTreeMap<String,String>> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../src/locales/ru.json")).expect("Bundled translations must be valid"));
+    if language == "ru" { RUSSIAN.get(text).or_else(||RUSSIAN.get(&text.replace('&',""))).cloned().unwrap_or_else(||text.into()) } else { text.into() }
+}
+
+fn localize_menu<R:Runtime>(items:Vec<MenuItemKind<R>>,language:&str)->tauri::Result<()> {
+    for item in items {
+        match item {
+            MenuItemKind::MenuItem(item) if !item.id().as_ref().starts_with("chatmark.workspace.recent:") => {let text=item.text()?;let next=translated(&text,language);if next!=text{item.set_text(next)?;}},
+            MenuItemKind::Submenu(submenu) => {let text=submenu.text()?;let next=translated(&text,language);if next!=text{submenu.set_text(next)?;}localize_menu(submenu.items()?,language)?;},
+            MenuItemKind::Predefined(item) => {let text=item.text()?;let next=translated(&text,language);if next!=text{item.set_text(next)?;}},
+            _ => {},
+        }
+    }
+    Ok(())
+}
 
 struct MenuChanges {
     accelerators: BTreeMap<String, Option<String>>,
@@ -202,7 +221,7 @@ pub(crate) fn build_app_menu<R: Runtime>(
         .item(&make("chatmark.help.skills", "Open Skills Folder")?)
         .item(&make("chatmark.help.instructions", "Open Workspace Instructions")?)
         .build()?;
-    MenuBuilder::new(app)
+    let menu = MenuBuilder::new(app)
         .items(&[
             &app_menu,
             &file_menu,
@@ -213,7 +232,9 @@ pub(crate) fn build_app_menu<R: Runtime>(
             &window_menu,
             &help_menu,
         ])
-        .build()
+        .build()?;
+    localize_menu(menu.items()?, &state.language)?;
+    Ok(menu)
 }
 
 #[tauri::command]
@@ -228,6 +249,13 @@ pub(crate) fn update_app_menu(
         .lock()
         .map_err(|_| "Menu synchronization lock is unavailable.")?;
     let changes = MenuChanges::between(&previous, &state);
+    // Language changes are explicit and rare. Keep incremental updates for
+    // ordinary navigation, but replace the menu once to translate every label.
+    if previous.language != state.language {
+        app.set_menu(build_app_menu(&app, &state).map_err(|error|error.to_string())?).map_err(|error|error.to_string())?;
+        *previous = state;
+        return Ok(());
+    }
     if changes.is_empty() {
         return Ok(());
     }
@@ -273,7 +301,7 @@ fn update_menu_items<R: Runtime>(
                 for (index, child) in submenu.items()?.iter().enumerate() {
                     if let MenuItemKind::MenuItem(child) = child {
                         if changes.accelerators.contains_key(child.id().as_ref()) {
-                            let replacement = item(app, state, child.id().as_ref(), &child.text()?)?;
+                            let replacement = item(app, state, child.id().as_ref(), &translated(&child.text()?, &state.language))?;
                             submenu.remove_at(index)?;
                             submenu.insert(&replacement, index)?;
                         }
@@ -299,7 +327,7 @@ fn update_recent_workspaces<R: Runtime>(
         while submenu.remove_at(0)?.is_some() {}
         if paths.is_empty() {
             submenu.append(
-                &MenuItemBuilder::with_id("recent-empty", "No Other Workspaces")
+                &MenuItemBuilder::with_id("recent-empty", translated("No Other Workspaces", &state.language))
                     .enabled(false)
                     .build(app)?,
             )?;
@@ -329,6 +357,15 @@ fn update_recent_workspaces<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_menu_uses_the_shared_catalog_and_keeps_unknown_labels() {
+        let catalog:serde_json::Value=serde_json::from_str(include_str!("../../src/locales/ru.json")).unwrap();
+        assert_eq!(translated("File","ru"),catalog["File"].as_str().unwrap());
+        assert_eq!(translated("&Copy","ru"),catalog["Copy"].as_str().unwrap());
+        assert_eq!(translated("Cu&t","ru"),catalog["Cut"].as_str().unwrap());
+        assert_eq!(translated("File","en"),"File");
+        assert_eq!(translated("/workspace/Personal","ru"),"/workspace/Personal");
+    }
     #[test]
     fn keybinding_and_modal_changes_update_accelerators_without_replacing_menus() {
         let previous = NativeMenuState::default();

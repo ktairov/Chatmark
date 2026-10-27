@@ -1,3 +1,4 @@
+import { useI18n } from "./i18n";
 import type { ReactNode, RefObject } from "react";
 import { ChevronRight, GitBranch, Sparkles } from "lucide-react";
 import { MessageCard } from "./ConversationMessage";
@@ -47,15 +48,16 @@ export function ConversationView({
   onEditingChange, onEditingSave, onEditingCancel, onSelectCompact, onRestoreCompact, onContinue,
   onRegenerate, onEdit, onDelete, onFork, onOpenLinkError, onOpenReference, children,
 }: ConversationViewProps) {
+  const {t}=useI18n();
   return <div className="conversation-pane">
     <div className="conversation-meta">
-      {conversation.article_source&&<button onClick={()=>onOpenReference(conversation.article_source!.conversation_id,null)}><GitBranch/>Source conversation</button>}
-      {conversation.parent_conversation_id && <button title={`Forked at message ${conversation.forked_from_message_id || "unknown"}`} onClick={onParentClick}><GitBranch/>Parent conversation</button>}
+      {conversation.article_source && <button onClick={()=>onOpenReference(conversation.article_source!.conversation_id,null)}><GitBranch/>{t("Source conversation")}</button>}
+      {conversation.parent_conversation_id && <button title={t("Forked at message {value0}",{value0:conversation.forked_from_message_id || t("unknown")})} onClick={onParentClick}><GitBranch/>{t("Parent conversation")}</button>}
       <div className="conversation-meta-row">
-        <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>System prompt</button>
+        <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>{t("System prompt")}</button>
         {documentActions}
       </div>
-      {systemOpen && <textarea value={conversation.system_prompt} placeholder="Instructions applied to this conversation" readOnly={conversation.archived || busy} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && !busy && onSystemSave()}/>}
+      {systemOpen && <textarea value={conversation.system_prompt} placeholder={t("Instructions applied to this conversation")} readOnly={conversation.archived || busy} onChange={event => onSystemChange(event.target.value)} onBlur={() => !conversation.archived && !busy && onSystemSave()}/>}
     </div>
     <div className="messages" ref={messagesRef} data-streaming={generating || compacting}>
       {messages.length ? messages.map(message => {
@@ -71,7 +73,7 @@ export function ConversationView({
           onContinue={message.role === "assistant" && message.interrupted ? () => onContinue(message) : undefined}
           onRegenerate={message.role === "assistant" ? () => onRegenerate(message) : undefined}
           onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)} onOpenLinkError={onOpenLinkError} onOpenReference={onOpenReference}/>;
-      }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>Start a lasting conversation</h1><p>Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.</p></div>}
+      }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>{t("Start a lasting conversation")}</h1><p>{t("Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.")}</p></div>}
       {generating && <MessageCard conversationId={conversation.id} streaming generationStatus={generationStatus} message={streamingMessage} toolActivity={toolActivity.filter(item=>item.message_id===streamingToolMessageId)} toolActivityActive onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
     </div>
     {children}
