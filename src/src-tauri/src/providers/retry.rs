@@ -58,7 +58,7 @@ pub(super) fn continue_partial(request: &mut ChatRequest, partial: &str) {
 }
 
 pub(super) fn repeats_completed_action(request: &ChatRequest, call: &ToolCall) -> bool {
-    if !matches!(call.fn_name.as_str(), "write_memory" | "delete_memory" | "write_file" | "delete_file" | "run_python") { return false; }
+    if !matches!(call.fn_name.as_str(), "create_article" | "write_memory" | "delete_memory" | "write_file" | "delete_file" | "run_python") { return false; }
     let parts: Vec<_> = request.messages.iter().flat_map(|message| message.content.clone().into_parts()).collect();
     parts.iter().any(|part| match part {
         ContentPart::ToolCall(previous) if previous.fn_name == call.fn_name && previous.fn_arguments == call.fn_arguments => {

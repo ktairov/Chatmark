@@ -15,6 +15,7 @@ export type Message = {
   task_id?:string|null; run_id?:string|null;
 };
 export type ConversationMeta = {
+  article_source?:{conversation_id:string;message_id:string}|null;
   chatmark_version:number; id:string; title:string; created_at:string; updated_at:string;
   archived:boolean; encrypted:boolean; parent_conversation_id?:string|null;
   forked_from_message_id?:string|null; default_provider?:string|null;

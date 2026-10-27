@@ -15,6 +15,7 @@ import { appMenuState, menuActionEnabled } from "./appMenu";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
 import { scrollStreamingContentIntoView } from "./streamingScroll";
 import { MarkdownNavigationProvider } from "./MarkdownNavigation";
+import { ArticleResultsProvider } from "./ArticleCards";
 import type { ConversationLink } from "./conversationLinks";
 import { useConversationEdits } from "./hooks/useConversationEdits";
 import { useGenerationOperation, type GenerationOperation } from "./hooks/useGenerationOperation";
@@ -133,7 +134,7 @@ export function App(){
   useEffect(()=>{if(!settings?.workspace_root)return;let cancelled=false;void api.skills().then(value=>{if(!cancelled)setSkills(value)}).catch(error=>{if(!cancelled)setError(errorMessage(error))});return()=>{cancelled=true}},[settings?.workspace_root,skillsRevision]);
   useEffect(()=>setNextSkillIds([]),[conversation?.id]);
   useEffect(()=>{setToolsEnabled(settings?.workspace_root&&conversation?.id?(readChatToolsEnabled(settings.workspace_root,conversation.id)||readChatWebToolsEnabled(settings.workspace_root,conversation.id)):false)},[settings?.workspace_root,conversation?.id]);
-  useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.workspace_root!==settingsRef.current?.workspace_root)return;const operation=operationFor(event.conversation_id);if(operation)operation.toolMessageId=event.message_id;setToolActivityByChat(current=>{const previous=current[event.conversation_id]||[];const index=previous.findIndex(item=>item.call_id===event.call_id);const next=index<0?[...previous,event].slice(-25):previous.map((item,position)=>position===index?event:item);return {...current,[event.conversation_id]:next}})});return()=>{void unlisten.then(fn=>fn())}},[]);
+  useEffect(()=>{const unlisten=events.toolActivity(event=>{if(event.workspace_root!==settingsRef.current?.workspace_root)return;if(event.name==="create_article"&&event.status==="completed")void refreshList(workspaceVersion.current).catch(reportError);const operation=operationFor(event.conversation_id);if(operation)operation.toolMessageId=event.message_id;setToolActivityByChat(current=>{const previous=current[event.conversation_id]||[];const index=previous.findIndex(item=>item.call_id===event.call_id);const next=index<0?[...previous,event].slice(-25):previous.map((item,position)=>position===index?event:item);return {...current,[event.conversation_id]:next}})});return()=>{void unlisten.then(fn=>fn())}},[]);
   const clearToolActivity=(id:string)=>setToolActivityByChat(current=>({...current,[id]:[]}));
   useEffect(()=>{if(settings?.workspace_root)writeWorkspaceState(settings.workspace_root,{activeId,folder:selectedFolder,archive:archiveView})},[settings?.workspace_root,activeId,selectedFolder,archiveView]);
 
@@ -485,7 +486,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
 
   const themeToggle = <button className="icon theme-toggle" type="button" title={colorMode==="dark"?"Day mode":"Night mode"} aria-label={colorMode==="dark"?"Switch to day mode":"Switch to night mode"} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark"?<Sun size={17}/>:<Moon size={17}/>}</button>;
   const selectedTaskView=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
-  return <MarkdownNavigationProvider open={openMarkdownConversation} onError={reportError}><main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
+  return <MarkdownNavigationProvider open={openMarkdownConversation} onError={reportError}><ArticleResultsProvider items={items} workspaceRoot={settings?.workspace_root||""}><main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
     {sidebarOpen && <Sidebar
       settings={settings} selectedFolder={selectedFolder} search={search} searchRef={searchRef}
       selectedTags={selectedTags} archiveView={archiveView} sortMode={sortMode} pinnedItems={pinnedItems}
@@ -582,5 +583,5 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError("Stop active ge
         await refresh();
       }catch(e){setError(errorMessage(e))}
     }}/>}
-  </main></MarkdownNavigationProvider>;
+  </main></ArticleResultsProvider></MarkdownNavigationProvider>;
 }

@@ -49,6 +49,7 @@ export function ConversationView({
 }: ConversationViewProps) {
   return <div className="conversation-pane">
     <div className="conversation-meta">
+      {conversation.article_source&&<button onClick={()=>onOpenReference(conversation.article_source!.conversation_id,null)}><GitBranch/>Source conversation</button>}
       {conversation.parent_conversation_id && <button title={`Forked at message ${conversation.forked_from_message_id || "unknown"}`} onClick={onParentClick}><GitBranch/>Parent conversation</button>}
       <div className="conversation-meta-row">
         <button onClick={onToggleSystem}><ChevronRight className={systemOpen ? "rotated" : ""}/>System prompt</button>
@@ -71,7 +72,7 @@ export function ConversationView({
           onRegenerate={message.role === "assistant" ? () => onRegenerate(message) : undefined}
           onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onFork={() => onFork(message.id)} onOpenLinkError={onOpenLinkError} onOpenReference={onOpenReference}/>;
       }) : !generating && <div className="welcome"><div className="welcome-icon"><Sparkles/></div><h1>Start a lasting conversation</h1><p>Messages are stored as readable Markdown on your computer. You can edit, branch, compact, and archive them at any time.</p></div>}
-      {generating && <MessageCard streaming generationStatus={generationStatus} message={streamingMessage} toolActivity={toolActivity.filter(item=>item.message_id===streamingToolMessageId)} toolActivityActive onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
+      {generating && <MessageCard conversationId={conversation.id} streaming generationStatus={generationStatus} message={streamingMessage} toolActivity={toolActivity.filter(item=>item.message_id===streamingToolMessageId)} toolActivityActive onEdit={() => {}} onDelete={() => {}} onFork={() => {}} onOpenLinkError={onOpenLinkError}/>}
     </div>
     {children}
   </div>;

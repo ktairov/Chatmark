@@ -38,7 +38,7 @@ npm run test:layout
 npx tsc --noEmit -p browser/tsconfig.json
 ```
 
-Six scenarios run at compact and wide viewports: composer send/newline keys, keybinding control alignment/recording, composer alignment, generation
+Seven scenarios run at compact and wide viewports: article card layout/Markdown export, composer send/newline keys, keybinding control alignment/recording, composer alignment, generation
 footer alignment, task icons/schedule controls, and account controls/catalog
 refresh stability. Shortcut recording also runs in WebKit, using a mouse click
 and page-level keyboard input to catch missing focus and conflicting shortcuts.

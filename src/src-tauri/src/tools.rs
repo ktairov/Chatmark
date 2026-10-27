@@ -57,7 +57,7 @@ enum ToolKind { Shared, Files, Web, WebSearch }
 fn tool_kind(name: &str) -> Option<ToolKind> {
     match name {
         "get_current_datetime" => Some(ToolKind::Shared),
-        "search_memory" | "read_memory" | "write_memory" | "delete_memory" | "run_python" | "list_skills" | "load_skill" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
+        "create_article" | "search_memory" | "read_memory" | "write_memory" | "delete_memory" | "run_python" | "list_skills" | "load_skill" | "list_files" | "read_file" | "search_files" | "search_conversations" | "write_file" | "delete_file" => Some(ToolKind::Files),
         "read_web_page" => Some(ToolKind::Web),
         "web_search" => Some(ToolKind::WebSearch),
         _ => None,
@@ -116,6 +116,7 @@ pub(crate) fn definitions(files_enabled: bool, web_enabled: bool, include_web_se
         tools.push(Tool::new("get_current_datetime").with_description("Refresh the computer clock when exact time or a changed date matters. Returns local_date, local_time, local_datetime, timezone (or null), utc_offset, and utc_datetime. Basic date/time context is already supplied with each request; do not call unnecessarily.").with_schema(json!({"type":"object","properties":{},"additionalProperties":false})));
     }
     if files_enabled {
+        tools.push(Tool::new("create_article").with_description("Only when the user requests a saved article from the current conversation: provide the complete Markdown article, preserving substantive details, examples, tables and sources unless a short summary was requested. Remove repetition and conversational filler; do not invent facts. Saves a new unencrypted Chatmark document in the workspace, visible in the sidebar and linked with Open/Export Markdown actions, including from an unlocked encrypted source conversation. folder is workspace-relative; omit or use null for the current conversation's folder, or an empty string for the workspace root. Creates missing folders. Never overwrites an earlier article. Source conversation and response are recorded automatically. Returns id, title, path and internal url; use that url in your reply. No extra model request is performed by this tool.").with_schema(json!({"type":"object","properties":{"title":{"type":"string","maxLength":200},"content":{"type":"string","description":"Complete Markdown article, not instructions or a plan"},"folder":{"type":["string","null"],"description":"Destination folder relative to workspace; defaults to source folder"}},"required":["title","content"],"additionalProperties":false})));
         tools.extend(crate::memory::tools::definitions());
         tools.push(Tool::new("list_skills").with_description("Discover installed workspace skills by ID, name and description, without loading their instructions. Use a skill only when relevant to the current user task. Filter with query and paginate with next_offset; unavailable entries have an error. Follow with load_skill using an available exact ID. Skills do not enable tools or grant file/code permissions.").with_schema(json!({"type":"object","properties":{"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false})));
         tools.push(Tool::new("load_skill").with_description("Load an installed skill's instructions and bounded file manifest by exact ID from list_skills. Apply it only to this task. Returns base_path, instructions and resource paths; additional files are not loaded automatically. Read referenced files using read_file and explore references/assets/scripts using list_files. Scripts are source text, never automatically executed; existing Python limitations and user authorization still apply. The current response permits at most 8 skills and 32 KiB of skill guidance including manual selections.").with_schema(json!({"type":"object","properties":{"id":{"type":"string","description":"Exact installed skill folder ID, not its human-readable name"}},"required":["id"],"additionalProperties":false})));
@@ -1013,10 +1014,10 @@ mod tests {
     #[test]
     fn current_datetime_is_offered_with_either_tool_toggle() {
         assert!(definitions(false, false, false).is_empty());
-        assert_eq!(definitions(true, false, true).len(), 14);
+        assert_eq!(definitions(true, false, true).len(), 15);
         assert_eq!(definitions(false, true, false).len(), 2);
         assert_eq!(definitions(false, true, true).len(), 3);
-        assert_eq!(definitions(true, true, true).len(), 16);
+        assert_eq!(definitions(true, true, true).len(), 17);
         assert!(definitions(true, false, false).iter().any(|tool| tool.name.as_str() == "run_python"));
         assert!(!definitions(false, true, true).iter().any(|tool| tool.name.as_str() == "run_python"));
         for name in ["list_skills", "load_skill", "search_memory", "read_memory", "write_memory", "delete_memory"] {

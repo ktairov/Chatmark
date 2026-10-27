@@ -3,6 +3,7 @@ import { Bot, CheckSquare, ChevronRight, Copy, FileText, GitBranch, Pencil, Rota
 import { api, type ToolActivity } from "./api";
 import { MarkdownContent } from "./MarkdownContent";
 import { ToolActivityList } from "./ToolActivityList";
+import { ArticleCards } from "./ArticleCards";
 import { GenerationActivity } from "./GenerationActivity";
 import { displayDate, type Attachment, type Message } from "./model";
 
@@ -20,6 +21,7 @@ export function MessageCard({message,headerExtra,conversationId,selected,editing
     <div className="message-main"><header><strong>{message.role[0].toUpperCase()+message.role.slice(1)}</strong><span>{displayDate(message.created_at)}</span>{message.model&&<span className="chip">{message.model}</span>}{message.role==="summary"&&message.input_tokens!=null&&<span className="chip" title={`${message.summary_edits?.length||0} manual summary edits`}>~{message.input_tokens} → ~{message.output_tokens} tokens</span>}{headerExtra}{message.inconsistent&&<span className="chip warning">Earlier history changed</span>}</header>
       {!!message.reasoning&&<details className="reasoning-block" open={streaming||undefined}><summary><ChevronRight/><span>{streaming&&!message.content?"Thinking…":"Thinking"}</span></summary><div className="markdown"><MarkdownContent onOpenLinkError={onOpenLinkError}>{message.reasoning}</MarkdownContent></div></details>}
       {editing!==undefined?<div className="inline-message-editor"><textarea ref={editorRef} autoFocus value={editing} onChange={event=>onEditingChange?.(event.target.value)} onKeyDown={event=>{if(event.key==="Escape")onEditingCancel?.();if(event.key==="Enter"&&(event.metaKey||event.ctrlKey)){event.preventDefault();onEditingSave?.()}}}/><div><span>Markdown · ⌘ Enter to save</span><button onClick={onEditingCancel}>Cancel</button><button className="primary" disabled={editingBusy} onClick={onEditingSave}>{editingBusy?"Saving…":"Save"}</button></div></div>:<div className="markdown"><MarkdownContent onOpenLinkError={onOpenLinkError}>{message.content}</MarkdownContent></div>}
+      <ArticleCards conversationId={conversationId} messageId={toolActivityActive&&toolActivity[0]?.message_id||message.id}/>
       <ToolActivityList items={toolActivity} active={toolActivityActive}/>
       {message.error&&<p className="warning">Generation failed: {message.error}</p>}
       {!!message.attachments.length&&<div className="attachments">{message.attachments.map(item=>item.copied&&/\.(png|jpe?g|webp|gif)$/i.test(item.name)&&conversationId?<ImageAttachment key={item.id} conversationId={conversationId} attachment={item}/>:onOpenReference&&(item.kind==="conversation"||item.kind==="message")?<button type="button" className="chip reference-link" key={item.id} onClick={()=>{const [id,messageId]=item.path.split("/",2);onOpenReference(id,messageId||null)}} title="Open referenced conversation">{item.name}</button>:<span className="chip" key={item.id}>{item.name}</span>)}</div>}

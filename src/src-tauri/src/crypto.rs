@@ -429,6 +429,7 @@ mod tests {
         let conversation = Conversation {
             task_runs: vec![],
             meta: ConversationMeta {
+                article_source: None,
                 tasks: vec![],
                 chatmark_version: 1,
                 id: "secret-chat".into(),

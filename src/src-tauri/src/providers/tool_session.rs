@@ -23,6 +23,7 @@ struct ToolActivity {
 }
 
 pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
+    if name == "create_article" {return arguments["title"].as_str().unwrap_or("Article").into();}
     if name == "search_memory" {return arguments.get("query").and_then(Value::as_str).unwrap_or("Saved memory").into();}
     if matches!(name,"read_memory"|"delete_memory"|"write_memory") {return arguments.get("title").or_else(||arguments.get("id")).and_then(Value::as_str).unwrap_or("Saved memory").into();}
     if name == "list_skills" {return arguments.get("query").and_then(Value::as_str).filter(|value|!value.is_empty()).unwrap_or("Installed workspace skills").into();}
@@ -75,6 +76,7 @@ pub(super) fn tool_target(name: &str, arguments: &Value) -> String {
 
 pub(super) fn display_tool_arguments(name: &str, arguments: &Value) -> Value {
     let fields: &[&str] = match name {
+        "create_article" => &["title", "folder"],
         "search_memory" => &["query","scope","offset","limit"],
         "read_memory" | "delete_memory" => &["id"],
         "write_memory" => &["id","title","scope","content"],
@@ -224,6 +226,7 @@ pub(super) fn tool_result_summary(name: &str, result: &str) -> String {
                 "written"
             }
         ),
+        "create_article" => if parsed["created"] == true {"Article saved".into()} else {"Article already saved".into()},
         "delete_file" => "File deleted".into(),
         "run_python" => format!("Python exited with code {}", number("exit_code")),
         _ => "Completed".into(),
@@ -437,6 +440,13 @@ pub(super) async fn execute_tool_round(
                 if !context.allows(&call.fn_name) { Err("This tool is disabled for this chat.".into()) }
                 else if call.fn_name == "load_skill" && call.fn_arguments["id"].as_str().is_some_and(|id|budget.skill_results.contains_key(id)) {Ok(budget.skill_results[call.fn_arguments["id"].as_str().unwrap()].clone())}
                 else if call.fn_name == "run_python" { execution.run_python(&call.fn_arguments).await }
+                else if call.fn_name == "create_article" {
+                    let root = access.root.to_path_buf();
+                    let source = conversation.clone();
+                    let response_id = message_id.to_owned();
+                    let args = call.fn_arguments.clone();
+                    tokio::task::spawn_blocking(move || crate::conversations::create_article(&root, &source, &response_id, &args)).await.map_err(|error|error.to_string())?
+                }
                 else { context.execute(&call.fn_name, &call.fn_arguments).await }
             } => result,
             _ = stop.changed() => {
@@ -481,6 +491,24 @@ mod tests {
     use super::*;
     use genai::chat::ContentPart;
     fn conversation()->Conversation {serde_json::from_value(serde_json::json!({"chatmark_version":1,"id":"chat","title":"Budget test","created_at":"2026-10-10T00:00:00Z","updated_at":"2026-10-10T00:00:00Z"})).unwrap()}
+    #[tokio::test]
+    async fn article_tool_uses_current_response_identity_and_emits_completion() {
+        let root=tempfile::tempdir().unwrap();crate::conversations::ensure_layout(root.path()).unwrap();
+        let events=std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));let recorded=events.clone();
+        let execution=ExecutionContext::headless_with_events(root.path().join("runtime"),root.path().join("cache"),move|event,payload|{if event=="tool-activity"{recorded.lock().unwrap().push(payload)}});
+        let access=ToolAccess{root:root.path(),brave_key:"",files_enabled:true,web_enabled:false};
+        let mut request=ChatRequest::new(vec![ChatMessage::user("Save an article")]);let mut budget=ToolBudget::new(false);
+        let (_sender,mut stop)=watch::channel(false);
+        let call=ToolCall{call_id:"article-call".into(),fn_name:"create_article".into(),fn_arguments:serde_json::json!({"title":"Findings","content":"# Findings\n\nEvidence"}),thought_signatures:None};
+        execute_tool_round(&mut request,vec![call.clone()],None,&mut budget,ToolRoundEnvironment{access:&access,conversation:&conversation(),execution:&execution,event_id:"chat",message_id:"response",stop:&mut stop}).await.unwrap();
+        let value:Value=serde_json::from_str(&responses(&request)[0].content).unwrap();
+        let saved=crate::conversations::load_from_root(root.path(),value["id"].as_str().unwrap()).unwrap();
+        assert_eq!(saved.meta.article_source.unwrap().message_id,"response");
+        assert!(super::super::retry::repeats_completed_action(&request,&call));
+        let events=events.lock().unwrap();assert_eq!(events.len(),2);
+        assert_eq!(events[1]["status"],"completed");assert_eq!(events[1]["target"],"Findings");
+        assert!(events[1]["arguments"].get("content").is_none());
+    }
     #[tokio::test]
     async fn loads_skill_guidance_once_and_reads_resources_without_executing_scripts() {
         let root = tempfile::tempdir().unwrap(); let base = root.path().join(".chatmark/skills/architect");

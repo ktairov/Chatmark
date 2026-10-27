@@ -28,7 +28,7 @@ mod test_support;
 use attachments::{attach_file, attach_image, read_image_attachment};
 use conversations::{
     append_message, compact_messages, create_conversation, create_conversation_folder,
-    delete_conversation, delete_conversation_folder, delete_conversation_tag, export_conversation,
+    delete_conversation, delete_conversation_folder, delete_conversation_tag, export_conversation, export_article,
     fork_conversation, import_conversation, list_conversation_folders, list_conversations,
     load_conversation, move_conversation_folder, move_conversation_to_folder, rename_conversation,
     rename_conversation_folder, restore_compact, save_conversation, search_conversations,
@@ -147,6 +147,7 @@ pub fn run() {
             read_image_attachment,
             import_conversation,
             export_conversation,
+            export_article,
             generate_reply,
             continue_reply,
             stop_generation,

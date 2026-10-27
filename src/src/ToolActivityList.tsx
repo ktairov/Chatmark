@@ -18,6 +18,7 @@ const toolLabels:Record<string,string>={
   web_search:"Web search",
   read_web_page:"Read page",
   write_file:"Write file",
+  create_article:"Create article",
   delete_file:"Delete file",
   run_python:"Run Python",
 };

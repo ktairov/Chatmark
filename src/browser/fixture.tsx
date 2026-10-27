@@ -30,6 +30,11 @@ const task: ScheduledTask = {
   schedule: { frequency: "daily", time: "09:00", days: [] }, created_at: "", updated_at: "",
 };
 const view = new URLSearchParams(location.search).get("view");
+if(view === "articles") {
+  const source={...chat,messages:[{...chat.messages[0],id:"article-response",role:"assistant" as const,content:"The article is ready."}]};
+  const article={...chat,id:"generated-article",title:"An article with detailed findings, examples and references",folder:"Articles/Research",article_source:{conversation_id:chat.id,message_id:"article-response"}};
+  Object.assign(api,{list:async()=>[source,article],load:async(id:string)=>id===article.id?article:source,chooseExportFolder:async()=>"/exports",exportArticle:async()=>"/exports/findings.md"});
+}
 if(view === "composerkeys") {
   let stored=chat;
   const submissions:string[]=[];

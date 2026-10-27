@@ -7,6 +7,18 @@ async function box(locator: Locator) {
 const center = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
 
+test("article card stays inside the message column and exports Markdown",async({page})=>{
+  await page.goto("/browser/fixture.html?view=articles");
+  const card=page.getByRole("region",{name:/Article: An article/});
+  const cardBox=await box(card);
+  const messageBox=await box(page.locator(".message-main"));
+  expect(cardBox.x).toBeGreaterThanOrEqual(messageBox.x);
+  expect(cardBox.x+cardBox.width).toBeLessThanOrEqual(messageBox.x+messageBox.width+1);
+  await card.getByRole("button",{name:"Export Markdown"}).click();
+  await expect(card.getByRole("status")).toHaveText("Exported to /exports/findings.md");
+  await page.screenshot({path:`/tmp/chatmark-article-${test.info().project.name}.png`});
+});
+
 test("composer uses Command-Enter for a new line and Enter to send",async({page})=>{
   await page.goto("/browser/fixture.html?view=composerkeys");
   const input=page.getByPlaceholder("Message the model…");

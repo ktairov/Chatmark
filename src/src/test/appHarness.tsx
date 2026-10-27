@@ -75,6 +75,7 @@ vi.mock("../api", () => ({
     delete: vi.fn(),
     chooseExportFolder: vi.fn(),
     exportConversation: vi.fn(),
+    exportArticle: vi.fn(),
   },
   events: {
     menu: async (handler:(action:string)=>void) => {menuHarness.handler=handler;return()=>{if(menuHarness.handler===handler)menuHarness.handler=null}},

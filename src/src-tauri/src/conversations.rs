@@ -22,6 +22,14 @@ use crate::state::WorkspaceState;
 mod path_index;
 mod folders;
 mod search;
+mod articles;
+pub(crate) use articles::{create_article, export_article};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ArticleSource {
+    pub conversation_id: String,
+    pub message_id: String,
+}
 pub(crate) use folders::{create_conversation_folder, delete_conversation_folder, list_conversation_folders, move_conversation_folder, rename_conversation_folder};
 pub(crate) use search::{search_conversations, search_for_tool, tool_search_metadata};
 #[cfg(test)]
@@ -159,6 +167,8 @@ impl Default for ContextSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct ConversationMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub article_source: Option<ArticleSource>,
     pub chatmark_version: u32,
     pub id: String,
     pub title: String,
@@ -850,6 +860,7 @@ pub(crate) fn create_conversation(
     let timestamp = now();
     let conversation = Conversation {
         meta: ConversationMeta {
+            article_source: None,
             tasks: vec![],
             chatmark_version: FORMAT_VERSION,
             id: Uuid::new_v4().to_string(),
@@ -1067,6 +1078,7 @@ pub(crate) fn fork_conversation(
     let timestamp = now();
     let branch_encrypted = meta.encrypted && encrypted.unwrap_or(true);
     let mut fork = parent.clone();
+    fork.meta.article_source = None;
     fork.meta.tasks.clear();
     fork.task_runs.clear();
     fork.meta.id = Uuid::new_v4().to_string();
@@ -1822,6 +1834,7 @@ mod tests {
     fn sample() -> Conversation {
         Conversation {
             meta: ConversationMeta {
+                article_source: None,
                 tasks: vec![],
                 chatmark_version: FORMAT_VERSION,
                 id: "chat-1".into(),

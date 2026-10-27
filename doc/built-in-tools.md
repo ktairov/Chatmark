@@ -1,6 +1,6 @@
 # Built-in tools
 
-Chatmark runs sixteen built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
+Chatmark runs seventeen built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
 
 | Tool | When offered | Purpose |
 | --- | --- | --- |
@@ -16,12 +16,23 @@ Chatmark runs sixteen built-in tools. They are not an MCP server; external MCP c
 | `search_files` | Tools enabled | BM25 keyword ranking or explicit literal search through workspace text/PDF files |
 | `search_conversations` | Tools enabled | Search conversation titles, tags, and visible messages |
 | `write_file` | Tools enabled | Create or overwrite a UTF-8 file under `outputs/` |
+| `create_article` | Tools enabled | Save a conversation-derived article as a new document in a workspace folder |
 | `delete_file` | Tools enabled | Delete a file under `outputs/` |
 | `run_python` | Tools enabled | Run isolated Python code for calculations and text processing |
 | `read_web_page` | Tools enabled | Fetch HTML/text or extract public PDF text, with query-based retrieval |
 | `web_search` | Tools enabled and Brave key | Search the public web |
 
 Tools start enabled for a new conversation; the chosen state persists for that conversation, including after restarting the app. Enabling Tools lets the model inspect readable files across the **entire active workspace**, not just the open conversation, and write/delete generated files in `outputs/`. Dedicated memory tools additionally manage explicitly saved entries in `.chatmark/memory/`, respecting conversation scope and content revisions; see [Memory tools](memory-tools.md). Memory contents are not automatically included in prompts. The model decides when to call an offered tool; current clock context is automatically added to generation requests. `get_current_datetime({})` returns `local_date`, `local_time`, `local_datetime`, `timezone` (or null if unavailable), `utc_offset`, and `utc_datetime`. Compact never receives tools. Results go back to the selected model, including external providers. A skill may recommend a tool but cannot grant access by itself. Models without working tool-call support should be used with tools disabled.
+
+## Articles from conversations
+
+`create_article({"title":"Research findings","content":"# Research findings\n\nFull Markdown article...","folder":"Articles"})` creates a new Chatmark document with one assistant message. The model prepares the article using the conversation context; the tool saves it without making an additional model request. Tool guidance asks the model to preserve details, examples, tables and sources, avoiding heavy compression unless requested.
+
+`folder` is relative to the workspace. Omit it or use null to inherit the source conversation's folder; an empty string selects the root. Missing subfolders are created. Hidden/internal paths, traversal and symbolic-link folders are rejected. Titles allow up to 200 characters and content up to 1 MB of UTF-8 text. Other documents are never overwritten. A repeated identical call within the same response returns the existing article; a later response can create a new version.
+
+The result contains `id`, `title`, `folder`, `path`, `url` and `created`. Source conversation/response IDs are stored automatically in the article's `article_source` metadata. The sidebar refreshes without changing the current selection. A persistent card under the source response offers **Open** and **Export Markdown**, even if the model omitted a link; the article has a **Source conversation** action. Cards are reconstructed from document metadata after restarting. Archived articles no longer appear as cards.
+
+Article creation is an explicitly requested write. Articles are saved **unencrypted**, including from an unlocked encrypted source conversation, as a deliberate user-facing behavior. The source is not changed. Export Markdown uses a user-selected folder outside the managed workspace and writes active article content without Chatmark metadata, reasoning or tool traces. Existing export files get a unique filename rather than being overwritten. If the workspace changes during the folder picker, export fails instead of targeting another workspace.
 
 ## Skill discovery and resources
 

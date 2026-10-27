@@ -18,6 +18,7 @@ export function ToolsSettings({draft,saved,onChange}:{draft:SettingsInput;saved:
           <ul>
             <li><FileText aria-hidden="true"/><span>List, read, and search workspace files and conversations. Read PDF attachments as extracted text.</span></li>
             <li><FileText aria-hidden="true"/><span>Create, replace, or delete files only in <code>outputs/</code>.</span></li>
+            <li><FileText aria-hidden="true"/><span>Create an article from a conversation in a workspace folder, then open it or export Markdown. Articles are saved unencrypted.</span></li>
             <li><Code2 aria-hidden="true"/><span>Run isolated Python for calculations and text processing.</span></li>
             <li><FileText aria-hidden="true"/><span>Discover and load installed skills; read their references, assets and script source without executing scripts automatically.</span></li>
             <li><Brain aria-hidden="true"/><span>Recall saved workspace or current-chat memory. Save, update or delete only on explicit request; manage entries in Memory settings. Encrypted chats cannot save plaintext memory.</span></li>

@@ -22,6 +22,7 @@ export type NewConversation = { title?:string|null;parent_conversation_id?:strin
 export type NewMessage = { role:MessageRole;content:string;author?:string|null;provider?:string|null;model?:string|null;thinking_mode?:string|null;attachments:Attachment[];skill_ids?:string[] };
 
 export const api={
+  exportArticle:(id:string,workspaceRoot:string,directory:string)=>invoke<string>("export_article",{id,workspaceRoot,directory}),
   chatgptSession:(providerId:string)=>invoke<ChatgptSession>("chatgpt_session",{providerId}),
   chatgptSignIn:(providerId:string)=>invoke<ChatgptSession>("chatgpt_sign_in",{providerId}),
   chatgptCancelSignIn:(providerId:string)=>invoke<void>("chatgpt_cancel_sign_in",{providerId}),
@@ -98,7 +99,7 @@ export const api={
   importConversation:(source:string)=>invoke<ConversationMeta>("import_conversation",{source}),
   exportConversation:(id:string,directory:string,decrypted:boolean)=>invoke<string>("export_conversation",{id,directory,decrypted}),
   chooseConversationFile:async()=>{const selected=await open({directory:false,multiple:false,title:"Import Chatmark conversation",filters:[{name:"Markdown",extensions:["md"]}]});return typeof selected==="string"?selected:null},
-  chooseExportFolder:async()=>{const selected=await open({directory:true,multiple:false,title:"Export conversation"});return typeof selected==="string"?selected:null},
+  chooseExportFolder:async(title="Export conversation")=>{const selected=await open({directory:true,multiple:false,title});return typeof selected==="string"?selected:null},
   exit:()=>invoke<void>("exit_app"),
   hide:()=>invoke<void>("hide_main_window"),
   chooseWorkspace:async(current?:string,title="Open Chatmark workspace")=>{
