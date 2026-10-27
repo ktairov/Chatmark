@@ -336,7 +336,7 @@ pub(super) async fn stream_completion(
                 "Tools are unavailable for the rest of this response. Provide the final answer using only the results already available, and state any limitations."
             };
             let existing_system = request.system.take().unwrap_or_default();
-            request.system = Some(format!("{existing_system}\n\nYour previous output contained leaked tool protocol markup, not executable tool calls. Those markup calls were NOT executed. Do not output DSML, XML tool-call tags, or another promise to use tools. {action} Do not repeat the partial prose already shown. This is the only format-correction retry."));
+            request.system = Some(format!("{existing_system}\n\nYour previous output contained leaked tool protocol markup, not executable tool calls. Those markup calls were NOT executed. Earlier completed tool results remain valid: never repeat a successful write or article creation. Do not output DSML, XML tool-call tags, or another promise to use tools. {action} Do not repeat the partial prose already shown. This is the only format-correction retry."));
             execution.emit("generation-chunk", GenerationChunk {
                 conversation_id: event_id.into(), kind: "status".into(), delta: "Correcting tool-call format · 1/1".into(),
             });

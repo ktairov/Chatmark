@@ -24,6 +24,27 @@ async fn run(connection: &ProviderConnection, execution: &ExecutionContext, stop
 const LEAKED_DSML: &str = "Let me read the sources.\n<|DSML|tool_calls><|DSML|invoke name=\"read_web_page\"><|DSML|parameter name=\"url\">https://example.com/news</|DSML|parameter></|DSML|invoke></|DSML|tool_calls>";
 
 #[tokio::test]
+async fn corrects_stray_closing_tag_after_article_creation_without_creating_a_duplicate() {
+    let args=json!({"title":"Article","content":"# Article\n\nFull findings."});
+    let call=json!({"tool_calls":[{"index":0,"id":"article","type":"function","function":{"name":"create_article","arguments":args.to_string()}}]});
+    let broken=format!("{}{}",sse(json!({"content":"</tool_"}),false),sse(json!({"content":"call> The article is ready."}),true));
+    let (connection,requests,worker)=server(vec![(200,sse(call,true)),(200,broken),(200,sse(json!({"content":"The saved article is ready."}),true))]);
+    let directory=tempfile::tempdir().unwrap();crate::conversations::ensure_layout(directory.path()).unwrap();
+    let events=Arc::new(Mutex::new(Vec::new()));let captured=events.clone();
+    let execution=ExecutionContext::headless_with_events(directory.path().into(),directory.path().into(),move|name,payload|captured.lock().unwrap().push((name.to_owned(),payload)));
+    let (_sender,stop)=watch::channel(false);
+    let access=ToolAccess{root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false};
+    let result=run(&connection,&execution,stop,Some(access)).await.unwrap();worker.join().unwrap();
+    assert_eq!(result.content,"The saved article is ready.");assert!(result.failure.is_none());assert!(!result.interrupted);
+    assert_eq!(crate::conversations::files(directory.path()).unwrap().len(),1);
+    let events=events.lock().unwrap();
+    assert_eq!(events.iter().filter(|(name,payload)|name=="tool-activity"&&payload["status"]=="completed").count(),1);
+    assert!(events.iter().any(|(name,payload)|name=="generation-chunk"&&payload["kind"]=="content-reset"&&!payload["delta"].as_str().unwrap().contains("tool_call")));
+    let requests=requests.lock().unwrap();assert_eq!(requests.len(),3);
+    assert!(requests[2]["messages"].to_string().contains("never repeat a successful write or article creation"));
+}
+
+#[tokio::test]
 async fn corrects_leaked_markup_even_when_split_across_stream_chunks() {
     let first = format!("{}{}", sse(json!({"content":"Let me read the sources.\n<｜DS"}), false), sse(json!({"content":"ML｜tool_calls><｜DSML｜invoke name=\"read_web_page\">"}), true));
     let (connection, requests, worker) = server(vec![(200, first), (200, sse(json!({"content":"Here is the verified report."}), true))]);

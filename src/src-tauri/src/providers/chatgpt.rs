@@ -273,7 +273,7 @@ pub(super) async fn stream_completion(
             markup_retry = true;
             recovered = true;
             let system = request.system.take().unwrap_or_default();
-            request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. This is the only format-correction retry: use a real offered function call if available, otherwise return a normal final answer or explain what is missing. Never print raw tool protocol or just promise to fetch information."));
+            request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. This is the only format-correction retry: use a real offered function call if available, otherwise return a normal final answer or explain what is missing. Earlier completed tool results remain valid: never repeat a successful write or article creation. Never print raw tool protocol or just promise to fetch information."));
             content.truncate(round_start);
             if let Some(draft) = draft.as_mut() {
                 draft.update(&content, &reasoning, true)?;

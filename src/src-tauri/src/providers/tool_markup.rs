@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 pub(super) fn leaked_tool_markup(text: &str) -> Option<usize> {
     static MARKER: OnceLock<Regex> = OnceLock::new();
     let marker = MARKER.get_or_init(|| Regex::new(
-        r"(?i)<\s*/?\s*[|｜]\s*DSML\s*[|｜]|<\s*(?:tool_calls?|function_calls)\s*>|<\s*function\s*=",
+        r"(?i)<\s*/?\s*[|｜]\s*DSML\s*[|｜]|<\s*/?\s*(?:tool_calls?|function_calls)\s*>|<\s*function\s*=",
     ).expect("Valid tool protocol marker regex"));
     let mut offset = 0;
     let mut fence: Option<(u8, usize)> = None;
@@ -75,6 +75,9 @@ mod tests {
             "<｜DSML｜tool_calls>",
             "< | DSML | invoke name=\"read_web_page\">",
             "<tool_call>",
+            "</tool_call>",
+            "</tool_calls>",
+            "</function_calls>",
             "<function_calls>",
             "<function=read_file>",
         ] {
@@ -91,6 +94,8 @@ mod tests {
         for text in [
             "The marker `<|DSML|tool_calls>` is not an answer.",
             "Use ``<tool_call>`` as an example.",
+            "Use `</tool_call>` as a literal closing tag.",
+            "```xml\n</tool_call>\n```",
             "```xml\n<|DSML|tool_calls>\n```",
             "~~~xml\n<function_calls>\n~~~",
             "<div>Visible HTML</div>",

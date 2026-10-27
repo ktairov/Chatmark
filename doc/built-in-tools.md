@@ -98,4 +98,6 @@ If a model leaks DSML or XML tool-call protocol into its visible response instea
 
 Bundled CLI regressions can be checked with `node scripts/test-scheduled-task.mjs --tool-markup` and `--tool-markup-failure` from `src/`. They use a temporary workspace and local mock provider, without installing a scheduler or calling real services.
 
+Stray closing tags such as `</tool_call>` follow the same correction path, including after a successful article creation. The correction retains the saved article result and explicitly forbids repeating the write. A regression covers a closing tag split across stream chunks, one completed creation, the preview reset and a normal final answer.
+
 Provider capabilities and other unimplemented options are tracked in the [roadmap](roadmap.md), not promised by this tool contract. General workspace writes and model-controlled scheduling are not offered; scheduled execution itself is available through the separate [Tasks interface/CLI](scheduled-tasks.md).
