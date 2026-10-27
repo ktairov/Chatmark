@@ -157,6 +157,7 @@
   "Explicitly saved facts, decisions and preferences for this workspace.": "Явно сохранённые факты, решения и предпочтения для этого рабочего пространства.",
   "Export Conversation…": "Экспортировать разговор…",
   "Export Markdown": "Экспорт Markdown",
+  "Export": "Экспорт",
   "Export a decrypted Markdown copy? Cancel exports the encrypted file unchanged.": "Экспортировать расшифрованную копию Markdown? При отмене экспортируется исходный зашифрованный файл.",
   "Export without secrets": "Экспорт без секретов",
   "Exported to {value0}": "Экспортировано в {value0}",

@@ -40,11 +40,12 @@ function ArticleCard({article,workspaceRoot}:{article:ConversationMeta;workspace
   };
   return <section className="article-card" aria-label={t("Article: {value0}",{value0:article.title})}>
     <FileText/>
-    <div className="article-card-content"><strong>{article.title}</strong><small>{article.folder || t("Workspace root")}</small>
+    <div className="article-card-content"><div className="article-card-heading"><strong>{article.title}</strong>
       <div className="article-card-actions">
         <button type="button" disabled={!navigation} onClick={()=>void navigation?.open({id:article.id,messageId:null}).catch(navigation.error)}><ArrowUpRight/>{t("Open")}</button>
-        <button type="button" disabled={exporting} onClick={()=>void exportMarkdown()}><Download/>{exporting ? t("Exporting…") : t("Export Markdown")}</button>
-      </div>
+        <button type="button" disabled={exporting} onClick={()=>void exportMarkdown()}><Download/>{exporting ? t("Exporting…") : t("Export")}</button>
+      </div></div>
+      <small>{article.folder || t("Workspace root")}</small>
       {notice && <small role="status">{notice}</small>}
       {error && <small className="article-card-error" role="alert">{error}</small>}
     </div>
