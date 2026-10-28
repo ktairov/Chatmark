@@ -426,10 +426,10 @@ pub(super) async fn stream_completion(
                 || super::tool_session::unfinished_tool_plan(&content[round_start..]))
         {
             if plan_retry {
-                failure = Some(
-                    "ChatGPT did not call a tool or provide a final answer after a correction."
-                        .into(),
-                );
+                let reason = if !content[round_start..].trim().is_empty() { "an unfinished plan" }
+                    else if !output.reasoning.trim().is_empty() || output.items.iter().any(|item| item["type"] == "reasoning") { "reasoning without an answer" }
+                    else { "an empty answer" };
+                failure = Some(format!("ChatGPT did not call a tool or provide a final answer after a correction: {reason}. Completed tool calls: {}. Check the run's saved progress for details.", completed_calls.len()));
                 break;
             }
             plan_retry = true;

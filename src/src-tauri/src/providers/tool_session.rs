@@ -291,7 +291,7 @@ pub(super) fn may_be_text_tool_call(text: &str) -> bool {
 
 // Small models sometimes narrate their next file operation and end the turn
 // instead of emitting a tool call. Only treat an unfinished last paragraph as
-// provisional, and only after a real tool result has already been returned.
+// provisional. Mentions inside an explanation or quotation are not plans.
 pub(super) fn unfinished_tool_plan(text: &str) -> bool {
     let last = text
         .trim()
@@ -299,6 +299,14 @@ pub(super) fn unfinished_tool_plan(text: &str) -> bool {
         .next()
         .unwrap_or("")
         .to_lowercase();
+    if last.chars().count() > 600 || last.contains('\n') { return false; }
+    let mut start = last.trim();
+    for _ in 0..3 {
+        let prefix = ["next, ", "now ", "first, ", "first ", "i ",
+            "\u{44f} ", "\u{441}\u{43d}\u{430}\u{447}\u{430}\u{43b}\u{430} ", "\u{442}\u{435}\u{43f}\u{435}\u{440}\u{44c} "]
+            .iter().find(|prefix| start.starts_with(**prefix));
+        if let Some(prefix) = prefix {start = start.strip_prefix(prefix).unwrap_or(start);} else {break;}
+    }
     ["\u{43f}\u{440}\u{43e}\u{447}\u{438}\u{442}\u{430}\u{44e}",
         "\u{43f}\u{440}\u{43e}\u{434}\u{43e}\u{43b}\u{436}\u{430}\u{44e} \u{447}\u{442}\u{435}\u{43d}\u{438}\u{435}",
         "\u{43d}\u{430}\u{447}\u{43d}\u{443} \u{441} \u{447}\u{442}\u{435}\u{43d}\u{438}\u{44f}",
@@ -307,7 +315,7 @@ pub(super) fn unfinished_tool_plan(text: &str) -> bool {
         "\u{43e}\u{442}\u{43a}\u{440}\u{43e}\u{44e} \u{444}\u{430}\u{439}\u{43b}",
         "i'll read", "i will read", "let me read", "i'll search", "i will search", "let me search",
         "i'll inspect", "i will inspect"]
-        .iter().any(|phrase| last.contains(phrase))
+        .iter().any(|phrase| start.starts_with(phrase) || (phrase.starts_with("i ") && start.starts_with(&phrase[2..])))
 }
 
 pub(super) fn malformed_provider_tool_call(error: &str) -> bool {
@@ -488,6 +496,15 @@ pub(super) async fn execute_tool_round(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unfinished_plans_are_actions_not_mentions_in_final_answers() {
+        for text in ["I'll search the latest updates.", "First, I will read the source.", "Results so far.\n\nLet me search for the missing date."] {
+            assert!(super::unfinished_tool_plan(text), "{text}");
+        }
+        for text in ["There are no changes. I will search again on the next scheduled run.", "The source says: 'I'll search the archive'.", "`I'll read the file` is an example, not a result.", "Updates:\nI'll search is a phrase quoted in the article."] {
+            assert!(!super::unfinished_tool_plan(text), "{text}");
+        }
+    }
     use super::*;
     use genai::chat::ContentPart;
     fn conversation()->Conversation {serde_json::from_value(serde_json::json!({"chatmark_version":1,"id":"chat","title":"Budget test","created_at":"2026-10-10T00:00:00Z","updated_at":"2026-10-10T00:00:00Z"})).unwrap()}
