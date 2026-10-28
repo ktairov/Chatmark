@@ -338,12 +338,16 @@ fn glob_pattern(pattern: Option<&str>) -> Result<Option<(Regex, bool)>, String> 
 
 fn list_files_scoped(root: &Path, conversation: Option<&Conversation>, path: &str, pattern: Option<&str>, offset: usize, limit: usize) -> Result<String, String> {
     let matcher = glob_pattern(pattern)?;
+    let attachment_folder = path.starts_with(".chatmark/assets/") && Path::new(path).components().count() == 3;
     if path == OUTPUTS_PREFIX && outputs_missing(root)? {
         return Ok(json!({"path":path,"pattern":pattern,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"entries":[]}).to_string());
     }
     let directory = if path.starts_with(".chatmark/skills/") {crate::skills::resource_path(root, path)?} else if path.starts_with(".chatmark/assets/") {
-        internal_read_path(root, conversation.ok_or("This folder is not linked to a conversation.")?, path)?
+        internal_read_path(root, conversation.ok_or("This folder is not linked to a conversation.")?, path, attachment_folder)?
     } else { safe_path(root, path)? };
+    if attachment_folder && !directory.exists() {
+        return Ok(json!({"path":path,"pattern":pattern,"offset":offset,"returned":0,"total_matches":0,"next_offset":null,"entries":[],"message":"This conversation has no copied attachments folder."}).to_string());
+    }
     if !directory.is_dir() {
         return Err("Path is not a folder.".into());
     }
@@ -393,7 +397,7 @@ fn visible_messages(conversation: &Conversation) -> impl Iterator<Item = &Messag
     })
 }
 
-fn internal_read_path(root: &Path, conversation: &Conversation, relative: &str) -> Result<PathBuf, String> {
+fn internal_read_path(root: &Path, conversation: &Conversation, relative: &str, allow_missing: bool) -> Result<PathBuf, String> {
     if relative.starts_with(".chatmark/skills/") {return crate::skills::resource_path(root, relative);}
     let path = Path::new(relative);
     if !path.components().all(|part| matches!(part, Component::Normal(_))) {
@@ -443,7 +447,12 @@ fn internal_read_path(root: &Path, conversation: &Conversation, relative: &str) 
     let mut target = canonical_root.clone();
     for part in path.components() {
         target.push(part.as_os_str());
-        if fs::symlink_metadata(&target).map_err(|error| error.to_string())?.file_type().is_symlink() {
+        let metadata = match fs::symlink_metadata(&target) {
+            Ok(metadata) => metadata,
+            Err(error) if allow_missing && error.kind() == std::io::ErrorKind::NotFound => return Ok(canonical_root.join(path)),
+            Err(error) => return Err(error.to_string()),
+        };
+        if metadata.file_type().is_symlink() {
             return Err("Symbolic links are not available to file tools.".into());
         }
     }
@@ -477,7 +486,7 @@ fn read_file_scoped(root: &Path, conversation: Option<&Conversation>, path: &str
         return Err(format!("end_line must be between start_line and start_line + {}.", MAX_READ_LINES - 1));
     }
     let file = if path.starts_with(".chatmark/skills/") {crate::skills::resource_path(root, path)?} else if path.starts_with(".chatmark/") {
-        internal_read_path(root, conversation.ok_or("This file is not attached to a conversation.")?, path)?
+        internal_read_path(root, conversation.ok_or("This file is not attached to a conversation.")?, path, false)?
     } else { safe_path(root, path)? };
     if !file.is_file() {
         return Err("Path is not a file.".into());
@@ -1093,6 +1102,19 @@ mod tests {
         let search: Value = serde_json::from_str(&search_files(root.path(), "Architecture reference", "", 0, 20).unwrap()).unwrap();
         assert_eq!(search["total_matches"], 0);
     }
+    #[test]
+    fn absent_attachment_folders_are_empty_only_for_authorized_conversations() {
+        let root = tempfile::tempdir().unwrap();
+        let chat: Conversation = serde_json::from_value(json!({"chatmark_version":1,"id":"current","title":"Current","created_at":"2026-10-28T00:00:00Z","updated_at":"2026-10-28T00:00:00Z"})).unwrap();
+        let result: Value = serde_json::from_str(&list_files_scoped(root.path(), Some(&chat), ".chatmark/assets/current", None, 0, 20).unwrap()).unwrap();
+        assert_eq!(result["entries"], json!([]));
+        assert_eq!(result["total_matches"], 0);
+        assert!(result["message"].as_str().unwrap().contains("no copied attachments"));
+        assert!(list_files_scoped(root.path(), Some(&chat), ".chatmark/assets/other", None, 0, 20).is_err());
+        assert!(list_files_scoped(root.path(), Some(&chat), ".chatmark/assets/current/missing", None, 0, 20).is_err());
+        assert!(list_files_scoped(root.path(), Some(&chat), ".chatmark/assets/current/../other", None, 0, 20).is_err());
+    }
+
     #[test]
     fn read_file_can_open_the_current_chats_copied_files_folder_only() {
         let root = tempfile::tempdir().unwrap();
