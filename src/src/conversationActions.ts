@@ -2,6 +2,25 @@ import { api } from "./api";
 import type { PendingImage } from "./Composer";
 import type { Attachment, Conversation } from "./model";
 
+export function queueConversationChange(
+  inFlight: Map<string, Promise<Conversation | null>>,
+  key: string,
+  source: Conversation,
+  change: (current: Conversation) => Conversation,
+  isCurrent: () => boolean,
+): Promise<Conversation | null> {
+  const previous = inFlight.get(key);
+  const operation = (async () => {
+    const base = previous ? await previous : source;
+    if (!base || !isCurrent()) return null;
+    return api.save(change(base));
+  })();
+  inFlight.set(key, operation);
+  const cleanup = () => { if (inFlight.get(key) === operation) inFlight.delete(key); };
+  void operation.then(cleanup, cleanup);
+  return operation;
+}
+
 export async function saveStoredConversation(
   next: Conversation,
   draftId: string | null,
@@ -11,7 +30,7 @@ export async function saveStoredConversation(
   const pending = inFlight.get(draftId);
   if (pending) {
     const stored = await pending;
-    return api.save({ ...next, id: stored.id, created_at: stored.created_at });
+    return api.save({ ...next, id: stored.id, created_at: stored.created_at, updated_at: stored.updated_at });
   }
   const operation = (async () => {
     const created = await api.create({

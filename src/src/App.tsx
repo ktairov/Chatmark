@@ -34,7 +34,7 @@ import { ErrorToast } from "./ErrorToast";
 import { useNoticeTimeout } from "./hooks/useNoticeTimeout";
 import { moveChatToolsPreference, readChatToolsEnabled, readChatWebToolsEnabled, readWorkspaceState, writeChatToolsEnabled, writeChatWebToolsEnabled, writeWorkspaceState } from "./workspaceState";
 import { createWorkspaceSnapshot, switchWorkspaceSnapshot, type WorkspaceSnapshot } from "./workspaceActions";
-import { saveStoredConversation } from "./conversationActions";
+import { queueConversationChange, saveStoredConversation } from "./conversationActions";
 import { createGenerationActions } from "./generationActions";
 import { preferredThinkingMode, rememberThinkingMode, withPreferredThinkingMode } from "./modelThinkingPreferences";
 import "./chat-header-tags.css";
@@ -122,6 +122,7 @@ export function App(){
   const draftIdRef=useRef<string|null>(null);
   const draftInitialRef=useRef<Conversation|null>(null);
   const materializingDraftRef=useRef(new Map<string,Promise<Conversation>>());
+  const skillSaves=useRef(new Map<string,Promise<Conversation|null>>());
   const generation=useGenerationOperation(workspaceVersion,activeId,activeIdRef);
   const {runningIds,hasEncryptedOperation,operationFor,streamText,streamReasoning,streamCharacters,streamStartedAt,generatingId,compacting,operationIsVisible,invalidateOperation}=generation;
   const backgroundLocks=useRef(new Map<string,Promise<void>>());
@@ -242,6 +243,30 @@ export function App(){
     if(settings?.workspace_root)moveChatToolsPreference(settings.workspace_root,draftId,saved.id);
     if(draftIdRef.current===draftId){draftIdRef.current=null;draftInitialRef.current=null;if(activeIdRef.current===draftId){activeIdRef.current=saved.id;setActiveId(saved.id);setConversation(saved);localStorage.setItem("chatmark-active-conversation",saved.id)}}
     return saved;
+  };
+  const changePermanentSkill=async(id:string,remove=false)=>{
+    if(!conversation||!chatIsEditable(conversation.id))return;
+    const source=conversation;
+    const workspace=workspaceVersion.current;
+    const selection=loadSequence.current;
+    const current=()=>workspace===workspaceVersion.current&&selection===loadSequence.current&&activeIdRef.current===source.id;
+    const change=(base:Conversation)=>{
+      const ids=base.context.skill_ids||[];
+      return {...base,context:{...base.context,skill_ids:remove||ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]}};
+    };
+    const apply=(saved:Conversation)=>{
+      if(!current())return;
+      setConversation(saved);
+      setNextSkillIds(ids=>remove||saved.context.skill_ids?.includes(id)?ids.filter(value=>value!==id):[...ids.filter(value=>value!==id),id]);
+    };
+    if(draftIdRef.current===source.id){apply(change(source));return}
+    const key=JSON.stringify([workspace,source.id]);
+    setBusy(true);
+    try{
+      const saved=await queueConversationChange(skillSaves.current,key,source,change,current);
+      if(saved)apply(saved);
+    }catch(error){if(current())setError(errorMessage(error))}
+    finally{if(!skillSaves.current.has(key)&&workspace===workspaceVersion.current)setBusy(false)}
   };
   const toggleEncryption=async()=>{if(!conversation)return;if(operationFor(conversation.id)){setError(t("Stop this conversation's generation before changing encryption."));return}if(conversation.encrypted){try{await api.lock(conversation.id);clearToolActivity(conversation.id);externalConsent.current.clear();setConversation(null);setUndoSnapshot(null);setEditingMessage(null);setComposer("");setPendingAttachments([]);setPendingImages([]);setCompactSelection([]);setLockedTarget({id:conversation.id,title:conversation.title})}catch(e){setError(errorMessage(e))}return}setEncryptDialogOpen(true)};
   const encryptConversation=async(password:string)=>{if(!conversation)throw new Error("No conversation selected.");if(!chatIsEditable(conversation.id))return;const stored=await saveStored(conversation);const secured=await api.encrypt(stored.id,password);setUndoSnapshot(null);setConversation(secured);setLockedTarget(null);setEncryptDialogOpen(false);await refresh(secured.id)};
@@ -551,8 +576,8 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
         toolsEnabled={toolsEnabled}
         onToolsChange={enabled=>{setToolsEnabled(enabled);if(settings?.workspace_root){writeChatToolsEnabled(settings.workspace_root,conversation.id,enabled);writeChatWebToolsEnabled(settings.workspace_root,conversation.id,enabled)}}}
         onAddSkill={id=>setNextSkillIds(current=>current.includes(id)||conversation.context.skill_ids?.includes(id)?current:[...current,id])}
-        onRemoveSkill={id=>{setNextSkillIds(current=>current.filter(value=>value!==id));if(conversation.context.skill_ids?.includes(id)){const next={...conversation,context:{...conversation.context,skill_ids:conversation.context.skill_ids.filter(value=>value!==id)}};setConversation(next);if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}}
-        onToggleSkill={id=>{const permanent=conversation.context.skill_ids||[];const isPermanent=permanent.includes(id);const next={...conversation,context:{...conversation.context,skill_ids:isPermanent?permanent.filter(value=>value!==id):[...permanent,id]}};setConversation(next);setNextSkillIds(current=>isPermanent?[...current.filter(value=>value!==id),id]:current.filter(value=>value!==id));if(draftIdRef.current!==conversation.id)void api.save(next).catch(error=>setError(errorMessage(error)))}}
+        onRemoveSkill={id=>{setNextSkillIds(current=>current.filter(value=>value!==id));if(conversation.context.skill_ids?.includes(id))void changePermanentSkill(id,true)}}
+        onToggleSkill={id=>void changePermanentSkill(id)}
         onRemoveAttachment={id => setPendingAttachments(items => items.filter(item => item.id !== id))}
         onRemoveImage={id => setPendingImages(items => items.filter(item => item.id !== id))}
         onAttach={() => void attach()} onAddReference={addReference} onOpenModels={() => void refreshModels()}
