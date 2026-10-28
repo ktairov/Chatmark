@@ -57,8 +57,7 @@ pub(crate) async fn generate_scheduled_reply(
 ) -> Result<bool, String> {
     let ScheduledReplyEnvironment { connection, brave_key, execution, stop } = environment;
     let unlocks = UnlockedChats::default();
-    let request = crate::tasks::execution_context(root, &conversation, task, run_id)?;
-    let baseline = task.include_last_result && request.messages[0].content != task.prompt;
+    let (request, baseline) = crate::tasks::execution_context(root, &conversation, task, run_id)?;
     let monitoring = task.result_mode == "monitor";
     let mut prepared = chat_request(&request, root, &unlocks)?;
     if monitoring {

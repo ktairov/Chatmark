@@ -40,15 +40,17 @@ it("preselects and saves skills inherited by a new scheduled task",async()=>{
   await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
   expect(api.saveTask).toHaveBeenCalledWith(expect.objectContaining({skill_ids:["research"]}));
 });
-it("adds explicit task context through the reference picker and disables result carry-over",async()=>{
+it("adds explicit task context and can disable original discussion and result carry-over",async()=>{
   const source=conversationFixture("source","Research notes");
   await act(async()=>root.render(<TaskDialog initial={task} settings={settingsFixture} conversations={[source]} onSaved={vi.fn()} onClose={vi.fn()}/>));
   const input=host.querySelector<HTMLTextAreaElement>('[placeholder="Type @ to choose context"]')!;
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"@");input.dispatchEvent(new Event("input",{bubbles:true}));});
   await act(async()=>host.querySelector<HTMLButtonElement>(".reference-picker-row button")!.click());
-  await act(async()=>host.querySelector<HTMLInputElement>(".task-context input[type=checkbox]")!.click());
+  for(const label of host.querySelectorAll<HTMLLabelElement>(".task-context .task-checkbox")){
+    await act(async()=>label.querySelector<HTMLInputElement>("input")!.click());
+  }
   await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
-  expect(api.saveTask).toHaveBeenCalledWith(expect.objectContaining({include_last_result:false,context_references:[expect.objectContaining({kind:"conversation",path:"source",name:"Research notes"})]}));
+  expect(api.saveTask).toHaveBeenCalledWith(expect.objectContaining({source_message_ids:[],include_last_result:false,context_references:[expect.objectContaining({kind:"conversation",path:"source",name:"Research notes"})]}));
 });
 it("saves a calendar task with independently editable execution settings",async()=>{const saved=vi.fn();await act(async()=>root.render(<TaskDialog initial={task} settings={settingsFixture} onSaved={saved} onClose={vi.fn()}/>));expect(host.textContent).toContain("Settings belong to this task");await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));expect(api.saveTask).toHaveBeenCalledWith({...task,web_enabled:true});expect(saved).toHaveBeenCalledOnce()});
 it("keeps registration errors in the dialog",async()=>{vi.mocked(api.saveTask).mockRejectedValue("Calendar registration failed");const saved=vi.fn();await act(async()=>root.render(<TaskDialog initial={task} settings={settingsFixture} onSaved={saved} onClose={vi.fn()}/>));await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));expect(host.querySelector('[role="alert"]')?.textContent).toContain("Calendar registration failed");expect(saved).not.toHaveBeenCalled()});
