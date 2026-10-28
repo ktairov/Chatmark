@@ -15,7 +15,7 @@ it("restores article cards from metadata, exports Markdown and opens the article
   vi.mocked(api.exportArticle).mockResolvedValue("/exports/article.md");
   await mount();
   const card=host.querySelector<HTMLElement>('[aria-label="Article: Detailed findings"]')!;
-  expect(card.textContent).toContain("Articles");
+  expect(card.textContent).not.toContain("Articles");
   await act(async()=>[...card.querySelectorAll("button")].find(button=>button.textContent==="Export")!.click());
   expect(api.exportArticle).toHaveBeenCalledWith("article","/workspace/one","/exports");
   expect(card.querySelector('[role="status"]')?.textContent).toBe("Exported to /exports/article.md");

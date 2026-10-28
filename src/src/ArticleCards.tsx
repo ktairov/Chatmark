@@ -45,7 +45,6 @@ function ArticleCard({article,workspaceRoot}:{article:ConversationMeta;workspace
         <button type="button" disabled={!navigation} onClick={()=>void navigation?.open({id:article.id,messageId:null}).catch(navigation.error)}><ArrowUpRight/>{t("Open")}</button>
         <button type="button" disabled={exporting} onClick={()=>void exportMarkdown()}><Download/>{exporting ? t("Exporting…") : t("Export")}</button>
       </div></div>
-      <small>{article.folder || t("Workspace root")}</small>
       {notice && <small role="status">{notice}</small>}
       {error && <small className="article-card-error" role="alert">{error}</small>}
     </div>
