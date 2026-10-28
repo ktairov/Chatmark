@@ -1,7 +1,7 @@
-.article-card{display:flex;align-items:flex-start;gap:10px;margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text)}
-.article-card>svg{flex:none;margin-top:2px;color:var(--muted)}
+.article-card{display:flex;align-items:center;gap:10px;margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text)}
+.article-card>svg{flex:none;color:var(--muted)}
 .article-card-content{display:grid;flex:1;gap:5px;min-width:0;overflow-wrap:anywhere}
-.article-card-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px}
+.article-card-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
 .article-card-content strong{min-width:0;font-size:14px;font-weight:600;line-height:28px}
 .article-card-content small{font-size:12px;color:var(--muted)}
 .article-card-actions{display:flex;gap:8px;white-space:nowrap}

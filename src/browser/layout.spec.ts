@@ -31,7 +31,9 @@ test("article card stays inside the message column and exports Markdown",async({
   expect(cardBox.x+cardBox.width).toBeLessThanOrEqual(messageBox.x+messageBox.width+1);
   const heading=await box(card.locator(".article-card-heading"));
   const actions=await box(card.locator(".article-card-actions"));
-  near(actions.y,heading.y);
+  near(center(actions).y,center(heading).y);
+  near(center(await box(card.locator(":scope > svg"))).y,center(cardBox).y);
+  near(center(await box(card.locator("strong"))).y,center(actions).y);
   near(actions.x+actions.width,heading.x+heading.width);
   await card.getByRole("button",{name:"Export",exact:true}).click();
   await expect(card.getByRole("status")).toHaveText("Exported to /exports/findings.md");
