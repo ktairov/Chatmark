@@ -8,6 +8,23 @@ import type { Conversation } from "./model";
 
 
 describe("application generation", () => {
+  it("waits for reported ChatGPT usage instead of estimating its live token rate", async () => {
+    vi.mocked(api.settings).mockResolvedValue({...settingsFixture,providers:[{
+      ...settingsFixture.providers[0],kind:"chatgpt",local:false,
+    }]});
+    const pending=deferred<Conversation>();
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Continue reply"))!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    await act(async()=>generationHarness.handler?.({conversation_id:"first",kind:"content",delta:"A streamed answer."}));
+    expect(host.querySelector(".generation-speed")).toBeNull();
+    const completed={...first,messages:[...first.messages,{...first.messages[0],id:"answer",role:"assistant" as const,content:"A streamed answer.",output_tokens:80,tokens_per_second:20}]};
+    await act(async()=>pending.resolve(completed));
+    expect(host.querySelector(".generation-speed")?.textContent).toBe("20.0 tok/s");
+  });
+
   it("does not resynchronize native menus for each streamed text chunk", async () => {
     await mount();
     const pending=deferred<Conversation>();

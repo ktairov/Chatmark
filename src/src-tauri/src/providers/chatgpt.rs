@@ -14,6 +14,32 @@ use std::time::{Duration, Instant};
 #[path = "chatgpt_images_tests.rs"]
 mod image_tests;
 
+#[derive(Default)]
+struct GenerationUsage {
+    tokens: u64,
+    elapsed: Duration,
+    incomplete: bool,
+}
+
+impl GenerationUsage {
+    fn record(&mut self, output: &chatgpt_inference::Output, elapsed: Duration) {
+        self.elapsed += elapsed;
+        self.tokens += output.output_tokens.unwrap_or(0);
+        self.incomplete |= !output.completed || output.failure.is_some() || output.output_tokens.is_none();
+    }
+
+    fn tokens(&self) -> Option<u64> {
+        (!self.incomplete).then_some(self.tokens)
+    }
+
+    fn speed(&self) -> Option<f64> {
+        self.tokens().filter(|tokens| *tokens > 0).and_then(|tokens| {
+            let seconds = self.elapsed.as_secs_f64();
+            (seconds > 0.0).then_some(tokens as f64 / seconds)
+        })
+    }
+}
+
 fn input_image(binary: Binary) -> Result<Value, String> {
     let mime = binary.content_type.trim().to_ascii_lowercase();
     if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif") {
@@ -209,9 +235,8 @@ pub(super) async fn stream_completion(
     let mut attempts = 0;
     let mut markup_retry = false;
     let mut failure = None;
-    let mut first_token = None;
     let mut input_tokens = None;
-    let mut output_tokens = None;
+    let mut usage = GenerationUsage::default();
     for _ in 0..(super::tool_session::MAX_TOOL_CALLS * 3 + 10) {
         if *stop.borrow() {
             break;
@@ -226,12 +251,14 @@ pub(super) async fn stream_completion(
         )?;
         body["input"] = json!(wire_input);
         let round_start = content.len();
+        // Include hidden reasoning and argument generation, but exclude tool
+        // execution and retry backoff between model requests.
+        let request_started = Instant::now();
         let output = request_turn(connection, execution, &body, &mut stop, |kind, text| {
             if kind == "status" {
                 execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":text}));
                 return Ok(());
             }
-            first_token.get_or_insert_with(Instant::now);
             if kind == "content" {
                 content.push_str(text);
             } else {
@@ -247,6 +274,7 @@ pub(super) async fn stream_completion(
             Ok(())
         })
         .await;
+        usage.record(&output, request_started.elapsed());
         execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":""}));
         if *stop.borrow() {
             break;
@@ -324,7 +352,6 @@ pub(super) async fn stream_completion(
             }
         };
         input_tokens = Some(input_tokens.unwrap_or(0) + output.input_tokens.unwrap_or(0));
-        output_tokens = Some(output_tokens.unwrap_or(0) + output.output_tokens.unwrap_or(0));
         if !calls.is_empty() {
             let Some(access) = &tool_access else {
                 failure = Some(
@@ -450,14 +477,11 @@ pub(super) async fn stream_completion(
     if let Some(draft) = draft.as_mut() {
         draft.update(&content, &reasoning, interrupted)?;
     }
-    // Usage for a recovered final request does not describe earlier partial text.
-    let measured = if attempts == 0 { output_tokens } else { None }.unwrap_or_else(|| {
+    // Missing usage or an interrupted attempt cannot provide a reliable rate.
+    let measured = usage.tokens().unwrap_or_else(|| {
         ((content.chars().count() + reasoning.chars().count()) as u64).div_ceil(4)
     });
-    let speed = first_token.and_then(|started| {
-        let elapsed = started.elapsed().as_secs_f64();
-        (elapsed > 0.0).then_some(measured as f64 / elapsed)
-    });
+    let speed = usage.speed();
     Ok(CompletionResult {
         content,
         reasoning,
@@ -475,6 +499,43 @@ mod tests {
     use crate::{execution::ExecutionContext, tools::ToolAccess};
     use genai::chat::ChatMessage;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn generation_rate_uses_all_model_rounds_including_hidden_output() {
+        let mut usage = GenerationUsage::default();
+        let mut tool_round = chatgpt_inference::Output::default();
+        tool_round.completed = true;
+        tool_round.output_tokens = Some(300);
+        let mut answer_round = chatgpt_inference::Output::default();
+        answer_round.completed = true;
+        answer_round.text = "Done.".into();
+        answer_round.output_tokens = Some(100);
+        // Only model request durations are recorded; tool work and retry waits
+        // between these requests must not dilute the rate.
+        usage.record(&tool_round, Duration::from_secs(6));
+        usage.record(&answer_round, Duration::from_secs(2));
+        assert_eq!(usage.tokens(), Some(400));
+        assert_eq!(usage.speed(), Some(50.0));
+    }
+
+    #[test]
+    fn generation_rate_is_unavailable_when_usage_is_missing_or_a_request_failed() {
+        let mut missing = chatgpt_inference::Output::default();
+        missing.completed = true;
+        let mut interrupted = chatgpt_inference::Output::default();
+        interrupted.output_tokens = Some(50);
+        for output in [missing, interrupted] {
+            let mut usage = GenerationUsage::default();
+            usage.record(&output, Duration::from_secs(1));
+            let mut recovered = chatgpt_inference::Output::default();
+            recovered.completed = true;
+            recovered.output_tokens = Some(100);
+            usage.record(&recovered, Duration::from_secs(2));
+            assert_eq!(usage.tokens(), None);
+            assert_eq!(usage.speed(), None);
+        }
+        assert_eq!(GenerationUsage::default().speed(), None);
+    }
 
     fn event(value: Value) -> String {
         format!("data: {value}\n\n")
@@ -577,6 +638,7 @@ mod tests {
             event(json!({"type":"response.completed","response":{"status":"completed","output":[]}})));
         let (result,requests,activities) = run_mock(vec![first,response("The article is ready.",vec![])],true).await;
         let result = result.unwrap();assert_eq!(result.content,"The article is ready.");
+        assert_eq!(result.tokens_per_second, None);
         assert!(result.reasoning.is_empty());assert!(!result.interrupted);assert!(result.failure.is_none());
         assert_eq!(requests.len(),2);
         let saved:Value = serde_json::from_str(requests[1]["input"].as_array().unwrap().iter().find(|item|item["type"]=="function_call_output").unwrap()["output"].as_str().unwrap()).unwrap();
