@@ -72,3 +72,20 @@ export function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+export function versionedConversationStore(...initial: Conversation[]) {
+  const stored = new Map(initial.map(conversation => [conversation.id, structuredClone(conversation)]));
+  const load = async (id: string) => {
+    const conversation = stored.get(id);
+    if (!conversation) throw new Error("Conversation not found");
+    return structuredClone(conversation);
+  };
+  const save = async (conversation: Conversation) => {
+    const previous = await load(conversation.id);
+    if (conversation.updated_at !== previous.updated_at) throw new Error("This conversation changed on disk. Reload it before saving your edits.");
+    const saved = {...structuredClone(conversation), updated_at: new Date(Date.parse(previous.updated_at) + 1).toISOString()};
+    stored.set(saved.id, saved);
+    return structuredClone(saved);
+  };
+  return {load, save};
+}

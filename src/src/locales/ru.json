@@ -751,6 +751,7 @@
   "user": "пользователь",
   "summary": "сводка",
   "tool": "инструмент",
+  "The affected messages changed after this action. Undo was not applied.": "После этого действия сообщения изменились. Отмена не выполнена.",
   "Include original discussion (up to 32,000 characters)": "Включать исходное обсуждение (до 32 000 символов)",
   "Each run uses this instruction, the system prompt and selected context. Later task reports are not included automatically.": "Каждый запуск использует инструкцию, системный промпт и выбранный контекст. Последующие отчёты задач автоматически не добавляются."
 }

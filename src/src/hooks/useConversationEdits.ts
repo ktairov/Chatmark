@@ -1,13 +1,16 @@
 import { useState } from "react";
 import { useNoticeTimeout } from "./useNoticeTimeout";
 import { withEditedMessage, type Conversation, type Message } from "../model";
+import { undoMessageChange } from "../conversationUndo";
 
 export function useConversationEdits(
   conversation: Conversation | null,
   persist: (conversation: Conversation) => Promise<boolean>,
   showError: (error: string) => void,
 ) {
-  const [undoSnapshot, setUndoSnapshot] = useState<Conversation | null>(null);
+  const [undo, setUndo] = useState<{before: Conversation; after: Conversation} | null>(null);
+  const undoSnapshot = undo?.before || null;
+  const setUndoSnapshot = (_snapshot: null) => setUndo(null);
   const [editingMessage, setEditingMessage] = useState<Pick<Message, "id" | "content" | "role"> | null>(null);
 
   useNoticeTimeout(undoSnapshot, () => setUndoSnapshot(null));
@@ -24,25 +27,30 @@ export function useConversationEdits(
       return;
     }
     if (await persist(next)) {
-      setUndoSnapshot(snapshot);
+      setUndo({before: snapshot, after: next});
       setEditingMessage(null);
     }
   }
 
-  function deleteMessage(message: Message) {
+  async function deleteMessage(message: Message) {
     if (!conversation) return;
-    setUndoSnapshot(structuredClone(conversation));
+    const snapshot = structuredClone(conversation);
     const index = conversation.messages.findIndex(item => item.id === message.id);
-    void persist({ ...conversation, messages: conversation.messages.map((item, position) => position === index
-      ? { ...item, state: "deleted" as const } : position > index ? { ...item, inconsistent: true } : item) });
+    const next = { ...conversation, messages: conversation.messages.map((item, position) => position === index
+      ? { ...item, state: "deleted" as const } : position > index ? { ...item, inconsistent: true } : item) };
+    if (await persist(next)) setUndo({before: snapshot, after: next});
   }
 
   async function undoLastChange() {
-    if (!undoSnapshot || undoSnapshot.id !== conversation?.id) return;
-    const snapshot = undoSnapshot;
-    setUndoSnapshot(null);
-    if (snapshot.encrypted !== conversation.encrypted) return;
-    if (!await persist(snapshot)) setUndoSnapshot(snapshot);
+    if (!undo || !conversation || undo.before.id !== conversation.id) return;
+    const next = undoMessageChange(conversation, undo.before, undo.after);
+    if (!next) {
+      showError("The affected messages changed after this action. Undo was not applied.");
+      return;
+    }
+    const change = undo;
+    setUndo(null);
+    if (!await persist(next)) setUndo(change);
   }
 
   function restoreHidden() {

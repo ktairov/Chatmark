@@ -3,7 +3,7 @@ import { host, first, second, mount, menuHarness } from "./test/appHarness";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { settingsFixture } from "./test/fixtures";
+import { settingsFixture, versionedConversationStore } from "./test/fixtures";
 
 describe("application menus", () => {
   it("keeps shortcut recording focused when a stale search menu event arrives", async () => {
@@ -179,6 +179,9 @@ describe("application menus", () => {
   });
 
   it("offers Undo in a temporary notice rather than the conversation toolbar", async () => {
+    const stored=versionedConversationStore(first,second);
+    vi.mocked(api.load).mockImplementation(stored.load);
+    vi.mocked(api.save).mockImplementation(stored.save);
     await mount();
     expect(host.querySelector(".top-actions")?.textContent).not.toContain("Undo");
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Delete")!.click());
@@ -186,6 +189,38 @@ describe("application menus", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>(".undo-toast button")!.click());
     expect(api.save).toHaveBeenLastCalledWith(expect.objectContaining({id:"first",messages:expect.arrayContaining([expect.objectContaining({state:"active"})])}));
     expect(host.querySelector(".undo-toast")).toBeNull();
+    expect(host.querySelector(".error-toast")).toBeNull();
+    expect((await stored.load(first.id)).messages[0].state).toBe("active");
+  });
+
+  it("undoes edited text using the latest persisted conversation revision",async()=>{
+    const stored=versionedConversationStore(first,second);
+    vi.mocked(api.load).mockImplementation(stored.load);
+    vi.mocked(api.save).mockImplementation(stored.save);
+    await mount();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Edit")!.click());
+    await act(async()=>{
+      const input=host.querySelector<HTMLTextAreaElement>(".inline-message-editor textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(input,"Edited text");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await act(async()=>host.querySelector<HTMLButtonElement>(".inline-message-editor .primary")!.click());
+    expect((await stored.load(first.id)).messages[0].content).toBe("Edited text");
+    await act(async()=>host.querySelector<HTMLButtonElement>(".undo-toast button")!.click());
+    expect((await stored.load(first.id)).messages[0].content).toBe(first.messages[0].content);
+    expect(host.querySelector(".undo-toast")).toBeNull();
+  });
+
+  it("keeps external changes intact when Undo encounters a real revision conflict",async()=>{
+    const stored=versionedConversationStore(first,second);
+    vi.mocked(api.load).mockImplementation(stored.load);
+    vi.mocked(api.save).mockImplementation(stored.save);
+    await mount();
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].find(button=>button.textContent==="Delete")!.click());
+    await stored.save({...await stored.load(first.id),title:"External change"});
+    await act(async()=>host.querySelector<HTMLButtonElement>(".undo-toast button")!.click());
+    expect(host.textContent).toContain("changed on disk");
+    expect(await stored.load(first.id)).toMatchObject({title:"External change",messages:[expect.objectContaining({state:"deleted"})]});
   });
 
   it("expires the conversation update notice after four seconds", async () => {
