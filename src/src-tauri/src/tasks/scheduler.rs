@@ -79,6 +79,15 @@ pub(super) fn sync(p: &LaunchPaths) -> Result<(), String> {
         .open(folder.join("scheduler-registration.lock"))
         .map_err(|e| e.to_string())?;
     registration_lock.lock().map_err(|e| e.to_string())?;
+    reconcile(p, &path()?, &domain()?, launchctl)
+}
+
+fn reconcile(
+    p: &LaunchPaths,
+    file: &Path,
+    domain: &str,
+    mut invoke: impl FnMut(&[String]) -> Result<(), String>,
+) -> Result<(), String> {
     let roots = settings::background_workspaces(&p.config)?;
     // Missing drives must not disable schedules that will resume on reconnection.
     let needed = roots.iter().any(|root| {
@@ -93,28 +102,31 @@ pub(super) fn sync(p: &LaunchPaths) -> Result<(), String> {
                 })
                 .unwrap_or(true)
     });
-    let file = path()?;
-    let domain = domain()?;
     let service = format!("{domain}/{LABEL}");
     let desired = needed.then(|| plist(p));
     #[cfg(target_os = "macos")]
-    if needed && fs::read_to_string(&file).ok().as_deref() != desired.as_deref() {
+    if needed && fs::read_to_string(file).ok().as_deref() != desired.as_deref() {
         if let Err(error) = register_bundle(&p.exe) {
             eprintln!("Scheduler application association: {error}");
         }
     }
     sync_registration(
-        &file,
-        &domain,
+        file,
+        domain,
         &service,
         desired.as_deref(),
         false,
-        launchctl,
+        &mut invoke,
     )?;
     if !needed && file.exists() {
-        launchctl(&["disable".into(), service])?;
+        invoke(&["disable".into(), service])?;
     }
-    remove_legacy(file.parent().unwrap(), &domain, launchctl)?;
+    remove_legacy(
+        file.parent()
+            .ok_or("Invalid scheduler registration path.")?,
+        domain,
+        invoke,
+    )?;
     registration::invalidate();
     Ok(())
 }
@@ -276,6 +288,109 @@ pub(super) fn tick(p: &LaunchPaths) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adding_an_existing_workspace_enables_its_tasks_without_resaving_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let active = dir.path().join("active");
+        fs::create_dir(&active).unwrap();
+        let added = dir.path().join("added");
+        let (_, mut task) = super::super::tests::fixture(&added);
+        task.created_at = "2020-01-01T00:00:00Z".into();
+        task.schedule = Schedule {
+            frequency: "interval".into(),
+            time: String::new(),
+            days: vec![],
+            interval_minutes: Some(1),
+        };
+        write_task(&added, &task).unwrap();
+        let original = fs::read(
+            crate::conversations::raw_for_id(&added, &task.conversation_id)
+                .unwrap()
+                .0,
+        )
+        .unwrap();
+        let config = dir.path().join("settings.json");
+        let p = LaunchPaths {
+            exe: "/unused/chatmark".into(),
+            config: config.clone(),
+            resources: "unused".into(),
+            cache: "unused".into(),
+        };
+        let agent = dir.path().join("LaunchAgents/com.chatmark.scheduler.plist");
+        fs::write(
+            &config,
+            serde_json::json!({"workspace_root":active,"workspace_roots":[active]}).to_string(),
+        )
+        .unwrap();
+        reconcile(&p, &agent, "gui/501", |_| {
+            panic!("An empty workspace needs no agent")
+        })
+        .unwrap();
+        assert!(!agent.exists());
+
+        // Registration reads the updated saved list, including inactive workspaces.
+        fs::write(
+            &config,
+            serde_json::json!({"workspace_root":active,"workspace_roots":[active,added]})
+                .to_string(),
+        )
+        .unwrap();
+        let mut commands = vec![];
+        reconcile(&p, &agent, "gui/501", |args| {
+            commands.push(args.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        assert!(commands.iter().any(|args| args[0] == "enable"));
+        assert!(commands.iter().any(|args| args[0] == "bootstrap"));
+        assert!(agent.exists());
+        let now = Local::now();
+        let mut dispatched = vec![];
+        dispatch(&p, now, |root, task, slot| {
+            dispatched.push((root.to_path_buf(), task.id.clone(), slot));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            dispatched,
+            vec![(
+                added.clone(),
+                task.id.clone(),
+                calendar(&task.schedule, now, false).unwrap()
+            )]
+        );
+        assert_eq!(
+            fs::read(
+                crate::conversations::raw_for_id(&added, &task.conversation_id)
+                    .unwrap()
+                    .0
+            )
+            .unwrap(),
+            original
+        );
+
+        // A previously disabled but loaded shared agent is enabled without reinstallation.
+        commands.clear();
+        reconcile(&p, &agent, "gui/501", |args| {
+            commands.push(args.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            commands
+                .iter()
+                .map(|args| args[0].as_str())
+                .collect::<Vec<_>>(),
+            vec!["print", "enable"]
+        );
+        task.enabled = false;
+        write_task(&added, &task).unwrap();
+        dispatch(&p, now, |_, _, _| {
+            panic!("Paused tasks must remain paused after adding a workspace")
+        })
+        .unwrap();
+    }
 
     #[test]
     fn migration_only_removes_owned_legacy_agents() {

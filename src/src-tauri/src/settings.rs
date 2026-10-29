@@ -678,6 +678,9 @@ pub(crate) fn save_settings(
     if workspace_changed {
         crate::crypto::lock_all(&unlocks)?;
     }
+    if workspace_changed || previous.workspace_roots != settings.workspace_roots {
+        crate::tasks::sync_scheduler(&app)?;
+    }
     Ok(view(&settings))
 }
 
