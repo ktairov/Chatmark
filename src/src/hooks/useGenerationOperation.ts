@@ -82,17 +82,18 @@ export function useGenerationOperation(
         notify();
         return;
       }
-      if (event.kind === "reasoning-reset") {
-        operation.reasoning = event.delta;
-        operation.characters = [...operation.text, ...event.delta].length;
-        operation.startedAt = null;
+      if (event.kind === "content-reset" || event.kind === "reasoning-reset") {
+        if (event.kind === "content-reset") operation.text = event.delta;
+        else operation.reasoning = event.delta;
+        operation.characters = [...operation.text].length + [...operation.reasoning].length;
+        if (operation.characters === 0) operation.startedAt = null;
+        else if (operation.startedAt === null) operation.startedAt = performance.now();
         notify();
         return;
       }
-      if (operation.startedAt === null) operation.startedAt = performance.now();
+      if (operation.startedAt === null && event.delta) operation.startedAt = performance.now();
       operation.characters += [...event.delta].length;
       if (event.kind === "reasoning") operation.reasoning += event.delta;
-      else if (event.kind === "content-reset") operation.text = event.delta;
       else operation.text += event.delta;
       notify();
     });

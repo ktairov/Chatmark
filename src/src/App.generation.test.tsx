@@ -1,13 +1,41 @@
 // @vitest-environment jsdom
 import { host, first, second, mount, clickConversation, unlockCurrentConversation, menuHarness, generationHarness, toolHarness } from "./test/appHarness";
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type ToolActivity } from "./api";
 import { deferred, settingsFixture } from "./test/fixtures";
 import type { Conversation } from "./model";
 
+afterEach(()=>vi.restoreAllMocks());
+
 
 describe("application generation", () => {
+  it("recounts visible Unicode characters after resets without restarting a retained stream's clock",async()=>{
+    let now=1000;
+    vi.spyOn(performance,"now").mockImplementation(()=>now);
+    const pending=deferred<Conversation>();
+    vi.mocked(api.generate).mockReturnValue(pending.promise);
+    await mount();
+    await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".send-actions-menu button")].find(button=>button.textContent?.includes("Continue reply"))!.click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+    for(const [time,kind,delta,tokens] of [
+      [1000,"content","12345678901234567890",5],
+      [2000,"content-reset","",null],
+      [3000,"content","Done",1],
+      [4000,"status","Generating response…",1],
+      [5000,"reasoning","💡💡💡💡",2],
+      [6000,"content-reset","OK",2],
+      [7000,"reasoning-reset","💡",1],
+    ] as const){
+      now=time;
+      await act(async()=>generationHarness.handler?.({conversation_id:"first",kind,delta}));
+      expect(host.querySelector(".generation-speed")?.getAttribute("title")??null).toBe(tokens===null?null:`${tokens} generated tokens`);
+    }
+    expect(host.querySelector(".generation-speed")?.textContent).toBe("0.3 tok/s");
+    await act(async()=>pending.resolve(first));
+  });
+
   it("waits for reported ChatGPT usage instead of estimating its live token rate", async () => {
     vi.mocked(api.settings).mockResolvedValue({...settingsFixture,providers:[{
       ...settingsFixture.providers[0],kind:"chatgpt",local:false,
