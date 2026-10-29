@@ -15,6 +15,7 @@ runtime-benchmarks = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 argon2 = "0.5"

@@ -28,6 +28,13 @@
   },
   "bundle": {
     "active": true,
+    "macOS": {
+      "signingIdentity": "-",
+      "hardenedRuntime": false,
+      "files": {
+        "Library/LaunchAgents/com.chatmark.scheduler.plist": "resources/com.chatmark.scheduler.plist"
+      }
+    },
     "resources": {
       "resources/python-wasi/": "python-wasi/"
     },

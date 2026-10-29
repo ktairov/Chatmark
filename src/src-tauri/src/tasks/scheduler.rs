@@ -1,5 +1,7 @@
 //! One launchd service dispatches independent workers across saved workspaces.
 use super::*;
+#[cfg(target_os = "macos")]
+mod native;
 
 pub(super) const LABEL: &str = "com.chatmark.scheduler";
 
@@ -79,18 +81,17 @@ pub(super) fn sync(p: &LaunchPaths) -> Result<(), String> {
         .open(folder.join("scheduler-registration.lock"))
         .map_err(|e| e.to_string())?;
     registration_lock.lock().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    if native::available(&p.exe) {
+        return native::sync(p, needed(p)?);
+    }
     reconcile(p, &path()?, &domain()?, launchctl)
 }
 
-fn reconcile(
-    p: &LaunchPaths,
-    file: &Path,
-    domain: &str,
-    mut invoke: impl FnMut(&[String]) -> Result<(), String>,
-) -> Result<(), String> {
+fn needed(p: &LaunchPaths) -> Result<bool, String> {
     let roots = settings::background_workspaces(&p.config)?;
     // Missing drives must not disable schedules that will resume on reconnection.
-    let needed = roots.iter().any(|root| {
+    Ok(roots.iter().any(|root| {
         !root.is_dir()
             || repository::definitions(root)
                 .map(|tasks| {
@@ -101,7 +102,16 @@ fn reconcile(
                     })
                 })
                 .unwrap_or(true)
-    });
+    }))
+}
+
+fn reconcile(
+    p: &LaunchPaths,
+    file: &Path,
+    domain: &str,
+    mut invoke: impl FnMut(&[String]) -> Result<(), String>,
+) -> Result<(), String> {
+    let needed = needed(p)?;
     let service = format!("{domain}/{LABEL}");
     let desired = needed.then(|| plist(p));
     #[cfg(target_os = "macos")]
@@ -129,6 +139,14 @@ fn reconcile(
     )?;
     registration::invalidate();
     Ok(())
+}
+
+pub(super) fn bundled_status() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    if std::env::current_exe().is_ok_and(|exe| native::available(&exe)) {
+        return Some(native::enabled());
+    }
+    None
 }
 
 #[cfg(target_os = "macos")]
