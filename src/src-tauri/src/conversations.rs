@@ -537,7 +537,7 @@ pub(crate) fn raw_for_id(
     raw_for_id_using(root, id, &PATHS, files)
 }
 
-fn cached_path_is_regular(root: &Path, path: &Path) -> Result<bool, String> {
+pub(crate) fn cached_path_is_regular(root: &Path, path: &Path) -> Result<bool, String> {
     let Ok(relative) = path.strip_prefix(root) else { return Ok(false); };
     let mut candidate = root.to_path_buf();
     let mut components = relative.components().peekable();

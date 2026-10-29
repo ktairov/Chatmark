@@ -229,9 +229,9 @@ pub(crate) fn stop_task_run(id:String,run_id:String,state:tauri::State<Workspace
 #[tauri::command]
 pub(crate) fn task_progress(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<Option<TaskProgress>,String> {
     let root=state.read_root()?;
-    read_task(&root,&id)?;
+    let task=read_task(&root,&id)?;
     if let Some(progress)=runtime::read_progress(&root,&id,&run_id)? {return Ok(Some(progress));}
-    Ok(run_history(&root,&id)?.into_iter().find(|run|run.id==run_id).and_then(|run|run.progress))
+    Ok(run_history_for_task(&root,&task)?.into_iter().find(|run|run.id==run_id).and_then(|run|run.progress))
 }
 #[tauri::command]
 pub(crate) fn mark_task_read(id:String,run_id:String,state:tauri::State<WorkspaceState>) -> Result<(),String> {
