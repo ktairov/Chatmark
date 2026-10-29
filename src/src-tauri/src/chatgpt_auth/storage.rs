@@ -5,6 +5,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::Path,
+    time::Duration,
 };
 use tauri::{AppHandle, Manager};
 use zeroize::Zeroizing;
@@ -202,20 +203,26 @@ fn lock_file(directory: &Path) -> Result<File, String> {
         .map_err(|_| "Cannot open ChatGPT authentication lock.".into())
 }
 
-pub(super) async fn lock(app: &AppHandle) -> Result<File, String> {
-    let directory = directory(app)?;
-    lock_at(&directory).await
+pub(super) async fn lock_at(directory: &Path) -> Result<File, String> {
+    lock_named(directory, "chatgpt-auth", Duration::from_secs(10)).await
 }
 
-pub(super) async fn lock_at(directory: &Path) -> Result<File, String> {
+pub(super) async fn provider_lock(directory: &Path, id: &str) -> Result<File, String> {
+    uuid::Uuid::parse_str(id).map_err(|_| "Invalid ChatGPT provider ID.")?;
+    lock_named(directory, &format!("chatgpt-auth/{id}"), Duration::from_secs(120)).await
+}
+
+async fn lock_named(directory: &Path, name: &str, timeout: Duration) -> Result<File, String> {
     protect_directory(directory)?;
-    let file = lock_file(&directory.join("chatgpt-auth"))?;
+    // Validate every parent before opening a provider-specific lock.
+    protect_directory(&directory.join("chatgpt-auth"))?;
+    let file = lock_file(&directory.join(name))?;
     let started = std::time::Instant::now();
     loop {
         if file.try_lock().is_ok() {
             return Ok(file);
         }
-        if started.elapsed() >= std::time::Duration::from_secs(10) {
+        if started.elapsed() >= timeout {
             return Err(
                 "Another ChatGPT account operation is in progress. Finish or cancel it first."
                     .into(),
@@ -233,6 +240,7 @@ mod tests {
     }
     fn registration() -> Registration {
         Registration {
+            generation: String::new(),
             identity: None,
             client_id: "oaiapp_file_test".into(),
             host_id: host(),

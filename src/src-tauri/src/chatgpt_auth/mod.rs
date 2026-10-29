@@ -42,6 +42,8 @@ impl Drop for Tokens {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Registration {
+    #[serde(default)]
+    generation: String,
     identity: Option<Identity>,
     client_id: String,
     host_id: String,
@@ -95,17 +97,45 @@ fn check_provider(app: &AppHandle, id: &str) -> Result<(), String> {
 }
 
 async fn load(directory: &Path, id: String) -> Result<Option<Registration>, String> {
+    let lock = storage::lock_at(directory).await?;
     let directory = directory.to_path_buf();
-    tokio::task::spawn_blocking(move || storage::load(&directory, &id))
+    tokio::task::spawn_blocking(move || { let _lock = lock; storage::load(&directory, &id) })
         .await
         .map_err(|_| "Cannot read ChatGPT session.".to_string())?
 }
 
 async fn save(directory: &Path, id: String, registration: Registration) -> Result<(), String> {
+    let lock = storage::lock_at(directory).await?;
     let directory = directory.to_path_buf();
-    tokio::task::spawn_blocking(move || storage::save(&directory, &id, &registration))
+    tokio::task::spawn_blocking(move || { let _lock = lock; storage::save(&directory, &id, &registration) })
         .await
         .map_err(|_| "Cannot save ChatGPT session.".to_string())?
+}
+
+async fn sign_in_snapshot(directory: &Path, id: &str) -> Result<(Option<Registration>, String), String> {
+    let lock = storage::lock_at(directory).await?;
+    let directory = directory.to_path_buf();
+    let id = id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let _lock = lock;
+        Ok((storage::load(&directory, &id)?, storage::host_id(&directory)?))
+    }).await.map_err(|_| "Cannot prepare ChatGPT sign-in.".to_string())?
+}
+
+async fn commit_sign_in(directory: &Path, id: &str, expected: Option<&str>, registration: Registration) -> Result<(), String> {
+    let _provider = storage::provider_lock(directory, id).await?;
+    let lock = storage::lock_at(directory).await?;
+    let directory = directory.to_path_buf();
+    let id = id.to_owned();
+    let expected = expected.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        let _lock = lock;
+        let current = storage::load(&directory, &id)?;
+        if current.as_ref().map(|account| account.generation.as_str()) != expected.as_deref() {
+            return Err("ChatGPT account changed during sign-in. Start sign-in again.".into());
+        }
+        storage::save(&directory, &id, &registration)
+    }).await.map_err(|_| "Cannot save ChatGPT sign-in.".to_string())?
 }
 
 fn client() -> Result<Client, String> {
@@ -349,7 +379,6 @@ pub(crate) async fn chatgpt_session(
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
     let directory = storage::directory(&app)?;
-    let _lock = storage::lock(&app).await?;
     Ok(view(load(&directory, provider_id).await?.as_ref()))
 }
 
@@ -387,16 +416,12 @@ pub(crate) async fn chatgpt_sign_in(
         state: &state,
         id: provider_id.clone(),
     };
-    let _lock = storage::lock(&app).await?;
     let directory = storage::directory(&app)?;
     if *stop.borrow() {
         return Err("ChatGPT sign-in was cancelled.".into());
     }
-    let previous = load(&directory, provider_id.clone()).await?;
-    let host_directory = directory.clone();
-    let host = tokio::task::spawn_blocking(move || storage::host_id(&host_directory))
-        .await
-        .map_err(|_| "Cannot prepare ChatGPT host identity.")??;
+    let (previous, host) = sign_in_snapshot(&directory, &provider_id).await?;
+    let mut expected_generation = previous.as_ref().map(|account| account.generation.clone());
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .map_err(|_| "Cannot open the ChatGPT loopback callback listener.")?;
@@ -445,18 +470,14 @@ pub(crate) async fn chatgpt_sign_in(
     if previous.is_none() {
         // Preserve the issued client after an exchange failure, without marking
         // an unverified identity as signed in or granting plan permission.
-        save(
-            &directory,
-            provider_id.clone(),
-            Registration {
-                identity: None,
-                client_id: client_id.clone(),
-                host_id: host.clone(),
-                tokens: None,
-            },
-        )
-        .await?;
+        let generation = uuid::Uuid::new_v4().to_string();
+        commit_sign_in(&directory, &provider_id, None, Registration {
+            generation: generation.clone(), identity: None, client_id: client_id.clone(),
+            host_id: host.clone(), tokens: None,
+        }).await?;
+        expected_generation = Some(generation);
     }
+
     let authenticate = async {
         let http = client()?;
         let response = http
@@ -487,6 +508,7 @@ pub(crate) async fn chatgpt_sign_in(
         )
         .await?;
         Ok::<_, String>(Registration {
+            generation: uuid::Uuid::new_v4().to_string(),
             identity: Some(identity),
             client_id,
             host_id: host,
@@ -502,7 +524,7 @@ pub(crate) async fn chatgpt_sign_in(
     }
     check_provider(&app, &provider_id)?;
     let result = view(Some(&registration));
-    save(&directory, provider_id, registration).await?;
+    commit_sign_in(&directory, &provider_id, expected_generation.as_deref(), registration).await?;
     Ok(result)
 }
 
@@ -527,8 +549,8 @@ pub(crate) async fn chatgpt_refresh(
     app: AppHandle,
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
-    let _lock = storage::lock(&app).await?;
     let directory = storage::directory(&app)?;
+    let _provider = storage::provider_lock(&directory, &provider_id).await?;
     let registration = load(&directory, provider_id.clone())
         .await?
         .ok_or("Sign in with ChatGPT first.")?;
@@ -576,7 +598,7 @@ async fn renew_registration_at(directory: &Path, provider_id: &str, mut registra
         let value=json(response).await.unwrap_or_default();
         let code=token_error_code(&value);
         if unusable_refresh(status,code) {
-            // The caller holds the cross-process lock. Retain registration and
+            // The caller holds this provider's refresh lock. Retain registration and
             // identity, but never reuse a token set confirmed to be unusable.
             registration.tokens=None;
             save(directory,provider_id.into(),registration.clone()).await?;
@@ -601,8 +623,8 @@ async fn renew_registration_at(directory: &Path, provider_id: &str, mut registra
     Ok(registration)
 }
 
-// Tokens never cross the IPC boundary. The lock covers loading and rotating
-// credentials so concurrent chat requests cannot reuse a consumed refresh token.
+// Tokens never cross the IPC boundary. Per-provider locks serialize refresh
+// rotation; the shared storage lock is held only for short file operations.
 pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
     uuid::Uuid::parse_str(provider_id).map_err(|_| "Invalid ChatGPT provider ID.")?;
     let directory = directory.to_path_buf();
@@ -614,14 +636,17 @@ pub(crate) async fn access_token(directory: &Path, provider_id: &str) -> Result<
 }
 
 async fn access_token_locked(directory: &Path, provider_id: &str) -> Result<zeroize::Zeroizing<String>, String> {
-    let _lock = storage::lock_at(directory).await?;
-    let folder=directory.to_path_buf();let id=provider_id.to_owned();
-    let registration = tokio::task::spawn_blocking(move || storage::load(&folder,&id)).await.map_err(|_|"Cannot read ChatGPT credentials.")??.ok_or("Open ChatGPT Plan account settings and sign in before running chats or tasks.")?;
+    access_token_at(directory, provider_id, TOKEN).await
+}
+
+async fn access_token_at(directory: &Path, provider_id: &str, endpoint: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    let _provider = storage::provider_lock(directory, provider_id).await?;
+    let registration = load(directory, provider_id.to_owned()).await?.ok_or("Open ChatGPT Plan account settings and sign in before running chats or tasks.")?;
     if registration.tokens.is_none() {return Err("ChatGPT session is disconnected. Reconnect with ChatGPT in provider settings.".into());}
     if !view(Some(&registration)).plan_enabled {
         return Err("ChatGPT plan permission was not granted. Reconnect and enable plan usage.".into());
     }
-    let registration = renew_registration(directory, provider_id, registration).await?;
+    let registration = renew_registration_at(directory, provider_id, registration, endpoint).await?;
     let tokens = registration.tokens.as_ref().ok_or("Reconnect this ChatGPT account.")?;
     if tokens.expires_at <= chrono::Utc::now().timestamp() {
         return Err("ChatGPT session has expired. Reconnect or wait until renewal is permitted.".into());
@@ -644,8 +669,8 @@ pub(crate) async fn chatgpt_sign_out(
     app: AppHandle,
 ) -> Result<SessionView, String> {
     check_provider(&app, &provider_id)?;
-    let _lock = storage::lock(&app).await?;
     let directory = storage::directory(&app)?;
+    let _provider = storage::provider_lock(&directory, &provider_id).await?;
     let Some(mut registration) = load(&directory, provider_id.clone()).await? else {
         return Ok(view(None));
     };
@@ -689,6 +714,7 @@ pub(crate) async fn chatgpt_sign_out(
         confirmed = revoke.unwrap_or(false);
     }
     registration.tokens = None;
+    registration.generation = uuid::Uuid::new_v4().to_string();
     let mut result = view(Some(&registration));
     if !confirmed {
         result.warning = Some("Signed out locally. Remote revocation was not confirmed; disconnect Chatmark in ChatGPT Settings if needed.".into());
@@ -705,6 +731,7 @@ mod tests {
     fn registration(scopes: &str) -> Registration {
         let value = json!({"access_token":"secret-access","refresh_token":"secret-refresh","id_token":"secret-id","token_type":"Bearer","expires_in":3600,"scope":scopes});
         Registration {
+            generation: String::new(),
             identity: Some(Identity {
                 issuer: ISSUER.into(),
                 subject: "subject".into(),
@@ -731,12 +758,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_browser_sign_in_does_not_block_tokens_or_restore_a_signed_out_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        save(directory.path(), id.clone(), registration(protocol::SCOPES)).await.unwrap();
+        save(directory.path(), other.clone(), registration(protocol::SCOPES)).await.unwrap();
+        let (previous, _) = sign_in_snapshot(directory.path(), &id).await.unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let attempt = Attempt::new(format!("http://{}/auth/callback", listener.local_addr().unwrap()), None);
+        let (cancel, mut stop) = watch::channel(false);
+        let waiting = tokio::spawn(async move { callback(listener, &attempt, &mut stop).await });
+        for provider in [&id, &other] {
+            let token = tokio::time::timeout(Duration::from_secs(2), access_token(directory.path(), provider)).await.unwrap().unwrap();
+            assert_eq!(token.as_str(), "secret-access");
+        }
+        assert!(!waiting.is_finished());
+        cancel.send(true).unwrap();
+        assert!(waiting.await.unwrap().unwrap_err().contains("cancelled"));
+        let mut signed_out = previous.clone().unwrap();
+        signed_out.generation = uuid::Uuid::new_v4().to_string();
+        signed_out.tokens = None;
+        save(directory.path(), id.clone(), signed_out).await.unwrap();
+        let result = commit_sign_in(directory.path(), &id, previous.as_ref().map(|account| account.generation.as_str()), registration(protocol::SCOPES)).await;
+        assert!(result.unwrap_err().contains("account changed"));
+        assert!(load(directory.path(), id).await.unwrap().unwrap().tokens.is_none());
+        assert!(load(directory.path(), other).await.unwrap().unwrap().tokens.is_some());
+    }
+
+    #[tokio::test]
+    async fn slow_refresh_leaves_other_accounts_available_and_rotates_once_for_concurrent_callers() {
+        use crate::test_support::{serve, Response};
+        let directory = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let other = uuid::Uuid::new_v4().to_string();
+        save(directory.path(), id.clone(), expiring_registration()).await.unwrap();
+        save(directory.path(), other.clone(), registration(protocol::SCOPES)).await.unwrap();
+        let (received, started) = tokio::sync::oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let mut received = Some(received);
+        let body = json!({"access_token":"renewed-access","refresh_token":"rotated-refresh","token_type":"Bearer","expires_in":3600}).to_string();
+        let (endpoint, server) = serve(vec![Response::new(200, "application/json", body)], move |_| {
+            received.take().unwrap().send(()).unwrap();
+            gate.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        let first = {
+            let folder = directory.path().to_path_buf(); let id = id.clone(); let endpoint = endpoint.clone();
+            tokio::spawn(async move { access_token_at(&folder, &id, &endpoint).await })
+        };
+        tokio::time::timeout(Duration::from_secs(2), started).await.unwrap().unwrap();
+        let second = {
+            let folder = directory.path().to_path_buf(); let id = id.clone();
+            tokio::spawn(async move { access_token_at(&folder, &id, &endpoint).await })
+        };
+        let token = tokio::time::timeout(Duration::from_secs(2), access_token(directory.path(), &other)).await.unwrap().unwrap();
+        assert_eq!(token.as_str(), "secret-access");
+        assert!(tokio::time::timeout(Duration::from_secs(2), load(directory.path(), id.clone())).await.unwrap().unwrap().is_some());
+        release.send(()).unwrap();
+        assert_eq!(first.await.unwrap().unwrap().as_str(), "renewed-access");
+        assert_eq!(second.await.unwrap().unwrap().as_str(), "renewed-access");
+        server.join().unwrap();
+        assert_eq!(load(directory.path(), id).await.unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(), Some("rotated-refresh"));
+    }
+
+    #[tokio::test]
     async fn terminal_refresh_errors_clear_only_tokens_and_preserve_account_registration() {
         for code in ["invalid_grant","invalid_refresh_token","token_expired","refresh_token_expired","refresh_token_invalidated","refresh_token_reused"] {
             for nested in [false,true] {
                 let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let other_id=uuid::Uuid::new_v4().to_string();
                 let before=expiring_registration();let other=registration(protocol::SCOPES);
-                let _lock=storage::lock_at(directory.path()).await.unwrap();
+                let _lock=storage::provider_lock(directory.path(), &id).await.unwrap();
                 storage::save(directory.path(),&id,&before).unwrap();storage::save(directory.path(),&other_id,&other).unwrap();
                 let body=if nested {json!({"error":{"code":code,"message":"private response details"}})}else{json!({"error":code,"error_description":"private response details"})};
                 let (endpoint,worker)=token_server(if nested{401}else{400},body.to_string());
@@ -755,7 +846,7 @@ mod tests {
     async fn transient_unknown_and_client_errors_never_erase_saved_tokens() {
         for (status,body) in [(503,json!({"error":"invalid_grant"}).to_string()),(400,json!({"error":"invalid_client"}).to_string()),(429,json!({"error":"invalid_refresh_token"}).to_string()),(401,json!({"error":"unknown_error"}).to_string()),(502,"<html>Unavailable</html>".into()),(400,json!({"error_description":"invalid_grant"}).to_string())] {
             let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let before=expiring_registration();
-            let _lock=storage::lock_at(directory.path()).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
+            let _lock=storage::provider_lock(directory.path(), &id).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
             let (endpoint,worker)=token_server(status,body);assert!(renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.is_err());worker.join().unwrap();
             assert_eq!(serde_json::to_value(storage::load(directory.path(),&id).unwrap()).unwrap(),serde_json::to_value(Some(&before)).unwrap());
         }
@@ -764,7 +855,7 @@ mod tests {
     #[tokio::test]
     async fn network_failure_preserves_credentials_and_success_rotates_them() {
         let directory=tempfile::tempdir().unwrap();let id=uuid::Uuid::new_v4().to_string();let before=expiring_registration();
-        let _lock=storage::lock_at(directory.path()).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
+        let _lock=storage::provider_lock(directory.path(), &id).await.unwrap();storage::save(directory.path(),&id,&before).unwrap();
         let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let endpoint=format!("http://{}",listener.local_addr().unwrap());drop(listener);
         assert!(renew_registration_at(directory.path(),&id,before.clone(),&endpoint).await.is_err());
         assert_eq!(storage::load(directory.path(),&id).unwrap().unwrap().tokens.as_ref().unwrap().refresh.as_deref(),Some("secret-refresh"));
