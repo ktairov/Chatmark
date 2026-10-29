@@ -19,30 +19,32 @@ export type MenuAction =
 
 export type NativeMenuState = { language?:string;items: Record<string, { enabled: boolean; text?: string }>; recent_workspaces: string[]; workspace_switch_enabled: boolean; keybindings?:Record<string,string>; shortcuts_suspended?:boolean };
 
-export function appMenuState({ settings, conversation, locked, task, busy, conversationRunning, workspaceRunning, sidebarOpen, contextOpen, systemOpen, tasksView }: {
+export function appMenuState({ settings, conversation, locked, task, busy, conversationRunning, workspaceRunning, sidebarOpen, contextOpen, systemOpen, tasksView, workspaceAvailable=true }: {
   settings: AppSettings | null; conversation: Conversation | null; locked: ConversationMeta | null;
   task: TaskView | undefined; busy: boolean; conversationRunning: boolean; workspaceRunning: boolean;
   sidebarOpen: boolean; contextOpen: boolean; systemOpen: boolean; tasksView: boolean;
+  workspaceAvailable?: boolean;
 }): NativeMenuState {
   const items: NativeMenuState["items"] = {};
   const language=resolveLanguage(settings?.language||"system");
   const item = (id: MenuAction, enabled: boolean, text?: string) => { items[id] = { enabled, ...(text ? { text:translate(text,language) } : {}) }; };
   const ready = !!settings && !busy;
-  const selected = tasksView ? null : conversation || locked;
-  const loaded = !tasksView && !!conversation;
+  const workspaceReady = ready && workspaceAvailable;
+  const selected = tasksView || !workspaceAvailable ? null : conversation || locked;
+  const loaded = workspaceAvailable && !tasksView && !!conversation;
   const editable = ready && loaded && !conversationRunning && !conversation?.archived;
   const mutable = ready && !!selected && !conversationRunning;
   const taskRunning = task?.last_run?.status === "running" || task?.last_run?.status === "queued";
-  const taskIdle = ready && !!task && !taskRunning;
-  item("chatmark.new-conversation", ready);
-  item("chatmark.new-folder", ready);
-  item("chatmark.import", ready && !workspaceRunning);
+  const taskIdle = workspaceReady && !!task && !taskRunning;
+  item("chatmark.new-conversation", workspaceReady);
+  item("chatmark.new-folder", workspaceReady);
+  item("chatmark.import", workspaceReady && !workspaceRunning);
   item("chatmark.export", ready && loaded && !conversation?.archived);
   item("chatmark.settings", ready);
   item("chatmark.workspace.open", ready && !workspaceRunning);
   item("chatmark.workspace.manage", ready && !workspaceRunning);
-  item("chatmark.workspace.reveal", ready);
-  item("chatmark.search", ready);
+  item("chatmark.workspace.reveal", workspaceReady);
+  item("chatmark.search", workspaceReady);
   item("chatmark.archive", mutable, selected?.archived ? "Restore Conversation" : "Archive Conversation");
   item("chatmark.conversation.rename", editable);
   item("chatmark.conversation.tags", editable);
@@ -57,13 +59,13 @@ export function appMenuState({ settings, conversation, locked, task, busy, conve
   item("chatmark.task.schedule", editable && !conversation?.encrypted && !!conversation?.default_provider && !!conversation?.default_model);
   item("chatmark.task.edit", taskIdle);
   item("chatmark.task.run", taskIdle);
-  item("chatmark.task.stop", ready && !!task && !!taskRunning);
+  item("chatmark.task.stop", workspaceReady && !!task && !!taskRunning);
   item("chatmark.task.toggle", taskIdle, task?.enabled === false ? "Resume Schedule" : "Pause Schedule");
   item("chatmark.task.remove", taskIdle);
   item("chatmark.toggle-sidebar", true, sidebarOpen ? "Hide Sidebar" : "Show Sidebar");
-  for (const id of ["chatmark.view.conversations", "chatmark.view.archive", "chatmark.view.tasks"] as const) item(id, ready);
-  item("chatmark.help.skills", ready && !workspaceRunning);
-  item("chatmark.help.instructions", ready && !workspaceRunning);
+  for (const id of ["chatmark.view.conversations", "chatmark.view.archive", "chatmark.view.tasks"] as const) item(id, workspaceReady);
+  item("chatmark.help.skills", workspaceReady && !workspaceRunning);
+  item("chatmark.help.instructions", workspaceReady && !workspaceRunning);
   item("chatmark.help.shortcuts", !busy);
   for (const id of ["chatmark.theme.day", "chatmark.theme.night", "chatmark.theme.settings", "chatmark.quit"] as const) item(id, true);
   return { language,items, keybindings:settings?.keybindings || {}, shortcuts_suspended:busy, recent_workspaces: (settings?.workspace_roots || []).filter(root => root !== settings?.workspace_root), workspace_switch_enabled: ready && !workspaceRunning };

@@ -103,6 +103,7 @@ export function useGenerationOperation(
   const selected = operations.current.get(selectedId);
   return {
     runningIds: new Set(operations.current.keys()), hasEncryptedOperation: [...operations.current.values()].some(operation=>operation.encrypted), operationFor,
+    snapshotOperations: () => [...operations.current.values()],
     streamText: selected?.text || "", streamReasoning: selected?.reasoning || "",
     streamCharacters: selected?.characters || 0, streamStartedAt: selected?.startedAt ?? null,
     generatingId: selected?.kind === "reply" ? selected.conversationId : "",

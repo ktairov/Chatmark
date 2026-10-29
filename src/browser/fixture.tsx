@@ -30,6 +30,9 @@ const task: ScheduledTask = {
   schedule: { frequency: "daily", time: "09:00", days: [] }, created_at: "", updated_at: "",
 };
 const view = new URLSearchParams(location.search).get("view");
+if(view === "workspace-missing") {
+  Object.assign(api, {workspaceStatus:async()=>false, settings:async()=>({...settingsFixture,workspace_root:"/Volumes/Disconnected Drive/Research/Chatmark"})});
+}
 if(view === "articles") {
   const source={...chat,messages:[{...chat.messages[0],id:"article-response",role:"assistant" as const,content:"The article is ready."}]};
   const article={...chat,id:"generated-article",title:"An article with detailed findings, examples and references",folder:"Articles/Research",article_source:{conversation_id:chat.id,message_id:"article-response"}};

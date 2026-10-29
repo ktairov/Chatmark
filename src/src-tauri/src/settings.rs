@@ -392,14 +392,22 @@ fn brave_key_hint(key: &str) -> Option<String> {
 pub(crate) fn initialize(app: &AppHandle) -> Result<PathBuf, String> {
     let settings = read(app)?;
     let root = PathBuf::from(&settings.workspace_root);
-    if settings_path(app)?.exists() {
-        existing_workspace(&settings.workspace_root)?;
-    } else {
-        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        ensure_layout(&root)?;
+    if !settings_path(app)?.exists() {
+        // A denied/default location must still leave the workspace picker usable.
+        let _ = prepare_startup_workspace(&root, true);
         write(app, &settings)?;
+    } else {
+        prepare_startup_workspace(&root, false)?;
     }
     Ok(root)
+}
+
+fn prepare_startup_workspace(root: &Path, first_run: bool) -> Result<(), String> {
+    if first_run {
+        fs::create_dir_all(root).map_err(|error| error.to_string())?;
+        ensure_layout(root)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn provider(app: &AppHandle, id: &str) -> Result<ProviderConnection, String> {
@@ -526,7 +534,7 @@ pub(crate) fn save_settings(
         .map_err(|_| "Settings lock is unavailable.")?;
     crate::keybindings::validate(&input.keybindings)?;
     let previous = read(&app)?;
-    let root = existing_workspace(&input.workspace_root)?;
+    let root = settings_workspace(&input.workspace_root, &previous.workspace_root)?;
     let providers: Vec<_> = input
         .providers
         .into_iter()
@@ -594,7 +602,7 @@ pub(crate) fn save_settings(
         workspace_roots: {
             let mut roots = input.workspace_roots;
             let active = root.to_string_lossy().into_owned();
-            if !roots.contains(&active) {
+            if !active.is_empty() && !roots.contains(&active) {
                 roots.push(active);
             }
             roots.sort();
@@ -726,23 +734,43 @@ pub(crate) fn forget_workspace(
     path: String,
     app: AppHandle,
     writes: State<SettingsWriteState>,
+    state: State<WorkspaceState>,
+    unlocks: State<UnlockedChats>,
 ) -> Result<SettingsView, String> {
     let _guard = writes
         .0
         .lock()
         .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
-    if path == settings.workspace_root {
+    let detached = forget_saved_workspace(&mut settings, &path)?;
+    crate::tasks::remove_workspace_schedules(Path::new(&path))?;
+    write(&app, &settings)?;
+    if detached {
+        state.set_root(PathBuf::new())?;
+        crate::crypto::lock_all(&unlocks)?;
+    }
+    Ok(view(&settings))
+}
+
+fn forget_saved_workspace(settings: &mut StoredSettings, path: &str) -> Result<bool, String> {
+    let active = path == settings.workspace_root;
+    if active && existing_workspace(path).is_ok() {
         return Err("Switch to another workspace before removing this one from the list.".into());
     }
-    settings.workspace_roots.retain(|root| root != &path);
-    write(&app, &settings)?;
-    Ok(view(&settings))
+    if !settings.workspace_roots.iter().any(|root| root == path) { return Err("Workspace is not in the saved list.".into()); }
+    settings.workspace_roots.retain(|root| root != path);
+    if active {settings.workspace_root.clear();}
+    Ok(active)
 }
 
 #[tauri::command]
 pub(crate) fn workspace_status(path: String) -> Result<bool, String> {
     Ok(existing_workspace(&path).is_ok())
+}
+
+fn settings_workspace(requested: &str, previous: &str) -> Result<PathBuf, String> {
+    if requested == previous { Ok(PathBuf::from(requested)) }
+    else { existing_workspace(requested) }
 }
 
 #[cfg(test)]
@@ -779,6 +807,38 @@ mod tests {
         assert_eq!(super::effective_compact_prompt("Keep my custom outline"), "Keep my custom outline");
     }
     use super::*;
+
+    #[test]
+    fn forgetting_the_last_unavailable_workspace_leaves_no_active_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing").to_string_lossy().into_owned();
+        let mut settings: StoredSettings = serde_json::from_value(serde_json::json!({"workspace_root":missing,"workspace_roots":[missing]})).unwrap();
+        assert!(forget_saved_workspace(&mut settings, &missing).unwrap());
+        assert!(settings.workspace_root.is_empty());
+        assert!(settings.workspace_roots.is_empty());
+        assert!(!Path::new(&missing).exists());
+        assert!(forget_saved_workspace(&mut settings, "/unlisted").is_err());
+        ensure_layout(directory.path()).unwrap();
+        settings.workspace_root = directory.path().to_string_lossy().into_owned();
+        settings.workspace_roots = vec![settings.workspace_root.clone()];
+        let healthy = settings.workspace_root.clone();
+        assert!(forget_saved_workspace(&mut settings, &healthy).is_err());
+        assert_eq!(settings.workspace_root, healthy);
+    }
+
+    #[test]
+    fn missing_saved_workspaces_do_not_prevent_startup_or_get_recreated() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("removed");
+        prepare_startup_workspace(&missing, false).unwrap();
+        assert!(!missing.exists());
+        assert!(!workspace_status(missing.to_string_lossy().into_owned()).unwrap());
+        assert_eq!(settings_workspace(missing.to_str().unwrap(), missing.to_str().unwrap()).unwrap(), missing);
+        assert!(settings_workspace(missing.to_str().unwrap(), "/other").is_err());
+        assert_eq!(settings_workspace("", "").unwrap(), PathBuf::new());
+        prepare_startup_workspace(&missing, true).unwrap();
+        assert!(workspace_status(missing.to_string_lossy().into_owned()).unwrap());
+    }
 
     #[test]
     fn opening_workspace_does_not_create_missing_directories() {

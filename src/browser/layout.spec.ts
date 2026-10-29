@@ -8,6 +8,17 @@ async function box(locator: Locator) {
 const center = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
 
+test("missing workspace recovery keeps navigation accessible and fits the window",async({page})=>{
+  await page.goto("/browser/fixture.html?view=workspace-missing");
+  const recovery=page.getByRole("region",{name:"Workspace unavailable"});
+  await expect(recovery.getByRole("heading",{name:"Workspace unavailable"})).toBeVisible();
+  await expect(recovery.getByRole("button",{name:"Retry",exact:true})).toBeVisible();
+  await expect(recovery.getByRole("button",{name:"Open Existing…",exact:true})).toBeVisible();
+  await expect(recovery.getByRole("button",{name:"Settings",exact:true})).toBeVisible();
+  expect(await recovery.evaluate(element=>element.scrollWidth>element.clientWidth)).toBe(false);
+  await page.screenshot({path:`/tmp/chatmark-workspace-recovery-${test.info().project.name}.png`});
+});
+
 test("language settings switch immediately and translated controls fit the panel",async({page})=>{
   await page.goto("/browser/fixture.html?view=keybindings");
   await page.getByRole("button",{name:"Language",exact:true}).click();

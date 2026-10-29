@@ -41,6 +41,7 @@ vi.mock("../api", () => ({
     folders: vi.fn(),
     createFolder: vi.fn(),
     load: vi.fn(),
+    lockAll: vi.fn(),
     search: vi.fn(),
     refreshOllamaModels: vi.fn(),
     providerModels: vi.fn(),

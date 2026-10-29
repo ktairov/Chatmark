@@ -16,7 +16,7 @@ pub(crate) struct TaskProgress {
 }
 struct Snapshot { value: TaskProgress, flushed: Instant }
 #[derive(Clone)]
-pub(super) struct ProgressRecorder { path: PathBuf, snapshot: Arc<Mutex<Snapshot>> }
+pub(super) struct ProgressRecorder { root: PathBuf, path: PathBuf, snapshot: Arc<Mutex<Snapshot>> }
 
 fn progress_path(root: &Path, id: &str, run_id: &str) -> Result<PathBuf, String> {
     if run_id.is_empty() || !run_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { return Err("Invalid run ID.".into()); }
@@ -83,7 +83,7 @@ impl ProgressRecorder {
         let path = progress_path(root,id,run_id)?;
         fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
         let now = chrono::Utc::now().to_rfc3339();
-        let recorder = Self {path,snapshot:Arc::new(Mutex::new(Snapshot {value:TaskProgress {run_id:run_id.into(),content:String::new(),reasoning:String::new(),tools:vec![],generation_status:String::new(),started_at:now.clone(),updated_at:now},flushed:Instant::now()}))};
+        let recorder = Self {root:root.into(),path,snapshot:Arc::new(Mutex::new(Snapshot {value:TaskProgress {run_id:run_id.into(),content:String::new(),reasoning:String::new(),tools:vec![],generation_status:String::new(),started_at:now.clone(),updated_at:now},flushed:Instant::now()}))};
         recorder.flush()?;
         Ok(recorder)
     }
@@ -110,19 +110,37 @@ impl ProgressRecorder {
         }
         state.value.updated_at = chrono::Utc::now().to_rfc3339();
         if first_text || event == "tool-activity" || status_event || state.flushed.elapsed() >= Duration::from_millis(250) {
-            if let Ok(json) = serde_json::to_string(&state.value) {let _ = atomic_write(&self.path,&json);}
+            if let Ok(json) = serde_json::to_string(&state.value) {let _ = self.write(&json);}
             state.flushed = Instant::now();
         }
     }
     pub(super) fn flush(&self) -> Result<(),String> {
         let state = self.snapshot.lock().map_err(|_|"Task progress lock is unavailable.")?;
-        atomic_write(&self.path,&serde_json::to_string(&state.value).map_err(|e|e.to_string())?)
+        self.write(&serde_json::to_string(&state.value).map_err(|e|e.to_string())?)
+    }
+    fn write(&self, value: &str) -> Result<(), String> {
+        if !self.root.is_dir() || !self.path.parent().is_some_and(Path::is_dir) {
+            return Err("Workspace or task progress folder is unavailable.".into());
+        }
+        atomic_write(&self.path, value)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_workspace_is_not_recreated_by_progress_events() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("workspace");
+        fs::create_dir(&root).unwrap();
+        let recorder = ProgressRecorder::new(&root, &uuid::Uuid::new_v4().to_string(), "run").unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        recorder.event("generation-chunk", serde_json::json!({"kind":"content","delta":"Partial response"}));
+        assert!(recorder.flush().unwrap_err().contains("unavailable"));
+        assert!(!root.exists());
+    }
+
     #[test]
     fn progress_preserves_partial_text_resets_and_tool_status_per_run() {
         let temp = tempfile::tempdir().unwrap();let id = uuid::Uuid::new_v4().to_string();

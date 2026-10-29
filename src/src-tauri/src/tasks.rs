@@ -92,6 +92,7 @@ pub(crate) struct TaskView {
 }
 
 fn task_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
+    if !root.is_dir() { return Err("Workspace folder is unavailable. No task was started.".into()); }
     uuid::Uuid::parse_str(id).map_err(|_| "Invalid task ID.")?;
     let dir = root.join(".chatmark/tasks").join(id);
     for ancestor in [
@@ -314,6 +315,29 @@ fn plist_path(root: &Path, id: &str) -> Result<PathBuf, String> {
         .ok_or("Home directory is unavailable.")?
         .join("Library/LaunchAgents")
         .join(format!("{}.plist", label(root, id))))
+}
+
+pub(crate) fn remove_workspace_schedules(root: &Path) -> Result<(), String> {
+    let folder = std::env::home_dir().ok_or("Home directory is unavailable.")?.join("Library/LaunchAgents");
+    if !folder.is_dir() { return Ok(()); }
+    for entry in fs::read_dir(folder).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue; };
+        let Some(id) = workspace_schedule_id(root, name) else { continue; };
+        if !entry.file_type().map_err(|error| error.to_string())?.is_file() { continue; }
+        let _ = launchctl(&["bootout".into(), format!("{}/{}", domain()?, label(root, &id))]);
+        fs::remove_file(entry.path()).map_err(|error| error.to_string())?;
+        registration::invalidate(root, &id);
+    }
+    Ok(())
+}
+
+fn workspace_schedule_id(root: &Path, name: &str) -> Option<String> {
+    let prefix = label(root, "");
+    let id = name.strip_prefix(&prefix)?.strip_suffix(".plist")?;
+    uuid::Uuid::parse_str(id).ok()?;
+    Some(id.into())
 }
 fn xml(value: &str) -> String {
     value
@@ -812,7 +836,7 @@ pub(crate) fn cli(args: &[String]) -> Result<(), String> {
             .ok_or("--workspace is required.")?,
     )
     .canonicalize()
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| "Workspace folder is unavailable. No provider request was sent.".to_string())?;
     let id = *options.get("--task").ok_or("--task is required.")?;
     let home = std::env::home_dir().ok_or("Home directory is unavailable.")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -858,6 +882,23 @@ pub(crate) fn cli(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_schedule_cleanup_only_matches_owned_agents_for_that_root() {
+        let root = Path::new("/workspace/removed");
+        let id = uuid::Uuid::new_v4().to_string();
+        assert_eq!(workspace_schedule_id(root, &format!("{}.plist", label(root, &id))), Some(id.clone()));
+        assert!(workspace_schedule_id(root, &format!("{}.plist", label(Path::new("/workspace/other"), &id))).is_none());
+        assert!(workspace_schedule_id(root, "com.other.application.plist").is_none());
+        assert!(workspace_schedule_id(root, &format!("{}invalid.plist", label(root, ""))).is_none());
+    }
+    #[test]
+    fn scheduled_cli_rejects_a_missing_workspace_without_recreating_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("missing");
+        let args = vec!["run-task".into(), "--workspace".into(), root.to_string_lossy().into_owned(), "--task".into(), uuid::Uuid::new_v4().to_string()];
+        assert!(cli(&args).unwrap_err().contains("No provider request was sent"));
+        assert!(!root.exists());
+    }
     #[test]
     fn task_views_reuse_the_definition_snapshot_for_history_and_unread_state() {
         let directory = tempfile::tempdir().unwrap();
