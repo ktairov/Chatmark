@@ -18,3 +18,13 @@ it("ignores deleted user messages and assistant skills when choosing the repeate
   chat.messages.push({...chat.messages[0],id:"previous-task-run",role:"assistant",task_id:"old-task",content:"Old report"});
   expect(scheduledTaskInstruction(chat," ",["next"])).toEqual({prompt:chat.messages[0].content,skill_ids:["next","research"],source_message_ids:[chat.messages[0].id,"assistant"]});
 });
+
+it("never selects local notes or disabled summaries as original task context",()=>{
+  const chat=conversationFixture("first");
+  chat.context.include_summaries=false;
+  chat.messages.push({...chat.messages[0],id:"note",role:"note",content:"Private note"});
+  chat.messages.push({...chat.messages[0],id:"summary",role:"summary",content:"Summary"});
+  expect(scheduledTaskInstruction(chat,"Find updates",[]).source_message_ids).toEqual([chat.messages[0].id]);
+  chat.context.include_summaries=true;
+  expect(scheduledTaskInstruction(chat,"Find updates",[]).source_message_ids).toEqual([chat.messages[0].id,"summary"]);
+});

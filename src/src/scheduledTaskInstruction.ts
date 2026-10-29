@@ -10,6 +10,6 @@ export function scheduledTaskInstruction(conversation:Conversation,draft:string,
   return {
     prompt:text||previous?.content||"",
     skill_ids:[...new Set([...(conversation.context.skill_ids||[]),...selectedSkills,...repeatedSkills])],
-    source_message_ids:visibleMessages(conversation).filter(message=>!message.task_id&&!message.run_id&&!message.id.startsWith("task-")).map(message=>message.id),
+    source_message_ids:visibleMessages(conversation).filter(message=>message.role!=="note"&&(conversation.context.include_summaries||message.role!=="summary")&&!message.task_id&&!message.run_id&&!message.id.startsWith("task-")).map(message=>message.id),
   };
 }

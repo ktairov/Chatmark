@@ -220,6 +220,15 @@ pub(crate) struct Conversation {
     pub task_runs: Vec<crate::tasks::StoredTaskRun>,
 }
 
+pub(crate) fn model_context_messages(conversation: &Conversation) -> impl Iterator<Item = &Message> {
+    conversation.messages.iter().filter(|message| {
+        message.state == MessageState::Active
+            && !conversation.context.excluded_message_ids.contains(&message.id)
+            && message.role != MessageRole::Note
+            && (conversation.context.include_summaries || message.role != MessageRole::Summary)
+    })
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct NewConversation {
     pub title: Option<String>,

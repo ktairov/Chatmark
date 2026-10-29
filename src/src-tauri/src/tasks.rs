@@ -489,10 +489,8 @@ fn capture_progress(root:&Path,task:&ScheduledTask,run:&mut TaskRun) -> Result<(
 
 fn original_message_ids(chat: &Conversation, task: &ScheduledTask) -> Vec<String> {
     let cutoff = chrono::DateTime::parse_from_rfc3339(&task.created_at).ok();
-    chat.messages.iter().filter(|message| {
-        message.state == MessageState::Active
-            && !chat.context.excluded_message_ids.contains(&message.id)
-            && message.task_id.is_none() && message.run_id.is_none()
+    crate::conversations::model_context_messages(chat).filter(|message| {
+        message.task_id.is_none() && message.run_id.is_none()
             && !message.id.starts_with("task-")
             && if let Some(ids) = &task.source_message_ids {ids.contains(&message.id)}
                 else {cutoff.as_ref().is_none_or(|cutoff| chrono::DateTime::parse_from_rfc3339(&message.created_at).is_ok_and(|date| date <= *cutoff))}
@@ -1162,6 +1160,31 @@ mod tests {
         assert!(context.messages[0].content.contains(&"X".repeat(32_000)));
         assert!(!context.messages[0].content.contains(&"X".repeat(32_001)));
         assert!(context.messages[0].content.contains("truncated"));
+    }
+
+    #[test]
+    fn task_source_context_obeys_model_visibility_even_for_previously_selected_ids() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_, mut task) = fixture(directory.path());
+        task.include_last_result = false;
+        let mut chat = load_from_root(directory.path(), &task.conversation_id).unwrap();
+        for (id, role, content) in [("source", "user", "Public topic"), ("note", "note", "Private note"), ("summary", "summary", "Hidden summary"), ("excluded", "assistant", "Excluded text")] {
+            chat.messages.push(serde_json::from_value(serde_json::json!({"id":id,"role":role,"content":content,"created_at":"2026-10-01T00:00:00Z"})).unwrap());
+        }
+        chat.context.include_summaries = false;
+        chat.context.excluded_message_ids = vec!["excluded".into()];
+        chat.messages.push(serde_json::from_value(serde_json::json!({"id":format!("task-{}-current-user",task.id),"role":"user","content":task.prompt,"created_at":"2026-10-29T00:00:00Z"})).unwrap());
+        for selected in [None, Some(vec!["source".into(),"note".into(),"summary".into(),"excluded".into()])] {
+            task.source_message_ids = selected;
+            let context = execution_context(directory.path(), &chat, &task, "current").unwrap().0;
+            let text = &context.messages[0].content;
+            assert!(text.contains("Public topic"));
+            for hidden in ["Private note", "Hidden summary", "Excluded text"] {assert!(!text.contains(hidden));}
+        }
+        chat.context.include_summaries = true;
+        let context = execution_context(directory.path(), &chat, &task, "current").unwrap().0;
+        assert!(context.messages[0].content.contains("Hidden summary"));
+        assert!(!context.messages[0].content.contains("Private note"));
     }
 
     #[test]

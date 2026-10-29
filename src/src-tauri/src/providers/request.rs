@@ -113,20 +113,7 @@ pub(super) fn chat_request(
     unlocks: &UnlockedChats,
 ) -> Result<ChatRequest, String> {
     let mut reference_chars_remaining = MAX_REFERENCE_CONTEXT_CHARS;
-    let messages = conversation
-        .messages
-        .iter()
-        .filter(|message| {
-            message.state == MessageState::Active
-                && !conversation
-                    .context
-                    .excluded_message_ids
-                    .contains(&message.id)
-                && message.role != MessageRole::Note
-        })
-        .filter(|message| {
-            conversation.context.include_summaries || message.role != MessageRole::Summary
-        })
+    let messages = crate::conversations::model_context_messages(conversation)
         .filter(|message| {
             message.role != MessageRole::Assistant
                 || text_tool_call(&message.content, true).is_none()
