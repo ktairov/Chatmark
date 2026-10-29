@@ -41,10 +41,11 @@ fn derive(password: &str, salt: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     Ok(key)
 }
 fn encrypt(key: &[u8], nonce: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
+    let nonce = checked_nonce(nonce)?;
     XChaCha20Poly1305::new_from_slice(key)
         .map_err(|_| "Invalid encryption key.".to_string())?
         .encrypt(
-            XNonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: plaintext,
                 aad,
@@ -53,16 +54,22 @@ fn encrypt(key: &[u8], nonce: &[u8], plaintext: &[u8], aad: &[u8]) -> Result<Vec
         .map_err(|_| "Could not encrypt conversation.".into())
 }
 fn decrypt(key: &[u8], nonce: &[u8], ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>, String> {
+    let nonce = checked_nonce(nonce)?;
     XChaCha20Poly1305::new_from_slice(key)
         .map_err(|_| "Invalid encryption key.".to_string())?
         .decrypt(
-            XNonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: ciphertext,
                 aad,
             },
         )
         .map_err(|_| "Incorrect password or damaged encrypted conversation.".into())
+}
+
+fn checked_nonce(value: &[u8]) -> Result<XNonce, String> {
+    let bytes: [u8; 24] = value.try_into().map_err(|_| "Invalid encryption nonce: expected 24 bytes.")?;
+    Ok(bytes.into())
 }
 fn key_aad(id: &str) -> Vec<u8> {
     format!("chatmark:key:{id}:v1").into_bytes()
@@ -392,6 +399,34 @@ mod tests {
     use crate::conversations::{
         split_frontmatter, ContextSettings, ConversationMeta, Message, MessageRole, MessageState,
     };
+    #[test]
+    fn malformed_nonce_lengths_return_errors_without_panicking() {
+        for length in [0, 1, 23, 25, 4096] {
+            let nonce = vec![0; length];
+            assert!(decrypt(&[1; 32], &nonce, &[0; 32], b"aad").unwrap_err().contains("expected 24 bytes"));
+            assert!(encrypt(&[1; 32], &nonce, b"content", b"aad").unwrap_err().contains("expected 24 bytes"));
+        }
+    }
+
+    #[test]
+    fn loading_a_damaged_body_nonce_returns_an_error_and_leaves_the_file_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        crate::conversations::ensure_layout(root.path()).unwrap();
+        let path = root.path().join("private.md");
+        let chat: Conversation = serde_json::from_value(serde_json::json!({"chatmark_version":1,"id":"damaged-chat","title":"Private","created_at":"2026-10-29T00:00:00Z","updated_at":"2026-10-29T00:00:00Z"})).unwrap();
+        let unlocks = UnlockedChats::default();
+        let encrypted = encrypt_new(&path, chat, "password", &unlocks).unwrap();
+        let original = std::fs::read_to_string(&path).unwrap();
+        let (_, body) = split_frontmatter(&original).unwrap();
+        let mut payload = parse_payload(body).unwrap();
+        payload.nonce = STANDARD.encode([0]);
+        let damaged = format!("{}{}", render_frontmatter(&encrypted.meta).unwrap(), payload_block(&payload).unwrap());
+        atomic_write(&path, &damaged).unwrap();
+        assert!(load_unlocked(root.path(), &encrypted.meta.id, &unlocks).unwrap_err().contains("expected 24 bytes"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+        atomic_write(&path, &original).unwrap();
+        assert!(load_unlocked(root.path(), &encrypted.meta.id, &unlocks).is_ok());
+    }
     #[test]
     fn wrong_password_cannot_unwrap() {
         let salt = [3u8; 16];
