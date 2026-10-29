@@ -155,16 +155,17 @@ export function createGenerationActions(context: GenerationContext) {
     operation.providerId = options.providerId;
     operation.model = options.model;
     try {
-      await api.save(conversation);
-      if (!operationIsCurrent(operation) || operation.stopRequested) return;
+      const configured = await api.save(conversation);
+      if (!operationIsCurrent(operation)) return;
+      if (view.isVisible(operation)) view.showConversation(withPreferredThinkingMode(configured));
+      if (operation.stopRequested) return;
       operation.backendStarted = true;
       const updated = await api.compact(conversation.id, ids, options.providerId, options.model);
       if (!operationIsCurrent(operation)) return;
       if (view.isVisible(operation)) view.resetCompact();
       await showResult(operation, updated);
-    } catch (error) {
-      if (operationIsCurrent(operation) && !operation.stopRequested) view.showError(errorMessage(error));
-    } finally { await finish(operation); }
+    } catch (error) { await replyFailed(operation, error); }
+    finally { await finish(operation); }
   }
 
   async function stop() {

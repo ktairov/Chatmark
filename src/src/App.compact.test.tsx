@@ -3,10 +3,52 @@ import { host, first, second, mount, clickConversation, unlockCurrentConversatio
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { deferred, settingsFixture } from "./test/fixtures";
+import { deferred, settingsFixture, versionedConversationStore } from "./test/fixtures";
 import type { Conversation } from "./model";
 
 describe("application compact", () => {
+  it("can retry Compact after a provider failure without a false revision conflict",async()=>{
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"answer",role:"assistant",content:"Answer"});
+    const stored=versionedConversationStore(source,second);
+    vi.mocked(api.load).mockImplementation(stored.load);
+    vi.mocked(api.save).mockImplementation(stored.save);
+    vi.mocked(api.compact).mockRejectedValueOnce(new Error("Provider unavailable")).mockImplementationOnce(()=>stored.load(source.id));
+    await mount();
+    const select=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>select[0].click());
+    await act(async()=>select[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
+    expect(api.compact).toHaveBeenCalledOnce();
+    const revision=(await stored.load(source.id)).updated_at;
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
+    expect(vi.mocked(api.save).mock.calls[1][0].updated_at).toBe(revision);
+    expect(api.compact).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("changed on disk");
+  });
+
+  it("retains the saved revision when stopped before Compact starts",async()=>{
+    const source=structuredClone(first);
+    source.messages.push({...source.messages[0],id:"answer",role:"assistant",content:"Answer"});
+    const stored=versionedConversationStore(source,second);
+    const pending=deferred<Conversation>();
+    vi.mocked(api.load).mockImplementation(stored.load);
+    vi.mocked(api.save).mockReturnValueOnce(pending.promise).mockImplementation(stored.save);
+    vi.mocked(api.compact).mockImplementation(()=>stored.load(source.id));
+    await mount();
+    const select=[...host.querySelectorAll<HTMLButtonElement>(".message-actions button")].filter(button=>button.textContent==="Compact");
+    await act(async()=>select[0].click());
+    await act(async()=>select[1].click());
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".composer button")].find(button=>button.textContent==="Stop")!.click());
+    await act(async()=>pending.resolve(await stored.save(source)));
+    expect(api.compact).not.toHaveBeenCalled();
+    const revision=(await stored.load(source.id)).updated_at;
+    await act(async()=>host.querySelector<HTMLButtonElement>(".composer-compact-submit")!.click());
+    expect(vi.mocked(api.save).mock.calls[1][0].updated_at).toBe(revision);
+    expect(api.compact).toHaveBeenCalledOnce();
+  });
+
   it("asks before compacting an encrypted chat with its actual remote provider", async () => {
     const secured=structuredClone(first);
     secured.encrypted=true;
