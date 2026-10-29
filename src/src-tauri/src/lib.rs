@@ -187,6 +187,12 @@ pub fn run() {
             app.manage(menu::MenuSyncState::default());
             let root = settings::initialize(app.handle()).map_err(std::io::Error::other)?;
             app.manage(WorkspaceState::new(root));
+            let scheduler_app = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Err(error) = tasks::sync_scheduler(&scheduler_app) {
+                    eprintln!("Scheduler registration: {error}");
+                }
+            });
             show(app.handle());
             Ok(())
         })

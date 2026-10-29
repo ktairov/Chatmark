@@ -13,10 +13,10 @@ const run={id:"run-one",started_at:"2026-10-10T09:00:00Z",finished_at:"2026-10-1
 let host:HTMLDivElement;let root:Root;
 beforeEach(()=>{vi.resetAllMocks();Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});host=document.createElement("div");document.body.append(host);root=createRoot(host);vi.mocked(api.taskRuns).mockResolvedValue([run]);vi.mocked(api.load).mockResolvedValue({...conversationFixture("first"),messages:[{...conversationFixture("first").messages[0],id:`task-${task.id}-${run.id}-assistant`,role:"assistant",content:"Only this task's result"}]});});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
-it("shows interval schedules with an explicitly estimated next run",async()=>{
+it("shows interval schedules with the next aligned run",async()=>{
   await act(async()=>root.render(<TaskDetails task={{...task,schedule:{...task.schedule,frequency:"interval",interval_minutes:1}}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
   expect(host.textContent).toContain("Every 1 minute");
-  expect(host.textContent).toContain("Next run (estimated)");
+  expect(host.textContent).toContain("Next run");
   expect(host.textContent).not.toContain("interval at");
 });
 it("shows recovery progress for the active scheduled run",async()=>{

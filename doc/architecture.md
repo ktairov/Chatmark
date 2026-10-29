@@ -31,7 +31,7 @@ Scheduled tasks обнаруживаются сканированием поля
 | [Composer.tsx](../src/src/Composer.tsx) | Поле ввода, вложения, выбор модели/Thinking, кнопки отправки и Compact |
 | [api.ts](../src/src/api.ts) | Типизированные обёртки Tauri invoke/listen и системных диалогов |
 | [ScheduledTasks.tsx](../src/src/ScheduledTasks.tsx) | Плоский список Tasks, действия задачи и диалог календарного расписания |
-| [tasks.rs](../src/src-tauri/src/tasks.rs) | Координация задач, календарь launchd, headless runner и CLI; определения/история — в Markdown, runtime — в .chatmark/tasks/ |
+| [tasks.rs](../src/src-tauri/src/tasks.rs) | Координация задач, headless runner и CLI; общий минутный launchd dispatcher — в tasks/scheduler.rs; определения/история — в Markdown, runtime — в .chatmark/tasks/ |
 | [execution.rs](../src/src-tauri/src/execution.rs) | Общий контекст streaming/tools для Tauri и фонового процесса без окна |
 | [model.ts](../src/src/model.ts) | TypeScript-модель, дерево веток, видимые сообщения, редактирование и оценки контекста |
 | [MarkdownContent.tsx](../src/src/MarkdownContent.tsx) | Общий Markdown-рендерер с GFM, remark-math и KaTeX; безопасный перенос `<br>` в ячейках таблиц |

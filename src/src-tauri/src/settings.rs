@@ -443,6 +443,16 @@ pub(crate) fn brave_search_key(app: &AppHandle) -> Result<String, String> {
     Ok(read(app)?.brave_search_key)
 }
 
+pub(crate) fn background_workspaces(path: &Path) -> Result<Vec<PathBuf>, String> {
+    let settings: StoredSettings = serde_json::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut roots = settings.workspace_roots;
+    roots.push(settings.workspace_root);
+    roots.retain(|root| !root.trim().is_empty());
+    roots.sort();
+    roots.dedup();
+    Ok(roots.into_iter().map(PathBuf::from).collect())
+}
+
 pub(crate) fn background_connection(path: &Path, id: &str) -> Result<(ProviderConnection, String), String> {
     let contents = fs::read_to_string(path).map_err(|error| format!("Cannot read application settings: {error}"))?;
     let settings: StoredSettings = serde_json::from_str(&contents).map_err(|_| "Application settings are invalid.".to_string())?;
@@ -695,6 +705,7 @@ pub(crate) fn switch_workspace(
     write(&app, &settings)?;
     state.set_root(root)?;
     crate::crypto::lock_all(&unlocks)?;
+    crate::tasks::sync_scheduler(&app)?;
     Ok(view(&settings))
 }
 
@@ -743,12 +754,12 @@ pub(crate) fn forget_workspace(
         .map_err(|_| "Settings lock is unavailable.")?;
     let mut settings = read(&app)?;
     let detached = forget_saved_workspace(&mut settings, &path)?;
-    crate::tasks::remove_workspace_schedules(Path::new(&path))?;
     write(&app, &settings)?;
     if detached {
         state.set_root(PathBuf::new())?;
         crate::crypto::lock_all(&unlocks)?;
     }
+    crate::tasks::sync_scheduler(&app)?;
     Ok(view(&settings))
 }
 
