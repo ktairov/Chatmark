@@ -2,7 +2,7 @@ use super::{
     checkpoint::StreamDraft,
     retry,
     stream::{CompletionResult, StreamEnvironment},
-    tool_markup::leaked_tool_markup,
+    tool_markup::{leaked_tool_markup, finish_after_markup, MarkupRecovery, RecoveryAction},
 };
 use crate::{chatgpt_inference, conversations::Conversation, settings::ProviderConnection};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -233,7 +233,8 @@ pub(super) async fn stream_completion(
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut attempts = 0;
-    let mut markup_retry = false;
+    let mut markup_recovery = MarkupRecovery::default();
+    let mut finalization_backup = None;
     let mut failure = None;
     let mut input_tokens = None;
     let mut usage = GenerationUsage::default();
@@ -294,14 +295,27 @@ pub(super) async fn stream_completion(
                 failure = Some(error.message.clone());
                 break;
             }
-            if markup_retry {
-                failure = Some("ChatGPT returned tool protocol markup after one correction. The partial answer was saved.".into());
-                break;
+            match markup_recovery.next(budget.rounds, final_answer_only) {
+                RecoveryAction::Correct(_) => {},
+                RecoveryAction::Finish => {
+                    finish_after_markup(&mut request);
+                    final_answer_only = true;
+                    recovered = true;
+                    finalization_backup = Some(content.clone());
+                    content.clear();
+                    if let Some(draft) = draft.as_mut() { draft.update(&content, &reasoning, true)?; }
+                    execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"content-reset","delta":""}));
+                    execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":"Finishing answer from collected results"}));
+                    continue;
+                }
+                RecoveryAction::Fail => {
+                    failure = Some("ChatGPT returned tool protocol markup after formatting recovery. The partial answer was saved.".into());
+                    break;
+                }
             }
-            markup_retry = true;
             recovered = true;
             let system = request.system.take().unwrap_or_default();
-            request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. This is the only format-correction retry: use a real offered function call if available, otherwise return a normal final answer or explain what is missing. Earlier completed tool results remain valid: never repeat a successful write or article creation. Never print raw tool protocol or just promise to fetch information."));
+            request.system = Some(format!("{system}\nYour previous response contained tool protocol instead of an answer. This is the only format-correction retry before another completed tool round: use a real offered function call if available, otherwise return a normal final answer or explain what is missing. Earlier completed tool results remain valid: never repeat a successful write or article creation. Never print raw tool protocol or just promise to fetch information."));
             content.truncate(round_start);
             if let Some(draft) = draft.as_mut() {
                 draft.update(&content, &reasoning, true)?;
@@ -450,7 +464,7 @@ pub(super) async fn stream_completion(
             failure = Some("ChatGPT completed without a final text answer.".into());
             break;
         }
-        if markup_retry && super::tool_session::unfinished_tool_plan(&content[round_start..]) {
+        if markup_recovery.attempted() && super::tool_session::unfinished_tool_plan(&content[round_start..]) {
             failure =
                 Some("ChatGPT did not provide a final answer after the format correction.".into());
         }
@@ -465,6 +479,12 @@ pub(super) async fn stream_completion(
         failure = Some("ChatGPT exceeded the tool continuation limit.".into());
     }
     let interrupted = *stop.borrow() || failure.is_some();
+    if interrupted && content.trim().is_empty() {
+        if let Some(partial) = finalization_backup {
+            content = partial;
+            execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"content-reset","delta":content}));
+        }
+    }
     if content.trim().is_empty() {
         return Err(failure.unwrap_or_else(|| {
             if *stop.borrow() {
@@ -913,6 +933,34 @@ mod tests {
                 .count(),
             1
         );
+    }
+    #[tokio::test]
+    async fn repeated_markup_finishes_from_existing_results_without_reexecuting_tools() {
+        let (result, requests, activities) = run_mock(vec![
+            response("", vec![call("clock", "get_current_datetime", json!({}))]),
+            response("Let me read the sources. <|DSML|tool_calls>", vec![]),
+            response("<|DSML|tool_calls>", vec![]),
+            response("Here is the report from the checked results; the remaining source is unverified.", vec![]),
+        ], true).await;
+        let result = result.unwrap();
+        assert!(result.failure.is_none()); assert!(!result.interrupted);
+        assert!(result.content.starts_with("Here is the report")); assert!(!result.content.contains("DSML"));
+        assert_eq!(requests.len(), 4); assert!(requests[3].get("tools").is_none());
+        assert_eq!(requests[3]["input"].as_array().unwrap().iter().filter(|item| item["type"] == "function_call_output").count(), 1);
+        assert_eq!(activities.iter().filter(|activity| activity["status"] == "completed").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_final_format_recovery_stays_failed() {
+        for final_output in [response("Still reading. <|DSML|tool_calls>", vec![]), response("Let me read the next source.", vec![])] {
+            let (result, requests, activities) = run_mock(vec![
+                response("", vec![call("clock", "get_current_datetime", json!({}))]),
+                response("<|DSML|tool_calls>", vec![]), response("<|DSML|tool_calls>", vec![]), final_output,
+            ], true).await;
+            assert!(result.is_err() || result.as_ref().is_ok_and(|result| result.interrupted && result.failure.is_some()));
+            assert_eq!(requests.len(), 4);
+            assert_eq!(activities.iter().filter(|activity| activity["status"] == "completed").count(), 1);
+        }
     }
     #[test]
     fn request_uses_full_history_developer_roles_and_only_supported_parameters() {

@@ -24,6 +24,53 @@ async fn run(connection: &ProviderConnection, execution: &ExecutionContext, stop
 const LEAKED_DSML: &str = "Let me read the sources.\n<|DSML|tool_calls><|DSML|invoke name=\"read_web_page\"><|DSML|parameter name=\"url\">https://example.com/news</|DSML|parameter></|DSML|invoke></|DSML|tool_calls>";
 
 #[tokio::test]
+async fn recovers_repeated_format_errors_after_tool_progress_and_finishes_from_existing_results() {
+    let clock = |id: &str| json!({"tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":"get_current_datetime","arguments":"{}"}}]});
+    let (connection, requests, worker) = server(vec![
+        (200, sse(clock("first"), true)),
+        (200, sse(json!({"content":LEAKED_DSML}), true)),
+        (200, sse(clock("second"), true)),
+        (200, sse(json!({"content":LEAKED_DSML}), true)),
+        (200, sse(json!({"content":LEAKED_DSML}), true)),
+        (200, sse(json!({"content":"The collected results support this report. The remaining source could not be verified."}), true)),
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let activities = Arc::new(Mutex::new(vec![])); let recorded = activities.clone();
+    let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |event, payload| {
+        if event == "tool-activity" { recorded.lock().unwrap().push(payload); }
+    });
+    let (_sender, stop) = watch::channel(false);
+    let access = ToolAccess {root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false};
+    let result = run(&connection, &execution, stop, Some(access)).await.unwrap(); worker.join().unwrap();
+    assert!(result.failure.is_none()); assert!(!result.interrupted);
+    assert!(result.content.starts_with("The collected results"));
+    assert!(!result.content.contains("Let me")); assert!(!result.content.contains("DSML"));
+    assert_eq!(activities.lock().unwrap().iter().filter(|activity| activity["status"] == "completed").count(), 2);
+    let requests = requests.lock().unwrap(); assert_eq!(requests.len(), 6);
+    assert!(requests[5].get("tools").is_none());
+    assert_eq!(requests[5]["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "tool").count(), 2);
+    assert!(requests[5]["messages"].to_string().contains("never invent missing facts"));
+}
+
+#[tokio::test]
+async fn final_format_recovery_is_bounded_and_never_executes_another_tool_or_accepts_a_promise() {
+    let clock = json!({"tool_calls":[{"index":0,"id":"first","type":"function","function":{"name":"get_current_datetime","arguments":"{}"}}]});
+    let write = json!({"tool_calls":[{"index":0,"id":"forbidden","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"outputs/unexpected.txt\",\"content\":\"Must not be saved\"}"}}]});
+    for final_delta in [json!({"content":LEAKED_DSML}), json!({"content":"Let me read the sources."}), json!({"content":""}), write] {
+        let (connection, requests, worker) = server(vec![(200,sse(clock.clone(),true)),(200,sse(json!({"content":LEAKED_DSML}),true)),(200,sse(json!({"content":LEAKED_DSML}),true)),(200,sse(final_delta,true))]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+        let (_sender, stop) = watch::channel(false);
+        let access = ToolAccess {root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false};
+        let result = run(&connection, &execution, stop, Some(access)).await; worker.join().unwrap();
+        assert!(result.is_err() || result.as_ref().is_ok_and(|result| result.interrupted && result.failure.is_some()));
+        if let Ok(result) = result { assert!(!result.content.trim().is_empty(), "Failed finalization must preserve earlier partial prose"); }
+        assert!(!directory.path().join(".chatmark/outputs/unexpected.txt").exists());
+        assert_eq!(requests.lock().unwrap().len(), 4);
+    }
+}
+
+#[tokio::test]
 async fn corrects_stray_closing_tag_after_article_creation_without_creating_a_duplicate() {
     let args=json!({"title":"Article","content":"# Article\n\nFull findings."});
     let call=json!({"tool_calls":[{"index":0,"id":"article","type":"function","function":{"name":"create_article","arguments":args.to_string()}}]});
@@ -138,7 +185,7 @@ async fn stop_prevents_the_format_correction_request() {
     let (connection, requests, worker) = server(vec![(200, sse(json!({"content":LEAKED_DSML}), true))]);
     let directory = tempfile::tempdir().unwrap();let (sender, stop) = watch::channel(false);
     let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |_, event| {
-        if event["kind"] == "status" && event["delta"] == "Correcting tool-call format · 1/1" {let _ = sender.send(true);}
+        if event["kind"] == "status" && event["delta"] == "Correcting tool-call format · 1/2" {let _ = sender.send(true);}
     });
     let result = run(&connection, &execution, stop, None).await.unwrap();worker.join().unwrap();
     assert!(result.interrupted);assert!(result.failure.is_none());

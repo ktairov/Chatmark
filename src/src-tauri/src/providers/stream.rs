@@ -1,6 +1,6 @@
 use super::checkpoint::StreamDraft;
 use super::retry;
-use super::tool_markup::leaked_tool_markup;
+use super::tool_markup::{leaked_tool_markup, finish_after_markup, MarkupRecovery, RecoveryAction};
 use super::request::prepare_tool_request;
 use super::tool_session::{
     execute_tool_round, finish_from_tool_results, malformed_provider_tool_call,
@@ -112,7 +112,8 @@ pub(super) async fn stream_completion(
     let mut final_answer_only = false;
     let mut recovery_attempts = 0;
     let mut recovered = false;
-    let mut markup_retry_used = false;
+    let mut markup_recovery = MarkupRecovery::default();
+    let mut finalization_backup = None;
     // Allow single-call rounds, a plan retry for each, recovery, and the final answer.
     for _ in 0..((MAX_TOOL_CALLS * 2 + 4) * (retry::MAX_RETRIES + 1)) {
         if *stop.borrow() { break; }
@@ -324,11 +325,28 @@ pub(super) async fn stream_completion(
                 conversation_id: event_id.into(), kind: "content-reset".into(), delta: content.clone(),
             });
             if *stop.borrow() || stream_failure.is_some() { break; }
-            if markup_retry_used {
-                stream_failure = Some("The model returned tool-call markup instead of a valid tool call or final answer after one correction. The partial response was saved; the requested tool calls were not executed.".into());
-                break;
-            }
-            markup_retry_used = true;
+            let attempt = match markup_recovery.next(tool_budget.rounds, final_answer_only) {
+                RecoveryAction::Correct(attempt) => attempt,
+                RecoveryAction::Finish => {
+                    finish_after_markup(&mut request);
+                    final_answer_only = true;
+                    recovered = true;
+                    finalization_backup = Some(content.clone());
+                    content.clear();
+                    if let Some(value) = draft.as_mut() { value.update(&content, &reasoning, true)?; }
+                    execution.emit("generation-chunk", GenerationChunk { conversation_id:event_id.into(), kind:"content-reset".into(), delta:String::new() });
+                    execution.emit("generation-chunk", GenerationChunk { conversation_id:event_id.into(), kind:"status".into(), delta:"Finishing answer from collected results".into() });
+                    continue;
+                }
+                RecoveryAction::Fail => {
+                    stream_failure = Some(if tool_budget.rounds > 0 {
+                        "The model still returned tool-call markup instead of a final answer after formatting recovery. Earlier tool results and the partial response were saved; leaked tool calls were not executed."
+                    } else {
+                        "The model returned tool-call markup instead of a valid tool call or final answer after one correction. The partial response was saved; the requested tool calls were not executed."
+                    }.into());
+                    break;
+                }
+            };
             recovered = true;
             let action = if tool_access.is_some() && !final_answer_only {
                 "Use the native structured tool-calling API with one of the offered tools if more evidence is needed. Otherwise provide the final answer from the results already available."
@@ -336,9 +354,9 @@ pub(super) async fn stream_completion(
                 "Tools are unavailable for the rest of this response. Provide the final answer using only the results already available, and state any limitations."
             };
             let existing_system = request.system.take().unwrap_or_default();
-            request.system = Some(format!("{existing_system}\n\nYour previous output contained leaked tool protocol markup, not executable tool calls. Those markup calls were NOT executed. Earlier completed tool results remain valid: never repeat a successful write or article creation. Do not output DSML, XML tool-call tags, or another promise to use tools. {action} Do not repeat the partial prose already shown. This is the only format-correction retry."));
+            request.system = Some(format!("{existing_system}\n\nYour previous output contained leaked tool protocol markup, not executable tool calls. Those markup calls were NOT executed. Earlier completed tool results remain valid: never repeat a successful write or article creation. Do not output DSML, XML tool-call tags, or another promise to use tools. {action} Do not repeat the partial prose already shown. This is the only format-correction retry before another completed tool round."));
             execution.emit("generation-chunk", GenerationChunk {
-                conversation_id: event_id.into(), kind: "status".into(), delta: "Correcting tool-call format · 1/1".into(),
+                conversation_id: event_id.into(), kind: "status".into(), delta: format!("Correcting tool-call format · {attempt}/2"),
             });
             continue;
         }
@@ -367,13 +385,14 @@ pub(super) async fn stream_completion(
         }
         recovery_attempts = 0;
         if final_answer_only && !calls.is_empty() {
-            return Err(
+            stream_failure = Some(
                 "The model tried to call another tool after tool use was disabled for recovery."
                     .into(),
             );
+            break;
         }
         if calls.is_empty() {
-            if markup_retry_used && (content[round_content_start..].trim().is_empty()
+            if markup_recovery.attempted() && (content[round_content_start..].trim().is_empty()
                 || unfinished_tool_plan(&content[round_content_start..])) {
                 stream_failure = Some("The model did not return a valid tool call or final answer after the format correction. The partial response was saved.".into());
                 break;
@@ -464,6 +483,12 @@ pub(super) async fn stream_completion(
     execution.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "status".into(), delta: String::new() });
     if *stop.borrow() { stream_failure = None; }
     let interrupted = *stop.borrow() || stream_failure.is_some();
+    if interrupted && content.trim().is_empty() {
+        if let Some(partial) = finalization_backup {
+            content = partial;
+            execution.emit("generation-chunk", GenerationChunk {conversation_id:event_id.into(),kind:"content-reset".into(),delta:content.clone()});
+        }
+    }
     if content.trim().is_empty() {
         return Err(if let Some(error) = stream_failure {
             error

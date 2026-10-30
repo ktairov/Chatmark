@@ -1,6 +1,42 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
+pub(super) enum RecoveryAction {
+    Correct(usize),
+    Finish,
+    Fail,
+}
+
+#[derive(Default)]
+pub(super) struct MarkupRecovery {
+    corrections: usize,
+    last_round: Option<usize>,
+    finishing: bool,
+}
+
+impl MarkupRecovery {
+    pub(super) fn attempted(&self) -> bool { self.corrections > 0 || self.finishing }
+
+    pub(super) fn next(&mut self, rounds: usize, final_only: bool) -> RecoveryAction {
+        if self.finishing { return RecoveryAction::Fail; }
+        // An executed tool round permits a fresh correction, up to two per run.
+        if !final_only && self.last_round != Some(rounds) && self.corrections < 2 {
+            self.last_round = Some(rounds);
+            self.corrections += 1;
+            return RecoveryAction::Correct(self.corrections);
+        }
+        if rounds > 0 {
+            self.finishing = true;
+            RecoveryAction::Finish
+        } else { RecoveryAction::Fail }
+    }
+}
+
+pub(super) fn finish_after_markup(request: &mut genai::chat::ChatRequest) {
+    super::tool_session::finish_from_tool_results(request);
+    request.system.get_or_insert_with(String::new).push_str("\nFormatting recovery: discard unfinished narration and write one complete, self-contained final answer to the original task from the tool results already collected. Those results remain valid. Tool protocol printed as text was NOT executed. Do not promise more searches, repeat tool calls, print protocol markup, or mention this recovery instruction. Explicitly state what could not be verified; never invent missing facts.");
+}
+
 /// Locate leaked tool protocol in visible text, excluding Markdown code samples.
 /// This is detection only: never execute tool arguments parsed from this markup.
 pub(super) fn leaked_tool_markup(text: &str) -> Option<usize> {

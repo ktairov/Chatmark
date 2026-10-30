@@ -13,7 +13,8 @@ const testToolBudget = process.argv.includes("--tool-budget");
 const testMonitor = process.argv.includes("--monitor");
 const testStop = process.argv.includes("--stop");
 const testMarkupFailure = process.argv.includes("--tool-markup-failure");
-const testMarkup = testMarkupFailure || process.argv.includes("--tool-markup");
+const testMarkupFinalize = process.argv.includes("--tool-markup-finalize");
+const testMarkup = testMarkupFailure || testMarkupFinalize || process.argv.includes("--tool-markup");
 const binary = path.resolve(process.argv.slice(2).find(value=>!value.startsWith("--")) || "src-tauri/target/release/bundle/macos/Chatmark.app/Contents/MacOS/chatmark");
 const prompt = testToolBudget ? "Create 30 numbered text files in outputs and summarize the completed files." : "Say hello";
 const directory = await mkdtemp(path.join(tmpdir(), "chatmark-task-smoke-"));
@@ -30,9 +31,20 @@ const server = createServer(async (request, response) => {
   assert(system.includes("UTC offset:"));
   requests++;
   if(testMarkup){
-    assert(requests<=2,"Tool markup must allow only one corrective request");
-    if(requests===2)assert(system.includes("only format-correction retry"));
-    if(requests===1||testMarkupFailure){
+    assert(requests<=(testMarkupFinalize?4:2),"Tool format recovery must stay bounded");
+    if(testMarkupFinalize&&requests===1){
+      const tool_calls=[{index:0,id:"clock",type:"function",function:{name:"get_current_datetime",arguments:"{}"}}];
+      response.writeHead(200,{"Content-Type":"text/event-stream"});
+      response.end(`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{tool_calls},finish_reason:null}]})}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+    if(requests===(testMarkupFinalize?3:2))assert(system.includes("only format-correction retry"));
+    if(testMarkupFinalize&&requests===4){
+      assert(!payload.tools?.length);
+      assert.equal(payload.messages.filter(message=>message.role==="tool").length,1);
+      assert(system.includes("never invent missing facts"));
+    }
+    if(testMarkupFinalize?(requests===2||requests===3):(requests===1||testMarkupFailure)){
       const content="Hello from the bundled CLI.\n<|DSML|tool_calls><|DSML|invoke name=\"read_web_page\"><|DSML|parameter name=\"url\">https://example.com/news</|DSML|parameter></|DSML|invoke></|DSML|tool_calls>";
       response.writeHead(200,{"Content-Type":"text/event-stream"});
       response.end(`data: ${JSON.stringify({id:"test",object:"chat.completion.chunk",created:0,model:"mock-model",choices:[{index:0,delta:{content},finish_reason:null}]})}\n\ndata: [DONE]\n\n`);
@@ -80,7 +92,9 @@ try {
   const taskDirectory = path.join(root, ".chatmark/tasks", id);
   for (const folder of [taskDirectory,path.join(root,".chatmark/assets"),path.join(root,".chatmark/archive")]) await mkdir(folder,{recursive:true});
   const timestamp = new Date().toISOString();
-  const definition={id,name:"CLI example",conversation_id:conversation,prompt,provider_id:"mock",model:"mock-model",thinking_mode:"auto",skill_ids:[],files_enabled:testToolBudget,web_enabled:false,result_mode:testMonitor?"monitor":"report",enabled:true,schedule:{frequency:"daily",time:"09:00",days:[]},created_at:timestamp,updated_at:timestamp};
+  // This fixture represents an existing schedule, eligible for its latest slot.
+  const scheduledSince = new Date(Date.now()-7*86400000).toISOString();
+  const definition={id,name:"CLI example",conversation_id:conversation,prompt,provider_id:"mock",model:"mock-model",thinking_mode:"auto",skill_ids:[],files_enabled:testToolBudget||testMarkupFinalize,web_enabled:false,result_mode:testMonitor?"monitor":"report",enabled:true,schedule:{frequency:"daily",time:"09:00",days:[]},created_at:scheduledSince,updated_at:timestamp};
   await writeFile(path.join(root,"example.md"),`---\nchatmark_version: 1\nid: ${conversation}\ntitle: CLI example\ncreated_at: '${timestamp}'\nupdated_at: '${timestamp}'\narchived: false\nencrypted: false\ndefault_provider: mock\ndefault_model: mock-model\ntasks: ${JSON.stringify([definition])}\n---\n\n<!-- chatmark:context {"include_system_prompt":true,"include_summaries":true,"excluded_message_ids":[],"skill_ids":[]} -->\n`);
   const config = path.join(directory,"settings.json");
   await writeFile(config,JSON.stringify({workspace_root:root,providers:[{id:"mock",name:"Mock",kind:"openai_compatible",base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:"test-key",local:true}]}));
@@ -118,7 +132,7 @@ try {
   }
   const repeated = JSON.parse((await executeTask(args)).stdout);
   assert.equal(repeated.id,first.id);
-  assert.equal(requests,testToolBudget||testMonitor||testMarkup?2:1);
+  assert.equal(requests,testMarkupFinalize?4:testToolBudget||testMonitor||testMarkup?2:1);
   if(testToolBudget)assert.equal((await readdir(path.join(root,".chatmark/outputs"))).length,25);
   const files = (await readdir(root)).filter(file=>file.endsWith(".md"));
   assert.equal(files.length,1);
@@ -133,6 +147,7 @@ try {
       assert(markdown.includes('"status":"failed"'));
     }
   }
+  if(testMarkupFinalize)assert(markdown.includes('"name":"get_current_datetime"'));
   assert(markdown.includes("Scheduled task: CLI example"));
   assert.equal(markdown.match(/<!-- chatmark:task-run /g)?.length,testMonitor?2:1);
   assert(markdown.includes('"task_id":'));
@@ -141,7 +156,7 @@ try {
   await assert.rejects(readFile(path.join(taskDirectory,"task.json")));
   if(testMonitor)console.log("Monitoring test passed: no duplicate messages, one additional run marker, temporary state cleaned.");
   if(testStop)console.log("Stop test passed: stalled stream cancelled promptly, partial output saved, no duplicate provider request.");
-  if(testMarkup)console.log(testMarkupFailure?"Tool markup failure test passed: one correction, partial response and error persisted, run marked failed, duplicate launch prevented.":"Tool markup recovery test passed: one correction, final response saved without protocol markup.");
+  if(testMarkup)console.log(testMarkupFailure?"Tool markup failure test passed: one correction, partial response and error persisted, run marked failed, duplicate launch prevented.":testMarkupFinalize?"Tool markup finalization test passed: one tool execution, bounded correction, tools disabled, completed report saved, duplicate launch prevented.":"Tool markup recovery test passed: one correction, final response saved without protocol markup.");
   console.log(testToolBudget?"Bundled CLI tool-budget test passed: 30 requested calls, 25 executions, 5 limit responses, and a completed final answer.":"Bundled CLI smoke test passed: persisted response, no duplicate calendar run, no GUI or LaunchAgent.");
 } finally {
   await new Promise(resolve=>server.close(resolve));
