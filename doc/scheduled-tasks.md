@@ -80,6 +80,8 @@ On macOS 13+, the signed application contains `Contents/Library/LaunchAgents/com
 "/Applications/Chatmark.app/Contents/MacOS/chatmark" scheduler-tick
 ```
 
+For maintenance, `scheduler-sync` reconciles registration without opening a second application window. It uses the same config/resource/cache options and migration rollback as normal startup; use it after installing a rebuilt app if an older running process could not complete migration. It does not reset macOS background-item history for other applications.
+
 Unavailable workspaces are skipped without recreating directories or blocking other workspaces. Forgetting a workspace removes it from future checks. A temporarily unavailable saved workspace keeps the scheduler installed so tasks can resume after reconnection. When all reachable workspaces have no enabled tasks and none are unavailable, the shared job is disabled; enabling a task enables it again without creating another registration. Import remains paused.
 
 Opening an existing workspace or changing the saved workspace list in settings immediately reconciles the shared scheduler. Its existing enabled tasks are discovered from conversation metadata and execute at their saved schedule without opening or saving each task. Already registered inactive workspaces remain included. Paused tasks stay paused, and task definitions, activation boundaries and run history are not rewritten when a workspace is added. Execution uses the locally configured provider connections.

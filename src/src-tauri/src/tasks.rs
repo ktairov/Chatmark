@@ -730,11 +730,11 @@ async fn execute_for_slot(
 }
 
 pub(crate) fn cli(args: &[String]) -> Result<(), String> {
-    if args == ["--help"] || args == ["run-task", "--help"] || args == ["scheduler-tick", "--help"] {
+    if args == ["--help"] || args == ["run-task", "--help"] || args == ["scheduler-tick", "--help"] || args == ["scheduler-sync", "--help"] {
         println!("Chatmark scheduler-tick [--config PATH] [--resources PATH] [--cache PATH]\nChecks all saved workspaces and dispatches due tasks without opening a window.\nChatmark run-task --workspace PATH --task UUID [--scheduled] [--config PATH] [--resources PATH] [--cache PATH]\nRuns without opening a window; appends the request and response to the task's conversation.");
         return Ok(());
     }
-    if args.first().map(String::as_str) != Some("run-task") && args.first().map(String::as_str) != Some("scheduler-tick") {
+    if !matches!(args.first().map(String::as_str), Some("run-task" | "scheduler-tick" | "scheduler-sync")) {
         return Err("Unknown command. Use --help.".into());
     }
     let mut options = std::collections::HashMap::new();
@@ -790,6 +790,7 @@ pub(crate) fn cli(args: &[String]) -> Result<(), String> {
             .unwrap_or_else(|| home.join("Library/Caches/com.chatmark.desktop/python-wasm")),
     };
     if args[0] == "scheduler-tick" { return scheduler::tick(&p); }
+    if args[0] == "scheduler-sync" { return scheduler::sync(&p); }
     let root = PathBuf::from(
         *options
             .get("--workspace")
