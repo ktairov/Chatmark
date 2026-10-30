@@ -32,7 +32,9 @@
       "signingIdentity": "-",
       "hardenedRuntime": false,
       "files": {
-        "Library/LaunchAgents/com.chatmark.scheduler.plist": "resources/com.chatmark.scheduler.plist"
+        "Library/LaunchAgents/com.chatmark.scheduler.plist": "resources/com.chatmark.scheduler.plist",
+        "Resources/Assets.car": "resources/app-icon/Assets.car",
+        "Resources/AppIcon.icns": "resources/app-icon/AppIcon.icns"
       }
     },
     "resources": {

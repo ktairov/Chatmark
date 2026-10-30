@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "node scripts/prepare-python-wasi.mjs",
     "dev": "vite --host 127.0.0.1",
-    "prebuild": "node scripts/prepare-python-wasi.mjs",
+    "prebuild": "node scripts/prepare-python-wasi.mjs && node scripts/prepare-app-icon.mjs",
     "build": "tsc && vite build",
     "test": "vitest run",
     "test:layout": "playwright test",
