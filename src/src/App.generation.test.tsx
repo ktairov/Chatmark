@@ -341,21 +341,26 @@ describe("application generation", () => {
   });
 });
 
-it("shows a completed response cost beside speed and restores it when reopening the chat",async()=>{
+it("shows the rounded recorded conversation cost before the theme toggle and restores it on navigation",async()=>{
   const pending=deferred<Conversation>();
   vi.mocked(api.generate).mockReturnValue(pending.promise);
   await mount();
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
   await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Continue reply"))!.click());
   await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
-  const completed={...first,messages:[...first.messages,{...first.messages[0],id:"priced-answer",role:"assistant" as const,content:"Completed report.",cost:0.003,tokens_per_second:20}]};
+  const completed={...first,messages:[...first.messages,
+    {...first.messages[0],id:"earlier-answer",role:"assistant" as const,state:"compacted" as const,cost:0.0012},
+    {...first.messages[0],id:"earlier-summary",role:"summary" as const,cost:0.0024},
+    {...first.messages[0],id:"priced-answer",role:"assistant" as const,content:"Completed report.",cost:0.0036,tokens_per_second:20}]};
   await act(async()=>pending.resolve(completed));
-  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.0030");
-  expect(host.querySelector(".generation-cost")?.getAttribute("title")).toBe("Response cost (USD)");
+  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.007");
+  expect(host.querySelector(".generation-cost")?.getAttribute("title")).toBe("Recorded conversation cost (USD)");
+  expect(host.querySelector(".generation-cost")?.nextElementSibling?.classList.contains("theme-toggle")).toBe(true);
+  expect(host.querySelector(".message-footer .generation-cost")).toBeNull();
   expect(host.querySelector(".generation-speed")?.textContent).toBe("20.0 tok/s");
   vi.mocked(api.load).mockImplementation(async id=>id===first.id?completed:second);
   await clickConversation(second.title);
   expect(host.querySelector(".generation-cost")).toBeNull();
   await clickConversation(first.title);
-  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.0030");
+  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.007");
 });

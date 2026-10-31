@@ -270,7 +270,7 @@ describe("application menus", () => {
     expect(theme.getAttribute("aria-label")).toBe("Switch to night mode");
     expect(theme.classList.contains("header-icon-button")).toBe(false);
     expect(host.querySelector(".topbar .theme-toggle")).toBeNull();
-    expect(theme.previousElementSibling?.textContent).toBe("System prompt");
+    expect(theme.closest(".conversation-meta-row")?.querySelector("button")?.textContent).toBe("System prompt");
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("light");
     await act(async () => theme.click());
     expect(theme.getAttribute("aria-label")).toBe("Switch to day mode");

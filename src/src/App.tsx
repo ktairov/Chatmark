@@ -4,6 +4,7 @@ import { Composer, type PendingImage } from "./Composer";
 import { ConversationPasswordDialog, EncryptedBranchDialog, Modal, NewFolderDialog, SidebarFormDialog, WorkspaceDialog, type SidebarForm } from "./AppDialogs";
 import { SettingsDialog } from "./SettingsDialog";
 import { ConversationView } from "./ConversationView";
+import { GenerationCost } from "./GenerationCost";
 import { Archive, ArchiveRestore, FileText, FolderOpen, FolderPlus, LockKeyhole, UnlockKeyhole, MessageSquarePlus, Moon, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Sun, Tag, Trash2, X } from "lucide-react";
 import { api, events, type MenuAction, type ThinkingOptions, type Skill, type ToolActivity } from "./api";
 import { appearanceVariables, resolvedMode } from "./appearance";
@@ -557,6 +558,10 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
   const menuConversation=sidebarMenu?.kind==="conversation"?items.find(item=>item.id===sidebarMenu.path):undefined;
   const menuFolder=sidebarMenu?.kind==="folder"?folders.find(folder=>folder.path===sidebarMenu.path):undefined;
 
+  const recordedConversationCost=useMemo(()=>conversation?.messages.reduce<number|null>((total,message)=>{
+    const cost=message.cost;
+    return cost!=null&&Number.isFinite(cost)&&cost>=0?(total??0)+cost:total;
+  },null)??null,[conversation?.messages]);
   const themeToggle = <button className="icon theme-toggle" type="button" title={colorMode==="dark" ? t("Day mode") : t("Night mode")} aria-label={colorMode==="dark" ? t("Switch to day mode") : t("Switch to night mode")} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark" ? <Sun size={17}/> : <Moon size={17}/>}</button>;
   const selectedTaskView=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
   return <I18nProvider language={language}><MarkdownNavigationProvider open={openMarkdownConversation} onError={reportError}><ArticleResultsProvider items={items} workspaceRoot={settings?.workspace_root||""}><main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}${workspaceUnavailable?" workspace-unavailable-shell":""}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
@@ -592,7 +597,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
       {conversation.archived?<div className="top-actions"><button className="icon" title={t("Restore conversation")} aria-label={t("Restore conversation")} onClick={archive}><ArchiveRestore/></button><button className="icon" title={t("Move to Trash")} aria-label={t("Move to Trash")} onClick={()=>setTrashTarget({kind:"conversation",path:conversation.id,name:conversation.title})}><Trash2/></button></div>:<div className="top-actions"><button className="icon" title={t("Rename conversation")} aria-label={t("Rename conversation")} onClick={()=>setSidebarForm({operation:"rename-conversation",path:conversation.id,value:conversation.title})}><Pencil/></button><button className="icon" title={t("Edit Tags")} aria-label={t("Edit Tags")} onClick={()=>void openTagDialog()}><Tag/></button><ConversationToolbox pinned={conversation.pinned} encrypted={conversation.encrypted} hasHidden={conversation.messages.some(message=>message.state==="deleted"||message.state==="excluded")} createdAt={conversation.created_at} updatedAt={conversation.updated_at} onSchedule={()=>void scheduleCurrent()} onMove={()=>setSidebarForm({operation:"move-conversation",path:conversation.id,value:conversation.folder})} onPin={()=>void toggleCurrentPinned()} onArchive={()=>void archive()} onToggleEncryption={()=>void toggleEncryption()} onExport={()=>void exportChat()} onRestoreHidden={restoreHidden} onChangePassword={()=>void changePassword()} onRemoveEncryption={()=>void removeEncryption()} onTrash={()=>setTrashTarget({kind:"conversation",path:conversation.id,name:conversation.title})}/><button onClick={()=>setContextOpen(value=>!value)}><FileText/>{t("Context")}{" "}<span>{estimatedTokens(conversation).toLocaleString(locale)}{" "}{t("est.")}</span></button></div>}
     </> : <><strong>{lockedTarget?.title || t("Chatmark")}</strong>{themeToggle}</>}</header>
     {conversation ? <div className="conversation-layout"><ConversationView
-      conversation={conversation} messages={messages} messagesRef={messagesRef} systemOpen={systemOpen} documentActions={themeToggle}
+      conversation={conversation} messages={messages} messagesRef={messagesRef} systemOpen={systemOpen} documentActions={<div className="conversation-document-actions"><GenerationCost cost={recordedConversationCost} label="Recorded conversation cost (USD)"/>{themeToggle}</div>}
       compacting={compacting} compactSelection={visibleCompactSelection} streamingMessage={streamingMessage} toolActivity={toolActivityByChat[conversation.id]||[]} streamingToolMessageId={selectedOperation?.toolMessageId} activeToolMessageId={selectedOperation?.toolMessageId}
       generating={!!generatingId&&!selectedOperation?.continuationMessageId} generationStatus={selectedOperation?.status} editingMessage={editingMessage} busy={busy||scheduledBusy||runningIds.has(activeId)}
       onParentClick={() => { const parent = parents.get(conversation.parent_conversation_id!); if (parent) openParent(parent, conversation.forked_from_message_id ?? null); else setError(t("Parent conversation is unavailable.")); }}

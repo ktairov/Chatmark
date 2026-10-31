@@ -97,3 +97,7 @@
 
 .primary { background: var(--action-accent, var(--accent)) !important; }
 .send { background: var(--action-accent, var(--accent)); }
+
+.conversation-document-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.conversation-document-actions .theme-toggle { margin-left: 0; }
+.conversation-document-actions .generation-cost { font-size: 12px; }
