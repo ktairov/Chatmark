@@ -18,15 +18,19 @@ fn bundle(exe: &Path) -> Option<&Path> {
 }
 
 pub(super) fn available(exe: &Path) -> bool {
-    bundle(exe).is_some_and(|bundle| {
+    status(exe).is_some()
+}
+
+pub(super) fn status(exe: &Path) -> Option<bool> {
+    if !bundle(exe).is_some_and(|bundle| {
         bundle
             .join("Contents/Library/LaunchAgents/com.chatmark.scheduler.plist")
             .is_file()
-    }) && unsafe { chatmark_scheduler_service_status() >= 0 }
-}
-
-pub(super) fn enabled() -> bool {
-    unsafe { chatmark_scheduler_service_status() == 1 }
+    }) { return None; }
+    match unsafe { chatmark_scheduler_service_status() } {
+        status if status < 0 => None,
+        status => Some(status == 1),
+    }
 }
 
 fn update(enabled: bool, replace: bool) -> Result<(), String> {

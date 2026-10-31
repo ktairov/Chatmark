@@ -36,12 +36,9 @@ pub(super) fn invalidate() {
 }
 
 pub(super) fn registered(_root: &Path, _id: &str) -> Result<bool, String> {
-    if let Some(enabled) = super::scheduler::bundled_status() { return Ok(enabled); }
-    if !super::scheduler::path()?.exists() {
-        invalidate();
-        return Ok(false);
-    }
     let probe = || {
+        if let Some(enabled) = super::scheduler::bundled_status() { return Ok(enabled); }
+        if !super::scheduler::path()?.exists() { return Ok(false); }
         Ok(super::launchctl(&[
             "print".into(),
             format!("{}/{}", super::domain()?, super::scheduler::LABEL),

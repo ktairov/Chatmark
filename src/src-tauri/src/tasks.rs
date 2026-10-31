@@ -368,9 +368,11 @@ fn sync_registration(
 
 
 #[tauri::command]
-pub(crate) fn list_tasks(state: tauri::State<WorkspaceState>) -> Result<Vec<TaskView>, String> {
+pub(crate) async fn list_tasks(state: tauri::State<'_, WorkspaceState>) -> Result<Vec<TaskView>, String> {
     let root = state.read_root()?;
-    collect_task_views(&root, repository::definitions(&root)?, registration::registered)
+    tauri::async_runtime::spawn_blocking(move || {
+        collect_task_views(&root, repository::definitions(&root)?, registration::registered)
+    }).await.map_err(|error| error.to_string())?
 }
 
 fn collect_task_views(
@@ -935,7 +937,7 @@ mod tests {
         assert!(!cache.join("progress").exists());
         assert!(!cache.join("stop.json").exists());
         assert!(cache.join(".run.lock").exists());
-        assert!(list_tasks(app.state()).unwrap().is_empty());
+        assert!(tauri::async_runtime::block_on(list_tasks(app.state())).unwrap().is_empty());
     }
 
     #[test]
@@ -992,7 +994,7 @@ mod tests {
         save_loaded(directory.path(),&chat,&UnlockedChats::default()).unwrap();
         let cache=task_dir(directory.path(),&task.id).unwrap();fs::create_dir_all(&cache).unwrap();
         fs::write(cache.join("task.json"),serde_json::to_string(&task).unwrap()).unwrap();
-        assert!(list_tasks(app.state()).unwrap().is_empty());assert!(read_task(directory.path(),&task.id).is_err());
+        assert!(tauri::async_runtime::block_on(list_tasks(app.state())).unwrap().is_empty());assert!(read_task(directory.path(),&task.id).is_err());
     }
 
     #[test]

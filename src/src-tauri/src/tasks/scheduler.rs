@@ -143,10 +143,9 @@ fn reconcile(
 
 pub(super) fn bundled_status() -> Option<bool> {
     #[cfg(target_os = "macos")]
-    if std::env::current_exe().is_ok_and(|exe| native::available(&exe)) {
-        return Some(native::enabled());
-    }
-    None
+    { std::env::current_exe().ok().and_then(|exe| native::status(&exe)) }
+    #[cfg(not(target_os = "macos"))]
+    { None }
 }
 
 #[cfg(target_os = "macos")]
