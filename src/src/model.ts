@@ -1,6 +1,7 @@
 export type MessageRole = "system" | "user" | "assistant" | "tool" | "summary" | "note";
 export type MessageState = "active" | "deleted" | "compacted" | "excluded";
 export type ThinkingMode = "auto" | "off" | "on" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const thinkingModeLabel = (mode:string):string => mode==="xhigh"?"xHigh":mode.charAt(0).toUpperCase()+mode.slice(1);
 
 export type Attachment = { id:string; name:string; kind:string; path:string; copied:boolean };
 export type Message = {

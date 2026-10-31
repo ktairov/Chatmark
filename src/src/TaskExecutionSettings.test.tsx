@@ -24,6 +24,9 @@ it("offers ChatGPT Plan for scheduled execution with supported thinking and tool
   const options=[...host.querySelectorAll<HTMLOptionElement>('[aria-label="Task model"] option')];
   expect(options.some(option=>option.value===JSON.stringify(["chatgpt","account-model"])&&!option.disabled)).toBe(true);
   expect([...host.querySelectorAll<HTMLOptionElement>('[aria-label="Task thinking mode"] option')].map(option=>option.value)).toEqual(["auto","low","medium","high","xhigh","max"]);
+  expect(host.querySelector<HTMLOptionElement>('[aria-label="Task thinking mode"] option[value="xhigh"]')?.textContent).toBe("xHigh");
+  await choose("Task thinking mode","xhigh");
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({thinking_mode:"xhigh"}));
   await choose("Task thinking mode","high");
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({thinking_mode:"high"}));
   await act(async()=>host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());

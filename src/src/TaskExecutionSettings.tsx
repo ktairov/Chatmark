@@ -1,7 +1,7 @@
 import { useI18n } from "./i18n";
 import { useEffect, useState } from "react";
 import { api, type ScheduledTask, type Skill, type ThinkingOptions } from "./api";
-import type { AppSettings } from "./model";
+import { thinkingModeLabel, type AppSettings } from "./model";
 import { modelEntries } from "./modelCatalog";
 
 export function TaskExecutionSettings({task,settings,skills,busy,onChange,onReady}: {
@@ -34,8 +34,8 @@ export function TaskExecutionSettings({task,settings,skills,busy,onChange,onRead
       {choices.map(choice=><option key={choice.value} value={choice.value}>{choice.label}</option>)}
     </select></label>
     <label>{t("Thinking")}<select aria-label={t("Task thinking mode")} value={mode} disabled={busy||!options} onChange={event=>onChange({...task,thinking_mode:event.target.value})}>
-      {!options?.modes.includes(mode) && <option value={mode} disabled>{t(mode.charAt(0).toUpperCase()+mode.slice(1))}</option>}
-      {options?.modes.map(value=><option key={value} value={value}>{t(value.charAt(0).toUpperCase()+value.slice(1))}</option>)}
+      {!options?.modes.includes(mode) && <option value={mode} disabled>{t(thinkingModeLabel(mode))}</option>}
+      {options?.modes.map(value=><option key={value} value={value}>{t(thinkingModeLabel(value))}</option>)}
     </select></label>
     {!options ? <p role="status">{t("Checking model capabilities…")}</p> : !options.modes.includes(mode) ? <p role="alert">{t("Choose a supported Thinking mode before saving.")}</p> : options.status!=="verified" ? <p>{t("Model capabilities")}{" "}{options.status}{t("; Auto uses the provider default.")}</p> : null}
     <label className="task-checkbox"><input type="checkbox" checked={tools} disabled={busy} onChange={event=>onChange({...task,files_enabled:event.target.checked,web_enabled:event.target.checked})}/>{t("Tools: workspace files, Python and web")}</label>

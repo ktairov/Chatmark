@@ -8,7 +8,7 @@ Documentation reviewed on 2026-10-26, build **0.1.254**. This is a description o
 - Browser sign-in, loopback callback, PKCE/state/nonce checks, dynamic registration, signed identity-token validation and separate plan-permission state.
 - Account-specific model catalog, server display names/IDs, selected models and explicit **Test** of the preferred model without conversation history.
 - Shared Generate/Continue/Compact and scheduled execution, streaming, Stop, terminal partial saves, bounded recovery and native local tools.
-- Model-specific Thinking and copied image input. Availability of a model in the catalog does not prove tools/vision support, remaining quota or success of a later request.
+- Model-specific Thinking and copied image input. The provider value `xhigh` is labeled **xHigh** in chat and task controls, in both supported UI languages. Availability of a model in the catalog does not prove tools/vision support, remaining quota or success of a later request.
 - Final generation speed uses reported output tokens (including hidden reasoning and tool arguments) divided by total model request time, including initial response latency but excluding local tool execution and retry backoff. While streaming, the UI shows a character-based token-rate estimate without a separate approximation marker. If final usage is incomplete, including after stream recovery, the saved rate falls back to visible text/reasoning token estimates divided by model request time. These estimates do not measure hidden output and are display metrics, not billing data.
 - Explicit refresh/reconnect/sign-out. Confirmed invalid refresh tokens clear only that account's token set, preserving registration and other accounts; temporary errors retain credentials.
 

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronUp } from "lucide-react";
 import "./thinking-picker.css";
 
-const modeLabel = (mode: string) => mode.charAt(0).toUpperCase() + mode.slice(1);
+import { thinkingModeLabel } from "./model";
 
 export function ThinkingPicker({ mode, modes, disabled = false, unavailableReason, onChange }: {
   mode: string;
@@ -63,10 +63,10 @@ export function ThinkingPicker({ mode, modes, disabled = false, unavailableReaso
 
   return <div className="thinking-picker-wrap" ref={root} onKeyDown={onKeyDown}>
     <button ref={trigger} type="button" className="thinking-picker" aria-label={t("Thinking mode")} aria-haspopup="listbox" aria-expanded={open} title={unavailableReason} disabled={disabled || !canChoose} onClick={() => open ? setOpen(false) : openMenu()}>
-      <span>{t("Thinking:")}{" "}{t(modeLabel(visibleMode))}</span><ChevronUp aria-hidden="true"/>
+      <span>{t("Thinking:")}{" "}{t(thinkingModeLabel(visibleMode))}</span><ChevronUp aria-hidden="true"/>
     </button>
     {open && <div className="model-picker-popover thinking-picker-popover" role="listbox" aria-label={t("Thinking modes")}>
-      {modes.map((option, index) => <button key={option} type="button" role="option" aria-selected={option === visibleMode} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(option)}><span>{t(modeLabel(option))}</span>{option === visibleMode && <Check/>}</button>)}
+      {modes.map((option, index) => <button key={option} type="button" role="option" aria-selected={option === visibleMode} className={`model-picker-option ${highlighted === index ? "highlighted" : ""}`} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(option)}><span>{t(thinkingModeLabel(option))}</span>{option === visibleMode && <Check/>}</button>)}
     </div>}
   </div>;
 }
