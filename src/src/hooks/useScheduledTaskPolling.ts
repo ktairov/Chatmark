@@ -37,7 +37,7 @@ export function useScheduledTaskPolling(
     };
     if (history.current?.root !== root) setTasks([]);
     void poll();
-    const interval = window.setInterval(() => void poll(), 3000);
+    const interval = window.setInterval(() => void poll(), 30_000);
     window.addEventListener("focus", poll);
     return () => {
       cancelled = true;

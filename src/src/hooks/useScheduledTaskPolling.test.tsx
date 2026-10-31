@@ -35,7 +35,7 @@ it("discards a pending result after switching workspaces and removes polling on 
     await act(async () => root.render(<Harness workspace="/first" />));
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
-      vi.advanceTimersByTime(6000);
+      vi.advanceTimersByTime(60_000);
     });
     expect(api.tasks).toHaveBeenCalledTimes(1);
     await act(async () => root.render(<Harness workspace="/second" />));
@@ -45,14 +45,15 @@ it("discards a pending result after switching workspaces and removes polling on 
     expect(onError).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
-    vi.advanceTimersByTime(6000);
+    vi.advanceTimersByTime(60_000);
     window.dispatchEvent(new Event("focus"));
     expect(api.tasks).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   }
 });
 
-it("uses current callbacks without restarting polling and compares explicit refreshes", async () => {
+it("polls every 30 seconds and uses current callbacks for focus and explicit refreshes", async () => {
+  vi.useFakeTimers();
   vi.mocked(api.tasks).mockReset().mockResolvedValueOnce([]).mockResolvedValue([task]);
   const oldUpdate = vi.fn();
   const newUpdate = vi.fn();
@@ -67,11 +68,19 @@ it("uses current callbacks without restarting polling and compares explicit refr
     await act(async () => root.render(<Harness onUpdate={oldUpdate} />));
     await act(async () => root.render(<Harness onUpdate={newUpdate} />));
     expect(api.tasks).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTime(29_999));
+    expect(api.tasks).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(api.tasks).toHaveBeenCalledTimes(2);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(api.tasks).toHaveBeenCalledTimes(3);
     await act(async () => host.querySelector("button")!.click());
+    expect(api.tasks).toHaveBeenCalledTimes(4);
     expect(oldUpdate).not.toHaveBeenCalled();
     expect(newUpdate).toHaveBeenCalledWith([task], []);
     expect(onError).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
+    vi.useRealTimers();
   }
 });
