@@ -21,4 +21,4 @@ Default shortcuts are Cmd/Ctrl+N (new conversation), Cmd/Ctrl+, (settings), Cmd/
 
 The installed native menu is retained while changing chats. Rust changes only existing item labels/enabled flags; identical snapshots do nothing. Recent-workspace rows are replaced only when the path list changes, not when a busy state merely enables/disables workspace switching.
 
-Appearance uses one **Toggle Day/Night Mode** command and one configurable keybinding. The document theme icon invokes the same action. **Use Settings** clears the temporary override. Older directional theme bindings are removed on settings load; an existing toggle binding wins, otherwise the former Day binding is retained when nonempty, falling back to Night.
+Appearance uses one **Toggle Day/Night Mode** command and one configurable keybinding, **Cmd+D** on macOS (**Ctrl+D** elsewhere) by default. The document theme icon invokes the same action. **Use Settings** clears the temporary override. Older directional theme bindings are removed on settings load; an existing toggle binding wins, otherwise the former Day binding is retained when nonempty, falling back to Night.

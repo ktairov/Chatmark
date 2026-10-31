@@ -220,7 +220,7 @@
       "id": "chatmark.theme.toggle",
       "label": "Toggle Day/Night Mode",
       "group": "View",
-      "shortcut": ""
+      "shortcut": "CmdOrCtrl+D"
     },
     {
       "id": "chatmark.theme.settings",

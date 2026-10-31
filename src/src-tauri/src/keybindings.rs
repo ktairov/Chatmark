@@ -104,6 +104,7 @@ mod tests {
     fn overrides_resolve_defaults_disable_actions_and_reject_conflicts() {
         let mut bindings = BTreeMap::new();
         validate(&bindings).unwrap();
+        assert_eq!(binding("chatmark.theme.toggle", &bindings).as_deref(), Some("CmdOrCtrl+D"));
         assert_eq!(binding("chatmark.new-conversation", &bindings).as_deref(), Some("CmdOrCtrl+N"));
         bindings.insert("chatmark.new-conversation".into(), "CmdOrCtrl+K".into());
         assert!(validate(&bindings).unwrap_err().contains("already assigned"));
