@@ -3,6 +3,7 @@ import { host, first, second, mount, menuHarness } from "./test/appHarness";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import { rememberThinkingMode } from "./modelThinkingPreferences";
 import { settingsFixture, versionedConversationStore } from "./test/fixtures";
 
 describe("application menus", () => {
@@ -259,6 +260,20 @@ describe("application menus", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!.click());
     await act(async()=>[...host.querySelectorAll<HTMLButtonElement>(".conversation-toolbox-menu button")].find(button=>button.textContent==="Archive")!.click());
     expect(api.archive).toHaveBeenCalledWith("first",true);
+  });
+
+  it("does not save unchanged title or system prompt fields when they lose focus",async()=>{
+    rememberThinkingMode(first.default_provider,first.default_model,"high");
+    await mount();
+    vi.mocked(api.save).mockClear();
+    const title=host.querySelector<HTMLInputElement>("input.title-input")!;
+    await act(async()=>title.focus());
+    await act(async()=>title.blur());
+    await act(async()=>menuHarness.handler?.("chatmark.conversation.system"));
+    const prompt=host.querySelector<HTMLTextAreaElement>(".conversation-meta textarea")!;
+    await act(async()=>prompt.focus());
+    await act(async()=>prompt.blur());
+    expect(api.save).not.toHaveBeenCalled();
   });
 
   it("places the unframed theme toggle on the system prompt row and switches themes without saving settings", async () => {

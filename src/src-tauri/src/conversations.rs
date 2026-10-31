@@ -920,9 +920,9 @@ pub(crate) fn save_conversation(
     }
     conversation.meta.archived = stored.archived;
     conversation.meta.tasks = stored.tasks.clone();
-    conversation.task_runs = if stored.encrypted {crate::crypto::load_unlocked(&root,&stored.id,&unlocks)?.task_runs} else {load_from_root(&root,&stored.id)?.task_runs};
+    let persisted = if stored.encrypted {crate::crypto::load_unlocked(&root,&stored.id,&unlocks)?} else {load_from_root(&root,&stored.id)?};
+    conversation.task_runs = persisted.task_runs.clone();
     conversation.meta.created_at = stored.created_at;
-    conversation.meta.updated_at = now();
     conversation.meta.attachment_count = conversation
         .messages
         .iter()
@@ -936,6 +936,8 @@ pub(crate) fn save_conversation(
     {
         return Err("Every message must have a unique stable ID.".into());
     }
+    if conversation == persisted { return Ok(persisted); }
+    conversation.meta.updated_at = now();
     if conversation.meta.encrypted {
         crate::crypto::save_unlocked(&root, &conversation, &unlocks)?
     } else {
@@ -1669,6 +1671,43 @@ mod tests {
             load_from_root(temp.path(), &conversation.meta.id).unwrap(),
             conversation
         );
+    }
+
+    #[test]
+    fn unchanged_saves_preserve_file_bytes_modification_time_and_updated_date() {
+        for encrypted in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            ensure_layout(directory.path()).unwrap();
+            let chat = sample();
+            let path = conversation_path(directory.path(), &chat);
+            atomic_write(&path, &render(&chat).unwrap()).unwrap();
+            let app = tauri::test::mock_app();
+            app.manage(WorkspaceState::new(directory.path().to_path_buf()));
+            app.manage(UnlockedChats::default());
+            if encrypted { crate::crypto::encrypt_new(&path, chat.clone(), "secret", &app.state::<UnlockedChats>()).unwrap(); }
+            let snapshot = load_conversation(chat.meta.id.clone(), app.state(), app.state()).unwrap();
+            let bytes = fs::read(&path).unwrap();
+            let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+            fs::OpenOptions::new().write(true).open(&path).unwrap().set_times(fs::FileTimes::new().set_modified(old_time)).unwrap();
+            let modified = fs::metadata(&path).unwrap().modified().unwrap();
+            // Server-owned metadata must not turn an otherwise unchanged save into a write.
+            let mut derived = snapshot.clone();
+            derived.meta.created_at = "2000-01-01T00:00:00Z".into();
+            derived.meta.attachment_count = 999;
+            for input in [snapshot.clone(), derived] {
+                let saved = save_conversation(input, app.state(), app.state()).unwrap();
+                assert_eq!(saved, snapshot);
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+            }
+            let mut changed = snapshot.clone();
+            changed.meta.title.push_str(" edited");
+            let saved = save_conversation(changed, app.state(), app.state()).unwrap();
+            assert_ne!(saved.meta.updated_at, snapshot.meta.updated_at);
+            assert!(saved.meta.title.ends_with(" edited"));
+            assert_ne!(fs::read(&path).unwrap(), bytes);
+            assert!(save_conversation(snapshot, app.state(), app.state()).unwrap_err().contains("changed on disk"));
+        }
     }
 
     #[test]

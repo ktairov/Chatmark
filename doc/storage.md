@@ -113,3 +113,7 @@ Frontmatter содержит `crypto.kdf`, `cipher`, `salt`, `wrap_nonce`, `wrap
 Импорт требует frontmatter и маркеры Chatmark. Дубликат или небезопасный ID в текущем workspace отклоняется. Экспорт отдельного разговора сохраняет `.md` и папку `assets/<id>/` в одном каталоге; импорт из такого каталога переносит вложения в новый workspace. Также поддерживается импорт `.md` из корня или вложенной папки другого workspace с его `.chatmark/assets/`.
 
 Archive и системная корзина не заменяют резервную копию. Нет встроенных backup, Git-коммитов, синхронизации или миграции Plainmark. Для Git-синхронизации можно версионировать рабочую папку собственными средствами. Избегайте одновременной записи одного чата приложением и синхронизатором; обработки таких конфликтов пока нет.
+
+## Unchanged conversation saves
+
+Saving a conversation without persistent changes keeps its existing `updated_at`, file bytes and modification time. The backend compares the normalized input against the current plaintext or unlocked conversation after checking revision, encryption and editability. Server-owned task history, creation time and derived attachment counts do not force a write. Actual changes still update the revision, and stale snapshots are rejected. Title and system-prompt blur handlers skip saving when there are no pending user edits. The Updated sort reflects document edits, not only the last message creation date.

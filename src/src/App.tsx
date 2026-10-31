@@ -588,7 +588,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
     <header className="topbar"><button className="icon header-icon-button sidebar-toggle" title={sidebarOpen ? t("Hide sidebar") : t("Show sidebar")} aria-label={sidebarOpen ? t("Hide sidebar") : t("Show sidebar")} aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}>{sidebarOpen ? <PanelLeftClose size={18}/> : <PanelLeftOpen size={18}/>}</button>{conversation ? <>
       <div className={`topbar-title-group ${conversation.tags.length ? "has-tags" : ""}`}>
         <div className="topbar-title-field">
-          {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={allRunningIds.has(conversation.id)} onChange={e=>{taskDirty.current=true;setConversation({...conversation,title:e.target.value})}} onBlur={()=>!allRunningIds.has(conversation.id)&&void persist(conversation)}/>}
+          {conversation.archived?<strong className="title-input" title={conversation.title}>{conversation.title}</strong>:<input className="title-input" value={conversation.title} disabled={allRunningIds.has(conversation.id)} onChange={e=>{taskDirty.current=true;setConversation({...conversation,title:e.target.value})}} onBlur={()=>taskDirty.current&&!allRunningIds.has(conversation.id)&&void persist(conversation)}/>}
           {conversation.tags.length>0&&<span className="topbar-title-measure" aria-hidden="true">{conversation.title || " "}</span>}
         </div>
         {conversation.tags.length>0&&<div className="topbar-tags" aria-label={t("Conversation tags")}>{conversation.tags.map(tag=><span className="topbar-tag" key={tagKey(tag)} title={tag}>{tag}</span>)}</div>}
@@ -602,7 +602,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
       onParentClick={() => { const parent = parents.get(conversation.parent_conversation_id!); if (parent) openParent(parent, conversation.forked_from_message_id ?? null); else setError(t("Parent conversation is unavailable.")); }}
       onToggleSystem={() => setSystemOpen(value => !value)}
       onSystemChange={system_prompt => {taskDirty.current=true;setConversation({ ...conversation, system_prompt })}}
-      onSystemSave={() => void persist(conversation)}
+      onSystemSave={() => {if(taskDirty.current)void persist(conversation)}}
       onEditingChange={(id, content) => setEditingMessage(current => current?.id === id ? { ...current, content } : current)}
       onEditingSave={() => void saveEditedMessage()} onEditingCancel={() => setEditingMessage(null)}
       onSelectCompact={selectForCompact}
