@@ -328,6 +328,7 @@ fn read(app: &AppHandle) -> Result<StoredSettings, String> {
     }
     let mut settings: StoredSettings = serde_json::from_str(&fs::read_to_string(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
+    crate::keybindings::upgrade_theme_bindings(&mut settings.keybindings);
     crate::keybindings::upgrade_composer_bindings(&mut settings.keybindings);
     Ok(settings)
 }

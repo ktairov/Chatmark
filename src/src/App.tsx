@@ -466,8 +466,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
       case "chatmark.view.tasks":setSidebarOpen(true);setTasksView(true);setArchiveView(false);break;
       case "chatmark.toggle-sidebar":setSidebarOpen(value=>!value);break;
       case "chatmark.toggle-context":setContextOpen(value=>!value);break;
-      case "chatmark.theme.day":setColorModeOverride("light");break;
-      case "chatmark.theme.night":setColorModeOverride("dark");break;
+      case "chatmark.theme.toggle":setColorModeOverride(previous=>(previous??configuredMode)==="dark"?"light":"dark");break;
       case "chatmark.theme.settings":setColorModeOverride(null);break;
       case "chatmark.help.shortcuts":setShortcutsOpen(true);break;
       case "chatmark.help.skills":void api.openSkillsFolder().catch(reportError);break;
@@ -562,7 +561,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
     const cost=message.cost;
     return cost!=null&&Number.isFinite(cost)&&cost>=0?(total??0)+cost:total;
   },null)??null,[conversation?.messages]);
-  const themeToggle = <button className="icon theme-toggle" type="button" title={colorMode==="dark" ? t("Day mode") : t("Night mode")} aria-label={colorMode==="dark" ? t("Switch to day mode") : t("Switch to night mode")} onClick={()=>setColorModeOverride(colorMode==="dark"?"light":"dark")}>{colorMode==="dark" ? <Sun size={17}/> : <Moon size={17}/>}</button>;
+  const themeToggle = <button className="icon theme-toggle" type="button" title={colorMode==="dark" ? t("Day mode") : t("Night mode")} aria-label={colorMode==="dark" ? t("Switch to day mode") : t("Switch to night mode")} onClick={()=>menu("chatmark.theme.toggle")}>{colorMode==="dark" ? <Sun size={17}/> : <Moon size={17}/>}</button>;
   const selectedTaskView=tasksView?tasks.find(task=>task.id===selectedTaskId):undefined;
   return <I18nProvider language={language}><MarkdownNavigationProvider open={openMarkdownConversation} onError={reportError}><ArticleResultsProvider items={items} workspaceRoot={settings?.workspace_root||""}><main className={`shell ${sidebarOpen?"":"sidebar-collapsed"}${workspaceUnavailable?" workspace-unavailable-shell":""}`} style={shellStyle} onClick={()=>sidebarMenu&&setSidebarMenu(null)}>
     {workspaceUnavailable ? <WorkspaceRecovery path={settings?.workspace_root||""} busy={busy} items={recoveryText} retry={()=>void switchWorkspace(settings?.workspace_root||"")} open={()=>void openWorkspace("").catch(e=>setError(errorMessage(e)))} manage={()=>setWorkspaceDialogOpen(true)} settings={()=>setSettingsOpen(true)} forget={()=>void forgetWorkspace(settings?.workspace_root||"")}/> : <>

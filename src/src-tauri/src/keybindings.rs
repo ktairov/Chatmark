@@ -39,6 +39,17 @@ pub(crate) fn validate(overrides: &BTreeMap<String, String>) -> Result<(), Strin
     Ok(())
 }
 
+// Preserve one existing theme shortcut while retiring the two directional actions.
+pub(crate) fn upgrade_theme_bindings(overrides: &mut BTreeMap<String, String>) {
+    let day = overrides.remove("chatmark.theme.day");
+    let night = overrides.remove("chatmark.theme.night");
+    if day.is_some() || night.is_some() {
+        overrides.entry("chatmark.theme.toggle".into()).or_insert_with(|| {
+            day.filter(|value| !value.is_empty()).or(night).unwrap_or_default()
+        });
+    }
+}
+
 // Older settings could explicitly assign Cmd/Ctrl Enter to another action.
 // Keep that assignment and give the newly introduced newline action a free key.
 pub(crate) fn upgrade_composer_bindings(overrides: &mut BTreeMap<String, String>) {
@@ -50,6 +61,25 @@ pub(crate) fn upgrade_composer_bindings(overrides: &mut BTreeMap<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directional_theme_shortcuts_become_one_toggle_without_overriding_an_explicit_choice() {
+        for (day, night, toggle, expected) in [
+            (Some("CmdOrCtrl+Shift+L"), Some("CmdOrCtrl+Alt+L"), None, "CmdOrCtrl+Shift+L"),
+            (Some(""), Some("CmdOrCtrl+Alt+L"), None, "CmdOrCtrl+Alt+L"),
+            (Some("CmdOrCtrl+Shift+L"), None, Some(""), ""),
+        ] {
+            let mut bindings = BTreeMap::new();
+            for (id, value) in [("chatmark.theme.day", day), ("chatmark.theme.night", night), ("chatmark.theme.toggle", toggle)] {
+                if let Some(value) = value { bindings.insert(id.into(), value.into()); }
+            }
+            upgrade_theme_bindings(&mut bindings);
+            assert_eq!(bindings["chatmark.theme.toggle"], expected);
+            assert!(!bindings.contains_key("chatmark.theme.day"));
+            assert!(!bindings.contains_key("chatmark.theme.night"));
+            validate(&bindings).unwrap();
+        }
+    }
+
     #[test]
     fn composer_bindings_allow_enter_and_keep_existing_assignments_conflict_free() {
         let mut bindings = BTreeMap::from([

@@ -196,8 +196,7 @@ pub(crate) fn build_app_menu<R: Runtime>(
         .item(&make("chatmark.task.remove", "Remove Schedule…")?)
         .build()?;
     let appearance = SubmenuBuilder::new(app, "Appearance")
-        .item(&make("chatmark.theme.day", "Light")?)
-        .item(&make("chatmark.theme.night", "Dark")?)
+        .item(&make("chatmark.theme.toggle", "Toggle Day/Night Mode")?)
         .item(&make("chatmark.theme.settings", "Use Settings")?)
         .build()?;
     let view_menu = SubmenuBuilder::new(app, "View")

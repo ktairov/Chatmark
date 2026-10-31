@@ -217,14 +217,8 @@
       "shortcut": "CmdOrCtrl+B"
     },
     {
-      "id": "chatmark.theme.day",
-      "label": "Light theme",
-      "group": "View",
-      "shortcut": ""
-    },
-    {
-      "id": "chatmark.theme.night",
-      "label": "Dark theme",
+      "id": "chatmark.theme.toggle",
+      "label": "Toggle Day/Night Mode",
       "group": "View",
       "shortcut": ""
     },

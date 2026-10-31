@@ -40,7 +40,7 @@ describe("application menus", () => {
     await act(async()=>host.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="New folder"] button[type="button"]')!.click());
     await act(async()=>menuHarness.handler?.("chatmark.toggle-context"));
     expect(host.querySelector(".context-panel")).not.toBeNull();
-    await act(async()=>menuHarness.handler?.("chatmark.theme.night"));
+    await act(async()=>menuHarness.handler?.("chatmark.theme.toggle"));
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("dark");
   });
 
@@ -274,6 +274,10 @@ describe("application menus", () => {
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("light");
     await act(async () => theme.click());
     expect(theme.getAttribute("aria-label")).toBe("Switch to day mode");
+    expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("dark");
+    await act(async () => menuHarness.handler?.("chatmark.theme.toggle"));
+    expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("light");
+    await act(async () => menuHarness.handler?.("chatmark.theme.toggle"));
     expect(host.querySelector<HTMLElement>(".shell")!.style.colorScheme).toBe("dark");
     expect(api.saveSettings).not.toHaveBeenCalled();
   });

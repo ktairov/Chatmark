@@ -23,3 +23,9 @@ it("records physical letter keys and matches the configured composer action with
   expect(matchesBinding(event,"chatmark.composer.submit",{"chatmark.composer.submit":""})).toBe(false);
   expect(bindingFromEvent({...event,ctrlKey:false})).toBeNull();
 });
+
+it("offers one configurable day/night toggle instead of directional theme shortcuts",()=>{
+  expect(bindingError({"chatmark.theme.toggle":"CmdOrCtrl+Shift+L"})).toBeNull();
+  expect(bindingError({"chatmark.theme.day":"CmdOrCtrl+Shift+L"})).toBe("Unknown shortcut action.");
+  expect(bindingError({"chatmark.theme.night":"CmdOrCtrl+Shift+L"})).toBe("Unknown shortcut action.");
+});
