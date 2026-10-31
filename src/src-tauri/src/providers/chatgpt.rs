@@ -32,8 +32,8 @@ impl GenerationUsage {
         (!self.incomplete).then_some(self.tokens)
     }
 
-    fn speed(&self) -> Option<f64> {
-        self.tokens().filter(|tokens| *tokens > 0).and_then(|tokens| {
+    fn speed(&self, estimated_tokens: u64) -> Option<f64> {
+        Some(self.tokens().unwrap_or(estimated_tokens)).filter(|tokens| *tokens > 0).and_then(|tokens| {
             let seconds = self.elapsed.as_secs_f64();
             (seconds > 0.0).then_some(tokens as f64 / seconds)
         })
@@ -497,11 +497,11 @@ pub(super) async fn stream_completion(
     if let Some(draft) = draft.as_mut() {
         draft.update(&content, &reasoning, interrupted)?;
     }
-    // Missing usage or an interrupted attempt cannot provide a reliable rate.
+    // Prefer complete provider usage; otherwise estimate from visible output.
     let measured = usage.tokens().unwrap_or_else(|| {
         ((content.chars().count() + reasoning.chars().count()) as u64).div_ceil(4)
     });
-    let speed = usage.speed();
+    let speed = usage.speed(measured);
     Ok(CompletionResult {
         content,
         reasoning,
@@ -535,11 +535,11 @@ mod tests {
         usage.record(&tool_round, Duration::from_secs(6));
         usage.record(&answer_round, Duration::from_secs(2));
         assert_eq!(usage.tokens(), Some(400));
-        assert_eq!(usage.speed(), Some(50.0));
+        assert_eq!(usage.speed(1), Some(50.0));
     }
 
     #[test]
-    fn generation_rate_is_unavailable_when_usage_is_missing_or_a_request_failed() {
+    fn generation_rate_falls_back_to_estimated_tokens_when_usage_is_incomplete() {
         let mut missing = chatgpt_inference::Output::default();
         missing.completed = true;
         let mut interrupted = chatgpt_inference::Output::default();
@@ -552,9 +552,9 @@ mod tests {
             recovered.output_tokens = Some(100);
             usage.record(&recovered, Duration::from_secs(2));
             assert_eq!(usage.tokens(), None);
-            assert_eq!(usage.speed(), None);
+            assert_eq!(usage.speed(60), Some(20.0));
         }
-        assert_eq!(GenerationUsage::default().speed(), None);
+        assert_eq!(GenerationUsage::default().speed(60), None);
     }
 
     fn event(value: Value) -> String {
@@ -658,12 +658,33 @@ mod tests {
             event(json!({"type":"response.completed","response":{"status":"completed","output":[]}})));
         let (result,requests,activities) = run_mock(vec![first,response("The article is ready.",vec![])],true).await;
         let result = result.unwrap();assert_eq!(result.content,"The article is ready.");
-        assert_eq!(result.tokens_per_second, None);
+        assert!(result.tokens_per_second.is_some_and(|speed| speed.is_finite() && speed > 0.0));
         assert!(result.reasoning.is_empty());assert!(!result.interrupted);assert!(result.failure.is_none());
         assert_eq!(requests.len(),2);
         let saved:Value = serde_json::from_str(requests[1]["input"].as_array().unwrap().iter().find(|item|item["type"]=="function_call_output").unwrap()["output"].as_str().unwrap()).unwrap();
         assert_eq!(saved["created"],true);assert!(saved["path"].as_str().unwrap().starts_with("Articles/"));
         assert_eq!(activities.iter().filter(|item|item["name"]=="create_article"&&item["status"]=="completed").count(),1);
+    }
+
+    #[tokio::test]
+    async fn preserves_generation_speed_when_a_tool_round_omits_usage() {
+        let text = "The workspace check is complete.";
+        let final_response = format!("{}{}",
+            event(json!({"type":"response.output_text.delta","delta":text})),
+            event(json!({"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":40}}})));
+        let (result, requests, activities) = run_mock(vec![
+            response("", vec![call("clock", "get_current_datetime", json!({}))]),
+            final_response,
+        ], true).await;
+        let result = result.unwrap();
+        assert_eq!(result.content, text);
+        assert!(result.failure.is_none());
+        assert!(!result.interrupted);
+        assert!(result.tokens_per_second.is_some_and(|speed| speed.is_finite() && speed > 0.0));
+        // The missing first-round usage prevents treating the final round as a complete total.
+        assert_eq!(result.output_tokens, Some((text.chars().count() as u64).div_ceil(4)));
+        assert_eq!(requests.len(), 2);
+        assert_eq!(activities.iter().filter(|item| item["status"] == "completed").count(), 1);
     }
 
     #[tokio::test]

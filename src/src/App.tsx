@@ -552,8 +552,7 @@ const deleteTag=async(tag:string)=>{if(runningIds.size){setError(t("Stop active 
   const shellStyle={...appStyle,"--sidebar-width":`${sidebarWidth}px`} as React.CSSProperties;
   const clampSidebarWidth=(width:number)=>Math.min(Math.max(width,240),Math.min(640,Math.max(240,window.innerWidth-360)));
   const selectedOperation=operationFor(activeId);
-  const streamingProvider=settings?.providers.find(item=>item.id===(selectedOperation?.providerId||conversation?.default_provider));
-  const liveTokensPerSecond=streamingProvider?.kind!=="chatgpt"&&streamStartedAt!==null&&streamCharacters>0?Math.ceil(streamCharacters/4)/Math.max((performance.now()-streamStartedAt)/1000,.001):null;
+  const liveTokensPerSecond=streamStartedAt!==null&&streamCharacters>0?Math.ceil(streamCharacters/4)/Math.max((performance.now()-streamStartedAt)/1000,.001):null;
   const streamingMessage:Message={id:compacting?"compact-stream":"stream",role:compacting?"summary":"assistant",content:streamText||(!streamReasoning?"…":""),reasoning:streamReasoning,created_at:new Date().toISOString(),attachments:[],state:"active",interrupted:false,source_message_ids:[],provider:compacting?selectedOperation?.providerId:null,model:compacting?selectedOperation?.model:null,tokens_per_second:liveTokensPerSecond,output_tokens:Math.ceil(streamCharacters/4)};
   const menuConversation=sidebarMenu?.kind==="conversation"?items.find(item=>item.id===sidebarMenu.path):undefined;
   const menuFolder=sidebarMenu?.kind==="folder"?folders.find(folder=>folder.path===sidebarMenu.path):undefined;
