@@ -19,6 +19,7 @@ pub(super) fn save_completion(
     message.input_tokens = completion.input_tokens;
     message.output_tokens = completion.output_tokens;
     message.tokens_per_second = completion.tokens_per_second;
+    message.cost = completion.cost;
     message.error = completion.failure.clone();
     message.interrupted = completion.interrupted;
     conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
@@ -44,6 +45,7 @@ pub(super) fn save_failure(
         .get_mut(message_index)
         .ok_or("Streaming response disappeared from the conversation.")?;
     message.error = Some(error.into());
+    message.cost = None;
     message.interrupted = true;
     conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
     save_loaded(root, conversation, unlocks)

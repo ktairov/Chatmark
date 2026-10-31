@@ -107,11 +107,12 @@ pub(super) async fn generate(
 ) -> Result<CompletionResult, String> {
     let text = source_text(source);
     let mut request = prepared.clone();
+    let mut cost = Some(0.0);
     for attempt in 0..2 {
         if *stop.borrow() {
             return Err("Compact was stopped; the original messages were not changed.".into());
         }
-        let completion = stream_completion(
+        let mut completion = stream_completion(
             connection,
             source,
             request,
@@ -132,6 +133,8 @@ pub(super) async fn generate(
         if completion.interrupted || *stop.borrow() {
             return Err("Compact was stopped; the original messages were not changed.".into());
         }
+        cost = super::cost::combined_cost(cost, completion.cost);
+        completion.cost = cost;
         let Some(issue) = quality_issue(&text, &completion.content) else {
             return Ok(completion);
         };

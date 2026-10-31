@@ -94,3 +94,10 @@ it("does not apply a stale history after switching to a different task",async()=
   await act(async()=>old.resolve(conversationFixture("stale","Old conversation")));
   expect(host.textContent).not.toContain("Old conversation");
 });
+
+it("shows the saved cost of the selected scheduled result",async()=>{
+  const chat=conversationFixture("first");
+  vi.mocked(api.load).mockResolvedValue({...chat,messages:[{...chat.messages[0],id:`task-${task.id}-${run.id}-assistant`,role:"assistant",content:"Completed report",cost:0}]});
+  await act(async()=>root.render(<TaskDetails task={{...task,last_run:run}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
+  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.0000");
+});

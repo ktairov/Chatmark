@@ -3,6 +3,7 @@
 mod live_tests;
 
 mod checkpoint;
+mod cost;
 mod compact;
 mod request;
 mod stream;
@@ -514,6 +515,8 @@ pub(crate) async fn continue_reply(
             return Err(error);
         }
     };
+    let mut completion = completion;
+    completion.cost = cost::combined_cost(conversation.messages[index].cost, completion.cost);
     conversation.messages[index].provider = Some(provider_id);
     conversation.messages[index].model = Some(model);
     conversation.messages[index].thinking_mode = Some(conversation.meta.thinking_mode.clone());
@@ -601,6 +604,7 @@ pub(crate) async fn compact_range(
             reasoning: completion.reasoning,
             generated_tokens: completion.output_tokens,
             tokens_per_second: completion.tokens_per_second,
+            cost: completion.cost,
         },
         &unlocks,
     )?;
@@ -924,7 +928,7 @@ mod tests {
                         let completion = stream::CompletionResult {
                             content:"New text".into(), reasoning:"New reasoning".into(),
                             interrupted:status == "stopped", failure:None,
-                            input_tokens:Some(12), output_tokens:Some(3), tokens_per_second:Some(6.0),
+                            input_tokens:Some(12), output_tokens:Some(3), tokens_per_second:Some(6.0), cost:Some(0.002),
                         };
                         assert_eq!(save_completion(directory.path(), &mut conversation, index, &completion, &app.state()).unwrap(), status);
                     }
@@ -937,6 +941,7 @@ mod tests {
                     if status != "failed" {
                         assert_eq!(message.output_tokens, Some(3));
                         assert_eq!(message.tokens_per_second, Some(6.0));
+                        assert_eq!(message.cost, Some(0.002));
                     }
                     if encrypted { assert!(!fs::read_to_string(&path).unwrap().contains("New text")); }
                 }

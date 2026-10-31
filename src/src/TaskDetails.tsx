@@ -6,6 +6,7 @@ import { MarkdownContent } from "./MarkdownContent";
 import { ToolActivityList } from "./ToolActivityList";
 import { CalendarCheck, Pencil, Play, Pause, Square } from "lucide-react";
 import { TaskStatusIcon, taskStatus } from "./TaskStatusIcon";
+import { GenerationCost } from "./GenerationCost";
 import { GenerationActivity } from "./GenerationActivity";
 import "./scheduled-tasks.css";
 
@@ -77,6 +78,7 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
         <div className="task-run-status" role="status"><TaskStatusIcon status={run?.status||"scheduled"}/><span>{duration}{t("s")}{run?.finished_at && t(" · Finished {value0}",{value0:new Date(run.finished_at).toLocaleString(locale)})}</span></div>
         {run?.error&&<p className="task-error" role="alert">{run.error}</p>}
         <h2>{t("Result")}</h2>{run?.status==="unchanged"?<p>{t("No significant changes. No messages were added to the conversation.")}</p>:result?.content||liveContent?<MarkdownContent onOpenLinkError={error=>setError(String(error))}>{running&&run?.id===task.last_run?.id?liveContent||result?.content||"":result?.content||liveContent||""}</MarkdownContent>:<p>{run?.status==="queued" ? t("Waiting for the conversation to become available. No provider request has been sent.") : run?.status==="running" ? t("Waiting for model output…") : t("No response was saved for this run.")}</p>}
+        <GenerationCost cost={result?.cost}/>
         {!!scopedProgress?.tools.length&&<ToolActivityList items={scopedProgress.tools} active={running&&run?.id===task.last_run?.id}/>}
         <GenerationActivity active={task.last_run?.status==="running"&&run?.id===task.last_run.id&&run?.status==="running"} tools={scopedProgress?.tools} status={scopedProgress?.generation_status}/>
       </>}

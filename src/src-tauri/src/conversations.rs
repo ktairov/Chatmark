@@ -1189,6 +1189,7 @@ pub(crate) struct CompactSummary {
     pub reasoning: String,
     pub generated_tokens: Option<u64>,
     pub tokens_per_second: Option<f64>,
+    pub cost: Option<f64>,
 }
 
 pub(crate) fn apply_compact(
@@ -1198,7 +1199,7 @@ pub(crate) fn apply_compact(
     output: CompactSummary,
     unlocks: &UnlockedChats,
 ) -> Result<Conversation, String> {
-    let CompactSummary { summary, prompt, provider_id, model, reasoning, generated_tokens, tokens_per_second } = output;
+    let CompactSummary { summary, prompt, provider_id, model, reasoning, generated_tokens, tokens_per_second, cost } = output;
     if message_ids.is_empty() || summary.trim().is_empty() {
         return Err("Choose a non-empty message range and summary.".into());
     }
@@ -1247,7 +1248,7 @@ pub(crate) fn apply_compact(
         input_tokens: Some(input_tokens),
         output_tokens: Some(output_tokens),
         tokens_per_second,
-        cost: None,
+        cost,
         source_message_ids: message_ids,
         compact_prompt: Some(prompt),
         summary_edits: vec![],
@@ -2249,6 +2250,7 @@ mod tests {
                 reasoning: "Reasoning while summarizing.".into(),
                 generated_tokens: Some(22),
                 tokens_per_second: Some(7.5),
+                cost: Some(0.003),
             },
             &UnlockedChats::default(),
         )
@@ -2257,6 +2259,7 @@ mod tests {
         assert_eq!(summary.reasoning, "Reasoning while summarizing.");
         assert_eq!(summary.output_tokens, Some(22));
         assert_eq!(summary.tokens_per_second, Some(7.5));
+        assert_eq!(summary.cost, Some(0.003));
         assert_eq!(summary.provider.as_deref(), Some("summary-provider"));
         assert_eq!(summary.model.as_deref(), Some("summary-model"));
         assert_eq!(

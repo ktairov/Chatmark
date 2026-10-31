@@ -510,6 +510,7 @@ pub(super) async fn stream_completion(
         input_tokens,
         output_tokens: Some(measured),
         tokens_per_second: speed,
+        cost: None,
     })
 }
 

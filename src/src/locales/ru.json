@@ -175,6 +175,7 @@
   "General": "Основные",
   "Generate a reply to the last message": "Сгенерировать ответ на последнее сообщение",
   "Generation failed:": "Ошибка генерации:",
+  "Response cost (USD)": "Стоимость ответа (USD)",
   "Generation speed": "Скорость генерации",
   "Give the model access to tools only when you enable them in a chat.": "Модель получает доступ к инструментам, только когда они включены в чате.",
   "Global prompt used for future context compaction.": "Общий промпт для последующих сжатий контекста.",

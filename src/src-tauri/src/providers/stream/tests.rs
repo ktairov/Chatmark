@@ -340,3 +340,30 @@ async fn stop_during_recovery_prevents_the_next_network_request() {
     let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
     assert_eq!(result.content, "Partial."); assert!(result.interrupted); assert_eq!(requests.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn openrouter_cost_sums_tool_rounds_and_preserves_zero_without_guessing_missing_usage() {
+    fn priced(delta: Value, cost: Option<f64>) -> String {
+        let usage = cost.map(|cost| json!({"id":"mock","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4,"cost":cost}}));
+        format!("{}{}{}data: [DONE]\n\n",sse(delta,false),usage.as_ref().map(|usage|format!("data: {usage}\n\n")).unwrap_or_default(),usage.as_ref().map(|usage|format!("data: {usage}\n\n")).unwrap_or_default())
+    }
+    for (kind, first_cost, final_cost, expected) in [
+        (crate::settings::ProviderKind::Openrouter,Some(0.001),Some(0.002),Some(0.003)),
+        (crate::settings::ProviderKind::Openrouter,Some(0.0),Some(0.0),Some(0.0)),
+        (crate::settings::ProviderKind::Openrouter,None,Some(0.002),None),
+        (crate::settings::ProviderKind::OpenaiCompatible,Some(0.001),Some(0.002),None),
+    ] {
+        let clock = json!({"tool_calls":[{"index":0,"id":"clock","type":"function","function":{"name":"get_current_datetime","arguments":"{}"}}]});
+        let (mut connection, requests, worker) = server(vec![(200,priced(clock,first_cost)),(200,priced(json!({"content":"The check is complete."}),final_cost))]);
+        connection.kind=kind;
+        let directory=tempfile::tempdir().unwrap();
+        let execution=ExecutionContext::headless(directory.path().into(),directory.path().into());
+        let (_sender,stop)=watch::channel(false);
+        let result=stream_completion(&connection,&conversation(),ChatRequest::from_user("Check the time"),"openrouter/auto",StreamEnvironment {execution:&execution,event_id:"chat",message_id:"reply",stop,tools:Some(ToolAccess {root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false})},None).await.unwrap();
+        worker.join().unwrap();
+        assert_eq!(result.cost,expected);
+        assert!(result.failure.is_none());
+        assert_eq!(result.content,"The check is complete.");
+        assert_eq!(requests.lock().unwrap().len(),2);
+    }
+}

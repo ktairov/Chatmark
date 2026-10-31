@@ -340,3 +340,22 @@ describe("application generation", () => {
     expect(host.querySelector('.toast[role="alert"]')).toBeNull();
   });
 });
+
+it("shows a completed response cost beside speed and restores it when reopening the chat",async()=>{
+  const pending=deferred<Conversation>();
+  vi.mocked(api.generate).mockReturnValue(pending.promise);
+  await mount();
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!.click());
+  await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('.send-actions-menu button')].find(button=>button.textContent?.includes("Continue reply"))!.click());
+  await act(async()=>host.querySelector<HTMLButtonElement>(".send-primary")!.click());
+  const completed={...first,messages:[...first.messages,{...first.messages[0],id:"priced-answer",role:"assistant" as const,content:"Completed report.",cost:0.003,tokens_per_second:20}]};
+  await act(async()=>pending.resolve(completed));
+  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.0030");
+  expect(host.querySelector(".generation-cost")?.getAttribute("title")).toBe("Response cost (USD)");
+  expect(host.querySelector(".generation-speed")?.textContent).toBe("20.0 tok/s");
+  vi.mocked(api.load).mockImplementation(async id=>id===first.id?completed:second);
+  await clickConversation(second.title);
+  expect(host.querySelector(".generation-cost")).toBeNull();
+  await clickConversation(first.title);
+  expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.0030");
+});

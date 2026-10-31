@@ -46,6 +46,7 @@ pub(super) struct CompletionResult {
     pub(super) input_tokens: Option<u64>,
     pub(super) output_tokens: Option<u64>,
     pub(super) tokens_per_second: Option<f64>,
+    pub(super) cost: Option<f64>,
 }
 
 pub(super) struct StreamEnvironment<'a> {
@@ -95,6 +96,8 @@ pub(super) async fn stream_completion(
         request = prepare_tool_request(request, conversation, access)?;
         options = options.with_capture_tool_calls(true);
     }
+    let costs = matches!(connection.kind, crate::settings::ProviderKind::Openrouter).then(super::cost::OpenRouterCosts::default);
+    if let Some(costs) = &costs { options = costs.track(options); }
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut stream_failure = None;
@@ -118,6 +121,7 @@ pub(super) async fn stream_completion(
     for _ in 0..((MAX_TOOL_CALLS * 2 + 4) * (retry::MAX_RETRIES + 1)) {
         if *stop.borrow() { break; }
         let round_content_start = content.len();
+        if let Some(costs) = &costs { costs.begin_request(); }
         let response = tokio::select! {
             response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response,
             _ = stop.changed() => break,
@@ -518,5 +522,6 @@ pub(super) async fn stream_completion(
         input_tokens,
         output_tokens: Some(measured_output_tokens),
         tokens_per_second,
+        cost: costs.and_then(|costs| costs.total()),
     })
 }
