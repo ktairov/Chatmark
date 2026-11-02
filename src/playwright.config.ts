@@ -8,7 +8,7 @@ export default defineConfig({
   projects: [
     { name: "compact", use: { viewport: { width: 900, height: 900 } } },
     { name: "wide", use: { viewport: { width: 1440, height: 1000 } } },
-    { name: "webkit-keybindings", grep: /keybinding controls/, use: { browserName: "webkit", viewport: { width: 900, height: 900 } } },
+    { name: "webkit-keybindings", grep: /keybinding controls|refreshing the catalog/, use: { browserName: "webkit", viewport: { width: 900, height: 900 } } },
   ],
   webServer: {
     command: "npx vite --host 127.0.0.1 --port 1421 --strictPort",

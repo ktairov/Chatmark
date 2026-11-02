@@ -64,7 +64,7 @@ if (view === "tasks") {
 } else if (view === "providers") {
   const provider = { ...settingsFixture.providers[0], id: "chatgpt", name: "ChatGPT Plan", kind: "chatgpt" as const, models: ["layout-model"], default_model: "layout-model" };
   Object.assign(api, { previewProviderModels: () => new Promise(resolve => {
-    Object.assign(window, { releaseCatalog: () => resolve(Array.from({ length: 80 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }))) });
+    Object.assign(window, { releaseCatalog: (count = 80) => resolve(Array.from({ length: count }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }))) });
   }) });
   element = <SettingsDialog value={{ ...settingsFixture, providers: [provider] }} availableModels={{chatgpt:Array.from({length:40},(_,i)=>`old-${i}`)}} preview={noop} save={noop} close={noop} manageWorkspaces={noop} onSkillsChanged={noop}/>;
 } else if (view === "activity") {

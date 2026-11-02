@@ -12,7 +12,8 @@
 .provider-nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
 .provider-nav-name small { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 10px; font-weight: 400; }
 .provider-nav p { padding: 9px; }
-.provider-details { min-width: 0; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 15px; }
+.provider-details { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 15px; }
+.provider-details > * { flex-shrink: 0; }
 .provider-summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 9px; min-width: 0; margin-bottom: 14px; }
 .provider-summary>div { min-width: 0; }
 .provider-summary h4 { margin: 0 0 4px; font-size: 14px; }
@@ -27,6 +28,7 @@
 .provider-model-bar>button svg { width: 14px; }
 .provider-model-meta { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 11px; padding: 10px 2px; }
 .provider-model-meta button { border: 0; background: transparent; color: var(--accent); padding: 0; font-size: 11px; }
+.provider-details > .provider-model-list { flex: 1 0 140px; min-height: 140px; overflow-y: auto; overflow-anchor: none; scrollbar-gutter: stable; }
 .provider-model-list { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .provider-model-row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 12px; cursor: pointer; }
 .provider-model-row:last-child { border: 0; }

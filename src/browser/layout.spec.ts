@@ -129,6 +129,8 @@ test("account controls align and refreshing the catalog does not move search", a
     const inner = center(await box(control.locator("svg")));
     near(inner.x, outer.x); near(inner.y, outer.y);
   }
+  const list = page.locator(".provider-model-list");
+  const listBefore = await box(list);
   const panel = page.locator(".provider-details");
   await panel.evaluate(element => { element.scrollTop = 70; });
   const search = page.getByRole("textbox", { name: "Search models" });
@@ -138,4 +140,11 @@ test("account controls align and refreshing the catalog does not move search", a
   await page.evaluate(() => (window as unknown as {releaseCatalog:()=>void}).releaseCatalog());
   await expect(page.getByText("Model 79", {exact:true})).toBeAttached();
   near((await box(search)).y, before.y);
+  near((await box(list)).height, listBefore.height);
+  // A smaller refreshed catalog must not collapse the list and move its controls.
+  await page.getByRole("button", { name: "Refresh models" }).click();
+  await page.evaluate(() => (window as unknown as {releaseCatalog:(count:number)=>void}).releaseCatalog(3));
+  await expect(page.getByText("Model 79", {exact:true})).not.toBeAttached();
+  near((await box(search)).y, before.y);
+  near((await box(list)).height, listBefore.height);
 });
