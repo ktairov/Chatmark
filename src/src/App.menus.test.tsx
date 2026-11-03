@@ -297,6 +297,30 @@ describe("application menus", () => {
     expect(api.saveSettings).not.toHaveBeenCalled();
   });
 
+  it("follows sunset and sunrise after a temporary manual theme override", async () => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => media);
+    vi.mocked(api.settings).mockResolvedValue({...structuredClone(settingsFixture), color_mode:"system"});
+    await mount();
+    const shell = () => host.querySelector<HTMLElement>(".shell")!;
+    const systemTheme = async (dark:boolean) => {
+      await act(async () => { media.matches=dark; media.dispatchEvent(new Event("change")); });
+    };
+    expect(shell().style.colorScheme).toBe("light");
+    await act(async () => menuHarness.handler?.("chatmark.theme.toggle"));
+    expect(shell().style.colorScheme).toBe("dark");
+    await systemTheme(true);
+    await systemTheme(false);
+    expect(shell().style.colorScheme).toBe("light");
+    await systemTheme(true);
+    await act(async () => menuHarness.handler?.("chatmark.theme.toggle"));
+    expect(shell().style.colorScheme).toBe("light");
+    await systemTheme(false);
+    await systemTheme(true);
+    expect(shell().style.colorScheme).toBe("dark");
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+
   it("keeps Context at the right edge of the conversation tools", async () => {
     await mount();
     const actions = host.querySelector(".top-actions")!;

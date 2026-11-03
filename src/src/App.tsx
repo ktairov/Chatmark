@@ -170,7 +170,7 @@ export function App(){
   const searchMatches=useConversationSearch(tagSearch===null?search:"",workspaceUnavailable?undefined:settings?.workspace_root,reportError);
   useEffect(()=>{activeIdRef.current=activeId},[activeId]);
 
-  useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>setSystemDark(media.matches);media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
+  useEffect(()=>{const media=window.matchMedia("(prefers-color-scheme: dark)");const update=()=>{setSystemDark(media.matches);setColorModeOverride(null)};media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[]);
   useEffect(()=>localStorage.setItem(sidebarVisibleKey,String(sidebarOpen)),[sidebarOpen]);
   useEffect(()=>localStorage.setItem(sidebarWidthKey,String(sidebarWidth)),[sidebarWidth]);
   useEffect(()=>{if(!settings?.workspace_root||workspaceUnavailable)return;let cancelled=false;void api.skills().then(value=>{if(!cancelled)setSkills(value)}).catch(error=>{if(!cancelled)reportError(error)});return()=>{cancelled=true}},[settings?.workspace_root,skillsRevision,workspaceUnavailable]);
