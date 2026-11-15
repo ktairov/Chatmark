@@ -113,6 +113,7 @@ pub(super) async fn stream_completion(
     let mut plan_retry_used = false;
     let mut tool_continuation_added = false;
     let mut final_answer_only = false;
+    let mut final_answer_retry_used = false;
     let mut recovery_attempts = 0;
     let mut recovered = false;
     let mut markup_recovery = MarkupRecovery::default();
@@ -329,7 +330,7 @@ pub(super) async fn stream_completion(
                 conversation_id: event_id.into(), kind: "content-reset".into(), delta: content.clone(),
             });
             if *stop.borrow() || stream_failure.is_some() { break; }
-            let attempt = match markup_recovery.next(tool_budget.rounds, final_answer_only) {
+            let attempt = match if final_answer_retry_used { RecoveryAction::Fail } else { markup_recovery.next(tool_budget.rounds, final_answer_only) } {
                 RecoveryAction::Correct(attempt) => attempt,
                 RecoveryAction::Finish => {
                     finish_after_markup(&mut request);
@@ -396,12 +397,27 @@ pub(super) async fn stream_completion(
             break;
         }
         if calls.is_empty() {
+            let unfinished_final = content[round_content_start..].trim().is_empty()
+                || unfinished_tool_plan(&content[round_content_start..]);
+            if final_answer_only && unfinished_final
+                && !final_answer_retry_used && !markup_recovery.attempted() {
+                final_answer_retry_used = true;
+                super::tool_session::retry_final_answer(&mut request);
+                content.truncate(round_content_start);
+                if let Some(value) = draft.as_mut() { value.update(&content, &reasoning, true)?; }
+                execution.emit("generation-chunk", GenerationChunk { conversation_id:event_id.into(), kind:"content-reset".into(), delta:content.clone() });
+                execution.emit("generation-chunk", GenerationChunk {
+                    conversation_id: event_id.into(), kind: "status".into(),
+                    delta: "Writing final report from collected results · retry 1/1".into(),
+                });
+                continue;
+            }
             if markup_recovery.attempted() && (content[round_content_start..].trim().is_empty()
                 || unfinished_tool_plan(&content[round_content_start..])) {
                 stream_failure = Some("The model did not return a valid tool call or final answer after the format correction. The partial response was saved.".into());
                 break;
             }
-            if final_answer_only && content[round_content_start..].trim().is_empty() {
+            if final_answer_only && unfinished_final {
                 stream_failure = Some("The model could not answer from the available tool results after tool use ended.".into());
                 break;
             }

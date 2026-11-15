@@ -228,6 +228,7 @@ pub(super) async fn stream_completion(
     let mut completed_calls = std::collections::HashSet::new();
     let mut recovered = false;
     let mut final_answer_only = false;
+    let mut final_answer_retry_used = false;
     let mut plan_retry = false;
     let mut finished = false;
     let mut content = String::new();
@@ -295,7 +296,7 @@ pub(super) async fn stream_completion(
                 failure = Some(error.message.clone());
                 break;
             }
-            match markup_recovery.next(budget.rounds, final_answer_only) {
+            match if final_answer_retry_used { RecoveryAction::Fail } else { markup_recovery.next(budget.rounds, final_answer_only) } {
                 RecoveryAction::Correct(_) => {},
                 RecoveryAction::Finish => {
                     finish_after_markup(&mut request);
@@ -460,7 +461,18 @@ pub(super) async fn stream_completion(
             );
             continue;
         }
-        if content[round_start..].trim().is_empty() {
+        let unfinished_final = content[round_start..].trim().is_empty()
+            || super::tool_session::unfinished_tool_plan(&content[round_start..]);
+        if final_answer_only && unfinished_final && !final_answer_retry_used && !markup_recovery.attempted() {
+            final_answer_retry_used = true;
+            super::tool_session::retry_final_answer(&mut request);
+            content.truncate(round_start);
+            if let Some(draft) = draft.as_mut() { draft.update(&content, &reasoning, true)?; }
+            execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"content-reset","delta":content}));
+            execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":"Writing final report from collected results · retry 1/1"}));
+            continue;
+        }
+        if content[round_start..].trim().is_empty() || (final_answer_only && unfinished_final) {
             failure = Some("ChatGPT completed without a final text answer.".into());
             break;
         }
@@ -956,6 +968,26 @@ mod tests {
             1
         );
     }
+    #[tokio::test]
+    async fn exhausted_budget_retries_reasoning_only_report_once() {
+        for succeeds in [true, false] {
+            let reasoning = json!({"type":"reasoning","id":"rs_final","encrypted_content":"opaque","summary":[]});
+            let final_response = if succeeds { response("Final report from the checked sources.", vec![]) }
+                else { response("", vec![reasoning.clone()]) };
+            let (result, requests, activities) = run_mock(vec![
+                response("", (0..25).map(|id|call(&id.to_string(),"get_current_datetime",json!({}))).collect()),
+                response("", vec![reasoning]), final_response,
+            ], true).await;
+            if succeeds { assert!(result.unwrap().failure.is_none()); }
+            else { assert!(result.is_err() || result.as_ref().is_ok_and(|result|result.failure.is_some())); }
+            assert_eq!(requests.len(), 3);
+            assert!(requests[1].get("tools").is_none());
+            assert!(requests[2].get("tools").is_none());
+            assert!(requests[2]["instructions"].as_str().unwrap().contains("only final-answer retry"));
+            assert_eq!(activities.iter().filter(|item|item["status"]=="completed").count(),25);
+        }
+    }
+
     #[tokio::test]
     async fn repeated_markup_finishes_from_existing_results_without_reexecuting_tools() {
         let (result, requests, activities) = run_mock(vec![

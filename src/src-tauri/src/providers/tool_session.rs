@@ -328,6 +328,11 @@ pub(super) fn finish_from_tool_results(request: &mut ChatRequest) {
     request.system = Some(format!("{existing_system}\n\nTool calls are unavailable for the rest of this response. Answer the most recent user message using only the tool results already present in this conversation. Do not resume earlier user requests, describe another tool call, or invent missing file contents; if the results are insufficient, say what remains unknown."));
 }
 
+pub(super) fn retry_final_answer(request: &mut ChatRequest) {
+    finish_from_tool_results(request);
+    request.system.get_or_insert_with(String::new).push_str("\nThe finalization returned no visible answer. This is the only final-answer retry. Write a concise, complete report now using the collected sources and links. State verification gaps instead of researching further. Do not output a plan, tool protocol, or a promise to read more sources.");
+}
+
 pub(super) const MAX_TOOL_CALLS: usize = 25;
 
 pub(super) struct ToolBudget {
@@ -352,6 +357,25 @@ impl ToolBudget {
 
     pub(super) fn can_run(&self) -> bool {
         self.remaining_calls > 0 && self.remaining_chars > 0
+    }
+
+    fn report_remaining(&self, request: &mut ChatRequest) {
+        const START: &str = "<chatmark-tool-budget>";
+        const END: &str = "</chatmark-tool-budget>";
+        let system = request.system.get_or_insert_with(String::new);
+        if let Some(start) = system.find(START) {
+            if let Some(end) = system[start..].find(END) {
+                system.replace_range(start..start + end + END.len(), "");
+            }
+        }
+        let guidance = if !self.can_run() {
+            "The budget is exhausted. Tools are now disabled. Produce the final report from collected evidence, explicitly noting gaps."
+        } else if self.remaining_calls <= 5 || self.remaining_chars <= 24_000 {
+            "The budget is low. Stop broad discovery. Use remaining calls only for essential verification, then write the final report. A limited report with explicit gaps is acceptable."
+        } else {
+            "This is the actual remaining budget and overrides numeric limits in skills. Finish as soon as sufficient evidence is available; do not aim to use every call."
+        };
+        system.push_str(&format!("\n{START}Remaining tool executions: {}. Remaining tool-result characters: {}. {guidance}{END}", self.remaining_calls, self.remaining_chars));
     }
 
     fn initialize_skills(&mut self, request: &ChatRequest, conversation: &Conversation) {
@@ -487,6 +511,7 @@ pub(super) async fn execute_tool_round(
         *request = current
             .append_message(ToolResponse::new(call.call_id, value).with_fn_name(call.fn_name));
     }
+    budget.report_remaining(request);
     let can_continue = budget.can_run();
     if !can_continue {
         finish_from_tool_results(request);
@@ -496,6 +521,23 @@ pub(super) async fn execute_tool_round(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remaining_budget_replaces_stale_counts_and_warns_before_exhaustion() {
+        let mut budget = super::ToolBudget::new(true);
+        let mut request = genai::chat::ChatRequest::from_user("Research hardware");
+        budget.remaining_calls = 5;
+        budget.report_remaining(&mut request);
+        assert!(request.system.as_deref().unwrap().contains("budget is low"));
+        budget.remaining_calls = 4;
+        budget.remaining_chars = 0;
+        budget.report_remaining(&mut request);
+        let system = request.system.unwrap();
+        assert_eq!(system.matches("<chatmark-tool-budget>").count(), 1);
+        assert!(!system.contains("executions: 5"));
+        assert!(system.contains("characters: 0"));
+        assert!(system.contains("budget is exhausted"));
+    }
+
     #[test]
     fn unfinished_plans_are_actions_not_mentions_in_final_answers() {
         for text in ["I'll search the latest updates.", "First, I will read the source.", "Results so far.\n\nLet me search for the missing date."] {

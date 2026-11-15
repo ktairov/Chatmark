@@ -367,3 +367,32 @@ async fn openrouter_cost_sums_tool_rounds_and_preserves_zero_without_guessing_mi
         assert_eq!(requests.lock().unwrap().len(),2);
     }
 }
+
+#[tokio::test]
+async fn exhausted_tools_retry_reasoning_only_finalization_once_without_reexecuting_tools() {
+    let calls = (0..MAX_TOOL_CALLS).map(|index| json!({"index":0,"id":format!("clock-{index}"),"type":"function","function":{"name":"get_current_datetime","arguments":"{}"}})).collect::<Vec<_>>();
+    for succeeds in [true, false] {
+        let final_delta = if succeeds { json!({"content":"Verified report from the collected sources."}) }
+            else { json!({"reasoning_content":"Still considering the sources."}) };
+        let mut responses = calls.iter().map(|call|(200,sse(json!({"tool_calls":[call]}),true))).collect::<Vec<_>>();
+        responses.push((200,sse(json!({"reasoning_content":"I have enough evidence but should read more."}),true)));
+        responses.push((200,sse(final_delta,true)));
+        let (connection, requests, worker) = server(responses);
+        let directory = tempfile::tempdir().unwrap();
+        let activities = Arc::new(Mutex::new(Vec::new())); let captured = activities.clone();
+        let execution = ExecutionContext::headless_with_events(directory.path().into(), directory.path().into(), move |event,payload| {
+            if event == "tool-activity" && payload["status"] == "completed" { captured.lock().unwrap().push(payload); }
+        });
+        let (_sender, stop) = watch::channel(false);
+        let result = run(&connection, &execution, stop, Some(ToolAccess {root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false})).await;
+        worker.join().unwrap();
+        if succeeds { let result=result.unwrap(); assert_eq!(result.content,"Verified report from the collected sources."); assert!(result.failure.is_none()); }
+        else { assert!(result.err().unwrap().contains("could not answer")); }
+        assert_eq!(activities.lock().unwrap().len(), MAX_TOOL_CALLS);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), MAX_TOOL_CALLS + 2);
+        for request in &requests[MAX_TOOL_CALLS..] { assert!(request.get("tools").is_none()); }
+        assert!(requests[20]["messages"].to_string().contains("Remaining tool executions: 5"));
+        assert!(requests[MAX_TOOL_CALLS + 1]["messages"].to_string().contains("only final-answer retry"));
+    }
+}
