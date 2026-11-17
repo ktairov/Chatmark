@@ -152,3 +152,12 @@ Settings содержит разделы General, Appearance, Keybindings, Theme
 Чат шифруется кнопкой замка в заголовке. Пароль подтверждается и не сохраняется. При выборе заблокированного разговора сначала открывается экран с кнопкой **Unlock conversation**; она вызывает диалог ввода пароля. Замок в дереве открыт, пока выбранный чат разблокирован, и закрыт после блокировки. Название, теги и часть других метаданных остаются открытыми. Скопированные вложения шифруются вместе с чатом; внешние файлы по ссылке остаются исходными.
 
 Изменение пароля и снятие шифрования доступны в меню **…** зашифрованного разговора. Экспорт защищённого чата предлагает оставить файл зашифрованным или создать открытую копию. Если выбран внешний провайдер, генерация требует передачи расшифрованного контекста этому провайдеру. Текущие ограничения блокировки и памяти перечислены в [roadmap](roadmap.md).
+
+## Conversation search fields
+
+General search matches conversation titles, public tags of unencrypted chats,
+and active message text. Deleted/excluded messages, reasoning, system prompts,
+provider metadata and task execution records are not searched. Encrypted chats
+match only their titles, even while unlocked. Explicit tag filtering still uses
+public tag metadata. Message eligibility is shared with the conversation search
+tool; workspace scans run off the UI thread.
