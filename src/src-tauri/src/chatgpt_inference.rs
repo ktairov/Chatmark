@@ -42,6 +42,7 @@ pub(crate) struct Output {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub failure: Option<Failure>,
+    pub incomplete_reason: Option<String>,
     pub items: Vec<Value>,
     completed_items: std::collections::BTreeMap<u64, Value>,
     tool_progress: std::collections::BTreeMap<u64, ToolProgress>,
@@ -222,6 +223,7 @@ impl Output {
             }
             "response.failed" | "error" => return Err(diagnostic(&event, None, "unavailable")),
             "response.incomplete" => {
+                self.incomplete_reason = event["response"]["incomplete_details"]["reason"].as_str().map(str::to_owned);
                 return Err(Failure::local(format!(
                     "ChatGPT response incomplete: {}.",
                     event["response"]["incomplete_details"]["reason"]

@@ -11,7 +11,7 @@ use super::{chat_options, resolve_thinking_capabilities, service_target};
 use crate::{conversations::Conversation, settings::ProviderConnection, tools::ToolAccess};
 use futures_util::StreamExt;
 use genai::{
-    chat::{ChatMessage, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, ToolCall},
+    chat::{ChatMessage, ChatRequest, ChatStreamEvent, ContentPart, MessageContent, StopReason, ToolCall},
     Client as GenAiClient,
 };
 use reqwest::Client as HttpClient;
@@ -101,6 +101,7 @@ pub(super) async fn stream_completion(
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut stream_failure = None;
+    let mut last_stop_reason = None;
     let mut first_token_at = None;
     let mut input_tokens = None;
     let mut output_tokens = None;
@@ -121,6 +122,7 @@ pub(super) async fn stream_completion(
     // Allow single-call rounds, a plan retry for each, recovery, and the final answer.
     for _ in 0..((MAX_TOOL_CALLS * 2 + 4) * (retry::MAX_RETRIES + 1)) {
         if *stop.borrow() { break; }
+        last_stop_reason = None;
         let round_content_start = content.len();
         if let Some(costs) = &costs { costs.begin_request(); }
         let response = tokio::select! {
@@ -179,6 +181,7 @@ pub(super) async fn stream_completion(
                 }
                 Ok(ChatStreamEvent::End(end)) => {
                     completed = true;
+                    last_stop_reason = end.captured_stop_reason;
                     if let Some(usage) = end.captured_usage {
                         if let Some(value) = usage
                             .prompt_tokens
@@ -316,6 +319,28 @@ pub(super) async fn stream_completion(
                         delta: pending_tool_text,
                     },
                 );
+            }
+        }
+        if completed && stream_failure.is_none() && !*stop.borrow() {
+            if let Some(reason) = last_stop_reason.as_ref() {
+                match reason {
+                    StopReason::MaxTokens(_) if calls.is_empty() && tool_budget.rounds > 0
+                        && content[round_content_start..].trim().is_empty()
+                        && !final_answer_retry_used && !markup_recovery.attempted() => {
+                        finish_from_tool_results(&mut request);
+                        final_answer_only = true;
+                    }
+                    StopReason::MaxTokens(_) => {
+                        stream_failure = Some("Provider reached its output token limit; the response is incomplete.".into());
+                    }
+                    StopReason::ContentFilter(_) => {
+                        stream_failure = Some("Provider stopped the response because of its content filter.".into());
+                    }
+                    StopReason::Other(value) if matches!(value.as_str(), "failed" | "error" | "cancelled" | "ERROR") => {
+                        stream_failure = Some("Provider did not complete the response.".into());
+                    }
+                    _ => {}
+                }
             }
         }
         if let Some(start) = leaked_tool_markup(&content[round_content_start..]) {
@@ -502,6 +527,9 @@ pub(super) async fn stream_completion(
     }
     execution.emit("generation-chunk", GenerationChunk { conversation_id: event_id.into(), kind: "status".into(), delta: String::new() });
     if *stop.borrow() { stream_failure = None; }
+    if let (Some(error), Some(reason)) = (stream_failure.as_mut(), last_stop_reason.as_ref()) {
+        error.push_str(&format!(" Provider finish reason: {}.", reason.raw().chars().take(80).collect::<String>()));
+    }
     let interrupted = *stop.borrow() || stream_failure.is_some();
     if interrupted && content.trim().is_empty() {
         if let Some(partial) = finalization_backup {

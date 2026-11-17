@@ -101,3 +101,13 @@ Bundled CLI regressions can be checked with `node scripts/test-scheduled-task.mj
 Stray closing tags such as `</tool_call>` follow the same correction path, including after a successful article creation. The correction retains the saved article result and explicitly forbids repeating the write. A regression covers a closing tag split across stream chunks, one completed creation, the preview reset and a normal final answer.
 
 Provider capabilities and other unimplemented options are tracked in the [roadmap](roadmap.md), not promised by this tool contract. General workspace writes and model-controlled scheduling are not offered; scheduled execution itself is available through the separate [Tasks interface/CLI](scheduled-tasks.md).
+
+### Provider termination during finalization
+
+The generic streaming adapter reads the provider stop reason. Output-token
+limits and content-filter termination cannot mark a partial report completed;
+the saved error includes the provider's reason. When a token limit leaves only
+reasoning after successful tool rounds, the existing bounded report-only retry
+is used with tools disabled. ChatGPT `max_output_tokens` incomplete responses
+use the same one-retry policy. Content filters, permission errors, and user Stop
+do not trigger this retry. A second token-limited response stays failed.

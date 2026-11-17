@@ -327,6 +327,15 @@ pub(super) async fn stream_completion(
             );
             continue;
         }
+        if output.incomplete_reason.as_deref() == Some("max_output_tokens")
+            && budget.rounds > 0 && content[round_start..].trim().is_empty()
+            && !*stop.borrow() && !final_answer_retry_used && !markup_recovery.attempted() {
+            final_answer_retry_used = true;
+            final_answer_only = true;
+            super::tool_session::retry_final_answer(&mut request);
+            execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":"Writing final report after output token limit · retry 1/1"}));
+            continue;
+        }
         if let Some(error) = output.failure {
             if error.retryable
                 && attempts < retry::MAX_RETRIES
@@ -968,6 +977,23 @@ mod tests {
             1
         );
     }
+    #[tokio::test]
+    async fn token_limited_reasoning_after_tools_retries_only_the_final_report() {
+        let incomplete = event(json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}));
+        for succeeds in [true, false] {
+            let final_response = if succeeds {response("Report from the collected evidence.",vec![])} else {incomplete.clone()};
+            let (result,requests,activities) = run_mock(vec![
+                response("",vec![call("clock","get_current_datetime",json!({}))]),
+                incomplete.clone(),final_response,
+            ],true).await;
+            if succeeds {assert!(result.unwrap().failure.is_none());}
+            else {assert!(result.err().unwrap().contains("max_output_tokens"));}
+            assert_eq!(requests.len(),3);
+            assert!(requests[2].get("tools").is_none());
+            assert_eq!(activities.iter().filter(|item|item["status"]=="completed").count(),1);
+        }
+    }
+
     #[tokio::test]
     async fn exhausted_budget_retries_reasoning_only_report_once() {
         for succeeds in [true, false] {

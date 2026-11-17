@@ -396,3 +396,40 @@ async fn exhausted_tools_retry_reasoning_only_finalization_once_without_reexecut
         assert!(requests[MAX_TOOL_CALLS + 1]["messages"].to_string().contains("only final-answer retry"));
     }
 }
+
+fn stopped_sse(delta: Value, reason: &str) -> String {
+    let chunk = json!({"id":"mock","object":"chat.completion.chunk","created":0,"model":"mock-model","choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+#[tokio::test]
+async fn truncation_never_marks_a_partial_report_completed_and_preserves_the_provider_reason() {
+    let (connection, _, worker) = server(vec![(200, stopped_sse(json!({"content":"A partial report"}), "length"))]);
+    let directory = tempfile::tempdir().unwrap();
+    let execution = ExecutionContext::headless(directory.path().into(), directory.path().into());
+    let (_sender, stop) = watch::channel(false);
+    let result = run(&connection, &execution, stop, None).await.unwrap(); worker.join().unwrap();
+    assert_eq!(result.content, "A partial report");
+    assert!(result.interrupted);
+    assert!(result.failure.unwrap().contains("Provider finish reason: length"));
+}
+
+#[tokio::test]
+async fn reasoning_token_limit_after_tools_gets_one_report_only_request() {
+    for final_reason in ["stop", "length"] {
+        let call = json!({"tool_calls":[{"index":0,"id":"clock","type":"function","function":{"name":"get_current_datetime","arguments":"{}"}}]});
+        let (connection, requests, worker) = server(vec![
+            (200,sse(call,true)),
+            (200,stopped_sse(json!({"reasoning_content":"Considering the collected evidence"}),"length")),
+            (200,stopped_sse(json!({"content":"Report from the collected evidence."}),final_reason)),
+        ]);
+        let directory = tempfile::tempdir().unwrap();
+        let execution = ExecutionContext::headless(directory.path().into(),directory.path().into());
+        let (_sender,stop) = watch::channel(false);
+        let result = run(&connection,&execution,stop,Some(ToolAccess {root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false})).await.unwrap();worker.join().unwrap();
+        assert_eq!(result.failure.is_some(), final_reason=="length");
+        let requests=requests.lock().unwrap();assert_eq!(requests.len(),3);
+        assert!(requests[2].get("tools").is_none());
+        assert_eq!(requests[2]["messages"].as_array().unwrap().iter().filter(|message|message["role"]=="tool").count(),1);
+    }
+}
