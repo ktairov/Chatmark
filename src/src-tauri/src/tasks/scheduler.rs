@@ -93,9 +93,9 @@ fn needed(p: &LaunchPaths) -> Result<bool, String> {
     // Missing drives must not disable schedules that will resume on reconnection.
     Ok(roots.iter().any(|root| {
         !root.is_dir()
-            || repository::definitions(root)
-                .map(|tasks| {
-                    tasks.iter().any(|task| {
+            || repository::catalog(root)
+                .map(|catalog| {
+                    !catalog.errors.is_empty() || catalog.tasks.iter().any(|task| {
                         task.enabled
                             && crate::conversations::raw_for_id(root, &task.conversation_id)
                                 .is_ok_and(|(_, meta, _)| !meta.archived)

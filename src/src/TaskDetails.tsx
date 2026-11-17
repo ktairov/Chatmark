@@ -30,12 +30,14 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
   const changeRef=useRef(onChange);changeRef.current=onChange;
   useEffect(() => {
     let cancelled = false;
+    setRuns([]);setChat(null);setError("");setLoading(true);
+    if(task.error){setLoading(false);return;}
     void Promise.all([api.taskRuns(task.id),api.load(task.conversation_id)]).then(([history,conversation]) => {
       if(cancelled)return;
       setRuns(history);setChat(conversation);setError("");setLoading(false);
     }).catch(error => {if(!cancelled){setError(String(error));setLoading(false);}});
     return () => {cancelled=true;};
-  },[task.id,task.conversation_id,task.last_run?.id,task.last_run?.status,task.last_run?.finished_at]);
+  },[task.id,task.conversation_id,task.error,task.last_run?.id,task.last_run?.status,task.last_run?.finished_at]);
   const run = runs.find(item=>item.id===selectedRun) || runs[0];
   const result = run && chat?.messages.find(message=>message.id===`task-${task.id}-${run.id}-assistant`);
   const running = task.last_run?.status==="running"||task.last_run?.status==="queued";
@@ -64,16 +66,16 @@ export function TaskDetails({task,onEdit,onOpenConversation,onChange,sidebarTogg
   return <section className="task-details" aria-label={t("Task details")}>
     <header className="topbar">
       {sidebarToggle}<TaskStatusIcon status={taskStatus(task)}/><h1>{task.name}</h1>
-      <button className="icon" aria-label={t("Edit task")} title={t("Edit task")} disabled={running||pending} onClick={()=>onEdit(task)}><Pencil aria-hidden="true"/></button>
-      {running ? <button className="icon" aria-label={stopPending ? t("Stopping…") : t("Stop")} title={stopPending ? t("Stopping…") : t("Stop")} disabled={pending||stopPending} onClick={()=>void action(async()=>{await api.stopTask(task.id,task.last_run!.id);setStopPending(true);})}><Square aria-hidden="true"/></button> : <button className="icon" aria-label={t("Run now")} title={t("Run now")} disabled={pending} onClick={()=>void action(()=>api.runTask(task.id))}><Play aria-hidden="true"/></button>}
-      <button className="icon" aria-label={task.enabled ? t("Pause") : t("Resume")} disabled={pending||running} title={running ? t("Stop the active run before changing its schedule") : task.enabled ? t("Pause schedule") : t("Resume schedule")} onClick={()=>void action(()=>api.enableTask(task.id,!task.enabled))}>{task.enabled ? <Pause aria-hidden="true"/> : <CalendarCheck aria-hidden="true"/>}</button>
+      <button className="icon" aria-label={t("Edit task")} title={t("Edit task")} disabled={!!task.error||running||pending} onClick={()=>onEdit(task)}><Pencil aria-hidden="true"/></button>
+      {running ? <button className="icon" aria-label={stopPending ? t("Stopping…") : t("Stop")} title={stopPending ? t("Stopping…") : t("Stop")} disabled={pending||stopPending} onClick={()=>void action(async()=>{await api.stopTask(task.id,task.last_run!.id);setStopPending(true);})}><Square aria-hidden="true"/></button> : <button className="icon" aria-label={t("Run now")} title={t("Run now")} disabled={!!task.error||pending} onClick={()=>void action(()=>api.runTask(task.id))}><Play aria-hidden="true"/></button>}
+      <button className="icon" aria-label={task.enabled ? t("Pause") : t("Resume")} disabled={!!task.error||pending||running} title={running ? t("Stop the active run before changing its schedule") : task.enabled ? t("Pause schedule") : t("Resume schedule")} onClick={()=>void action(()=>api.enableTask(task.id,!task.enabled))}>{task.enabled ? <Pause aria-hidden="true"/> : <CalendarCheck aria-hidden="true"/>}</button>
     </header>
     <div className="task-details-body">
       <dl className="task-status"><div><dt>{t("Schedule")}</dt><dd>{task.schedule.frequency==="interval" ? t("Every {value0} minute{value1}",{value0:task.schedule.interval_minutes,value1:task.schedule.interval_minutes===1 ? "" : t("s")}) : t("{value0} at {value1} (local time)",{value0:t(task.schedule.frequency),value1:task.schedule.time})}{task.schedule.frequency==="weekly" && ` · ${task.schedule.days.map(day=>["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][day]).join(", ")}`}</dd></div><div><dt>{t("Next run")}</dt><dd>{!task.enabled ? t("Paused") : !task.scheduler_registered ? t("Schedule not installed") : task.next_run ? new Date(task.next_run).toLocaleString(locale) : t("Not scheduled")}</dd></div><div><dt>{t("Destination")}</dt><dd><button onClick={()=>onOpenConversation(task.conversation_id)}>{chat?.title || t("Open conversation")}</button></dd></div></dl>
       <h2>{t("Instruction")}</h2><p className="task-instruction">{task.prompt}</p>
-      {error && <p className="task-error" role="alert">{error}</p>}
+      {(task.error||error) && <p className="task-error" role="alert">{task.error||error}</p>}
       <h2>{t("Run history")}</h2>
-      {loading ? <p>{t("Loading runs…")}</p> : !runs.length ? <p>{t("No runs yet.")}</p> : <>
+      {task.error ? null : loading ? <p>{t("Loading runs…")}</p> : !runs.length ? (error ? null : <p>{t("No runs yet.")}</p>) : <>
         <label className="task-run-select">{t("Run")}<select value={run?.id||""} onChange={event=>setSelectedRun(event.target.value)}>{runs.map(item=><option key={item.id} value={item.id}>{new Date(item.started_at).toLocaleString(locale)} · {t(item.status)}</option>)}</select></label>
         <div className="task-run-status" role="status"><TaskStatusIcon status={run?.status||"scheduled"}/><span>{duration}{t("s")}{run?.finished_at && t(" · Finished {value0}",{value0:new Date(run.finished_at).toLocaleString(locale)})}</span></div>
         {run?.error&&<p className="task-error" role="alert">{run.error}</p>}

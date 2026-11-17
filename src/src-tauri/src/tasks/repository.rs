@@ -29,26 +29,62 @@ impl OwnerHints {
     }
 }
 
+pub(super) struct TaskCatalog {
+    pub tasks: Vec<ScheduledTask>,
+    pub errors: HashMap<String, String>,
+}
+
+pub(super) fn catalog(root: &Path) -> Result<TaskCatalog, String> {
+    catalog_using(root, &OWNERS, files)
+}
+
 pub(super) fn definitions(root: &Path) -> Result<Vec<ScheduledTask>,String> {
     definitions_using(root, &OWNERS, files)
 }
 
 fn definitions_using(root: &Path, hints: &OwnerHints, scan: impl FnOnce(&Path) -> Result<Vec<PathBuf>, String>) -> Result<Vec<ScheduledTask>, String> {
-    let mut tasks=vec![];let mut ids=HashSet::new();
-    let mut owners = vec![];
+    let catalog = catalog_using(root, hints, scan)?;
+    Ok(catalog.tasks.into_iter().filter(|task| !catalog.errors.contains_key(&task.id)).collect())
+}
+
+fn catalog_using(root: &Path, hints: &OwnerHints, scan: impl FnOnce(&Path) -> Result<Vec<PathBuf>, String>) -> Result<TaskCatalog, String> {
+    let mut tasks = Vec::new();
+    let mut errors = HashMap::new();
+    let mut ids = HashSet::new();
+    let mut owners = Vec::new();
     for path in scan(root)? {
-        let Some(meta)=tool_search_metadata(&path)? else {continue;};
+        let Some(meta) = tool_search_metadata(&path)? else {continue;};
         if meta.encrypted {continue;}
-        for task in meta.tasks {
-            uuid::Uuid::parse_str(&task.id).map_err(|_|"Invalid task ID in conversation metadata.")?;
-            if task.conversation_id!=meta.id {return Err("Task owner does not match its conversation.".into());}
-            if !ids.insert(task.id.clone()) {return Err("Duplicate task ID in workspace.".into());}
+        for mut task in meta.tasks {
+            if !ids.insert(task.id.clone()) {
+                errors.insert(task.id.clone(), format!("Duplicate task ID in workspace, including {}. Fix the source metadata before running this task.", path.display()));
+                continue;
+            }
+            let error = if uuid::Uuid::parse_str(&task.id).is_err() {
+                Some("Invalid task ID in conversation metadata.".to_owned())
+            } else if task.conversation_id != meta.id {
+                // Keep the diagnostic linked to the actual owner, never the invalid destination.
+                task.conversation_id = meta.id.clone();
+                Some("Task owner does not match its conversation.".to_owned())
+            } else {
+                super::validate_schedule(&task.schedule).err()
+            };
+            task.conversation_id = meta.id.clone();
+            if let Some(error) = error { errors.insert(task.id.clone(), format!("{error} Source: {}",path.display())); }
             owners.push((task.id.clone(), (meta.id.clone(), path.clone())));
             tasks.push(task);
         }
     }
-    hints.replace_root(root, owners);
-    Ok(tasks)
+    hints.replace_root(root, owners.into_iter().filter(|(id,_)|!errors.contains_key(id)).collect());
+    Ok(TaskCatalog {tasks,errors})
+}
+
+// Revalidate the complete catalog at execution boundaries so a newly introduced
+// duplicate cannot be hidden by a previously warmed owner hint.
+pub(super) fn read_runnable_task(root: &Path, id: &str) -> Result<ScheduledTask, String> {
+    let catalog = catalog(root)?;
+    if let Some(error) = catalog.errors.get(id) {return Err(error.clone());}
+    catalog.tasks.into_iter().find(|task|task.id==id).ok_or_else(||"Task not found in conversation metadata.".into())
 }
 pub(super) fn read_task(root:&Path,id:&str) -> Result<ScheduledTask,String> {
     read_task_using(root, id, &OWNERS, files)
@@ -103,6 +139,29 @@ pub(super) fn persist_run(root:&Path,task:&ScheduledTask,run:&TaskRun) -> Result
 mod tests {
     use super::*;
     use std::{fs, time::Instant};
+
+    #[test]
+    fn invalid_and_duplicate_definitions_are_visible_but_do_not_block_healthy_tasks() {
+        let directory = tempfile::tempdir().unwrap();let root=directory.path();
+        let (_,healthy)=super::super::tests::fixture(root);
+        let mut chat=load_from_root(root,&healthy.conversation_id).unwrap();
+        let mut invalid=healthy.clone();invalid.id="invalid-id".into();
+        chat.meta.tasks.push(invalid.clone());save_loaded(root,&chat,&UnlockedChats::default()).unwrap();
+        let snapshot=catalog(root).unwrap();
+        assert_eq!(snapshot.tasks.len(),2);assert!(snapshot.errors[&invalid.id].contains("Invalid task ID"));
+        assert_eq!(definitions(root).unwrap(),vec![healthy.clone()]);
+        invalid.id=uuid::Uuid::new_v4().to_string();
+        chat.meta.tasks[1]=invalid.clone();save_loaded(root,&chat,&UnlockedChats::default()).unwrap();
+        read_task(root,&invalid.id).unwrap();
+        let mut duplicate=chat.clone();duplicate.meta.id=uuid::Uuid::new_v4().to_string();
+        duplicate.meta.tasks=vec![invalid.clone()];duplicate.meta.tasks[0].conversation_id=duplicate.meta.id.clone();
+        fs::write(root.join("duplicate.md"),crate::conversations::render(&duplicate).unwrap()).unwrap();
+        let snapshot=catalog(root).unwrap();
+        assert_eq!(snapshot.tasks.len(),2);assert!(snapshot.errors[&invalid.id].contains("Duplicate task ID"));
+        assert_eq!(definitions(root).unwrap(),vec![healthy.clone()]);
+        assert!(read_runnable_task(root,&invalid.id).unwrap_err().contains("Duplicate task ID"));
+        assert_eq!(read_runnable_task(root,&healthy.id).unwrap(),healthy);
+    }
 
     #[test]
     fn repeated_task_reads_use_fresh_owner_metadata_and_rescan_only_after_move_or_deletion() {

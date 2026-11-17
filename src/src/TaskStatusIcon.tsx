@@ -4,6 +4,7 @@ import type { TaskView } from "./api";
 import { GenerationIndicator } from "./GenerationIndicator";
 
 export function taskStatus(task: TaskView): string {
+  if (task.error) return "failed";
   if (task.last_run?.status === "running" || task.last_run?.status === "queued") return task.last_run.status;
   if (!task.enabled) return "paused";
   if (!task.scheduler_registered) return "uninstalled";

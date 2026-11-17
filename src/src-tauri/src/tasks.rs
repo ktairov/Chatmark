@@ -92,6 +92,7 @@ pub(crate) struct TaskView {
     pub last_run: Option<TaskRun>,
     pub scheduler_registered: bool,
     pub unread: bool,
+    pub error: Option<String>,
 }
 
 fn task_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -371,29 +372,45 @@ fn sync_registration(
 pub(crate) async fn list_tasks(state: tauri::State<'_, WorkspaceState>) -> Result<Vec<TaskView>, String> {
     let root = state.read_root()?;
     tauri::async_runtime::spawn_blocking(move || {
-        collect_task_views(&root, repository::definitions(&root)?, registration::registered)
+        collect_task_views(&root, repository::catalog(&root)?, registration::registered)
     }).await.map_err(|error| error.to_string())?
 }
 
 fn collect_task_views(
     root: &Path,
-    definitions: Vec<ScheduledTask>,
+    mut definitions: repository::TaskCatalog,
     mut registered: impl FnMut(&Path, &str) -> Result<bool, String>,
 ) -> Result<Vec<TaskView>, String> {
     let mut tasks = vec![];
-    for task in definitions {
+    for task in definitions.tasks {
         let id=task.id.clone();
-        if crate::conversations::raw_for_id(root,&task.conversation_id)?.1.archived {continue;}
-        let runs=run_history_for_task(root,&task).unwrap_or_default();
+        let mut error = definitions.errors.remove(&id);
+        if error.is_none() {
+            match crate::conversations::raw_for_id(root,&task.conversation_id) {
+                Ok((_,meta,_)) if meta.archived => continue,
+                Ok(_) => {},
+                Err(failure) => error=Some(failure),
+            }
+        }
+        let runs = if error.is_none() {
+            match run_history_for_task(root,&task) {
+                Ok(runs) => runs,
+                Err(failure) => {error=Some(format!("Cannot read task history: {failure}"));vec![]}
+            }
+        } else {vec![]};
+        let scheduler_registered = match registered(root,&id) {
+            Ok(value) => value,
+            Err(failure) => {if error.is_none() {error=Some(failure);}false}
+        };
         let last_run=runs.first().cloned();
         tasks.push(TaskView {
-            next_run: task
-                .enabled
+            next_run: (task.enabled && error.is_none())
                 .then(|| next_run(&task.schedule, last_run.as_ref(), Local::now()).map(|d| d.to_rfc3339()))
                 .flatten(),
             unread: is_unread(&task,&runs),
             last_run,
-            scheduler_registered: registered(root,&id)?,
+            scheduler_registered,
+            error,
             task,
         })
     }
@@ -614,7 +631,7 @@ pub(crate) fn run_task_now(
     state: tauri::State<WorkspaceState>,
 ) -> Result<(), String> {
     let root = state.read_root()?;
-    read_task(&root, &id)?;
+    repository::read_runnable_task(&root, &id)?;
     let p = launch_paths(&app)?;
     let mut child = Command::new(&p.exe)
         .args(arguments(&root, &id, &p, false))
@@ -644,7 +661,7 @@ async fn execute_for_slot(
     let lock = run_lock(root, id)?;
     lock.try_lock()
         .map_err(|_| "This task is already running.")?;
-    let task = read_task(root, id)?;
+    let task = repository::read_runnable_task(root, id)?;
     if scheduled && !task.enabled {
         return Err("Task is paused.".into());
     }
@@ -832,6 +849,23 @@ mod tests {
         assert!(!root.exists());
     }
     #[test]
+    fn corrupted_history_is_reported_on_its_task_without_hiding_other_tasks() {
+        let directory=tempfile::tempdir().unwrap();let root=directory.path();
+        let (_,broken)=fixture(root);
+        let mut healthy=broken.clone();healthy.id=uuid::Uuid::new_v4().to_string();healthy.name="Healthy task".into();
+        repository::write_task(root,&healthy).unwrap();
+        let folder=task_dir(root,&broken.id).unwrap().join("runtime");fs::create_dir_all(&folder).unwrap();
+        let path=folder.join("bad-run.json");fs::write(&path,"invalid JSON").unwrap();
+        let views=collect_task_views(root,repository::catalog(root).unwrap(),|_,_|Ok(true)).unwrap();
+        assert_eq!(views.len(),2);
+        let failed=views.iter().find(|view|view.task.id==broken.id).unwrap();
+        assert!(failed.error.as_deref().unwrap().contains("Cannot read task history"));assert!(failed.next_run.is_none());
+        let good=views.iter().find(|view|view.task.id==healthy.id).unwrap();
+        assert!(good.error.is_none());assert!(good.next_run.is_some());
+        assert_eq!(fs::read_to_string(path).unwrap(),"invalid JSON");
+    }
+
+    #[test]
     fn task_views_reuse_the_definition_snapshot_for_history_and_unread_state() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
@@ -845,14 +879,14 @@ mod tests {
                 finished_at: Some(date.into()), error: None, progress: None,
             }).unwrap();
         }
-        let snapshot = repository::definitions(root).unwrap();
+        let snapshot = repository::catalog(root).unwrap();
         // A later catalog change must not make an in-flight snapshot rescan it.
         let mut unrelated = load_from_root(root, &task.conversation_id).unwrap();
         unrelated.meta.id = uuid::Uuid::new_v4().to_string();
         unrelated.meta.tasks[0].id = "invalid-task-id".into();
         unrelated.meta.tasks[0].conversation_id = unrelated.meta.id.clone();
         atomic_write(&root.join("unrelated.md"), &crate::conversations::render(&unrelated).unwrap()).unwrap();
-        assert!(repository::definitions(root).is_err());
+        assert_eq!(repository::definitions(root).unwrap().len(), 1);
         let mut probes = 0;
         let views = collect_task_views(root, snapshot, |_, _| { probes += 1; Ok(true) }).unwrap();
         assert_eq!(views.len(), 1);

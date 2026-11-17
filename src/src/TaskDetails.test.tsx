@@ -101,3 +101,13 @@ it("shows the saved cost of the selected scheduled result",async()=>{
   await act(async()=>root.render(<TaskDetails task={{...task,last_run:run}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
   expect(host.querySelector(".generation-cost")?.textContent).toBe("$0.000");
 });
+
+it("shows unavailable task history as an error instead of an empty history",async()=>{
+  const error="Cannot read task history: invalid JSON";
+  await act(async()=>root.render(<TaskDetails task={{...task,error}} onEdit={vi.fn()} onChange={vi.fn()} onOpenConversation={vi.fn()}/>));
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(error);
+  expect(host.textContent).not.toContain("No runs yet.");
+  expect(api.taskRuns).not.toHaveBeenCalled();
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Run now"]')!.disabled).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Edit task"]')!.disabled).toBe(true);
+});

@@ -35,7 +35,7 @@ export function appMenuState({ settings, conversation, locked, task, busy, conve
   const editable = ready && loaded && !conversationRunning && !conversation?.archived;
   const mutable = ready && !!selected && !conversationRunning;
   const taskRunning = task?.last_run?.status === "running" || task?.last_run?.status === "queued";
-  const taskIdle = workspaceReady && !!task && !taskRunning;
+  const taskIdle = workspaceReady && !!task && !task.error && !taskRunning;
   item("chatmark.new-conversation", workspaceReady);
   item("chatmark.new-folder", workspaceReady);
   item("chatmark.import", workspaceReady && !workspaceRunning);

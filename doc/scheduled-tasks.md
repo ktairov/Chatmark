@@ -101,3 +101,18 @@ Bundled services are associated with their containing app by macOS. Local builds
 Tests use temporary workspaces and a local mock provider. They check message persistence, calendar-slot deduplication, unavailable-workspace isolation, activation boundaries, safe legacy-agent cleanup, unchanged shared registration, stale-save rejection, locks, archive protection, plist escaping, and task controls without registering real LaunchAgents or accessing real providers.
 
 Concurrency coverage includes four simultaneous streaming tasks in separate conversations under the same folder and workspace scanning during parallel atomic writes. Scans use directory-entry types without stat'ing unrelated temporary paths and tolerate entries that disappeared after enumeration; other I/O failures remain errors with the affected path. Atomic-save errors identify creation, writing, flushing or replacement and the destination. Historical failed runs remain in the journal; fixes do not automatically repeat a billed request.
+
+## Isolated task errors
+
+Task discovery keeps invalid task IDs, invalid schedules, mismatched owners and
+duplicate IDs visible as diagnostics without stopping unrelated valid tasks.
+Duplicate IDs produce one blocked entry and none of their definitions may run.
+The execution boundary rechecks the full catalog before starting a task, even
+when an owner hint was warmed earlier. Diagnostic entries point to their actual
+source conversation; their mutation and run controls are disabled until metadata
+is repaired.
+
+History read errors are returned on the affected task instead of being replaced
+with an empty history. Other tasks remain available. No corrupt files are deleted
+or rewritten to hide the failure. The single scheduler stays registered while
+catalog errors exist, so repairing metadata can restore scheduled execution.
