@@ -378,26 +378,51 @@ pub(crate) async fn list_tasks(state: tauri::State<'_, WorkspaceState>) -> Resul
 
 fn collect_task_views(
     root: &Path,
+    definitions: repository::TaskCatalog,
+    registered: impl FnMut(&Path, &str) -> Result<bool, String>,
+) -> Result<Vec<TaskView>, String> {
+    collect_task_views_using(root, definitions, registered, |id|load_from_root(root,id))
+}
+
+fn collect_task_views_using(
+    root: &Path,
     mut definitions: repository::TaskCatalog,
     mut registered: impl FnMut(&Path, &str) -> Result<bool, String>,
+    mut load: impl FnMut(&str) -> Result<Conversation,String>,
 ) -> Result<Vec<TaskView>, String> {
+    // Reconcile disposable runtime records before taking owner snapshots: a
+    // recovered run may update the same conversation as another task in this list.
+    let mut runtime = std::collections::HashMap::new();
+    for task in &definitions.tasks {
+        if !definitions.errors.contains_key(&task.id) {
+            runtime.insert(task.id.clone(), runtime_runs_for_task(root,task));
+        }
+    }
+    struct OwnerHistory { archived: bool, runs: std::collections::HashMap<String,Vec<TaskRun>> }
+    let mut owners = std::collections::HashMap::new();
     let mut tasks = vec![];
     for task in definitions.tasks {
         let id=task.id.clone();
         let mut error = definitions.errors.remove(&id);
+        let mut runs = Vec::new();
         if error.is_none() {
-            match crate::conversations::raw_for_id(root,&task.conversation_id) {
-                Ok((_,meta,_)) if meta.archived => continue,
-                Ok(_) => {},
-                Err(failure) => error=Some(failure),
+            let owner = owners.entry(task.conversation_id.clone()).or_insert_with(||load(&task.conversation_id).map(|chat| {
+                let mut runs: std::collections::HashMap<String,Vec<TaskRun>> = std::collections::HashMap::new();
+                for entry in chat.task_runs {runs.entry(entry.task_id).or_default().push(entry.run);}
+                OwnerHistory {archived:chat.meta.archived,runs}
+            }));
+            match owner {
+                Ok(owner) if owner.archived => continue,
+                Err(failure) => error=Some(failure.clone()),
+                Ok(owner) => match runtime.remove(&id).unwrap_or_else(||Ok(vec![])) {
+                    Ok(mut active) => {
+                        merge_task_runs(&mut active, owner.runs.remove(&id).unwrap_or_default());
+                        runs=active;
+                    }
+                    Err(failure) => error=Some(format!("Cannot read task history: {failure}")),
+                },
             }
         }
-        let runs = if error.is_none() {
-            match run_history_for_task(root,&task) {
-                Ok(runs) => runs,
-                Err(failure) => {error=Some(format!("Cannot read task history: {failure}"));vec![]}
-            }
-        } else {vec![]};
         let scheduler_registered = match registered(root,&id) {
             Ok(value) => value,
             Err(failure) => {if error.is_none() {error=Some(failure);}false}
@@ -427,7 +452,7 @@ fn run_history(root: &Path, id: &str) -> Result<Vec<TaskRun>, String> {
     run_history_for_task(root,&task)
 }
 
-fn run_history_for_task(root: &Path, task: &ScheduledTask) -> Result<Vec<TaskRun>, String> {
+fn runtime_runs_for_task(root: &Path, task: &ScheduledTask) -> Result<Vec<TaskRun>, String> {
     let id=&task.id;
     let idle=run_lock(root,id)?;let is_idle=idle.try_lock().is_ok();
     let mut runs=runtime::active_records(root,id)?;
@@ -438,8 +463,19 @@ fn run_history_for_task(root: &Path, task: &ScheduledTask) -> Result<Vec<TaskRun
         }
         if run.finished_at.is_some() {try_flush_run(root,task,run)?;}
     }
-    for stored in repository::stored_runs(root,task)? {runs.retain(|run|run.id!=stored.id);runs.push(stored);}
-    runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| b.id.cmp(&a.id)));
+    Ok(runs)
+}
+
+fn merge_task_runs(runs: &mut Vec<TaskRun>, stored: Vec<TaskRun>) {
+    let stored_ids: std::collections::HashSet<_> = stored.iter().map(|run|run.id.as_str()).collect();
+    runs.retain(|run|!stored_ids.contains(run.id.as_str()));
+    runs.extend(stored);
+    runs.sort_by(|a,b|b.started_at.cmp(&a.started_at).then_with(||b.id.cmp(&a.id)));
+}
+
+fn run_history_for_task(root: &Path, task: &ScheduledTask) -> Result<Vec<TaskRun>, String> {
+    let mut runs=runtime_runs_for_task(root,task)?;
+    merge_task_runs(&mut runs,repository::stored_runs(root,task)?);
     Ok(runs)
 }
 
@@ -863,6 +899,33 @@ mod tests {
         let good=views.iter().find(|view|view.task.id==healthy.id).unwrap();
         assert!(good.error.is_none());assert!(good.next_run.is_some());
         assert_eq!(fs::read_to_string(path).unwrap(),"invalid JSON");
+    }
+
+    #[test]
+    fn task_polling_reads_each_owner_once_and_refreshes_the_next_poll() {
+        let directory=tempfile::tempdir().unwrap();let root=directory.path();
+        let (_,first)=fixture(root);let mut tasks=vec![first.clone()];
+        for index in 0..7 {
+            let mut next=first.clone();next.id=uuid::Uuid::new_v4().to_string();next.name=format!("Task {index}");
+            repository::write_task(root,&next).unwrap();tasks.push(next);
+        }
+        let mut chat=load_from_root(root,&first.conversation_id).unwrap();
+        chat.messages.push(serde_json::from_value(serde_json::json!({"id":"large-report","role":"assistant","content":"Large report text. ".repeat(30_000),"created_at":"2026-10-10T09:00:00Z"})).unwrap());
+        save_loaded(root,&chat,&UnlockedChats::default()).unwrap();
+        let before=std::time::Instant::now();
+        for task in &tasks {
+            crate::conversations::raw_for_id(root,&task.conversation_id).unwrap();
+            run_history_for_task(root,task).unwrap();
+        }
+        let old_elapsed=before.elapsed();
+        let now=std::time::Instant::now();let mut reads=0;
+        let views=collect_task_views_using(root,repository::catalog(root).unwrap(),|_,_|Ok(true),|id|{reads+=1;load_from_root(root,id)}).unwrap();
+        eprintln!("Eight tasks sharing a large conversation: previous {:?}, batched {:?}",old_elapsed,now.elapsed());
+        assert_eq!(views.len(),tasks.len());assert_eq!(reads,1);
+        let run=TaskRun {id:"fresh".into(),started_at:"2026-10-11T09:00:00Z".into(),finished_at:Some("2026-10-11T09:01:00Z".into()),status:"completed".into(),error:None,progress:None};
+        repository::persist_run(root,&first,&run).unwrap();
+        let next=collect_task_views(root,repository::catalog(root).unwrap(),|_,_|Ok(true)).unwrap();
+        assert_eq!(next.iter().find(|view|view.task.id==first.id).unwrap().last_run.as_ref().unwrap().id,"fresh");
     }
 
     #[test]

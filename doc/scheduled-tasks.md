@@ -116,3 +116,12 @@ History read errors are returned on the affected task instead of being replaced
 with an empty history. Other tasks remain available. No corrupt files are deleted
 or rewritten to hide the failure. The single scheduler stays registered while
 catalog errors exist, so repairing metadata can restore scheduled execution.
+
+## Task list read cost
+
+Each polling cycle first reconciles active/crashed runtime records, then loads
+and parses each distinct owner conversation once. Archived state and all stored
+run histories come from that cycle-local snapshot; the next poll always reloads
+it. Histories are grouped by task ID once. Runtime recovery can still read/write
+the affected conversation under its normal locks before the snapshot is taken.
+The list does not cache message contents between polls or introduce a database.
