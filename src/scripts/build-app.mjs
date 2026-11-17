@@ -2,6 +2,7 @@ import { open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { signingIdentity, verifyBundle } from "./build-signing.mjs";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const counterPath = path.join(projectRoot, "src-tauri", "build-number.json");
@@ -15,11 +16,11 @@ async function writeCounter(buildNumber) {
   await rename(temporary, counterPath);
 }
 
-async function runTauri(version) {
+async function runTauri(version, identity) {
   const cli = path.join(projectRoot, "node_modules", "@tauri-apps", "cli", "tauri.js");
   await writeFile(
     overlayPath,
-    `${JSON.stringify({ version }, null, 2)}\n`,
+    `${JSON.stringify({ version, ...(identity ? {bundle:{macOS:{signingIdentity:identity}}} : {}) }, null, 2)}\n`,
     "utf8",
   );
   return new Promise((resolve, reject) => {
@@ -45,6 +46,7 @@ try {
   if (!Number.isSafeInteger(previousBuildNumber) || previousBuildNumber < 0) {
     throw new Error("src-tauri/build-number.json must contain a non-negative integer buildNumber.");
   }
+  const identity = await signingIdentity();
   const nextBuildNumber = previousBuildNumber + 1;
   const versionParts = String(tauriConfig.version).split(".");
   if (versionParts.length !== 3 || versionParts.some(part => !/^\d+$/.test(part))) {
@@ -54,7 +56,8 @@ try {
   await writeCounter(nextBuildNumber);
   console.log(`Building Chatmark ${version}…`);
   try {
-    await runTauri(version);
+    await runTauri(version, identity);
+    await verifyBundle(path.join(projectRoot, "src-tauri", "target", "release", "bundle", "macos", `${tauriConfig.productName}.app`), tauriConfig.identifier);
   } catch (error) {
     await writeCounter(previousBuildNumber);
     throw error;

@@ -88,3 +88,21 @@ node scripts/benchmark-python-wasi.mjs
 The script enables `runtime-benchmarks` and runs the separate ignored benchmark
 in `src-tauri/src/benchmarks/python.rs`, using a disposable cache. It measures
 cold compilation and cached restart, not LLM latency.
+
+## Stable macOS build signatures
+
+`npm run tauri:build:app` selects an available Developer ID Application, Apple
+Development, or Apple Distribution certificate (in that order) and supplies it
+through the temporary Tauri config. When a category has several certificates,
+set `APPLE_SIGNING_IDENTITY` to the exact certificate name or SHA-1 fingerprint.
+No developer-specific identity is committed. Missing, ambiguous, or ad-hoc
+identities fail before the build counter changes. `tauri dev` remains available
+without a certificate.
+
+After packaging, the script runs strict deep signature verification and checks
+the bundle identifier and team identity. Verification failure fails the build
+and rolls back the counter. No manual re-signing step is needed. This is local
+signing, not notarization; public distribution is a separate release workflow.
+Start the new app normally to reconcile the bundled scheduler registration.
+
+Verify the signing selection checks with `npm test -- scripts/build-signing.test.mjs`.
