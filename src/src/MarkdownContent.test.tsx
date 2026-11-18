@@ -171,3 +171,14 @@ $$`);
     expect(html).not.toContain("katex-error");
   });
 });
+
+it("renders embedded Markdown in a Rust raw string as one copyable code block",()=>{
+  const code=["impl State {",'    let text = r#"',"# Hello","","This is **Markdown**.","","```rust","fn main() {}","```",'"#;',"    Self { markdown: markdown::parse(text).collect() }","}"].join("\n");
+  const html=render("```rust\n"+code+"\n```\n\nThis is **prose**.");
+  expect(html.match(/aria-label="Copy code"/g)).toHaveLength(1);
+  expect(html.match(/<pre>/g)).toHaveLength(1);
+  expect(html).toContain("<strong>prose</strong>");
+  expect(html).not.toContain("<h1>");
+  const plainCode=html.match(/<code[^>]*>([\s\S]*?)<\/code>/)![1].replace(/<[^>]+>/g,"").replace(/&quot;/g,'"').replace(/&#x27;/g,"'").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">");
+  expect(plainCode).toBe(code+"\n");
+});

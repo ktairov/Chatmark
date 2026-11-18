@@ -8,6 +8,7 @@ import { Check, Copy } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Root, RootContent } from "mdast";
 import { normalizeMathMarkdown } from "./math-markdown";
+import { normalizeCodeFences } from "./code-fences";
 import { rehypeCodeHighlight } from "./codeHighlight";
 import { conversationLink, remarkConversationLinks } from "./conversationLinks";
 import { useMarkdownNavigation } from "./MarkdownNavigation";
@@ -83,5 +84,5 @@ export const MarkdownContent=memo(function MarkdownContent({children,onOpenLinkE
       }
       void openUrl(href).catch(error=>report?.(error));
     }}/>,
-  }}>{normalizeMathMarkdown(children)}</ReactMarkdown>;
+  }}>{normalizeMathMarkdown(normalizeCodeFences(children))}</ReactMarkdown>;
 });
