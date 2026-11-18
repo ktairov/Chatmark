@@ -2121,6 +2121,44 @@ mod tests {
     }
 
     #[test]
+    fn legacy_nested_or_unfinished_fences_cannot_merge_following_messages() {
+        let hint=regex::Regex::new(r#",\"content_bytes\":\d+"#).unwrap();
+        for content in [
+            "```rust\nlet text = r#\"\n```rust\nfn main() {}\n```\n\"#;\n}\n```\n\nAfter the example.",
+            "An interrupted answer:\n```md\nunfinished code",
+        ] {
+            let mut chat=sample();chat.messages[0].content=content.into();
+            let template=chat.messages[0].clone();
+            chat.messages.push(Message {id:"5e9586aa-4ae3-4c79-a6fb-9fd544084e81".into(),role:MessageRole::User,content:"A follow-up question.".into(),..template.clone()});
+            chat.messages.push(Message {id:"9510c733-b408-4319-8b9c-3eb449b0fd27".into(),content:"The next answer stays separate.".into(),..template});
+            let markdown=render(&chat).unwrap();
+            let legacy=hint.replace_all(&markdown,"");
+            assert_eq!(parse(&legacy).unwrap(),chat);
+        }
+    }
+
+    #[test]
+    fn framed_messages_preserve_quoted_complete_frames_and_external_text_edits() {
+        let mut chat=sample();chat.system_prompt.clear();
+        chat.messages[0].content=concat!(
+            "```md\n",
+            "<!-- chatmark:message {\"id\":\"quoted-one\",\"role\":\"user\",\"created_at\":\"2026-11-18T09:00:00Z\"} -->\n",
+            "Quoted λ text\n<!-- /chatmark:message -->\n\n",
+            "<!-- chatmark:message {\"id\":\"quoted-two\",\"role\":\"assistant\",\"created_at\":\"2026-11-18T09:00:01Z\"} -->\n",
+            "Quoted reply\n<!-- /chatmark:message -->\n```\n",
+            "<!-- chatmark:system -->\nQuoted system prompt\n<!-- /chatmark:system -->"
+        ).into();
+        let template=chat.messages[0].clone();
+        chat.messages.push(Message {id:"real-follow-up".into(),content:"Editable body.".into(),..template});
+        let markdown=render(&chat).unwrap();assert_eq!(parse(&markdown).unwrap(),chat);
+        let legacy=regex::Regex::new(r#",\"content_bytes\":\d+"#).unwrap().replace_all(&markdown,"");
+        assert_eq!(parse(&legacy).unwrap(),chat);
+        let edited=markdown.replace("Editable body.","An externally edited, longer body.");
+        chat.messages[1].content="An externally edited, longer body.".into();
+        assert_eq!(parse(&edited).unwrap(),chat);
+    }
+
+    #[test]
     fn markdown_rejects_other_format_versions() {
         let markdown = render(&sample()).unwrap().replace("chatmark_version: 1", "chatmark_version: 2");
         assert!(parse(&markdown).unwrap_err().contains("Unsupported Chatmark format version 2"));

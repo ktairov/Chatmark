@@ -12,6 +12,8 @@ const SYSTEM_END: &str = "<!-- /chatmark:system -->";
 struct StoredMessageMeta {
     id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    content_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     run_id: Option<String>,
@@ -58,6 +60,7 @@ impl From<&Message> for StoredMessageMeta {
     fn from(value: &Message) -> Self {
         Self {
             id: value.id.clone(),
+            content_bytes: Some(value.content.trim_end().len()),
             task_id: value.task_id.clone(), run_id: value.run_id.clone(),
             role: value.role.clone(),
             created_at: value.created_at.clone(),
@@ -208,14 +211,37 @@ fn fence_marker(line: &str) -> Option<(u8, usize, bool)> {
     (width >= 3).then_some((marker, width, trimmed[width..].trim().is_empty()))
 }
 
-fn message_end_line(body: &str) -> Option<(usize, usize)> {
+fn message_end_line(body: &str, content_bytes: Option<usize>) -> Option<(usize, usize)> {
+    // This is a validated hint, not a restriction on external Markdown editing.
+    // It also makes complete, quoted message frames unambiguous in new files.
+    if let Some(length) = content_bytes {
+        if let Some(tail) = body.get(length..) {
+            if let Some(tail) = tail.strip_prefix("\n\n") {
+                let line = tail.split_inclusive('\n').next().unwrap_or("");
+                if line.trim_end_matches(['\r','\n']) == MESSAGE_END {
+                    return Some((length, length + 2 + line.len()));
+                }
+            }
+        }
+    }
     let mut offset = 0;
     let mut fence: Option<(u8, usize)> = None;
     let mut last_end = None;
     for line in body.split_inclusive('\n') {
         let text = line.trim_end_matches(['\r', '\n']);
         if text == MESSAGE_END {
-            last_end = Some((offset, offset + line.len()));
+            let after_end=offset+line.len();
+            last_end = Some((offset, after_end));
+            // Legacy model output may have malformed/unclosed Markdown fences.
+            // A real next frame must not be consumed by that Markdown state.
+            let next=body[after_end..].trim_start_matches(['\r','\n']);
+            let next_line=next.lines().next().unwrap_or("");
+            let next_meta=next_line.strip_prefix(MESSAGE_START).and_then(|line|line.strip_suffix(" -->"))
+                .and_then(|json|serde_json::from_str::<StoredMessageMeta>(json).ok());
+            let next_frame=next_meta.is_some_and(|meta| meta.content_bytes.is_some()
+                || uuid::Uuid::parse_str(&meta.id).is_ok()
+                || (meta.id.starts_with("task-") && (meta.id.ends_with("-user") || meta.id.ends_with("-assistant"))));
+            if next.is_empty() || next_frame {return Some((offset,after_end));}
         }
         if let Some((marker, width, bare)) = fence_marker(text) {
             match fence {
@@ -239,19 +265,21 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
         let json=value.strip_suffix(" -->").ok_or("Invalid task run marker.")?;
         serde_json::from_str(json).map_err(|e|e.to_string())
     }).collect::<Result<Vec<crate::tasks::StoredTaskRun>,String>>()?;
-    let system_prompt = body
+    let header_end=marker_line(body,MESSAGE_START).map(|(start,_,_)|start).unwrap_or(body.len());
+    let header=&body[..header_end];
+    let system_prompt = header
         .find(SYSTEM_START)
         .and_then(|start| {
-            body[start + SYSTEM_START.len()..]
+            header[start + SYSTEM_START.len()..]
                 .find(SYSTEM_END)
                 .map(|end| (start, end))
         })
-        .map(|(start, end)| body[start + SYSTEM_START.len()..start + SYSTEM_START.len() + end].trim().to_string())
+        .map(|(start, end)| header[start + SYSTEM_START.len()..start + SYSTEM_START.len() + end].trim().to_string())
         .unwrap_or_default();
     let context_re =
         Regex::new(r"<!-- chatmark:context (\{.*\}) -->").map_err(|e| e.to_string())?;
     let context = context_re
-        .captures(body)
+        .captures(header)
         .and_then(|capture| capture.get(1))
         .and_then(|json| serde_json::from_str(json.as_str()).ok())
         .unwrap_or_default();
@@ -263,7 +291,7 @@ pub(crate) fn parse_body(meta: ConversationMeta, body: &str) -> Result<Conversat
             .ok_or("Invalid Chatmark message marker.")?;
         let stored: StoredMessageMeta = serde_json::from_str(metadata).map_err(|e| e.to_string())?;
         remaining = &remaining[after_start..];
-        let (end, after_end) = message_end_line(remaining)
+        let (end, after_end) = message_end_line(remaining, stored.content_bytes)
             .ok_or("Unclosed Chatmark message block.")?;
         let block = remaining[..end].trim();
         messages.push(stored.with_content(block.to_string()));
