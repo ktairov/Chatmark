@@ -179,6 +179,10 @@ impl Output {
         }
         let event: Value = serde_json::from_str(data)
             .map_err(|_| Failure::local("Invalid ChatGPT stream event."))?;
+        if matches!(event["type"].as_str(),Some("response.completed"|"response.incomplete"|"response.failed")) {
+            self.input_tokens=event["response"]["usage"]["input_tokens"].as_u64().or(self.input_tokens);
+            self.output_tokens=event["response"]["usage"]["output_tokens"].as_u64().or(self.output_tokens);
+        }
         match event["type"].as_str().unwrap_or("") {
             "response.output_item.added" => {
                 self.progress_events += 1;

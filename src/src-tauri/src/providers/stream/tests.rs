@@ -387,7 +387,7 @@ async fn exhausted_tools_retry_reasoning_only_finalization_once_without_reexecut
         let result = run(&connection, &execution, stop, Some(ToolAccess {root:directory.path(),brave_key:"",files_enabled:true,web_enabled:false})).await;
         worker.join().unwrap();
         if succeeds { let result=result.unwrap(); assert_eq!(result.content,"Verified report from the collected sources."); assert!(result.failure.is_none()); }
-        else { assert!(result.err().unwrap().contains("could not answer")); }
+        else { assert!(result.unwrap().failure.unwrap().contains("could not answer")); }
         assert_eq!(activities.lock().unwrap().len(), MAX_TOOL_CALLS);
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), MAX_TOOL_CALLS + 2);
@@ -431,5 +431,30 @@ async fn reasoning_token_limit_after_tools_gets_one_report_only_request() {
         let requests=requests.lock().unwrap();assert_eq!(requests.len(),3);
         assert!(requests[2].get("tools").is_none());
         assert_eq!(requests[2]["messages"].as_array().unwrap().iter().filter(|message|message["role"]=="tool").count(),1);
+    }
+}
+
+#[tokio::test]
+async fn scheduled_failure_saves_reported_usage_and_charges_without_a_visible_answer() {
+    use crate::{conversations::{ensure_layout,load_from_root,render},tasks::ScheduledTask};
+    for charge in [Some(0.002),Some(0.0),None] {
+        let clock=json!({"tool_calls":[{"index":0,"id":"clock","type":"function","function":{"name":"get_current_datetime","arguments":"{}"}}]});
+        let mut usage=json!({"prompt_tokens":10,"completion_tokens":4});
+        if let Some(charge)=charge {usage["cost"]=charge.into();}
+        let receipt=format!("data: {}\n\n",json!({"id":"mock","object":"chat.completion.chunk","choices":[],"usage":usage}));
+        let first=format!("{}{}{}data: [DONE]\n\n",sse(clock,false),receipt,receipt);
+        let (mut connection,requests,worker)=server(vec![(200,first),(400,json!({"error":{"message":"Cannot continue","type":"invalid_request_error"}}).to_string())]);
+        connection.kind=crate::settings::ProviderKind::Openrouter;
+        let directory=tempfile::tempdir().unwrap();let root=directory.path();ensure_layout(root).unwrap();
+        let mut chat=conversation();
+        let task:ScheduledTask=serde_json::from_value(json!({"id":"task","name":"Report","conversation_id":chat.meta.id,"prompt":"Check the time","provider_id":"mock","model":"openrouter/auto","include_last_result":false,"files_enabled":true,"enabled":true,"schedule":{"frequency":"daily","time":"09:00"}})).unwrap();
+        chat.messages.push(serde_json::from_value(json!({"id":"task-task-run-user","role":"user","content":"Check the time","created_at":"2026-11-17T09:00:00Z"})).unwrap());
+        std::fs::write(root.join("chat.md"),render(&chat).unwrap()).unwrap();
+        let execution=ExecutionContext::headless(root.into(),root.into());let (_sender,stop)=watch::channel(false);
+        let result=super::super::generate_scheduled_reply(root,chat,&task,"run",super::super::ScheduledReplyEnvironment {connection:&connection,brave_key:"",execution:&execution,stop}).await;
+        worker.join().unwrap();assert!(result.is_err());assert_eq!(requests.lock().unwrap().len(),2);
+        let saved=load_from_root(root,"chat").unwrap();let answer=saved.messages.last().unwrap();
+        assert!(answer.content.is_empty());assert!(answer.interrupted);assert!(answer.error.is_some());
+        assert_eq!(answer.cost,charge);assert_eq!(answer.input_tokens,Some(10));assert_eq!(answer.output_tokens,Some(4));
     }
 }

@@ -177,6 +177,7 @@
   "Generate a reply to the last message": "Сгенерировать ответ на последнее сообщение",
   "Generation failed:": "Ошибка генерации:",
   "Recorded conversation cost (USD)": "Сумма сохранённых расходов разговора (USD)",
+  "Reported cost so far (USD)": "Стоимость по полученным данным (USD)",
   "Response cost (USD)": "Стоимость ответа (USD)",
   "Generation speed": "Скорость генерации",
   "Give the model access to tools only when you enable them in a chat.": "Модель получает доступ к инструментам, только когда они включены в чате.",

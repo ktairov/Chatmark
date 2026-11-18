@@ -96,8 +96,9 @@ pub(super) async fn stream_completion(
         request = prepare_tool_request(request, conversation, access)?;
         options = options.with_capture_tool_calls(true);
     }
-    let costs = matches!(connection.kind, crate::settings::ProviderKind::Openrouter).then(super::cost::OpenRouterCosts::default);
-    if let Some(costs) = &costs { options = costs.track(options); }
+    let report_costs = matches!(connection.kind, crate::settings::ProviderKind::Openrouter);
+    let accounting = super::cost::StreamAccounting::default();
+    options = accounting.track(options);
     let mut content = String::new();
     let mut reasoning = String::new();
     let mut stream_failure = None;
@@ -124,7 +125,7 @@ pub(super) async fn stream_completion(
         if *stop.borrow() { break; }
         last_stop_reason = None;
         let round_content_start = content.len();
-        if let Some(costs) = &costs { costs.begin_request(); }
+        accounting.begin_request();
         let response = tokio::select! {
             response = client.exec_chat_stream(service_target(connection, model), request.clone(), Some(&options)) => response,
             _ = stop.changed() => break,
@@ -174,10 +175,8 @@ pub(super) async fn stream_completion(
                     Some(("reasoning", chunk.content))
                 }
                 Ok(ChatStreamEvent::ToolCallChunk(chunk)) if tool_access.is_none() => {
-                    return Err(format!(
-                        "The model tried to call {}, but Tools are off. Enable Tools and retry.",
-                        chunk.tool_call.fn_name
-                    ));
+                    stream_failure=Some(format!("The model tried to call {}, but Tools are off. Enable Tools and retry.",chunk.tool_call.fn_name));
+                    break;
                 }
                 Ok(ChatStreamEvent::End(end)) => {
                     completed = true;
@@ -294,15 +293,12 @@ pub(super) async fn stream_completion(
             };
             if let Some(call) = parsed {
                 let Some(access) = &tool_access else {
-                    return Err(format!(
-                        "The model tried to call {}, but Tools are off. Enable Tools and retry.",
-                        call.fn_name
-                    ));
+                    stream_failure=Some(format!("The model tried to call {}, but Tools are off. Enable Tools and retry.",call.fn_name));
+                    break;
                 };
                 if call.fn_name == "web_search" && access.brave_key.is_empty() {
-                    return Err(
-                        "Web search requires a Brave Search API key in Tools settings.".into(),
-                    );
+                    stream_failure=Some("Web search requires a Brave Search API key in Tools settings.".into());
+                    break;
                 }
                 assistant_tool_turn = Some(ChatMessage::from(vec![call.clone()]));
                 calls.push(call);
@@ -498,7 +494,7 @@ pub(super) async fn stream_completion(
             stream_failure = Some("Recovery requested an already completed file or Python action. It was not executed again.".into());
             break;
         }
-        if !execute_tool_round(
+        let allowed = match execute_tool_round(
             &mut request,
             calls,
             assistant_tool_turn,
@@ -512,8 +508,11 @@ pub(super) async fn stream_completion(
                 stop: &mut stop,
             },
         )
-        .await?
-        {
+        .await {
+            Ok(allowed) => allowed,
+            Err(error) => {stream_failure=Some(error);break;}
+        };
+        if !allowed {
             final_answer_only = true;
             continue;
         }
@@ -537,17 +536,15 @@ pub(super) async fn stream_completion(
             execution.emit("generation-chunk", GenerationChunk {conversation_id:event_id.into(),kind:"content-reset".into(),delta:content.clone()});
         }
     }
-    if content.trim().is_empty() {
-        return Err(if let Some(error) = stream_failure {
-            error
-        } else if interrupted {
-            "Generation stopped before any response was received.".into()
-        } else if tool_access.is_some() {
+    if content.trim().is_empty() && !interrupted {
+        stream_failure=Some(if tool_access.is_some() {
             "The model returned neither a visible answer nor a tool call, even after a retry. Try another model or disable Tools for this response.".into()
-        } else {
-            "Provider returned an empty response.".into()
-        });
+        } else {"Provider returned an empty response.".into()});
     }
+    let interrupted=interrupted || stream_failure.is_some();
+    let (reported_input,reported_output)=accounting.reported_tokens();
+    input_tokens=input_tokens.max(reported_input);
+    output_tokens=output_tokens.max(reported_output);
     if let Some(value) = draft.as_mut() {
         value.update(&content, &reasoning, interrupted)?
     }
@@ -564,8 +561,8 @@ pub(super) async fn stream_completion(
         interrupted,
         failure: stream_failure,
         input_tokens,
-        output_tokens: Some(measured_output_tokens),
+        output_tokens: if interrupted {output_tokens} else {Some(measured_output_tokens)},
         tokens_per_second,
-        cost: costs.and_then(|costs| costs.total()),
+        cost: report_costs.then(||if interrupted {accounting.known_total()} else {accounting.total()}).flatten(),
     })
 }

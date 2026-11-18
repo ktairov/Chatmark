@@ -45,7 +45,6 @@ pub(super) fn save_failure(
         .get_mut(message_index)
         .ok_or("Streaming response disappeared from the conversation.")?;
     message.error = Some(error.into());
-    message.cost = None;
     message.interrupted = true;
     conversation.meta.updated_at = chrono::Utc::now().to_rfc3339();
     save_loaded(root, conversation, unlocks)

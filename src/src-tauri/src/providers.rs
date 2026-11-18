@@ -516,7 +516,9 @@ pub(crate) async fn continue_reply(
         }
     };
     let mut completion = completion;
-    completion.cost = cost::combined_cost(conversation.messages[index].cost, completion.cost);
+    completion.cost = if completion.interrupted || completion.failure.is_some() {
+        cost::combined_reported_cost(conversation.messages[index].cost, completion.cost)
+    } else {cost::combined_cost(conversation.messages[index].cost, completion.cost)};
     conversation.messages[index].provider = Some(provider_id);
     conversation.messages[index].model = Some(model);
     conversation.messages[index].thinking_mode = Some(conversation.meta.thinking_mode.clone());
@@ -923,6 +925,8 @@ mod tests {
                     }
                     assert_eq!(fs::read(&path).unwrap(), before, "Streaming must not touch the conversation file");
                     if status == "failed" {
+                        conversation.messages[index].cost=Some(0.001);
+                        conversation.messages[index].input_tokens=Some(11);
                         save_failure(directory.path(), &mut conversation, index, "Connection closed", &app.state()).unwrap();
                     } else {
                         let completion = stream::CompletionResult {
@@ -938,6 +942,9 @@ mod tests {
                     assert_eq!(message.reasoning, if continuation {"Existing reasoning New reasoning"} else {"New reasoning"});
                     assert_eq!(message.interrupted, status != "completed");
                     assert_eq!(message.error.as_deref(), (status == "failed").then_some("Connection closed"));
+                    if status == "failed" {
+                        assert_eq!(message.cost,Some(0.001));assert_eq!(message.input_tokens,Some(11));
+                    }
                     if status != "failed" {
                         assert_eq!(message.output_tokens, Some(3));
                         assert_eq!(message.tokens_per_second, Some(6.0));

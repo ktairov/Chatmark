@@ -19,12 +19,14 @@ struct GenerationUsage {
     tokens: u64,
     elapsed: Duration,
     incomplete: bool,
+    reported: bool,
 }
 
 impl GenerationUsage {
     fn record(&mut self, output: &chatgpt_inference::Output, elapsed: Duration) {
         self.elapsed += elapsed;
         self.tokens += output.output_tokens.unwrap_or(0);
+        self.reported |= output.output_tokens.is_some();
         self.incomplete |= !output.completed || output.failure.is_some() || output.output_tokens.is_none();
     }
 
@@ -277,6 +279,7 @@ pub(super) async fn stream_completion(
         })
         .await;
         usage.record(&output, request_started.elapsed());
+        if let Some(tokens)=output.input_tokens {input_tokens=Some(input_tokens.unwrap_or(0)+tokens);}
         execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"status","delta":""}));
         if *stop.borrow() {
             break;
@@ -375,7 +378,6 @@ pub(super) async fn stream_completion(
                 break;
             }
         };
-        input_tokens = Some(input_tokens.unwrap_or(0) + output.input_tokens.unwrap_or(0));
         if !calls.is_empty() {
             let Some(access) = &tool_access else {
                 failure = Some(
@@ -506,20 +508,15 @@ pub(super) async fn stream_completion(
             execution.emit("generation-chunk", json!({"conversation_id":event_id,"kind":"content-reset","delta":content}));
         }
     }
-    if content.trim().is_empty() {
-        return Err(failure.unwrap_or_else(|| {
-            if *stop.borrow() {
-                "Generation stopped before a response was received.".into()
-            } else {
-                "ChatGPT returned no text answer.".into()
-            }
-        }));
+    if content.trim().is_empty() && !interrupted {
+        failure=Some("ChatGPT completed without a final text answer.".into());
     }
+    let interrupted=interrupted || failure.is_some();
     if let Some(draft) = draft.as_mut() {
         draft.update(&content, &reasoning, interrupted)?;
     }
     // Prefer complete provider usage; otherwise estimate from visible output.
-    let measured = usage.tokens().unwrap_or_else(|| {
+    let measured = usage.tokens().or_else(|| (interrupted && usage.reported).then_some(usage.tokens)).unwrap_or_else(|| {
         ((content.chars().count() + reasoning.chars().count()) as u64).div_ceil(4)
     });
     let speed = usage.speed(measured);
@@ -529,7 +526,7 @@ pub(super) async fn stream_completion(
         interrupted,
         failure,
         input_tokens,
-        output_tokens: Some(measured),
+        output_tokens: if interrupted {usage.reported.then_some(usage.tokens)} else {Some(measured)},
         tokens_per_second: speed,
         cost: None,
     })
@@ -830,13 +827,12 @@ mod tests {
     async fn repeated_empty_turns_fail_after_one_correction_without_running_any_tool() {
         let (result, requests, activities) =
             run_mock(vec![response("", vec![]), response("", vec![])], true).await;
-        assert!(result.err().unwrap().contains("after a correction"));
+        assert!(result.unwrap().failure.unwrap().contains("after a correction"));
         assert_eq!(requests.len(), 2);
         assert!(activities.is_empty());
         let (result, requests, activities) = run_mock(vec![response("", vec![])], false).await;
         assert!(result
-            .err()
-            .unwrap()
+            .unwrap().failure.unwrap()
             .contains("without a final text answer"));
         assert_eq!(requests.len(), 1);
         assert!(activities.is_empty());
@@ -854,7 +850,7 @@ mod tests {
             true,
         )
         .await;
-        assert!(result.err().unwrap().contains("already completed"));
+        assert!(result.unwrap().failure.unwrap().contains("already completed"));
         assert_eq!(requests.len(), 3);
         assert_eq!(
             activities
@@ -967,7 +963,7 @@ mod tests {
             true,
         )
         .await;
-        assert!(result.err().unwrap().contains("already completed"));
+        assert!(result.unwrap().failure.unwrap().contains("already completed"));
         assert_eq!(requests.len(), 3);
         assert_eq!(
             activities
@@ -978,6 +974,15 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn failed_inference_preserves_usage_from_incomplete_terminal_events() {
+        let incomplete=event(json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":17,"output_tokens":4}}}));
+        let (result,requests,activities)=run_mock(vec![incomplete],false).await;
+        let result=result.unwrap();assert!(result.failure.as_deref().unwrap().contains("max_output_tokens"));
+        assert_eq!(result.input_tokens,Some(17));assert_eq!(result.output_tokens,Some(4));assert!(result.cost.is_none());
+        assert_eq!(requests.len(),1);assert!(activities.is_empty());
+    }
+
+    #[tokio::test]
     async fn token_limited_reasoning_after_tools_retries_only_the_final_report() {
         let incomplete = event(json!({"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}));
         for succeeds in [true, false] {
@@ -987,7 +992,7 @@ mod tests {
                 incomplete.clone(),final_response,
             ],true).await;
             if succeeds {assert!(result.unwrap().failure.is_none());}
-            else {assert!(result.err().unwrap().contains("max_output_tokens"));}
+            else {assert!(result.unwrap().failure.unwrap().contains("max_output_tokens"));}
             assert_eq!(requests.len(),3);
             assert!(requests[2].get("tools").is_none());
             assert_eq!(activities.iter().filter(|item|item["status"]=="completed").count(),1);
