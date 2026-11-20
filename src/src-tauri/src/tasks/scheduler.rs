@@ -262,7 +262,35 @@ fn dispatch(
     Ok(())
 }
 
+pub(super) fn can_start() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn chatmark_scheduler_readiness() -> i32;
+        }
+        // This also rejects unknown power/network states without consuming a slot.
+        unsafe { chatmark_scheduler_readiness() == 1 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    { true }
+}
+
+fn dispatch_if_ready(
+    p: &LaunchPaths,
+    now: DateTime<Local>,
+    ready: bool,
+    spawn: impl FnMut(&Path, &ScheduledTask, DateTime<Local>) -> Result<(), String>,
+) -> Result<(), String> {
+    if !ready { return Ok(()); }
+    dispatch(p, now, spawn)
+}
+
 pub(super) fn tick(p: &LaunchPaths) -> Result<(), String> {
+    tick_if_ready(p, can_start())
+}
+
+fn tick_if_ready(p: &LaunchPaths, ready: bool) -> Result<(), String> {
+    if !ready { return Ok(()); }
     let folder = p.config.parent().ok_or("Invalid settings path.")?;
     let lock = OpenOptions::new()
         .create(true)
@@ -274,7 +302,7 @@ pub(super) fn tick(p: &LaunchPaths) -> Result<(), String> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    dispatch(p, Local::now(), |root, task, slot| {
+    dispatch_if_ready(p, Local::now(), ready, |root, task, slot| {
         let task_lock = run_lock(root, &task.id)?;
         if task_lock.try_lock().is_err() {
             return Ok(());
@@ -305,6 +333,49 @@ pub(super) fn tick(p: &LaunchPaths) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_wake_or_network_defers_without_consuming_a_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("workspace");
+        let (_, mut task) = super::super::tests::fixture(&root);
+        task.created_at = "2020-01-01T00:00:00Z".into();
+        task.schedule = Schedule {
+            frequency: "interval".into(), time: String::new(), days: vec![], interval_minutes: Some(1),
+        };
+        write_task(&root, &task).unwrap();
+        let path = crate::conversations::raw_for_id(&root, &task.conversation_id).unwrap().0;
+        let original = fs::read(&path).unwrap();
+        let p = LaunchPaths {
+            exe: "unused".into(), config: dir.path().join("settings.json"),
+            resources: "unused".into(), cache: "unused".into(),
+        };
+        fs::write(&p.config, serde_json::json!({"workspace_root":root}).to_string()).unwrap();
+        let now = Local::now();
+        let awake = now + Duration::minutes(5);
+        for time in [now, awake] {
+            dispatch_if_ready(&p, time, false, |_, _, _| panic!("No worker may start during deferral")).unwrap();
+        }
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(run_history_for_task(&root, &task).unwrap().is_empty());
+        let mut slots = Vec::new();
+        dispatch_if_ready(&p, awake, true, |_, candidate, slot| {
+            assert_eq!(candidate.id, task.id);
+            slots.push(slot);
+            Ok(())
+        }).unwrap();
+        assert_eq!(slots, vec![calendar(&task.schedule, awake, false).unwrap()]);
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn deferred_tick_does_not_even_open_scheduler_storage() {
+        let p = LaunchPaths {
+            exe: "unused".into(), config: PathBuf::new(),
+            resources: "unused".into(), cache: "unused".into(),
+        };
+        tick_if_ready(&p, false).unwrap();
+    }
 
     #[test]
     fn adding_an_existing_workspace_enables_its_tasks_without_resaving_them() {
@@ -556,7 +627,7 @@ mod tests {
             resources: "unused".into(),
             cache: "unused".into(),
         };
-        tick(&p).unwrap();
+        tick_if_ready(&p, true).unwrap();
         for _ in 0..200 {
             if dir.path().join("pid").exists() {
                 break;

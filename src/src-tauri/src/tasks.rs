@@ -858,6 +858,9 @@ pub(crate) fn cli(args: &[String]) -> Result<(), String> {
         value.parse::<i64>().ok().and_then(|timestamp| Local.timestamp_opt(timestamp, 0).single())
             .ok_or_else(|| "Invalid scheduled slot.".to_string())
     }).transpose()?;
+    // Recheck in the worker: power/network can change after scheduler dispatch.
+    // Returning before execution leaves no run record, so the next tick can try.
+    if scheduled && !scheduler::can_start() { return Ok(()); }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
