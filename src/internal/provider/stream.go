@@ -19,7 +19,16 @@ import (
 	"chatmark/internal/conversation"
 )
 
-type Config struct{ ID, Kind, BaseURL, Model, APIKey string }
+type Config struct {
+	ID, Kind, BaseURL, Model, APIKey string
+	Headers                          map[string]string
+	TimeoutSeconds                   uint64
+}
+
+func Supported(kind string) bool {
+	return kind == "ollama" || kind == "openai" || kind == "openrouter" || kind == "openai_compatible"
+}
+
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -54,8 +63,8 @@ func Context(d conversation.Document) ([]Message, error) {
 }
 
 func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta)) error {
-	if cfg.Kind != "ollama" && cfg.Kind != "openai" {
-		return errors.New("Choose ollama or openai protocol")
+	if !Supported(cfg.Kind) {
+		return errors.New("This provider's inference protocol is not yet ported")
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
 		return errors.New("Model is required")
@@ -65,7 +74,7 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 		return errors.New("Base URL must be an HTTP(S) endpoint without credentials, query or fragment")
 	}
 	if cfg.Kind == "ollama" {
-		u.Path = strings.TrimRight(u.Path, "/") + "/api/chat"
+		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1") + "/api/chat"
 	} else {
 		u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	}
@@ -78,11 +87,17 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for key, value := range cfg.Headers {
+		req.Header.Set(key, value)
+	}
 	if cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}
 	// Redirects must not replay prompts or credentials to a different endpoint.
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 45 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if cfg.TimeoutSeconds > 0 && cfg.TimeoutSeconds <= 86400 {
+		client.Timeout = time.Duration(cfg.TimeoutSeconds) * time.Second
+	}
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {

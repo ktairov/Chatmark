@@ -1,0 +1,326 @@
+package desktop
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
+	"chatmark/internal/settings"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func (a *app) openSettings() {
+	if a.navigationBlocked() {
+		return
+	}
+	a.busy = true
+	path, fallback := a.configPath, a.preferences.Clone()
+	go func() {
+		prefs, err := fallback, error(nil)
+		if path != "" {
+			prefs, err = settings.Load(path)
+		}
+		a.update(func() {
+			a.busy = false
+			if err != nil {
+				a.status = err.Error()
+				return
+			}
+			if a.store != nil {
+				prefs.WorkspaceRoot = a.store.Root
+				if !slices.Contains(prefs.WorkspaceRoots, a.store.Root) {
+					prefs.WorkspaceRoots = append(prefs.WorkspaceRoots, a.store.Root)
+				}
+			}
+			a.settingsDraft, a.settingsOpen, a.settingsProvider, a.settingsError = &prefs, true, 0, ""
+			a.editProviderFields()
+		})
+	}()
+}
+
+func (a *app) editProviderFields() {
+	if a.settingsDraft == nil || a.settingsProvider < 0 || a.settingsProvider >= len(a.settingsDraft.Providers) {
+		a.settingsModels, a.settingsHeaders = "", "{}"
+		return
+	}
+	p := a.settingsDraft.Providers[a.settingsProvider]
+	a.settingsModels = strings.Join(p.Models, "\n")
+	data, _ := json.MarshalIndent(p.Headers, "", "  ")
+	if string(data) == "null" {
+		data = []byte("{}")
+	}
+	a.settingsHeaders = string(data)
+}
+
+func (a *app) flushProviderFields() bool {
+	if a.settingsDraft == nil || a.settingsProvider < 0 || a.settingsProvider >= len(a.settingsDraft.Providers) {
+		return true
+	}
+	p := &a.settingsDraft.Providers[a.settingsProvider]
+	var headers map[string]string
+	if err := json.Unmarshal([]byte(a.settingsHeaders), &headers); err != nil {
+		a.settingsError = "HTTP headers must be a JSON object of strings"
+		return false
+	}
+	p.Headers = headers
+	models := []string{}
+	for _, line := range strings.Split(a.settingsModels, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !slices.Contains(models, line) {
+			models = append(models, line)
+		}
+	}
+	p.Models = models
+	a.settingsError = ""
+	return true
+}
+
+func (a *app) saveSettings() {
+	if a.blocked() || a.catalogBusy || a.settingsDraft == nil || !a.flushProviderFields() {
+		return
+	}
+	if a.configPath == "" {
+		a.settingsError = "Settings path is unavailable"
+		return
+	}
+	next, path := a.settingsDraft.Clone(), a.configPath
+	if err := next.Validate(); err != nil {
+		a.settingsError = err.Error()
+		return
+	}
+	a.busy = true
+	go func() {
+		saved, err := settings.Save(path, next)
+		a.update(func() {
+			a.busy = false
+			if err != nil {
+				a.settingsError = err.Error()
+				return
+			}
+			selectedID, selectedModel := a.config.ID, a.config.Model
+			a.preferences, a.settingsOpen, a.settingsDraft = saved, false, nil
+			a.catalogs = map[string][]provider.Model{}
+			a.selectProvider(selectedID)
+			if a.config.ID == selectedID {
+				a.config.Model = selectedModel
+			}
+			a.persistSession()
+			a.status = "Settings saved"
+			a.syncLocale()
+			if a.win != nil {
+				a.menu()
+			}
+		})
+	}()
+}
+
+func (a *app) fetchCatalog(draft bool) {
+	if a.catalogBusy || a.busy {
+		return
+	}
+	cfg := a.config
+	if draft {
+		if !a.flushProviderFields() || a.settingsDraft == nil || a.settingsProvider >= len(a.settingsDraft.Providers) {
+			return
+		}
+		cfg = connection(a.settingsDraft.Providers[a.settingsProvider])
+	}
+	if !provider.Supported(cfg.Kind) {
+		a.status = "Model discovery for this provider is not yet ported"
+		a.settingsError = a.status
+		return
+	}
+	a.catalogBusy = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		models, err := provider.Models(ctx, cfg)
+		a.update(func() {
+			a.catalogBusy = false
+			if err != nil {
+				if draft {
+					a.settingsError = err.Error()
+				} else {
+					a.status = err.Error()
+				}
+				return
+			}
+			if a.catalogs == nil {
+				a.catalogs = map[string][]provider.Model{}
+			}
+			a.catalogs[cfg.ID] = models
+			a.status = "Model catalog updated"
+		})
+	}()
+}
+
+func (a *app) settingsView(c *ui.Context) {
+	draft := a.settingsDraft
+	if draft == nil {
+		return
+	}
+	disabled := a.busy || a.catalogBusy
+	ui.Row(c).Gap(8).FillWidth().Children(func() {
+		ui.Text(c, a.t("Settings")).Bold().FontSize(22).Grow(1)
+		if ui.Button(c, a.t("Save settings")).Disabled(disabled).Clicked() {
+			a.saveSettings()
+		}
+		if ui.Button(c, a.t("Cancel")).Disabled(disabled).Clicked() {
+			a.settingsOpen, a.settingsDraft = false, nil
+		}
+	})
+	if a.settingsError != "" {
+		ui.Text(c, a.t(a.settingsError)).TextColor(c.Theme().Danger)
+	}
+	c.Key("settings-scroll")
+	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			ui.Text(c, a.t("Appearance")).Bold()
+			ui.Row(c).Gap(8).Children(func() {
+				choice(c, a.t("Language"), &draft.Language, []string{"system", "en", "ru"}, disabled)
+				choice(c, a.t("Appearance"), &draft.ColorMode, []string{"system", "light", "dark"}, disabled)
+			})
+			ui.Row(c).Gap(8).Children(func() {
+				choice(c, a.t("Day theme"), &draft.DayTheme, settings.ThemeIDs, disabled)
+				choice(c, a.t("Night theme"), &draft.NightTheme, settings.ThemeIDs, disabled)
+			})
+			ui.Text(c, a.t("Default model for new conversations")).Bold()
+			ui.Row(c).Gap(8).Children(func() {
+				ids, labels := []string{}, []string{}
+				selected := ""
+				for _, p := range draft.Providers {
+					ids = append(ids, p.ID)
+					labels = append(labels, p.Name+" · "+p.ID)
+					if p.ID == settings.Value(draft.DefaultProvider) {
+						selected = labels[len(labels)-1]
+					}
+				}
+				c.Key("default-provider")
+				if ui.Select(c, &selected, labels).Label(a.t("Default provider")).Grow(1).Disabled(disabled).Changed() {
+					if i := slices.Index(labels, selected); i >= 0 {
+						draft.DefaultProvider = settings.Ptr(ids[i])
+						draft.DefaultModel = draft.Providers[i].DefaultModel
+					}
+				}
+				model := settings.Value(draft.DefaultModel)
+				c.Key("default-model")
+				if ui.TextInput(c, &model).Label(a.t("Default model")).Placeholder(a.t("Model ID")).Grow(1).Disabled(disabled).Changed() {
+					draft.DefaultModel = settings.Ptr(model)
+				}
+			})
+			ui.Text(c, a.t("Providers")).Bold()
+			ui.Row(c).Gap(8).Children(func() {
+				labels := []string{}
+				for i, p := range draft.Providers {
+					labels = append(labels, fmt.Sprintf("%d · %s", i+1, p.Name))
+				}
+				selected := ""
+				if a.settingsProvider < len(labels) {
+					selected = labels[a.settingsProvider]
+				}
+				c.Key("settings-provider")
+				if ui.Select(c, &selected, labels).Label(a.t("Provider connection")).Grow(1).Disabled(disabled).Changed() {
+					if i := slices.Index(labels, selected); i >= 0 && a.flushProviderFields() {
+						a.settingsProvider = i
+						a.editProviderFields()
+					}
+				}
+				if ui.Button(c, a.t("Add provider")).Disabled(disabled).Clicked() {
+					if a.flushProviderFields() {
+						p := settings.NewProvider()
+						p.ID = conversation.ID()
+						draft.Providers = append(draft.Providers, p)
+						a.settingsProvider = len(draft.Providers) - 1
+						a.editProviderFields()
+					}
+				}
+			})
+			if a.settingsProvider < len(draft.Providers) {
+				p := &draft.Providers[a.settingsProvider]
+				ui.Column(c).Key("provider-fields:" + p.ID).FillWidth().Gap(8).Children(func() {
+					field(c, a.t("Provider name"), &p.Name, disabled, false)
+					previousKind := p.Kind
+					choice(c, a.t("Protocol"), &p.Kind, []string{"ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt"}, disabled)
+					if p.Kind != previousKind {
+						bases := map[string]string{"ollama": "http://localhost:11434", "openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1", "anthropic": "https://api.anthropic.com/v1", "gemini": "https://generativelanguage.googleapis.com/v1beta", "chatgpt": "https://api.openai.com/v1"}
+						if p.BaseURL == bases[previousKind] || p.BaseURL == "" {
+							p.BaseURL = bases[p.Kind]
+						}
+					}
+					field(c, a.t("Provider base URL"), &p.BaseURL, disabled, false)
+					field(c, a.t("API key"), &p.APIKey, disabled, true)
+					ui.Text(c, a.t("Keys are stored in settings.json with restricted file permissions.")).FontSize(12).TextColor(c.Theme().TextMuted)
+					if !provider.Supported(p.Kind) {
+						ui.Text(c, a.t("This provider's inference protocol is not yet ported")).TextColor(c.Theme().Warning)
+					}
+					model := settings.Value(p.DefaultModel)
+					c.Key("provider-default")
+					if ui.TextInput(c, &model).Label(a.t("Provider default model")).Placeholder(a.t("Provider default model")).FillWidth().Disabled(disabled).Changed() {
+						p.DefaultModel = settings.Ptr(model)
+					}
+					ui.Text(c, a.t("Enabled models (one ID per line)"))
+					c.Key("enabled-models")
+					ui.TextArea(c, &a.settingsModels).Label(a.t("Enabled models")).Height(90).FillWidth().Disabled(disabled)
+					if ui.Button(c, a.t("Refresh model catalog")).Disabled(disabled).Clicked() {
+						a.fetchCatalog(true)
+					}
+					for _, model := range a.catalogs[p.ID] {
+						if ui.Button(c, model.Name+" · "+model.ID).Key(model.ID).FillWidth().Disabled(disabled).Clicked() {
+							if a.flushProviderFields() && !slices.Contains(p.Models, model.ID) {
+								p.Models = append(p.Models, model.ID)
+								a.settingsModels = strings.Join(p.Models, "\n")
+							}
+						}
+					}
+					ui.Text(c, a.t("HTTP headers (JSON)"))
+					c.Key("provider-headers")
+					ui.TextArea(c, &a.settingsHeaders).Label(a.t("HTTP headers")).Height(80).FillWidth().Disabled(disabled)
+					if ui.Button(c, a.t("Remove provider")).Disabled(disabled).Clicked() {
+						if settings.Value(draft.DefaultProvider) == p.ID {
+							draft.DefaultProvider, draft.DefaultModel = nil, nil
+						}
+						draft.Providers = slices.Delete(draft.Providers, a.settingsProvider, a.settingsProvider+1)
+						a.settingsProvider = 0
+						a.editProviderFields()
+					}
+				})
+			}
+		})
+	})
+}
+
+func field(c *ui.Context, label string, value *string, disabled, password bool) {
+	ui.Text(c, label)
+	c.Key(label)
+	input := ui.TextInput(c, value).Label(label).FillWidth().Disabled(disabled)
+	if password {
+		input.Password()
+	}
+}
+func choice(c *ui.Context, label string, value *string, options []string, disabled bool) {
+	ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+		ui.Text(c, label)
+		c.Key(label)
+		ui.Select(c, value, options).Label(label).FillWidth().Disabled(disabled)
+	})
+}
+
+func (a *app) syncLocale() {
+	if a.win == nil {
+		return
+	}
+	language := a.preferences.Language
+	if language == "system" {
+		language = ""
+	}
+	if a.nativeLocale != language {
+		mygo.App.SetLocale(language)
+		a.nativeLocale = language
+	}
+}

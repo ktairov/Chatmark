@@ -41,13 +41,15 @@ type Context struct {
 }
 
 type Meta struct {
-	Version   int         `yaml:"chatmark_version"`
-	ID        string      `yaml:"id"`
-	Title     string      `yaml:"title"`
-	UpdatedAt string      `yaml:"updated_at"`
-	Encrypted bool        `yaml:"encrypted"`
-	Archived  bool        `yaml:"archived"`
-	Tasks     []yaml.Node `yaml:"tasks"`
+	Version         int         `yaml:"chatmark_version"`
+	ID              string      `yaml:"id"`
+	Title           string      `yaml:"title"`
+	UpdatedAt       string      `yaml:"updated_at"`
+	Encrypted       bool        `yaml:"encrypted"`
+	Archived        bool        `yaml:"archived"`
+	Tasks           []yaml.Node `yaml:"tasks"`
+	DefaultProvider *string     `yaml:"default_provider"`
+	DefaultModel    *string     `yaml:"default_model"`
 }
 
 type Document struct {

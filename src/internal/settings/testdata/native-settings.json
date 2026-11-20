@@ -1,0 +1,47 @@
+{
+  "brave_search_key": "fixture-search-key",
+  "color_mode": "dark",
+  "compact_prompt": "Keep original prompt",
+  "day_theme": "ayu",
+  "default_model": "model",
+  "default_provider": "native-provider",
+  "future": {
+    "keep": true
+  },
+  "keybindings": {
+    "chatmark.send": "CmdOrCtrl+Enter"
+  },
+  "language": "ru",
+  "night_theme": "nord",
+  "providers": [
+    {
+      "api_key": "fixture-key",
+      "base_url": "http://localhost:11434/v1",
+      "context_windows": {
+        "model": 8192
+      },
+      "default_model": "model",
+      "headers": {
+        "X-Test": "fixture"
+      },
+      "id": "native-provider",
+      "kind": "ollama",
+      "local": false,
+      "model_names": {
+        "model": "Friendly"
+      },
+      "models": [
+        "model"
+      ],
+      "name": "Local λ",
+      "thinking_modes": [
+        "auto"
+      ],
+      "timeout_seconds": 120
+    }
+  ],
+  "workspace_root": "/test/notes",
+  "workspace_roots": [
+    "/test/notes"
+  ]
+}

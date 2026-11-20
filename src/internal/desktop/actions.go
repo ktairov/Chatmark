@@ -137,6 +137,10 @@ func (a *app) generate(mode, id string) {
 		a.status = "Enter a model ID first"
 		return
 	}
+	if !provider.Supported(a.config.Kind) {
+		a.status = "This provider's inference protocol is not yet ported"
+		return
+	}
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()
 	d := file.Document
 	if d.ReadOnly != "" {
@@ -214,6 +218,7 @@ func (a *app) generate(mode, id string) {
 		messages = append(messages, provider.Message{Role: "user", Content: "Continue the immediately preceding assistant response without repeating existing text or adding a preamble."})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	a.persistSession()
 	a.cancel, a.busy = cancel, true
 	a.status = "Saving message…"
 	go func() {
@@ -221,7 +226,13 @@ func (a *app) generate(mode, id string) {
 		saved := file
 		var err error
 		if initial != nil {
-			saved, err = store.Mutate(file, initial)
+			saved, err = store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+				changed, err := initial(d)
+				if err != nil {
+					return d, err
+				}
+				return changed.WithModel(responseIdentity(cfg), cfg.Model)
+			})
 		} else {
 			saved, err = store.Read(file.Path)
 			if err == nil && saved.Document.Raw != file.Document.Raw {

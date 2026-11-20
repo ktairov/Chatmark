@@ -9,10 +9,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/provider"
+	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -41,30 +44,42 @@ type app struct {
 	undo                 map[string]undoChange
 	thinking             map[string]bool
 	focusSearch          bool
+	preferences          settings.Settings
+	configPath           string
+	state                settings.State
+	stateWriter          *settings.StateWriter
+	settingsOpen         bool
+	settingsDraft        *settings.Settings
+	settingsProvider     int
+	settingsModels       string
+	settingsHeaders      string
+	settingsError        string
+	catalogs             map[string][]provider.Model
+	catalogBusy          bool
+	resolvedLanguage     string
+	nativeLocale         string
+	nativeDark           *bool
+	workspaceOptions     []string
 }
 
 func Run(root string) error {
 	mygo.App.SetName("Chatmark Go Preview")
+	mygo.App.SetLanguages("en", "ru")
 	mygo.Theme.SetSource(mygo.ThemeSystem)
-	a := &app{drafts: map[string]string{}, previews: map[string]*markdown.Options{}, status: "Choose a workspace to begin", config: provider.Config{Kind: "ollama", BaseURL: "http://localhost:11434", Model: os.Getenv("CHATMARK_MODEL"), APIKey: os.Getenv("CHATMARK_API_KEY")}}
-	if value := os.Getenv("CHATMARK_BASE_URL"); value != "" {
-		a.config.BaseURL = value
-		a.config.Kind = "openai"
-	}
-	if root != "" {
-		s, err := workspace.Open(root)
-		if err != nil {
-			return err
-		}
-		a.store = s
-		a.entries, _ = s.List()
-		a.status = "Workspace: " + s.Root
+	a, err := loadApp(root)
+	if err != nil {
+		return err
 	}
 	mygo.App.WhenReady(func() {
 		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Chatmark — Go Preview", Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600, Content: ui.View(a.view)})
 		a.menu()
+		if a.configPath != "" && a.state.Workspaces != nil {
+			a.stateWriter = settings.NewStateWriter(filepath.Join(filepath.Dir(a.configPath), "native-state.json"))
+		}
 		a.win.OnClose(func(e *mygo.CloseEvent) {
-			if !a.canClose() {
+			if a.canClose() {
+				a.persistSession()
+			} else {
 				e.PreventDefault()
 				a.closePrompt = true
 				if a.cancel != nil {
@@ -73,7 +88,9 @@ func Run(root string) error {
 			}
 		})
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-			if !a.canClose() {
+			if a.canClose() {
+				a.persistSession()
+			} else {
 				e.PreventDefault()
 				a.closePrompt = true
 				if a.cancel != nil {
@@ -82,7 +99,14 @@ func Run(root string) error {
 			}
 		})
 		if a.store != nil {
-			a.refresh()
+			a.persistSession()
+		}
+	})
+	mygo.App.OnQuit(func() {
+		if a.stateWriter != nil {
+			if err := a.stateWriter.Close(); err != nil {
+				fmt.Fprintln(os.Stderr, "Navigation:", err)
+			}
 		}
 	})
 	return mygo.App.Run()
@@ -95,8 +119,10 @@ func (a *app) update(fn func()) {
 	}
 	a.win.Update(fn)
 }
-func (a *app) blocked() bool           { return a.busy || len(a.pending) > 0 }
-func (a *app) navigationBlocked() bool { return a.blocked() || a.editingID != "" || a.renaming }
+func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
+func (a *app) navigationBlocked() bool {
+	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen
+}
 func (a *app) canClose() bool {
 	if a.navigationBlocked() || strings.TrimSpace(a.draft) != "" {
 		return false
@@ -127,24 +153,37 @@ func (a *app) choose() {
 	if len(paths) == 0 {
 		return
 	}
+	a.switchWorkspace(paths[0])
+}
+
+func (a *app) switchWorkspace(root string) {
+	if a.navigationBlocked() {
+		return
+	}
 	a.busy = true
+	navigation := a.state.Workspaces
+	roots := append(slices.Clone(a.workspaceOptions), root)
 	go func() {
-		s, err := workspace.Open(paths[0])
-		var entries []workspace.Entry
-		if err == nil {
-			entries, err = s.List()
-		}
+		s, entries, file, err := loadWorkspace(root, navigation)
+		options := canonicalRoots(roots)
 		a.update(func() {
 			a.busy = false
 			if s != nil {
+				a.workspaceOptions = options
 				a.keepDraft()
-				a.store, a.entries, a.file, a.draft = s, entries, nil, ""
+				a.store, a.entries, a.file, a.draft = s, entries, file, ""
+				if file != nil {
+					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
+				}
 				a.previews = map[string]*markdown.Options{}
+				a.restoreSelection()
+				a.rememberWorkspace()
 			}
 			a.result("Workspace opened", err)
 		})
 	}()
 }
+
 func (a *app) keepDraft() {
 	if a.file != nil {
 		a.drafts[filepath.Join(a.store.Root, a.file.Path)] = a.draft
@@ -181,8 +220,12 @@ func (a *app) open(path string) {
 			a.busy = false
 			if err == nil {
 				a.file = &f
+				a.selectChatModel()
 				a.draft = a.drafts[filepath.Join(s.Root, path)]
 				a.previews = map[string]*markdown.Options{}
+			}
+			if err == nil {
+				a.rememberWorkspace()
 			}
 			a.result("Opened "+path, err)
 		})
@@ -195,16 +238,33 @@ func (a *app) create() {
 	a.keepDraft()
 	a.busy = true
 	s := a.store
+	cfg := a.config
+	previous := a.config
+	a.selectProvider(settings.Value(a.preferences.DefaultProvider))
+	if settings.Value(a.preferences.DefaultProvider) != "" {
+		cfg = a.config
+	}
+	a.config = previous
+	title := a.t("New conversation")
 	go func() {
-		f, err := s.Create("New conversation")
+		f, err := s.Create(title)
+		if err == nil {
+			f, err = s.Mutate(f, func(d conversation.Document) (conversation.Document, error) {
+				return d.WithModel(responseIdentity(cfg), cfg.Model)
+			})
+		}
 		entries, listErr := s.List()
 		a.update(func() {
 			a.busy = false
 			if err == nil {
 				a.file = &f
+				a.config = cfg
 				a.draft = ""
 				a.entries = entries
 				a.previews = map[string]*markdown.Options{}
+			}
+			if err == nil {
+				a.rememberWorkspace()
 			}
 			a.result("Conversation created", errors.Join(err, listErr))
 		})
@@ -265,34 +325,53 @@ func (a *app) reloadPending() {
 
 func (a *app) menu() {
 	item := func(label, shortcut string, fn func()) *mygo.MenuItem {
-		return &mygo.MenuItem{Label: label, Accelerator: shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.update(fn) }}
+		return &mygo.MenuItem{Label: a.t(label), Accelerator: shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.update(fn) }}
 	}
-	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: "File", Submenu: []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh)}},
-		{Label: "Edit", Submenu: []*mygo.MenuItem{{Role: mygo.RoleUndo}, {Role: mygo.RoleRedo}, mygo.Separator(), {Role: mygo.RoleCut}, {Role: mygo.RoleCopy}, {Role: mygo.RolePaste}, {Role: mygo.RoleSelectAll}}},
-	}))
+	prefs := item("Settings", "CmdOrCtrl+,", a.openSettings)
+	edit := []*mygo.MenuItem{{Role: mygo.RoleUndo}, {Role: mygo.RoleRedo}, mygo.Separator(), {Role: mygo.RoleCut}, {Role: mygo.RoleCopy}, {Role: mygo.RolePaste}, {Role: mygo.RoleSelectAll}, mygo.Separator(), item("Undo change", "CmdOrCtrl+Alt+Z", a.undoLast)}
+	file := []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh)}
+	menus := []*mygo.MenuItem{{Label: a.t("File"), Submenu: file}, {Label: a.t("Edit"), Submenu: edit}}
+	if runtime.GOOS == "darwin" {
+		menus = append([]*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{{Role: mygo.RoleAbout}, prefs, mygo.Separator(), {Role: mygo.RoleQuit}}}}, menus...)
+	} else {
+		menus[1].Submenu = append(edit, mygo.Separator(), prefs)
+		menus[0].Submenu = append(file, mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleQuit})
+	}
+	mygo.App.SetMenu(mygo.NewMenu(menus))
 }
 
 func (a *app) view(c *ui.Context) {
+	a.applyAppearance(c)
 	t := c.Theme()
 	ui.Row(c).Fill().Background(t.Background).Children(func() {
 		ui.Column(c).Width(250).FillHeight().Padding(12).Gap(10).Background(t.Surface).Children(func() {
-			ui.Text(c, "Chatmark").Bold().FontSize(22)
-			ui.Text(c, "Go / MyGo preview").TextColor(t.TextMuted)
-			if ui.Button(c, "Open workspace…").FillWidth().Disabled(a.navigationBlocked()).Clicked() {
+			ui.Text(c, a.t("Chatmark")).Bold().FontSize(22)
+			ui.Text(c, a.t("Go / MyGo preview")).TextColor(t.TextMuted)
+			if ui.Button(c, a.t("Open workspace…")).FillWidth().Disabled(a.navigationBlocked()).Clicked() {
 				a.choose()
 			}
 			ui.Row(c).Gap(6).Children(func() {
-				if ui.Button(c, "New chat").Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+				if ui.Button(c, a.t("New chat")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 					a.create()
 				}
-				if ui.Button(c, "Refresh").Disabled(a.store == nil || a.blocked()).Clicked() {
+				if ui.Button(c, a.t("Refresh")).Disabled(a.store == nil || a.blocked()).Clicked() {
 					a.refresh()
 				}
 			})
+
+			roots := a.workspaceOptions
+			if len(roots) > 1 {
+				selected := ""
+				if a.store != nil {
+					selected = a.store.Root
+				}
+				c.Key("recent-workspaces")
+				if ui.Select(c, &selected, roots).Label(a.t("Recent workspaces")).FillWidth().Disabled(a.navigationBlocked()).Changed() {
+					a.switchWorkspace(selected)
+				}
+			}
 			c.Key("search")
-			search := ui.TextInput(c, &a.query).Placeholder("Search titles…").Label("Search conversations").FillWidth()
+			search := ui.TextInput(c, &a.query).Placeholder(a.t("Search titles…")).Label(a.t("Search conversations")).FillWidth()
 			if a.focusSearch {
 				search.Focus()
 				a.focusSearch = false
@@ -305,7 +384,7 @@ func (a *app) view(c *ui.Context) {
 						}
 						label := entry.Title
 						if entry.Encrypted {
-							label = "[Locked] " + label
+							label = a.t("[Locked] ") + label
 						}
 						active := a.file != nil && a.file.Path == entry.Path
 						if ui.Button(c, label).Key(entry.Path).FillWidth().Selected(active).Disabled(a.navigationBlocked()).Tooltip(entry.Path).Clicked() {
@@ -320,48 +399,53 @@ func (a *app) view(c *ui.Context) {
 		})
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(16).Gap(10).Children(func() {
 			if a.closePrompt {
-				ui.Text(c, "There is unsaved work. A running response is being stopped and saved.").TextColor(t.Danger)
+				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
 				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, "Stay").Clicked() {
+					if ui.Button(c, a.t("Stay")).Clicked() {
 						a.closePrompt = false
 					}
-					if ui.Button(c, "Discard drafts and quit").Disabled(a.blocked()).Clicked() {
+					if ui.Button(c, a.t("Discard drafts and quit")).Disabled(a.blocked()).Clicked() {
 						a.draft = ""
 						a.editingID, a.editDraft, a.renaming = "", "", false
+						a.settingsOpen, a.settingsDraft = false, nil
 						clear(a.drafts)
 						mygo.App.Quit()
 					}
 				})
 			}
+			if a.settingsOpen {
+				a.settingsView(c)
+				return
+			}
 			a.connection(c)
 			if a.file == nil {
-				ui.Text(c, "Open a chat or create a new conversation.").Grow(1)
+				ui.Text(c, a.t("Open a chat or create a new conversation.")).Grow(1)
 			} else {
 				if a.renaming {
 					ui.Row(c).Gap(8).Children(func() {
 						c.Key("rename")
-						input := ui.TextInput(c, &a.titleDraft).Label("Conversation title").Grow(1).Disabled(a.blocked())
-						if ui.Button(c, "Save title").Disabled(a.blocked()).Clicked() || input.Submitted() {
+						input := ui.TextInput(c, &a.titleDraft).Label(a.t("Conversation title")).Grow(1).Disabled(a.blocked())
+						if ui.Button(c, a.t("Save title")).Disabled(a.blocked()).Clicked() || input.Submitted() {
 							a.saveTitle()
 						}
-						if ui.Button(c, "Cancel rename").Disabled(a.blocked()).Clicked() {
+						if ui.Button(c, a.t("Cancel rename")).Disabled(a.blocked()).Clicked() {
 							a.renaming = false
 						}
 					})
 				} else {
 					ui.Row(c).Gap(8).FillWidth().Children(func() {
 						ui.Text(c, a.file.Document.Meta.Title).Bold().FontSize(20).Grow(1)
-						if ui.Button(c, "Rename").Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
+						if ui.Button(c, a.t("Rename")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
 							a.startRename()
 						}
 						_, canUndo := a.undo[a.key()]
-						if ui.Button(c, "Undo change").Disabled(!canUndo || a.navigationBlocked()).Clicked() {
+						if ui.Button(c, a.t("Undo change")).Disabled(!canUndo || a.navigationBlocked()).Clicked() {
 							a.undoLast()
 						}
 					})
 				}
 				if reason := a.file.Document.ReadOnly; reason != "" {
-					ui.Text(c, reason).TextColor(t.TextMuted)
+					ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
 				}
 				documentKey := filepath.Join(a.store.Root, a.file.Path)
 				c.Key(documentKey)
@@ -384,36 +468,36 @@ func (a *app) view(c *ui.Context) {
 					})
 				})
 				if scroll.Y < scroll.MaxY-20 {
-					if ui.Button(c, "Jump to latest").Clicked() {
+					if ui.Button(c, a.t("Jump to latest")).Clicked() {
 						scroll.Y = math.MaxFloat32
 					}
 				}
 				if len(a.pending) > 0 {
-					ui.Text(c, "Reply is in memory; disk save failed. Copy it before resolving an external edit.").TextColor(t.Danger)
-					if ui.Button(c, "Retry saving reply").Disabled(a.busy).Clicked() {
+					ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
+					if ui.Button(c, a.t("Retry saving reply")).Disabled(a.busy).Clicked() {
 						a.retry()
 					}
-					if ui.Button(c, "Reload disk version (keep reply)").Disabled(a.busy).Clicked() {
+					if ui.Button(c, a.t("Reload disk version (keep reply)")).Disabled(a.busy).Clicked() {
 						a.reloadPending()
 					}
 				}
 				c.Key("composer:" + documentKey)
-				ui.TextArea(c, &a.draft).Label("Message").Placeholder("Write a message… (Cmd/Ctrl+Enter to send)").Height(110).FillWidth().Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
+				ui.TextArea(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Write a message… (Cmd/Ctrl+Enter to send)")).Height(110).FillWidth().Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
 				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, "Send").Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || strings.TrimSpace(a.draft) == "").Clicked() {
+					if ui.Button(c, a.t("Send")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || strings.TrimSpace(a.draft) == "").Clicked() {
 						a.send()
 					}
-					if ui.Button(c, "Stop").Disabled(a.cancel == nil).Clicked() {
+					if ui.Button(c, a.t("Stop")).Disabled(a.cancel == nil).Clicked() {
 						if a.cancel != nil {
 							a.cancel()
 						}
 					}
 				})
 			}
-			ui.Text(c, a.status).Key("status").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, a.translatedStatus()).Key("status").FontSize(12).TextColor(t.TextMuted)
 		})
 	})
-	if c.Shortcut(ui.Cmd, ui.KeyEnter) {
+	if !a.settingsOpen && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
 		} else if a.renaming {
@@ -422,7 +506,7 @@ func (a *app) view(c *ui.Context) {
 			a.send()
 		}
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
+	if !a.settingsOpen && c.Shortcut(ui.Cmd, ui.KeyF) {
 		a.focusSearch = true
 	}
 	if c.Shortcut(0, ui.KeyF2) {
@@ -436,33 +520,71 @@ func (a *app) view(c *ui.Context) {
 			a.cancel()
 		} else if !a.busy {
 			a.editingID, a.editDraft, a.renaming = "", "", false
+			a.settingsOpen, a.settingsDraft = false, nil
 		}
 	}
 }
 
 func (a *app) connection(c *ui.Context) {
+	options := []string{}
+	for _, p := range a.preferences.Providers {
+		if p.ID == a.config.ID {
+			options = append(options, p.Models...)
+		}
+	}
+	for _, m := range a.catalogs[a.config.ID] {
+		if !slices.Contains(options, m.ID) {
+			options = append(options, m.ID)
+		}
+	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).Gap(6).Children(func() {
-			for _, kind := range []string{"ollama", "openai"} {
-				if ui.Button(c, kind).Selected(a.config.Kind == kind).Disabled(a.blocked()).Clicked() {
-					a.config.Kind = kind
-					if kind == "ollama" {
-						a.config.BaseURL = "http://localhost:11434"
-					} else {
-						a.config.BaseURL = "https://api.openai.com/v1"
-					}
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			labels := []string{}
+			selected := ""
+			for i, p := range a.preferences.Providers {
+				label := fmt.Sprintf("%d · %s", i+1, p.Name)
+				labels = append(labels, label)
+				if p.ID == a.config.ID {
+					selected = label
 				}
 			}
+			if len(labels) > 0 {
+				c.Key("provider-picker")
+				if ui.Select(c, &selected, labels).Label(a.t("Provider")).Width(200).Disabled(a.navigationBlocked()).Changed() {
+					for i, label := range labels {
+						if label == selected {
+							a.selectProvider(a.preferences.Providers[i].ID)
+							a.persistSession()
+							break
+						}
+					}
+				}
+			} else {
+				ui.Text(c, a.t("Session connection"))
+			}
 			c.Key("model")
-			ui.TextInput(c, &a.config.Model).Placeholder("Model ID").Label("Model ID").Grow(1).Disabled(a.blocked())
+			ui.TextInput(c, &a.config.Model).Placeholder(a.t("Model ID")).Label(a.t("Model ID")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked())
+			if ui.Button(c, a.t("Settings")).Disabled(a.navigationBlocked()).Clicked() {
+				a.openSettings()
+			}
 		})
-		ui.Row(c).Gap(6).Children(func() {
-			c.Key("endpoint")
-			ui.TextInput(c, &a.config.BaseURL).Placeholder("Base URL").Label("Provider base URL").Grow(1).Disabled(a.blocked())
-			c.Key("api-key")
-			ui.TextInput(c, &a.config.APIKey).Password().Placeholder("API key (session only)").Label("API key").Width(240).Disabled(a.blocked())
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			if len(options) > 0 {
+				selectedModel := a.config.Model
+				c.Key("model-picker")
+				if ui.Select(c, &selectedModel, options).Label(a.t("Model")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked()).Changed() {
+					a.config.Model = selectedModel
+					a.persistSession()
+				}
+			}
+			if ui.Button(c, a.t("Refresh model catalog")).Disabled(a.navigationBlocked() || a.catalogBusy).Clicked() {
+				a.fetchCatalog(false)
+			}
 		})
 	})
+	if !provider.Supported(a.config.Kind) {
+		ui.Text(c, a.t("This provider's inference protocol is not yet ported")).TextColor(c.Theme().Warning)
+	}
 }
 
 func (a *app) message(c *ui.Context, m conversation.Message) {
@@ -471,19 +593,19 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 	}
 	ui.Column(c).Key(m.ID).FillWidth().Gap(5).Padding(10).Radius(8).Background(c.Theme().Surface).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, strings.ToUpper(m.Role)).Bold().Grow(1)
-			if ui.Button(c, "Copy").Key("copy:" + m.ID).Clicked() {
+			ui.Text(c, a.t(strings.ToUpper(m.Role))).Bold().Grow(1)
+			if ui.Button(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
 				mygo.Clipboard.WriteText(m.Content)
 			}
 		})
 		if m.Inconsistent {
-			ui.Text(c, "Earlier messages changed; this answer may be outdated").TextColor(c.Theme().Warning)
+			ui.Text(c, a.t("Earlier messages changed; this answer may be outdated")).TextColor(c.Theme().Warning)
 		}
 		if m.Reasoning != "" {
 			if a.thinking == nil {
 				a.thinking = map[string]bool{}
 			}
-			if ui.Button(c, "Thinking").Selected(a.thinking[m.ID]).Clicked() {
+			if ui.Button(c, a.t("Thinking")).Selected(a.thinking[m.ID]).Clicked() {
 				a.thinking[m.ID] = !a.thinking[m.ID]
 			}
 			if a.thinking[m.ID] {
@@ -497,12 +619,12 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		}
 		if a.editingID == m.ID {
 			c.Key("edit:" + m.ID)
-			ui.TextArea(c, &a.editDraft).Label("Edit message").Height(180).FillWidth().Disabled(a.blocked())
+			ui.TextArea(c, &a.editDraft).Label(a.t("Edit message")).Height(180).FillWidth().Disabled(a.blocked())
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "Save edit").Disabled(a.blocked()).Clicked() {
+				if ui.Button(c, a.t("Save edit")).Disabled(a.blocked()).Clicked() {
 					a.saveEdit()
 				}
-				if ui.Button(c, "Cancel edit").Disabled(a.blocked()).Clicked() {
+				if ui.Button(c, a.t("Cancel edit")).Disabled(a.blocked()).Clicked() {
 					a.editingID, a.editDraft = "", ""
 				}
 			})
@@ -510,21 +632,21 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			markdown.View(c, m.Content, opts).FillWidth()
 			ui.Row(c).Gap(8).Children(func() {
 				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
-				if ui.Button(c, "Edit").Disabled(disabled).Clicked() {
+				if ui.Button(c, a.t("Edit")).Disabled(disabled).Clicked() {
 					a.startEdit(m)
 				}
 				if m.Role == "assistant" {
-					if ui.Button(c, "Regenerate").Disabled(disabled).Clicked() {
+					if ui.Button(c, a.t("Regenerate")).Disabled(disabled).Clicked() {
 						a.generate("regenerate", m.ID)
 					}
-					if ui.Button(c, "Continue").Disabled(disabled).Clicked() {
+					if ui.Button(c, a.t("Continue")).Disabled(disabled).Clicked() {
 						a.generate("continue", m.ID)
 					}
 				}
 			})
 		}
 		if m.Error != "" {
-			ui.Text(c, fmt.Sprintf("Interrupted: %s", m.Error)).TextColor(c.Theme().Danger)
+			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}
 	})
 }

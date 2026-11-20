@@ -21,7 +21,7 @@ func TestProtocols(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				wantPath := "/v1/chat/completions"
 				if kind == "ollama" {
-					wantPath = "/v1/api/chat"
+					wantPath = "/api/chat"
 				}
 				if r.URL.Path != wantPath || r.Header.Get("Authorization") != "Bearer test-key" {
 					t.Errorf("Request: %s %s", r.URL.Path, r.Header.Get("Authorization"))

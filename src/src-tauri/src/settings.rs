@@ -791,6 +791,21 @@ fn settings_workspace(requested: &str, previous: &str) -> Result<PathBuf, String
 #[cfg(test)]
 mod tests {
     #[test]
+    fn native_go_settings_preserve_the_rust_schema() {
+        let data = include_str!("../../internal/settings/testdata/native-settings.json");
+        let settings: super::StoredSettings = serde_json::from_str(data).unwrap();
+        assert_eq!(settings.language, "ru");
+        assert_eq!(settings.color_mode, "dark");
+        assert_eq!(settings.night_theme, "nord");
+        assert_eq!(settings.default_provider.as_deref(), Some("native-provider"));
+        assert_eq!(settings.providers[0].api_key, "fixture-key");
+        assert_eq!(settings.providers[0].context_windows["model"], 8192);
+        assert_eq!(settings.providers[0].model_names["model"], "Friendly");
+        assert_eq!(settings.compact_prompt, "Keep original prompt");
+        assert_eq!(settings.brave_search_key, "fixture-search-key");
+    }
+
+    #[test]
     fn language_defaults_for_existing_settings_and_survives_exports() {
         let mut settings: StoredSettings = serde_json::from_value(serde_json::json!({"workspace_root":"/test/workspace"})).unwrap();
         assert_eq!(settings.language,"system");

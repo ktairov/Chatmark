@@ -12,6 +12,52 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func (d Document) WithModel(provider, model string) (Document, error) {
+	if d.ReadOnly != "" {
+		return d, errors.New(d.ReadOnly)
+	}
+	value := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	if value(d.Meta.DefaultProvider) == provider && value(d.Meta.DefaultModel) == model {
+		return d, nil
+	}
+	header, body, err := split(d.Raw)
+	if err != nil {
+		return d, err
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(header), &node); err != nil {
+		return d, err
+	}
+	meta := node.Content[0]
+	for key, v := range map[string]string{"default_provider": provider, "default_model": model, "updated_at": Now()} {
+		found := false
+		field := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}
+		if v == "" {
+			field.Tag, field.Value = "!!null", "null"
+		}
+		for i := 0; i < len(meta.Content); i += 2 {
+			if meta.Content[i].Value == key {
+				meta.Content[i+1] = field
+				found = true
+				break
+			}
+		}
+		if !found {
+			meta.Content = append(meta.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, field)
+		}
+	}
+	encoded, err := yaml.Marshal(&node)
+	if err != nil {
+		return d, err
+	}
+	return Parse("---\n" + string(encoded) + "---\n" + body)
+}
+
 // Update replaces only selected frames. Unknown JSON metadata and all untouched
 // body bytes survive edits, including data added by newer application versions.
 func (d Document) Update(title *string, replacements map[string]Message) (Document, error) {

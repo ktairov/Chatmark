@@ -1,0 +1,181 @@
+package desktop
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chatmark/internal/conversation"
+	"chatmark/internal/settings"
+	"chatmark/internal/workspace"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs := settings.Defaults()
+	prefs.Providers[0].APIKey = "original-secret"
+	if _, err := settings.Save(a.configPath, prefs); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if !a.settingsOpen {
+		t.Fatal("Settings did not open")
+	}
+	if err := tt.Click("system"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("ru"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settingsDraft.Language != "ru" {
+		t.Fatal("Language selector did not change")
+	}
+	a.settingsDraft.ColorMode = "dark"
+	a.settingsDraft.NightTheme = "nord"
+	if err := tt.Click("Save settings"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.settingsOpen {
+		t.Fatal(a.settingsError)
+	}
+	saved, err := settings.Load(a.configPath)
+	if err != nil || saved.Language != "ru" || saved.ColorMode != "dark" || saved.NightTheme != "nord" {
+		t.Fatalf("Preferences not saved: %+v %v", saved, err)
+	}
+	if !tt.HasText("Настройки") {
+		t.Fatal("Russian interface did not activate")
+	}
+	before, _ := os.ReadFile(a.configPath)
+	if err := tt.Click("Настройки"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	a.settingsDraft.Providers[0].APIKey = "do-not-save"
+	if err := tt.Click("Отмена"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(a.configPath)
+	if string(before) != string(after) {
+		t.Fatal("Cancel wrote provider credentials")
+	}
+}
+
+func TestRestartRestoresMovedChatAndModelWithoutDrafts(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("CHATMARK_CONFIG_DIR", configDir)
+	for _, name := range []string{"CHATMARK_BASE_URL", "CHATMARK_MODEL", "CHATMARK_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	s, _ := workspace.Open(t.TempDir())
+	f, err := s.Create("Restore λ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(s.Root, f.Path), filepath.Join(s.Root, "moved.md")); err != nil {
+		t.Fatal(err)
+	}
+	prefs := settings.Defaults()
+	prefs.DefaultProvider, prefs.DefaultModel = settings.Ptr("ollama"), settings.Ptr("default-model")
+	prefs.Providers[0].APIKey = "never-in-navigation"
+	if _, err := settings.Save(filepath.Join(configDir, "settings.json"), prefs); err != nil {
+		t.Fatal(err)
+	}
+	w := settings.NewStateWriter(filepath.Join(configDir, "native-state.json"))
+	result := w.Write(settings.State{Workspace: s.Root, Workspaces: map[string]settings.Navigation{s.Root: {ChatID: f.Document.Meta.ID, ChatPath: f.Path, Provider: "ollama", Model: "selected-model"}}})
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	a, err := loadApp("")
+	if err != nil || a.file == nil || a.file.Path != "moved.md" || a.config.Model != "selected-model" || a.draft != "" {
+		t.Fatalf("Restore failed: %+v %v", a, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(configDir, "native-state.json"))
+	if strings.Contains(string(data), "never-in-navigation") {
+		t.Fatal("Session exposed API key")
+	}
+	otherRoot := t.TempDir()
+	other, err := loadApp(otherRoot)
+	if err != nil || other.store.Root == s.Root || other.file != nil {
+		t.Fatal("Explicit workspace did not override restoration")
+	}
+}
+
+func TestNewConversationUsesSavedDefaultAndModelMetadata(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.preferences = settings.Defaults()
+	a.preferences.DefaultProvider, a.preferences.DefaultModel = settings.Ptr("ollama"), settings.Ptr("default-model")
+	a.create()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.config.Model != "default-model" || settings.Value(a.file.Document.Meta.DefaultModel) != "default-model" || settings.Value(a.file.Document.Meta.DefaultProvider) != "ollama" {
+		t.Fatal("New chat ignored saved defaults")
+	}
+	data, _ := json.Marshal(a.preferences)
+	if !strings.Contains(string(data), `"default_model":"default-model"`) {
+		t.Fatal("Defaults are not in original settings schema")
+	}
+}
+
+func TestComposerShortcutAndEditEscape(t *testing.T) {
+	a, tt, queue := testApp(t)
+	m := conversation.NewMessage("user", "Original")
+	f, _ := a.store.Append(*a.file, m)
+	a.file = &f
+	tt.Frame()
+	if err := tt.Click("Edit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Edit message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("Saved with shortcut")
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.editingID != "" || a.file.Document.Messages[0].Content != "Saved with shortcut" {
+		t.Fatal("Edit shortcut failed")
+	}
+	if err := tt.Click("Edit"); err != nil {
+		t.Fatal(err)
+	}
+	a.editDraft = "Discard me"
+	tt.Key(0, ui.KeyEscape)
+	if a.editingID != "" || a.file.Document.Messages[0].Content != "Saved with shortcut" {
+		t.Fatal("Escape persisted cancelled edit")
+	}
+}
+
+func TestAppearanceKeepsFollowingSystemChanges(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.preferences = settings.Defaults()
+	a.preferences.DayTheme, a.preferences.NightTheme = "solarized", "nord"
+	check := func(expected string) {
+		t.Helper()
+		tt.Frame()
+		want := ui.Hex(expected)
+		r, g, b, _ := tt.Image().At(1119, 799).RGBA()
+		if uint8(r>>8) != want.R || uint8(g>>8) != want.G || uint8(b>>8) != want.B {
+			t.Fatalf("Theme background = #%02x%02x%02x, want %s", r>>8, g>>8, b>>8, expected)
+		}
+	}
+	tt.SetDark(false)
+	check("#fdf6e3")
+	tt.SetDark(true)
+	check("#2e3440")
+	a.preferences.ColorMode = "light"
+	check("#fdf6e3")
+	a.preferences.ColorMode = "system"
+	check("#2e3440")
+	tt.SetDark(false)
+	check("#fdf6e3")
+}
