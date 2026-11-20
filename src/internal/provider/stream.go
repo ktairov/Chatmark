@@ -118,9 +118,10 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 			return nil
 		}
 		var event struct {
-			Error   json.RawMessage `json:"error"`
-			Done    bool            `json:"done"`
-			Message struct {
+			Error      json.RawMessage `json:"error"`
+			Done       bool            `json:"done"`
+			DoneReason string          `json:"done_reason"`
+			Message    struct {
 				Content  string `json:"content"`
 				Thinking string `json:"thinking"`
 			} `json:"message"`
@@ -141,6 +142,9 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 		}
 		if cfg.Kind == "ollama" {
 			emit(Delta{event.Message.Content, event.Message.Thinking})
+			if event.Done && event.DoneReason == "length" {
+				return errors.New("Provider stopped at the output limit")
+			}
 			finished = event.Done
 			return nil
 		}
@@ -152,6 +156,9 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 			emit(Delta{d.Content, d.Reasoning})
 			if reason := event.Choices[0].Finish; reason != nil && *reason == "tool_calls" {
 				return errors.New("Provider requested tools; native tools are not yet ported")
+			}
+			if reason := event.Choices[0].Finish; reason != nil && (*reason == "length" || *reason == "content_filter") {
+				return errors.New("Provider response was truncated or filtered")
 			}
 		}
 		return nil

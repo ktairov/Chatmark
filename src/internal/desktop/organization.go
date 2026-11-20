@@ -227,7 +227,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 
 func (a *app) chatOrganization(c *ui.Context) {
 	f := *a.file
-	ui.Row(c).FillWidth().Gap(6).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 		if ui.Button(c, a.t("Tags")).Disabled(a.navigationBlocked()).Clicked() {
 			a.beginChatForm("tags", f.Path)
 		}

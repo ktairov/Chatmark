@@ -1,0 +1,144 @@
+package desktop
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
+)
+
+func TestNativeCompactControlsRestoreSources(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Faithful summary λ\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.config.BaseURL = server.URL
+	m := conversation.NewMessage("user", "Original source λ")
+	f, err := a.store.Append(*a.file, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &f
+	tt.Frame()
+	if err := tt.Click("Select for Compact"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.selectedMessages[m.ID] {
+		t.Fatal("Selection checkbox did not select source")
+	}
+	if err := tt.Click("Compact selected"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.pendingCompact != nil || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[0].Role != "summary" || a.file.Document.Messages[1].State != "compacted" {
+		t.Fatalf("Compact failed: %s", a.status)
+	}
+	context, err := provider.Context(a.file.Document)
+	if err != nil || len(context) != 1 || context[0].Content != "Faithful summary λ" {
+		t.Fatal("Provider context still includes compacted originals")
+	}
+	if err := tt.Click("Restore range"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.file.Document.Messages) != 1 || a.file.Document.Messages[0].Content != m.Content || a.file.Document.Messages[0].State != "active" {
+		t.Fatal("Restore range did not restore the original")
+	}
+}
+
+func TestCompactStopAndTruncationDoNotChangeOriginalFile(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial summary\"}}]}\n\n")
+			w.(http.Flusher).Flush()
+			if stop {
+				<-r.Context().Done()
+			}
+		}))
+		a, tt, queue := testApp(t)
+		a.config.BaseURL = server.URL
+		m := conversation.NewMessage("user", "Original source λ")
+		f, _ := a.store.Append(*a.file, m)
+		a.file = &f
+		a.selectedMessages = map[string]bool{m.ID: true}
+		original := f.Document.Raw
+		a.compactSelected()
+		if stop {
+			pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content != "" })
+			if err := tt.Click("Stop"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pump(t, tt, queue, func() bool { return !a.busy })
+		server.Close()
+		data, _ := os.ReadFile(filepath.Join(a.store.Root, f.Path))
+		if string(data) != original || a.pendingCompact != nil {
+			t.Fatal("Failed Compact modified originals")
+		}
+	}
+}
+
+func TestBranchAndContextMembershipControls(t *testing.T) {
+	a, tt, queue := testApp(t)
+	u, last := conversation.NewMessage("user", "Branch point λ"), conversation.NewMessage("assistant", "Future answer")
+	f, _ := a.store.Append(*a.file, u, last)
+	a.file = &f
+	parentID := f.Document.Meta.ID
+	tt.Frame()
+	if err := tt.Click("Exclude from context"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	ctx, _ := provider.Context(a.file.Document)
+	if len(ctx) != 1 || ctx[0].Content != last.Content {
+		t.Fatal("Excluded source was sent to provider")
+	}
+	if err := tt.Click("Undo change"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.file.Document.Context.Excluded) != 0 {
+		t.Fatal("Undo did not restore context membership")
+	}
+	a.branchAt(u.ID)
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Meta.ID == parentID || len(a.file.Document.Messages) != 1 || !strings.Contains(a.file.Path, "chat-br") {
+		t.Fatal("Branch did not open independent prefix")
+	}
+	if err := tt.Click("Open branch source"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Meta.ID != parentID {
+		t.Fatal("Branch source link failed")
+	}
+}
+
+func TestCompactSaveConflictRetainsSummaryAndRejectsChangedSources(t *testing.T) {
+	a, tt, queue := testApp(t)
+	m := conversation.NewMessage("user", "Source")
+	f, _ := a.store.Append(*a.file, m)
+	a.file = &f
+	summary := conversation.NewMessage("summary", "Summary")
+	a.pendingCompact = &compactSave{file: f, ids: []string{m.ID}, summary: summary}
+	external, _ := f.Document.Edit(m.ID, "Externally changed source")
+	if err := os.WriteFile(filepath.Join(a.store.Root, f.Path), []byte(external.Raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.savePendingCompact(true)
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.pendingCompact == nil || !strings.Contains(a.status, "source messages changed") {
+		t.Fatal("Accepted summary for different source text")
+	}
+	data, _ := os.ReadFile(filepath.Join(a.store.Root, f.Path))
+	if string(data) != external.Raw {
+		t.Fatal("Conflict overwrote external source")
+	}
+}

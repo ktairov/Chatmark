@@ -68,6 +68,9 @@ type app struct {
 	form                 *organizationForm
 	trash                func(string) error
 	revealMessage        string
+	selectedMessages     map[string]bool
+	showHidden           bool
+	pendingCompact       *compactSave
 }
 
 func Run(root string) error {
@@ -127,7 +130,7 @@ func (a *app) update(fn func()) {
 	}
 	a.win.Update(fn)
 }
-func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
+func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
 func (a *app) navigationBlocked() bool {
 	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil
 }
@@ -183,6 +186,7 @@ func (a *app) switchWorkspace(root string) {
 			if s != nil {
 				a.workspaceOptions = options
 				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
+				a.selectedMessages, a.showHidden = nil, false
 				a.keepDraft()
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
 				if file != nil {
@@ -240,6 +244,7 @@ func (a *app) open(path string) {
 				a.file = &f
 				a.selectChatModel()
 				a.showArchive = f.Document.Meta.Archived
+				a.selectedMessages, a.showHidden = nil, false
 				if !a.showArchive {
 					a.activeFolder = folderFor(f.Path)
 				}
@@ -285,6 +290,7 @@ func (a *app) create() {
 			if err == nil {
 				a.file = &f
 				a.config = cfg
+				a.selectedMessages, a.showHidden = nil, false
 				a.showArchive, a.query, a.tagFilter = false, "", ""
 				a.draft = ""
 				a.entries = entries
@@ -423,6 +429,7 @@ func (a *app) view(c *ui.Context) {
 					})
 				}
 				a.chatOrganization(c)
+				a.contextToolbar(c)
 				if reason := a.file.Document.ReadOnly; reason != "" {
 					ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
 				}
@@ -567,7 +574,7 @@ func (a *app) connection(c *ui.Context) {
 }
 
 func (a *app) message(c *ui.Context, m conversation.Message) {
-	if m.State != "" && m.State != "active" {
+	if m.State != "" && m.State != "active" && !a.showHidden {
 		return
 	}
 	card := ui.Column(c).Key(m.ID).FillWidth().Gap(5).Padding(10).Radius(8).Background(c.Theme().Surface)
@@ -587,6 +594,12 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		}
 		if m.Inconsistent {
 			ui.Text(c, a.t("Earlier messages changed; this answer may be outdated")).TextColor(c.Theme().Warning)
+		}
+		if m.State != "" && m.State != "active" {
+			ui.Text(c, a.t("Hidden message")+": "+m.State).TextColor(c.Theme().TextMuted)
+		}
+		if slices.Contains(a.file.Document.Context.Excluded, m.ID) {
+			ui.Text(c, a.t("Excluded from context")).TextColor(c.Theme().TextMuted)
 		}
 		if m.Reasoning != "" {
 			if a.thinking == nil {
@@ -619,7 +632,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		} else {
 			markdown.View(c, linkifyConversations(m.Content), opts).FillWidth()
 			ui.Row(c).Gap(8).Children(func() {
-				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
+				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || (m.State != "" && m.State != "active")
 				if ui.Button(c, a.t("Edit")).Disabled(disabled).Clicked() {
 					a.startEdit(m)
 				}
@@ -632,6 +645,9 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 					}
 				}
 			})
+		}
+		if a.editingID != m.ID {
+			a.messageContextActions(c, m)
 		}
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)

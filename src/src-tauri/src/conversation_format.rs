@@ -321,6 +321,27 @@ mod native_migration_tests {
     use super::*;
 
     #[test]
+    fn go_compact_and_branch_fixtures_preserve_source_graphs() {
+        for fixture in [
+            include_str!("../../internal/conversation/testdata/native-compacted.md"),
+            include_str!("../../internal/conversation/testdata/native-branch.md"),
+        ] {
+            let chat = parse(fixture).unwrap();
+            assert_eq!(chat.messages.len(), 3);
+            assert_eq!(chat.messages[0].role, MessageRole::Summary);
+            assert_eq!(chat.messages[0].source_message_ids.len(), 2);
+            assert_eq!(chat.messages[1].state, MessageState::Compacted);
+            assert_eq!(chat.messages[2].state, MessageState::Compacted);
+            assert_eq!(chat.messages[1].content, "Question λ");
+            assert_eq!(parse(&render(&chat).unwrap()).unwrap(), chat);
+            if let Some(parent) = &chat.meta.parent_conversation_id {
+                assert_ne!(parent, &chat.meta.id);
+                assert_eq!(chat.meta.forked_from_message_id.as_deref(), Some(chat.messages[0].id.as_str()));
+            }
+        }
+    }
+
+    #[test]
     fn go_fixture_is_readable_by_rust() {
         let fixture = include_str!("../../internal/conversation/testdata/native-v1.md");
         let conversation = parse(fixture).unwrap();

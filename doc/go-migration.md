@@ -3,7 +3,7 @@
 Branch: `codex/go-mygo-migration`. The Tauri baseline is
 `9a152e295006532e6000e4af77c013d9de952833`.
 
-The daily-chat and settings migration slices are implemented. This is still not
+The daily-chat, settings, organization and context migration slices are implemented. This is still not
 a feature-complete replacement.
 The existing React/Rust application and its build remain available. The native
 application uses Go 1.27.3+ and MyGo v0.7.4, matching the Plainmark migration
@@ -80,7 +80,7 @@ Start with a disposable copy of a workspace when evaluating the preview.
 | User action | Native behavior and failure handling | Go owner | Verification |
 | --- | --- | --- | --- |
 | Open workspace | Scan active `.md` files recursively, skip hidden directories/symlinks, report malformed files; no import or conversion | `internal/workspace` | Path, symlink and hidden-directory tests; packaged macOS launch |
-| Find/open chat | Filter title/path, display native Markdown and collapsible reasoning; encrypted chats expose metadata only | `internal/desktop`, `internal/conversation` | Native control tests and macOS pointer input |
+| Find/open chat | Search titles/tags and visible message text, display native Markdown and collapsible reasoning; encrypted chats expose metadata only | `internal/desktop`, `internal/conversation` | Native control tests and macOS pointer input |
 | Create chat | Create an exclusive UUID-named v1 Markdown file and original `.chatmark/archive` / `.chatmark/assets` layout | `internal/workspace` | Reopen tests and native macOS creation |
 | Send text | Confirm user message is saved before HTTP; select active context, respect system/summary/exclusion flags | `internal/provider`, `internal/desktop` | Request inspection with local HTTP fixtures; native Send button |
 | Receive response | Stream Ollama NDJSON or OpenAI SSE, show text/reasoning, save on completion or error | `internal/provider` | Both protocol tests, malformed/truncated/error streams, native mock response |
@@ -98,9 +98,11 @@ frontmatter fields. YAML formatting may be normalized.
 Messages written by Go include the original UTF-8 `content_bytes` framing hint.
 The reader also handles legacy frames and stale hints after external edits.
 
-Encrypted chats, archived chats, chats with scheduled tasks, context skills,
-attachments or tool messages are read-only. They cannot be sent to a provider or
-overwritten by this preview. No decrypted content or passwords are persisted.
+Message-body workflows remain read-only for encrypted/archived chats and chats
+with scheduled tasks, context skills, attachments or tool messages. Their public
+metadata can be organized, and owned files can be moved to the system Trash,
+without rewriting or decrypting their bodies. They cannot be sent to a provider
+or compacted/branched by the preview. No decrypted content or passwords are persisted.
 New conversations use text inference without tools.
 
 The revision check and rename are not an interprocess lock or protection against
@@ -112,11 +114,11 @@ crash can lose them. Atomic saves preserve existing file permissions.
 
 | Area | Remaining work |
 | --- | --- |
-| Conversation operations | Branches, compact/restore, articles, tags/pins/archive/trash, folder operations and drag-and-drop |
-| Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs, retries and parallel generations |
+| Conversation operations | Article workflows and remaining message lifecycle actions such as soft deletion/restoration |
+| Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
 | Encryption | Chatmark Argon2id/XChaCha20 formats and asset compatibility; Plainmark's encrypted-block format must not be substituted |
 | Tools and automation | All built-in tools, skills/resources, memory, scheduled tasks and headless execution |
-| Attachments and content | Image/file input and rendering, internal chat/message links, full-text/tag search, exports/imports |
+| Attachments and content | Image/file input and rendering, exports/imports |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
 | Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
 | Packaging | Release numbering, installer/distribution workflow, platform-specific acceptance |
@@ -135,7 +137,7 @@ cargo test --lib --manifest-path src-tauri/Cargo.toml
 make native-build
 ```
 
-All Go checks and all 355 Rust tests passed. Native widget tests exercise Unicode
+All Go checks and all 356 Rust tests passed. Native widget tests exercise Unicode
 input, actual Send/Stop clicks, Markdown rendering, persisted partial replies,
 failed user-message saves, conflict recovery, editing/Undo, Regenerate/Continue,
 settings Save/Cancel, restart restoration and following system theme changes. A rendered widget screenshot
@@ -183,3 +185,49 @@ preserve encrypted bodies exactly and do not unlock a chat. Trash uses the syste
 Trash for the selected file/folder and owned copied-assets directories; external
 linked files are not touched. Filesystem moves reject escaping paths, symlinks,
 collisions and cycles. Folder moves also remap archived folder references.
+
+## Branches, context and reversible Compact
+
+Each active supported message can start an independent branch. The new document
+has its own ID, retains the source folder/tags/settings and history through the
+chosen message, and records `parent_conversation_id` / `forked_from_message_id`.
+The source button opens the original chat/message. Branches discard task-run
+journals and task/article definitions. Branching at a summary also retains its
+hidden source graph so nested ranges remain restorable.
+
+Context membership is independent of visibility: exclude/include an individual
+active message without deleting it, toggle the system prompt and inclusion of
+summaries, or show hidden messages for inspection. These choices use the existing
+context JSON schema, preserve unknown fields, and support guarded Undo. Internal
+message links can reveal hidden originals without changing their state.
+
+Select one continuous range of active, included messages and choose **Compact
+selected**. Compact uses the currently selected provider/model and the configurable
+Compact instructions in Settings. The request presents every selected role as
+transcript data under a dedicated summarization prompt. A generated summary is
+inserted before the original frames; originals retain their content bytes and
+metadata and change state to `compacted`. The summary records source IDs, prompt,
+provider/model and estimated token counts. Hidden originals are not sent in normal
+model context or indexed by text search.
+
+The original quality checks reject empty handoffs, catastrophic length reduction
+for large inputs and lost meaningful tables. A rejected handoff is retried once;
+failed, cancelled, truncated or twice-rejected generations leave the original
+range unchanged. These checks do not guarantee semantic fidelity. A disk conflict
+keeps the generated summary in memory; retry requires unchanged source messages
+and a fresh revision. The user can copy or discard a pending summary.
+
+**Restore range** removes the active summary and reactivates its saved sources,
+including nested summaries in the proper order. Missing-source graphs are refused
+without dropping the summary. A stopped/failed Compact never leaves half-compacted
+messages on disk. Structural Compact/Restore use Restore range rather than the
+single-edit Undo history.
+
+Validation now includes 52 Go test functions (plus protocol/retry subtests), vet,
+race checks, MyGo native-UI vet, and 356 Rust tests. Rust reads the Go-generated
+`native-compacted.md` and `native-branch.md` fixtures and verifies a full round trip.
+Native macOS acceptance used an isolated copy of the application, temporary data
+and a loopback mock provider: folder creation, pointer drag, tags, archive/restore,
+message links, context exclusion/Undo, branching/source navigation and actual
+Compact/Restore button input were exercised. Live external inference is still
+unverified.

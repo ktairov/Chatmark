@@ -17,20 +17,24 @@ const start = "<!-- chatmark:message "
 const end = "<!-- /chatmark:message -->"
 
 type Message struct {
-	ID           string            `json:"id"`
-	Role         string            `json:"role"`
-	CreatedAt    string            `json:"created_at"`
-	State        string            `json:"state"`
-	ContentBytes *int              `json:"content_bytes,omitempty"`
-	Provider     string            `json:"provider,omitempty"`
-	Model        string            `json:"model,omitempty"`
-	Reasoning    string            `json:"reasoning,omitempty"`
-	Error        string            `json:"error,omitempty"`
-	Interrupted  bool              `json:"interrupted,omitempty"`
-	Attachments  []json.RawMessage `json:"attachments,omitempty"`
-	Inconsistent bool              `json:"inconsistent,omitempty"`
-	SummaryEdits []json.RawMessage `json:"summary_edits,omitempty"`
-	Content      string            `json:"-"`
+	ID            string            `json:"id"`
+	Role          string            `json:"role"`
+	CreatedAt     string            `json:"created_at"`
+	State         string            `json:"state"`
+	ContentBytes  *int              `json:"content_bytes,omitempty"`
+	Provider      string            `json:"provider,omitempty"`
+	Model         string            `json:"model,omitempty"`
+	Reasoning     string            `json:"reasoning,omitempty"`
+	Error         string            `json:"error,omitempty"`
+	Interrupted   bool              `json:"interrupted,omitempty"`
+	Attachments   []json.RawMessage `json:"attachments,omitempty"`
+	Inconsistent  bool              `json:"inconsistent,omitempty"`
+	SummaryEdits  []json.RawMessage `json:"summary_edits,omitempty"`
+	SourceIDs     []string          `json:"source_message_ids,omitempty"`
+	CompactPrompt *string           `json:"compact_prompt,omitempty"`
+	InputTokens   *uint64           `json:"input_tokens,omitempty"`
+	OutputTokens  *uint64           `json:"output_tokens,omitempty"`
+	Content       string            `json:"-"`
 }
 
 type Context struct {

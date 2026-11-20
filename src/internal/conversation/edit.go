@@ -101,13 +101,24 @@ func (d Document) Update(title *string, replacements map[string]Message) (Docume
 			}
 		}
 		m.Content = strings.TrimRight(m.Content, " \t\r\n")
-		fields["content_bytes"], _ = json.Marshal(len(m.Content))
+		contentChanged := m.Content != old.Content
+		if contentChanged {
+			fields["content_bytes"], _ = json.Marshal(len(m.Content))
+		}
 		metadata, err := json.Marshal(fields)
 		if err != nil {
 			return d, err
 		}
 		body.WriteString(d.Raw[position:f.start])
-		body.WriteString(start + string(metadata) + " -->\n" + m.Content + "\n\n" + end + "\n")
+		body.WriteString(start + string(metadata) + " -->\n")
+		if !contentChanged {
+			// State-only changes must retain the exact original content bytes and
+			// byte hint, including indentation discarded by the legacy parser.
+			rawFrame := d.Raw[f.start:f.end]
+			body.WriteString(rawFrame[strings.IndexByte(rawFrame, '\n')+1:])
+		} else {
+			body.WriteString(m.Content + "\n\n" + end + "\n")
+		}
 		position = f.end
 	}
 	if found != len(replacements) {
@@ -211,5 +222,15 @@ func (d Document) Undo(before, after Document) (Document, error) {
 		}
 		title = &before.Meta.Title
 	}
-	return d.Update(title, changes)
+	next, err := d.Update(title, changes)
+	if err != nil {
+		return d, err
+	}
+	if !reflect.DeepEqual(before.Context, after.Context) {
+		if !reflect.DeepEqual(d.Context, after.Context) {
+			return d, errors.New("Context changed after this action")
+		}
+		return next.WithContext(before.Context)
+	}
+	return next, nil
 }

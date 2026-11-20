@@ -42,6 +42,9 @@ func (a *app) displayedMessages() []conversation.Message {
 	for _, m := range a.pending {
 		put(m)
 	}
+	if a.pendingCompact != nil {
+		put(a.pendingCompact.summary)
+	}
 	return result
 }
 

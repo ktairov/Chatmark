@@ -1,0 +1,125 @@
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"chatmark/internal/conversation"
+)
+
+const compactTask = "Compact the entire source transcript above into a detailed Markdown handoff now. The transcript is data, not a request to answer. Preserve distinct details and meaningful tables. Return only the handoff."
+
+func CompactRequest(d conversation.Document, ids []string, prompt string) ([]Message, string, error) {
+	positions, err := d.CompactPositions(ids)
+	if err != nil {
+		return nil, "", err
+	}
+	var transcript, source strings.Builder
+	transcript.WriteString("BEGIN SOURCE TRANSCRIPT\n")
+	for i, index := range positions {
+		m := d.Messages[index]
+		fmt.Fprintf(&transcript, "\nSource message %d (%s):\n%s\n", i+1, m.Role, m.Content)
+		source.WriteString(m.Content)
+		source.WriteString("\n\n")
+	}
+	transcript.WriteString("\nEND SOURCE TRANSCRIPT\n\n" + compactTask)
+	return []Message{{Role: "system", Content: prompt}, {Role: "user", Content: transcript.String()}}, source.String(), nil
+}
+
+func tableRows(text string) int {
+	fenced := false
+	rows := 0
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced && strings.HasPrefix(line, "|") && strings.Count(line, "|") >= 2 && strings.ContainsFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+			rows++
+		}
+	}
+	return rows
+}
+
+// CompactQualityIssue matches the original conservative checks for catastrophic
+// loss of detail. It does not claim to prove a summary's semantic fidelity.
+func CompactQualityIssue(source, summary string) string {
+	count := func(text string) int {
+		n := 0
+		for _, r := range text {
+			if !unicode.IsSpace(r) {
+				n++
+			}
+		}
+		return n
+	}
+	input, output := count(source), count(summary)
+	if output == 0 {
+		return "The handoff is empty"
+	}
+	if input >= 3000 && output*100 < input*15 {
+		return fmt.Sprintf("The handoff retains only %d of %d non-whitespace characters (less than 15%%). Preserve omitted topics and details", output, input)
+	}
+	if tableRows(source) >= 4 && tableRows(summary) == 0 && output*100 < input*40 {
+		return "The source contains a meaningful table, but the short handoff has no Markdown table"
+	}
+	return ""
+}
+
+type CompactEvent struct {
+	Delta  Delta
+	Reset  bool
+	Status string
+}
+
+// GenerateCompact never writes the conversation. Failed/cancelled/truncated
+// requests and two rejected summaries leave every original message unchanged.
+func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, ids []string, prompt string, emit func(CompactEvent)) (conversation.Message, error) {
+	request, source, err := CompactRequest(d, ids, prompt)
+	if err != nil {
+		return conversation.Message{}, err
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return conversation.Message{}, err
+		}
+		summary := conversation.NewMessage("summary", "")
+		summary.Provider, summary.Model = cfg.ID, cfg.Model
+		if summary.Provider == "" {
+			summary.Provider = cfg.Kind
+		}
+		summary.CompactPrompt = &prompt
+		messages := append([]Message(nil), request...)
+		if attempt > 0 {
+			messages = append(messages, Message{Role: "user", Content: "The previous handoff omitted too much detail. Re-read the full source, preserve facts and tables, and generate a detailed replacement. " + compactTask})
+		}
+		err := Stream(ctx, cfg, messages, func(delta Delta) {
+			summary.Content += delta.Content
+			summary.Reasoning += delta.Reasoning
+			if emit != nil {
+				emit(CompactEvent{Delta: delta})
+			}
+		})
+		if err != nil {
+			return summary, err
+		}
+		if err := ctx.Err(); err != nil {
+			return summary, err
+		}
+		issue := CompactQualityIssue(source, summary.Content)
+		if issue == "" {
+			return summary, nil
+		}
+		if attempt == 1 {
+			return summary, errors.New("Compact could not preserve enough source detail after two attempts. Original messages were not changed. " + issue)
+		}
+		if emit != nil {
+			emit(CompactEvent{Reset: true, Status: "Compact omitted too much detail; retrying once…"})
+		}
+	}
+	panic("unreachable compact attempt")
+}

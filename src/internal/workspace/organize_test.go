@@ -182,3 +182,62 @@ func TestTrashIsRecoverableAndNeverTouchesLinkedAssets(t *testing.T) {
 		t.Fatal("Trash did not preserve chat")
 	}
 }
+
+func TestFolderTrashRemapsArchivesAndKeepsTheirAssets(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	if err := s.CreateFolder("Project"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.Create("Active")
+	a, _ = s.Move(a, "Project")
+	b, _ := s.Create("Archived")
+	b, _ = s.Move(b, "Project")
+	b, _ = s.SetArchived(b, true)
+	for _, file := range []File{a, b} {
+		if err := os.Mkdir(filepath.Join(s.Root, ".chatmark", "assets", file.Document.Meta.ID), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trashRoot := t.TempDir()
+	trash := func(path string) error { return os.Rename(path, filepath.Join(trashRoot, filepath.Base(path))) }
+	if err := s.TrashFolder("Project", trash); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := s.Find(b.Document.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !archived.Document.Meta.Archived || archived.Document.Meta.Folder != "" {
+		t.Fatal("Deleted folder left stale archive reference")
+	}
+	if _, err := os.Stat(filepath.Join(s.Root, ".chatmark", "assets", b.Document.Meta.ID)); err != nil {
+		t.Fatal("Trashed assets of a retained archived chat")
+	}
+	if _, err := os.Stat(filepath.Join(trashRoot, a.Document.Meta.ID)); err != nil {
+		t.Fatal("Did not trash assets of the deleted active chat")
+	}
+}
+
+func TestGlobalTagRemovalIncludesLockedArchivesWithoutRewritingBodies(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	f, _ := s.Create("Locked")
+	f, _ = s.Organize(f, conversation.MetadataPatch{Tags: &[]string{"Work", "Keep"}})
+	raw := strings.Replace(f.Document.Raw, "encrypted: false", "encrypted: true", 1) + "```chatmark-encrypted\nopaque bytes λ\n```\n"
+	if err := os.WriteFile(filepath.Join(s.Root, f.Path), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, _ = s.Read(f.Path)
+	f, _ = s.SetArchived(f, true)
+	_, before := splitDocument(t, f.Document.Raw)
+	if err := s.RemoveTag("wOrK"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.Find(f.Document.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after := splitDocument(t, f.Document.Raw)
+	if before != after || len(f.Document.Meta.Tags) != 1 || f.Document.Meta.Tags[0] != "Keep" {
+		t.Fatal("Global tag removal changed encrypted body or wrong tags")
+	}
+}

@@ -214,6 +214,9 @@ func (a *app) settingsView(c *ui.Context) {
 					draft.DefaultModel = settings.Ptr(model)
 				}
 			})
+			ui.Text(c, a.t("Compact instructions")).Bold()
+			c.Key("compact-instructions")
+			ui.TextArea(c, &draft.CompactPrompt).Label(a.t("Compact instructions")).Height(120).FillWidth().Disabled(disabled)
 			ui.Text(c, a.t("Providers")).Bold()
 			ui.Row(c).Gap(8).Children(func() {
 				labels := []string{}

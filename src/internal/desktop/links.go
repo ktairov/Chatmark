@@ -147,7 +147,7 @@ func (a *app) followLink(href string) {
 		if err == nil && link.Message != "" && !f.Document.Meta.Encrypted {
 			found := false
 			for _, m := range f.Document.Messages {
-				if m.ID == link.Message && (m.State == "active" || m.State == "") {
+				if m.ID == link.Message {
 					found = true
 				}
 			}
@@ -168,6 +168,8 @@ func (a *app) followLink(href string) {
 				a.activeFolder = folderFor(f.Path)
 			}
 			a.revealMessage = link.Message
+			a.selectedMessages = nil
+			a.showHidden = link.Message != ""
 			a.selectChatModel()
 			a.persistSession()
 			a.status = "Conversation opened"
