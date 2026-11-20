@@ -28,6 +28,8 @@ type Message struct {
 	Error        string            `json:"error,omitempty"`
 	Interrupted  bool              `json:"interrupted,omitempty"`
 	Attachments  []json.RawMessage `json:"attachments,omitempty"`
+	Inconsistent bool              `json:"inconsistent,omitempty"`
+	SummaryEdits []json.RawMessage `json:"summary_edits,omitempty"`
 	Content      string            `json:"-"`
 }
 
@@ -55,6 +57,12 @@ type Document struct {
 	Messages []Message
 	Raw      string
 	ReadOnly string
+	frames   []frame
+}
+
+type frame struct {
+	start, end int
+	metadata   map[string]json.RawMessage
 }
 
 func ID() string {
@@ -138,17 +146,19 @@ func Parse(raw string) (Document, error) {
 		d.ReadOnly = "Skills are not yet ported"
 	}
 	for {
-		line, _, after := marker(body, start)
+		line, atStart, after := marker(body, start)
 		if line == "" {
 			break
 		}
 		var m Message
-		if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(line, start), " -->")), &m); err != nil {
+		metadata := []byte(strings.TrimSuffix(strings.TrimPrefix(line, start), " -->"))
+		if err := json.Unmarshal(metadata, &m); err != nil {
 			return d, err
 		}
 		if m.ID == "" || m.Role == "" {
 			return d, errors.New("Invalid message metadata")
 		}
+		position := len(raw) - len(body)
 		body = body[after:]
 		at, next, err := messageEnd(body, m.ContentBytes)
 		if err != nil {
@@ -156,6 +166,11 @@ func Parse(raw string) (Document, error) {
 		}
 		m.Content = strings.TrimSpace(body[:at])
 		d.Messages = append(d.Messages, m)
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(metadata, &fields); err != nil {
+			return d, err
+		}
+		d.frames = append(d.frames, frame{position + atStart, position + after + next, fields})
 		if len(m.Attachments) > 0 || m.Role == "tool" {
 			d.ReadOnly = "Attachments and tool sessions are not yet ported"
 		}

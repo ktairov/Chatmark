@@ -1,0 +1,169 @@
+package conversation
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Update replaces only selected frames. Unknown JSON metadata and all untouched
+// body bytes survive edits, including data added by newer application versions.
+func (d Document) Update(title *string, replacements map[string]Message) (Document, error) {
+	if d.ReadOnly != "" {
+		return d, errors.New(d.ReadOnly)
+	}
+	var body strings.Builder
+	position := 0
+	found := 0
+	for i, old := range d.Messages {
+		m, ok := replacements[old.ID]
+		if !ok {
+			continue
+		}
+		if m.ID != old.ID {
+			return d, errors.New("Message identity cannot change")
+		}
+		found++
+		f := d.frames[i]
+		fields := make(map[string]json.RawMessage, len(f.metadata))
+		for key, value := range f.metadata {
+			fields[key] = value
+		}
+		oldJSON, _ := json.Marshal(old)
+		newJSON, _ := json.Marshal(m)
+		var before, after map[string]json.RawMessage
+		if err := json.Unmarshal(oldJSON, &before); err != nil {
+			return d, err
+		}
+		if err := json.Unmarshal(newJSON, &after); err != nil {
+			return d, err
+		}
+		for key, value := range before {
+			if !bytes.Equal(value, after[key]) {
+				delete(fields, key)
+			}
+		}
+		for key, value := range after {
+			if !bytes.Equal(value, before[key]) {
+				fields[key] = value
+			}
+		}
+		m.Content = strings.TrimRight(m.Content, " \t\r\n")
+		fields["content_bytes"], _ = json.Marshal(len(m.Content))
+		metadata, err := json.Marshal(fields)
+		if err != nil {
+			return d, err
+		}
+		body.WriteString(d.Raw[position:f.start])
+		body.WriteString(start + string(metadata) + " -->\n" + m.Content + "\n\n" + end + "\n")
+		position = f.end
+	}
+	if found != len(replacements) {
+		return d, errors.New("Message no longer exists")
+	}
+	body.WriteString(d.Raw[position:])
+	raw := body.String()
+	header, rest, err := split(raw)
+	if err != nil {
+		return d, err
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(header), &node); err != nil {
+		return d, err
+	}
+	meta := node.Content[0]
+	set := func(key, value string) {
+		for i := 0; i < len(meta.Content); i += 2 {
+			if meta.Content[i].Value == key {
+				meta.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
+				return
+			}
+		}
+		meta.Content = append(meta.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
+	}
+	if title != nil {
+		if strings.TrimSpace(*title) == "" {
+			return d, errors.New("Title cannot be empty")
+		}
+		set("title", strings.TrimSpace(*title))
+	}
+	set("updated_at", Now())
+	encoded, err := yaml.Marshal(&node)
+	if err != nil {
+		return d, err
+	}
+	return Parse("---\n" + string(encoded) + "---\n" + rest)
+}
+
+func (d Document) Edit(id, content string) (Document, error) {
+	changes := map[string]Message{}
+	found := false
+	for _, message := range d.Messages {
+		if message.ID == id {
+			if message.State != "" && message.State != "active" {
+				return d, errors.New("Only active messages can be edited")
+			}
+			if message.Content == strings.TrimSpace(content) {
+				return d, nil
+			}
+			if message.Role == "summary" {
+				entry, _ := json.Marshal(map[string]string{"content": message.Content, "edited_at": Now()})
+				message.SummaryEdits = append(slices.Clone(message.SummaryEdits), entry)
+			}
+			message.Content = content
+			changes[id], found = message, true
+		} else if found {
+			message.Inconsistent = true
+			changes[message.ID] = message
+		}
+	}
+	if !found {
+		return d, errors.New("Message no longer exists")
+	}
+	return d.Update(nil, changes)
+}
+
+// Undo restores only fields changed by this action, preserving later replies.
+// Any conflicting message change is rejected instead of overwriting new work.
+func (d Document) Undo(before, after Document) (Document, error) {
+	if d.Meta.ID != before.Meta.ID || d.Meta.ID != after.Meta.ID {
+		return d, errors.New("Undo belongs to a different conversation")
+	}
+	actual := map[string]Message{}
+	expected := map[string]Message{}
+	for _, m := range d.Messages {
+		actual[m.ID] = m
+	}
+	for _, m := range after.Messages {
+		expected[m.ID] = m
+	}
+	changes := map[string]Message{}
+	for _, previous := range before.Messages {
+		result, ok := expected[previous.ID]
+		if !ok {
+			return d, errors.New("Undo message is missing")
+		}
+		if reflect.DeepEqual(previous, result) {
+			continue
+		}
+		current, ok := actual[previous.ID]
+		if !ok || !reflect.DeepEqual(current, result) {
+			return d, fmt.Errorf("Message %s changed after this action", previous.ID)
+		}
+		changes[previous.ID] = previous
+	}
+	var title *string
+	if before.Meta.Title != after.Meta.Title {
+		if d.Meta.Title != after.Meta.Title {
+			return d, errors.New("Title changed after this action")
+		}
+		title = &before.Meta.Title
+	}
+	return d.Update(title, changes)
+}

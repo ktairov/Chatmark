@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"net/http"
@@ -157,5 +158,126 @@ func TestFailedUserSaveKeepsDraftAndNeverCallsProvider(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.draft != "Do not lose this λ" || a.live != nil || !strings.Contains(a.status, "changed on disk") {
 		t.Fatalf("Failed save lost draft or contacted provider: %s", a.status)
+	}
+}
+
+func TestRenameEditUndoAndThinkingControls(t *testing.T) {
+	a, tt, queue := testApp(t)
+	m := conversation.NewMessage("user", "Original λ")
+	f, err := a.store.Append(*a.file, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &f
+	tt.Frame()
+	if err := tt.Click("Rename"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Conversation title"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("Renamed λ")
+	if err := tt.Click("Save title"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Meta.Title != "Renamed λ" {
+		t.Fatal("Title not saved")
+	}
+	if err := tt.Click("Edit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Edit message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Command("selectAll")
+	tt.Type("Edited λ")
+	if err := tt.Click("Save edit"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Messages[0].Content != "Edited λ" {
+		t.Fatal("Message edit not saved")
+	}
+	if err := tt.Click("Undo change"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Messages[0].Content != "Original λ" {
+		t.Fatal("Undo failed")
+	}
+	reply := conversation.NewMessage("assistant", "Answer")
+	reply.Reasoning = "Hidden reasoning λ"
+	f, _ = a.store.Append(*a.file, reply)
+	a.file = &f
+	tt.Frame()
+	if tt.HasText("Hidden reasoning λ") {
+		t.Fatal("Thinking starts expanded")
+	}
+	if err := tt.Click("Thinking"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Hidden reasoning λ") {
+		t.Fatal("Thinking did not expand")
+	}
+}
+
+func TestRegenerateAndContinue(t *testing.T) {
+	for _, mode := range []string{"regenerate", "continue"} {
+		t.Run(mode, func(t *testing.T) {
+			requests := make(chan []provider.Message, 1)
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Messages []provider.Message `json:"messages"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				requests <- payload.Messages
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"New answer λ\"}}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer s.Close()
+			a, tt, queue := testApp(t)
+			a.config.BaseURL = s.URL
+			reply := conversation.NewMessage("assistant", "Old answer")
+			reply.Provider, reply.Model = "openai", "test-model"
+			f, _ := a.store.Append(*a.file, conversation.NewMessage("user", "Question"), reply)
+			a.file = &f
+			tt.Frame()
+			label := "Regenerate"
+			if mode == "continue" {
+				label = "Continue"
+			}
+			if err := tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			pump(t, tt, queue, func() bool { return !a.busy })
+			if a.status != "Response saved" {
+				t.Fatal(a.status)
+			}
+			messages := <-requests
+			if mode == "regenerate" {
+				if len(a.file.Document.Messages) != 3 || a.file.Document.Messages[1].State != "excluded" || len(messages) != 1 {
+					t.Fatalf("Regenerate lost history or sent excluded response: %+v", messages)
+				}
+			} else {
+				if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].ID != reply.ID || a.file.Document.Messages[1].Content != "Old answer\n\nNew answer λ" || len(messages) != 3 {
+					t.Fatal("Continue did not extend the original reply")
+				}
+			}
+		})
+	}
+}
+
+func TestContinueRejectsDifferentModel(t *testing.T) {
+	a, _, _ := testApp(t)
+	reply := conversation.NewMessage("assistant", "Original")
+	reply.Model = "other-model"
+	f, _ := a.store.Append(*a.file, reply)
+	a.file = &f
+	a.generate("continue", reply.ID)
+	if a.busy || !strings.Contains(a.status, "original provider and model") {
+		t.Fatal("Mixed models in one response")
 	}
 }

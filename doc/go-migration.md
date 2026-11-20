@@ -9,6 +9,13 @@ application uses Go 1.27.3+ and MyGo v0.7.4, matching the Plainmark migration
 reference. MyGo renders the controls and Markdown directly; no webview or IPC
 bridge is used.
 
+The daily-chat slice now includes title changes, message editing and guarded
+Undo, Regenerate (the old response stays excluded in the file), Continue with
+provider/model identity checks, collapsible thinking and jump-to-latest scrolling.
+Cmd/Ctrl+Enter sends or saves an edit, Escape cancels an edit or stops generation,
+Cmd/Ctrl+F focuses title search, F2 renames, and Cmd/Ctrl+Alt+Z undoes a saved change.
+Editing marks subsequent messages as inconsistent, matching the original UI.
+
 The implementation follows `/Users/user/Projects/Plainmark/MIGRATION_GUIDE.md`
 and its desktop ownership pattern: domain packages do not import UI widgets,
 workers capture their inputs, and UI updates go through `Window.Update`.

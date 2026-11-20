@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/provider"
@@ -36,6 +35,12 @@ type app struct {
 	previews             map[string]*markdown.Options
 	dispatch             func(func())
 	scrolls              map[string]*ui.ScrollState
+	editingID, editDraft string
+	renaming             bool
+	titleDraft           string
+	undo                 map[string]undoChange
+	thinking             map[string]bool
+	focusSearch          bool
 }
 
 func Run(root string) error {
@@ -90,9 +95,10 @@ func (a *app) update(fn func()) {
 	}
 	a.win.Update(fn)
 }
-func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
+func (a *app) blocked() bool           { return a.busy || len(a.pending) > 0 }
+func (a *app) navigationBlocked() bool { return a.blocked() || a.editingID != "" || a.renaming }
 func (a *app) canClose() bool {
-	if a.blocked() || strings.TrimSpace(a.draft) != "" {
+	if a.navigationBlocked() || strings.TrimSpace(a.draft) != "" {
 		return false
 	}
 	active := ""
@@ -110,7 +116,7 @@ func (a *app) canClose() bool {
 	return true
 }
 func (a *app) choose() {
-	if a.blocked() {
+	if a.navigationBlocked() {
 		return
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: true})
@@ -163,7 +169,7 @@ func (a *app) refresh() {
 	}()
 }
 func (a *app) open(path string) {
-	if a.blocked() {
+	if a.navigationBlocked() {
 		return
 	}
 	a.keepDraft()
@@ -183,7 +189,7 @@ func (a *app) open(path string) {
 	}()
 }
 func (a *app) create() {
-	if a.blocked() || a.store == nil {
+	if a.navigationBlocked() || a.store == nil {
 		return
 	}
 	a.keepDraft()
@@ -205,71 +211,7 @@ func (a *app) create() {
 	}()
 }
 
-func (a *app) send() {
-	if a.blocked() || a.file == nil || strings.TrimSpace(a.draft) == "" {
-		return
-	}
-	messages, err := provider.Context(a.file.Document)
-	if err != nil {
-		a.status = err.Error()
-		return
-	}
-	if a.config.Model == "" {
-		a.status = "Enter a model ID first"
-		return
-	}
-	user := conversation.NewMessage("user", strings.TrimSpace(a.draft))
-	reply := conversation.NewMessage("assistant", "")
-	cfg, file, store := a.config, *a.file, a.store
-	reply.Provider, reply.Model = cfg.Kind, cfg.Model
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	a.cancel, a.busy = cancel, true
-	a.status = "Saving message…"
-	go func() {
-		defer cancel()
-		saved, err := store.Append(file, user)
-		if err != nil {
-			a.update(func() { a.busy = false; a.cancel = nil; a.status = err.Error() })
-			return
-		}
-		a.update(func() {
-			a.file = &saved
-			a.draft = ""
-			delete(a.drafts, filepath.Join(store.Root, file.Path))
-			a.live = &conversation.Message{ID: reply.ID, Role: reply.Role}
-			a.status = "Receiving response…"
-		})
-		messages = append(messages, provider.Message{Role: "user", Content: user.Content})
-		lastUpdate := time.Time{}
-		err = provider.Stream(ctx, cfg, messages, func(delta provider.Delta) {
-			reply.Content += delta.Content
-			reply.Reasoning += delta.Reasoning
-			if time.Since(lastUpdate) < 30*time.Millisecond {
-				return
-			}
-			lastUpdate = time.Now()
-			copy := reply
-			a.update(func() { a.live = &copy })
-		})
-		if err != nil {
-			reply.Error = err.Error()
-			reply.Interrupted = true
-		}
-		final, saveErr := store.Append(saved, reply)
-		entries, listErr := store.List()
-		a.update(func() {
-			a.busy, a.cancel, a.live = false, nil, nil
-			a.entries = entries
-			if saveErr != nil {
-				a.pending = []conversation.Message{reply}
-				a.file = &saved
-			} else {
-				a.file = &final
-			}
-			a.result("Response saved", errors.Join(err, saveErr, listErr))
-		})
-	}()
-}
+func (a *app) send() { a.generate("send", "") }
 
 func (a *app) retry() {
 	if a.busy || len(a.pending) == 0 {
@@ -278,7 +220,14 @@ func (a *app) retry() {
 	a.busy = true
 	file, pending, store := *a.file, a.pending, a.store
 	go func() {
-		saved, err := store.Append(file, pending...)
+		saved := file
+		var err error
+		for _, reply := range pending {
+			saved, err = writeReply(store, saved, reply)
+			if err != nil {
+				break
+			}
+		}
 		a.update(func() {
 			a.busy = false
 			if err == nil {
@@ -331,11 +280,11 @@ func (a *app) view(c *ui.Context) {
 		ui.Column(c).Width(250).FillHeight().Padding(12).Gap(10).Background(t.Surface).Children(func() {
 			ui.Text(c, "Chatmark").Bold().FontSize(22)
 			ui.Text(c, "Go / MyGo preview").TextColor(t.TextMuted)
-			if ui.Button(c, "Open workspace…").FillWidth().Disabled(a.blocked()).Clicked() {
+			if ui.Button(c, "Open workspace…").FillWidth().Disabled(a.navigationBlocked()).Clicked() {
 				a.choose()
 			}
 			ui.Row(c).Gap(6).Children(func() {
-				if ui.Button(c, "New chat").Disabled(a.store == nil || a.blocked()).Clicked() {
+				if ui.Button(c, "New chat").Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 					a.create()
 				}
 				if ui.Button(c, "Refresh").Disabled(a.store == nil || a.blocked()).Clicked() {
@@ -343,7 +292,11 @@ func (a *app) view(c *ui.Context) {
 				}
 			})
 			c.Key("search")
-			ui.TextInput(c, &a.query).Placeholder("Search titles…").Label("Search conversations").FillWidth()
+			search := ui.TextInput(c, &a.query).Placeholder("Search titles…").Label("Search conversations").FillWidth()
+			if a.focusSearch {
+				search.Focus()
+				a.focusSearch = false
+			}
 			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					for _, entry := range a.entries {
@@ -355,7 +308,7 @@ func (a *app) view(c *ui.Context) {
 							label = "[Locked] " + label
 						}
 						active := a.file != nil && a.file.Path == entry.Path
-						if ui.Button(c, label).Key(entry.Path).FillWidth().Selected(active).Disabled(a.blocked()).Tooltip(entry.Path).Clicked() {
+						if ui.Button(c, label).Key(entry.Path).FillWidth().Selected(active).Disabled(a.navigationBlocked()).Tooltip(entry.Path).Clicked() {
 							a.open(entry.Path)
 						}
 					}
@@ -374,6 +327,7 @@ func (a *app) view(c *ui.Context) {
 					}
 					if ui.Button(c, "Discard drafts and quit").Disabled(a.blocked()).Clicked() {
 						a.draft = ""
+						a.editingID, a.editDraft, a.renaming = "", "", false
 						clear(a.drafts)
 						mygo.App.Quit()
 					}
@@ -383,7 +337,29 @@ func (a *app) view(c *ui.Context) {
 			if a.file == nil {
 				ui.Text(c, "Open a chat or create a new conversation.").Grow(1)
 			} else {
-				ui.Text(c, a.file.Document.Meta.Title).Bold().FontSize(20)
+				if a.renaming {
+					ui.Row(c).Gap(8).Children(func() {
+						c.Key("rename")
+						input := ui.TextInput(c, &a.titleDraft).Label("Conversation title").Grow(1).Disabled(a.blocked())
+						if ui.Button(c, "Save title").Disabled(a.blocked()).Clicked() || input.Submitted() {
+							a.saveTitle()
+						}
+						if ui.Button(c, "Cancel rename").Disabled(a.blocked()).Clicked() {
+							a.renaming = false
+						}
+					})
+				} else {
+					ui.Row(c).Gap(8).FillWidth().Children(func() {
+						ui.Text(c, a.file.Document.Meta.Title).Bold().FontSize(20).Grow(1)
+						if ui.Button(c, "Rename").Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
+							a.startRename()
+						}
+						_, canUndo := a.undo[a.key()]
+						if ui.Button(c, "Undo change").Disabled(!canUndo || a.navigationBlocked()).Clicked() {
+							a.undoLast()
+						}
+					})
+				}
 				if reason := a.file.Document.ReadOnly; reason != "" {
 					ui.Text(c, reason).TextColor(t.TextMuted)
 				}
@@ -402,17 +378,16 @@ func (a *app) view(c *ui.Context) {
 				}
 				ui.Scroll(c).TrackScroll(scroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
 					ui.Column(c).FillWidth().Gap(18).Children(func() {
-						for _, message := range a.file.Document.Messages {
-							a.message(c, message)
-						}
-						if a.live != nil {
-							a.message(c, *a.live)
-						}
-						for _, message := range a.pending {
+						for _, message := range a.displayedMessages() {
 							a.message(c, message)
 						}
 					})
 				})
+				if scroll.Y < scroll.MaxY-20 {
+					if ui.Button(c, "Jump to latest").Clicked() {
+						scroll.Y = math.MaxFloat32
+					}
+				}
 				if len(a.pending) > 0 {
 					ui.Text(c, "Reply is in memory; disk save failed. Copy it before resolving an external edit.").TextColor(t.Danger)
 					if ui.Button(c, "Retry saving reply").Disabled(a.busy).Clicked() {
@@ -423,9 +398,9 @@ func (a *app) view(c *ui.Context) {
 					}
 				}
 				c.Key("composer:" + documentKey)
-				ui.TextArea(c, &a.draft).Label("Message").Placeholder("Write a message…").Height(110).FillWidth().Disabled(a.blocked() || a.file.Document.ReadOnly != "")
+				ui.TextArea(c, &a.draft).Label("Message").Placeholder("Write a message… (Cmd/Ctrl+Enter to send)").Height(110).FillWidth().Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
 				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, "Send").Disabled(a.blocked() || a.file.Document.ReadOnly != "" || strings.TrimSpace(a.draft) == "").Clicked() {
+					if ui.Button(c, "Send").Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || strings.TrimSpace(a.draft) == "").Clicked() {
 						a.send()
 					}
 					if ui.Button(c, "Stop").Disabled(a.cancel == nil).Clicked() {
@@ -438,6 +413,31 @@ func (a *app) view(c *ui.Context) {
 			ui.Text(c, a.status).Key("status").FontSize(12).TextColor(t.TextMuted)
 		})
 	})
+	if c.Shortcut(ui.Cmd, ui.KeyEnter) {
+		if a.editingID != "" {
+			a.saveEdit()
+		} else if a.renaming {
+			a.saveTitle()
+		} else {
+			a.send()
+		}
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyF) {
+		a.focusSearch = true
+	}
+	if c.Shortcut(0, ui.KeyF2) {
+		a.startRename()
+	}
+	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyZ) {
+		a.undoLast()
+	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		if a.cancel != nil {
+			a.cancel()
+		} else if !a.busy {
+			a.editingID, a.editDraft, a.renaming = "", "", false
+		}
+	}
 }
 
 func (a *app) connection(c *ui.Context) {
@@ -476,15 +476,53 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				mygo.Clipboard.WriteText(m.Content)
 			}
 		})
+		if m.Inconsistent {
+			ui.Text(c, "Earlier messages changed; this answer may be outdated").TextColor(c.Theme().Warning)
+		}
 		if m.Reasoning != "" {
-			ui.Text(c, "Thinking\n"+m.Reasoning).TextColor(c.Theme().TextMuted)
+			if a.thinking == nil {
+				a.thinking = map[string]bool{}
+			}
+			if ui.Button(c, "Thinking").Selected(a.thinking[m.ID]).Clicked() {
+				a.thinking[m.ID] = !a.thinking[m.ID]
+			}
+			if a.thinking[m.ID] {
+				ui.Text(c, m.Reasoning).TextColor(c.Theme().TextMuted)
+			}
 		}
 		opts := a.previews[m.ID]
 		if opts == nil {
 			opts = &markdown.Options{}
 			a.previews[m.ID] = opts
 		}
-		markdown.View(c, m.Content, opts).FillWidth()
+		if a.editingID == m.ID {
+			c.Key("edit:" + m.ID)
+			ui.TextArea(c, &a.editDraft).Label("Edit message").Height(180).FillWidth().Disabled(a.blocked())
+			ui.Row(c).Gap(8).Children(func() {
+				if ui.Button(c, "Save edit").Disabled(a.blocked()).Clicked() {
+					a.saveEdit()
+				}
+				if ui.Button(c, "Cancel edit").Disabled(a.blocked()).Clicked() {
+					a.editingID, a.editDraft = "", ""
+				}
+			})
+		} else {
+			markdown.View(c, m.Content, opts).FillWidth()
+			ui.Row(c).Gap(8).Children(func() {
+				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
+				if ui.Button(c, "Edit").Disabled(disabled).Clicked() {
+					a.startEdit(m)
+				}
+				if m.Role == "assistant" {
+					if ui.Button(c, "Regenerate").Disabled(disabled).Clicked() {
+						a.generate("regenerate", m.ID)
+					}
+					if ui.Button(c, "Continue").Disabled(disabled).Clicked() {
+						a.generate("continue", m.ID)
+					}
+				}
+			})
+		}
 		if m.Error != "" {
 			ui.Text(c, fmt.Sprintf("Interrupted: %s", m.Error)).TextColor(c.Theme().Danger)
 		}

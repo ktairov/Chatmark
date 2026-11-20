@@ -161,6 +161,12 @@ func (s *Store) Create(title string) (File, error) {
 // The mutex serializes this process; external edits between check and rename
 // still require the same single-writer discipline as the original application.
 func (s *Store) Append(file File, messages ...conversation.Message) (File, error) {
+	return s.Mutate(file, func(d conversation.Document) (conversation.Document, error) { return d.Append(messages...) })
+}
+
+// Mutate performs a typed document change under the same revision guard used
+// for appends. A failed mutation never touches the existing file.
+func (s *Store) Mutate(file File, change func(conversation.Document) (conversation.Document, error)) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.Read(file.Path)
@@ -170,9 +176,15 @@ func (s *Store) Append(file File, messages ...conversation.Message) (File, error
 	if current.revision != file.revision {
 		return file, errors.New("Chat changed on disk. Reload before saving; the pending reply is kept in memory")
 	}
-	d, err := current.Document.Append(messages...)
+	if current.Document.ReadOnly != "" {
+		return file, errors.New(current.Document.ReadOnly)
+	}
+	d, err := change(current.Document)
 	if err != nil {
 		return file, err
+	}
+	if d.Meta.ID != current.Document.Meta.ID {
+		return file, errors.New("Conversation identity cannot change")
 	}
 	full, err := s.safe(file.Path)
 	if err != nil {

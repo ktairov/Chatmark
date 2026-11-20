@@ -1,0 +1,277 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
+	"chatmark/internal/workspace"
+)
+
+type undoChange struct{ before, after conversation.Document }
+
+func (a *app) key() string {
+	if a.file == nil || a.store == nil {
+		return ""
+	}
+	return filepath.Join(a.store.Root, a.file.Path)
+}
+
+func (a *app) displayedMessages() []conversation.Message {
+	if a.file == nil {
+		return nil
+	}
+	result := slices.Clone(a.file.Document.Messages)
+	put := func(m conversation.Message) {
+		for i := range result {
+			if result[i].ID == m.ID {
+				result[i] = m
+				return
+			}
+		}
+		result = append(result, m)
+	}
+	if a.live != nil {
+		put(*a.live)
+	}
+	for _, m := range a.pending {
+		put(m)
+	}
+	return result
+}
+
+func (a *app) mutate(change func(conversation.Document) (conversation.Document, error), done func()) {
+	if a.blocked() || a.file == nil {
+		return
+	}
+	a.busy = true
+	file, store, key := *a.file, a.store, a.key()
+	go func() {
+		saved, err := store.Mutate(file, change)
+		entries, listErr := store.List()
+		a.update(func() {
+			a.busy = false
+			if err == nil {
+				if a.undo == nil {
+					a.undo = map[string]undoChange{}
+				}
+				a.undo[key] = undoChange{file.Document, saved.Document}
+				a.file, a.entries = &saved, entries
+				if done != nil {
+					done()
+				}
+			}
+			a.result("Changes saved", errors.Join(err, listErr))
+		})
+	}()
+}
+
+func (a *app) startRename() {
+	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly != "" {
+		return
+	}
+	a.titleDraft, a.renaming = a.file.Document.Meta.Title, true
+}
+func (a *app) saveTitle() {
+	if !a.renaming {
+		return
+	}
+	title := a.titleDraft
+	a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.Update(&title, nil) }, func() { a.renaming = false })
+}
+func (a *app) startEdit(m conversation.Message) {
+	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly != "" {
+		return
+	}
+	a.editingID, a.editDraft = m.ID, m.Content
+}
+func (a *app) saveEdit() {
+	if a.editingID == "" {
+		return
+	}
+	id, text := a.editingID, a.editDraft
+	a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.Edit(id, text) }, func() { a.editingID, a.editDraft = "", "" })
+}
+func (a *app) undoLast() {
+	if a.navigationBlocked() || a.file == nil {
+		return
+	}
+	change, ok := a.undo[a.key()]
+	if !ok {
+		return
+	}
+	key := a.key()
+	a.mutate(func(d conversation.Document) (conversation.Document, error) {
+		return d.Undo(change.before, change.after)
+	}, func() { delete(a.undo, key) })
+}
+
+func responseIdentity(cfg provider.Config) string {
+	if cfg.ID != "" {
+		return cfg.ID
+	}
+	return cfg.Kind
+}
+
+func writeReply(store *workspace.Store, file workspace.File, reply conversation.Message) (workspace.File, error) {
+	for _, m := range file.Document.Messages {
+		if m.ID == reply.ID {
+			return store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+				return d.Update(nil, map[string]conversation.Message{reply.ID: reply})
+			})
+		}
+	}
+	return store.Append(file, reply)
+}
+
+func (a *app) generate(mode, id string) {
+	if a.navigationBlocked() || a.file == nil {
+		return
+	}
+	if strings.TrimSpace(a.config.Model) == "" {
+		a.status = "Enter a model ID first"
+		return
+	}
+	cfg, file, store, key := a.config, *a.file, a.store, a.key()
+	d := file.Document
+	if d.ReadOnly != "" {
+		a.status = d.ReadOnly
+		return
+	}
+	request := d
+	var user *conversation.Message
+	var initial func(conversation.Document) (conversation.Document, error)
+	reply := conversation.NewMessage("assistant", "")
+	reply.Provider, reply.Model = responseIdentity(cfg), cfg.Model
+	if mode == "send" {
+		if strings.TrimSpace(a.draft) == "" {
+			return
+		}
+		m := conversation.NewMessage("user", strings.TrimSpace(a.draft))
+		user = &m
+		initial = func(d conversation.Document) (conversation.Document, error) { return d.Append(m) }
+	} else {
+		index := slices.IndexFunc(d.Messages, func(m conversation.Message) bool { return m.ID == id })
+		if index < 0 {
+			a.status = "Assistant response not found"
+			return
+		}
+		m := d.Messages[index]
+		if m.Role != "assistant" || m.State != "active" || slices.Contains(d.Context.Excluded, id) {
+			a.status = "This response is not in the active conversation"
+			return
+		}
+		if mode == "continue" {
+			latest := -1
+			for i, candidate := range d.Messages {
+				if candidate.State == "active" && !slices.Contains(d.Context.Excluded, candidate.ID) && (candidate.Role == "user" || candidate.Role == "assistant") {
+					latest = i
+				}
+			}
+			if !m.Interrupted && latest != index {
+				a.status = "Only the latest assistant response can be continued"
+				return
+			}
+			if m.Provider != "" && m.Provider != responseIdentity(cfg) || m.Model != "" && m.Model != cfg.Model {
+				a.status = "Select the original provider and model to continue this response"
+				return
+			}
+			reply = m
+			reply.Error, reply.Interrupted = "", false
+			if !m.Interrupted && m.Content != "" {
+				reply.Content = strings.TrimRight(m.Content, "\n") + "\n\n"
+			}
+			request.Messages = slices.Clone(d.Messages[:index+1])
+		} else if mode == "regenerate" {
+			m.State = "excluded"
+			initial = func(d conversation.Document) (conversation.Document, error) {
+				return d.Update(nil, map[string]conversation.Message{id: m})
+			}
+			var err error
+			request, err = initial(d)
+			if err != nil {
+				a.status = err.Error()
+				return
+			}
+		} else {
+			return
+		}
+	}
+	messages, err := provider.Context(request)
+	if err != nil {
+		a.status = err.Error()
+		return
+	}
+	if user != nil {
+		messages = append(messages, provider.Message{Role: "user", Content: user.Content})
+	}
+	if mode == "continue" {
+		messages = append(messages, provider.Message{Role: "user", Content: "Continue the immediately preceding assistant response without repeating existing text or adding a preamble."})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	a.cancel, a.busy = cancel, true
+	a.status = "Saving message…"
+	go func() {
+		defer cancel()
+		saved := file
+		var err error
+		if initial != nil {
+			saved, err = store.Mutate(file, initial)
+		} else {
+			saved, err = store.Read(file.Path)
+			if err == nil && saved.Document.Raw != file.Document.Raw {
+				err = errors.New("Chat changed on disk. Reload before continuing")
+			}
+		}
+		if err != nil {
+			a.update(func() { a.busy = false; a.cancel = nil; a.status = err.Error() })
+			return
+		}
+		initialReply := reply
+		a.update(func() {
+			a.file = &saved
+			if mode == "send" {
+				a.draft = ""
+				delete(a.drafts, key)
+			}
+			if mode == "regenerate" {
+				if a.undo == nil {
+					a.undo = map[string]undoChange{}
+				}
+				a.undo[key] = undoChange{file.Document, saved.Document}
+			}
+			a.live, a.status = &initialReply, "Receiving response…"
+		})
+		lastUpdate := time.Time{}
+		err = provider.Stream(ctx, cfg, messages, func(delta provider.Delta) {
+			reply.Content += delta.Content
+			reply.Reasoning += delta.Reasoning
+			if time.Since(lastUpdate) < 30*time.Millisecond {
+				return
+			}
+			lastUpdate = time.Now()
+			copy := reply
+			a.update(func() { a.live = &copy })
+		})
+		if err != nil {
+			reply.Error, reply.Interrupted = err.Error(), true
+		}
+		final, saveErr := writeReply(store, saved, reply)
+		entries, listErr := store.List()
+		a.update(func() {
+			a.busy, a.cancel, a.live, a.entries = false, nil, nil, entries
+			if saveErr != nil {
+				a.pending = []conversation.Message{reply}
+				a.file = &saved
+			} else {
+				a.file = &final
+			}
+			a.result("Response saved", errors.Join(err, saveErr, listErr))
+		})
+	}()
+}

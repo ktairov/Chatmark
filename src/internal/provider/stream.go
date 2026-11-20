@@ -19,7 +19,7 @@ import (
 	"chatmark/internal/conversation"
 )
 
-type Config struct{ Kind, BaseURL, Model, APIKey string }
+type Config struct{ ID, Kind, BaseURL, Model, APIKey string }
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
