@@ -45,20 +45,23 @@ type Context struct {
 }
 
 type Meta struct {
-	Version         int         `yaml:"chatmark_version"`
-	ID              string      `yaml:"id"`
-	Title           string      `yaml:"title"`
-	UpdatedAt       string      `yaml:"updated_at"`
-	Encrypted       bool        `yaml:"encrypted"`
-	Archived        bool        `yaml:"archived"`
-	Tasks           []yaml.Node `yaml:"tasks"`
-	DefaultProvider *string     `yaml:"default_provider"`
-	DefaultModel    *string     `yaml:"default_model"`
-	Folder          string      `yaml:"folder"`
-	Tags            []string    `yaml:"tags"`
-	Pinned          bool        `yaml:"pinned"`
-	ParentID        *string     `yaml:"parent_conversation_id"`
-	ForkID          *string     `yaml:"forked_from_message_id"`
+	AttachmentCount   int         `yaml:"attachment_count"`
+	ProtectionPending bool        `yaml:"native_protection_pending,omitempty"`
+	Crypto            *Crypto     `yaml:"crypto"`
+	Version           int         `yaml:"chatmark_version"`
+	ID                string      `yaml:"id"`
+	Title             string      `yaml:"title"`
+	UpdatedAt         string      `yaml:"updated_at"`
+	Encrypted         bool        `yaml:"encrypted"`
+	Archived          bool        `yaml:"archived"`
+	Tasks             []yaml.Node `yaml:"tasks"`
+	DefaultProvider   *string     `yaml:"default_provider"`
+	DefaultModel      *string     `yaml:"default_model"`
+	Folder            string      `yaml:"folder"`
+	Tags              []string    `yaml:"tags"`
+	Pinned            bool        `yaml:"pinned"`
+	ParentID          *string     `yaml:"parent_conversation_id"`
+	ForkID            *string     `yaml:"forked_from_message_id"`
 }
 
 type Document struct {
@@ -128,7 +131,7 @@ func Parse(raw string) (Document, error) {
 		return d, errors.New("Unsupported Chatmark version or missing ID")
 	}
 	if d.Meta.Encrypted {
-		d.ReadOnly = "Encrypted chat: unlocking is not yet ported"
+		d.ReadOnly = "Encrypted conversation is locked"
 		return d, nil
 	}
 	if len(d.Meta.Tasks) > 0 {
@@ -182,8 +185,8 @@ func Parse(raw string) (Document, error) {
 			return d, err
 		}
 		d.frames = append(d.frames, frame{position + atStart, position + after + next, fields})
-		if len(m.Attachments) > 0 || m.Role == "tool" {
-			d.ReadOnly = "Attachments and tool sessions are not yet ported"
+		if m.Role == "tool" {
+			d.ReadOnly = "Tool sessions are not yet ported"
 		}
 		body = body[next:]
 	}

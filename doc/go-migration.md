@@ -98,11 +98,10 @@ frontmatter fields. YAML formatting may be normalized.
 Messages written by Go include the original UTF-8 `content_bytes` framing hint.
 The reader also handles legacy frames and stale hints after external edits.
 
-Message-body workflows remain read-only for encrypted/archived chats and chats
-with scheduled tasks, context skills, attachments or tool messages. Their public
-metadata can be organized, and owned files can be moved to the system Trash,
-without rewriting or decrypting their bodies. They cannot be sent to a provider
-or compacted/branched by the preview. No decrypted content or passwords are persisted.
+Message-body workflows require unlocking encrypted chats. Archived chats and
+chats with scheduled tasks, context skills or tool messages remain read-only.
+Public metadata can be organized and owned files moved to the system Trash
+without decrypting the body.
 New conversations use text inference without tools.
 
 The revision check and rename are not an interprocess lock or protection against
@@ -116,9 +115,9 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | --- | --- |
 | Conversation operations | Article workflows and remaining message lifecycle actions such as soft deletion/restoration |
 | Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
-| Encryption | Chatmark Argon2id/XChaCha20 formats and asset compatibility; Plainmark's encrypted-block format must not be substituted |
+
 | Tools and automation | All built-in tools, skills/resources, memory, scheduled tasks and headless execution |
-| Attachments and content | Image/file input and rendering, exports/imports |
+| Attachments and content | Clipboard image input, PDF and other binary document extraction, and attachment content in Compact |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
 | Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
 | Packaging | Release numbering, installer/distribution workflow, platform-specific acceptance |
@@ -231,3 +230,46 @@ and a loopback mock provider: folder creation, pointer drag, tags, archive/resto
 message links, context exclusion/Undo, branching/source navigation and actual
 Compact/Restore button input were exercised. Live external inference is still
 unverified.
+
+
+## Passwords, attachments and portable copies
+
+Use **Set password**, **Unlock**, **Lock**, **Change password** or **Remove
+password** on the conversation. Unlocking makes the body available in the open
+conversation, and writes encrypt it before replacing the Markdown file. Search
+reads only public metadata on disk for encrypted conversations. A protected
+branch gets its own password, key and copies of the source attachments. The
+Rust and Go implementations share the Argon2id parameters, wrapped key format,
+XChaCha20-Poly1305 body block, and attachment format.
+
+Passwords and unlocked conversation content are held in process memory. Go and
+the native UI do not guarantee erasure of all memory copies. Moving between
+conversations drops the unlocked view. A protection change on a chat with
+copied attachments spans multiple files. After a crash during conversion,
+unlock the conversation to complete encryption of the attachments before using
+the workspace in the Rust client or exporting it. Password protection does not
+erase earlier copies, backups or external linked files.
+
+Use **Attach files** to add images or other files, either copied into the
+workspace or linked by path. Image previews open on request. **Save attachment**
+writes a separate file at a location you choose. Copied images and UTF-8 plain
+text can be sent as model context with compatible models. Linked files stay
+available locally and are never read automatically into a model request. Compact
+uses message text. The preview limits a file and total attachment payload sent
+to the model to 32 MiB and a package of copied attachments to 128 MiB.
+
+**Import conversation** in the File menu accepts Chatmark Markdown plus
+`assets/<conversation-id>/` beside the file, or assets in the original
+workspace layout. Duplicate IDs are rejected. Imports containing scheduled
+task definitions are currently rejected. **Export conversation** preserves
+existing encryption. **Export decrypted copy** is a separate action on an
+unlocked conversation and includes decrypted copies of owned attachments.
+Exports use a sibling `assets/<conversation-id>/` directory, so keep it with
+the Markdown. Choose a different destination if it already contains this chat's
+asset directory.
+
+Interoperability tests read a Go-encrypted chat and asset in Rust, and a
+Rust-encrypted chat and asset in Go. Workspace tests cover password changes,
+protected writes, branches, asset conversion recovery, and encrypted and
+decrypted export/import round trips. Desktop tests exercise the native password
+controls with test data. Model attachment encoding is verified locally.

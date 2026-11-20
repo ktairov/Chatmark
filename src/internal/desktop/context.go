@@ -25,9 +25,20 @@ func (a *app) branchAt(id string) {
 	if a.navigationBlocked() || a.file == nil {
 		return
 	}
+	if a.file.IsUnlocked() {
+		if a.protectedDraftBlocksNavigation() {
+			return
+		}
+		a.password = &passwordForm{operation: "branch", messageID: id}
+		return
+	}
+	a.createBranch(id, "")
+}
+
+func (a *app) createBranch(id, password string) {
 	file := *a.file
 	a.workspaceAction(func(s *workspace.Store) (string, error) {
-		branch, err := s.Branch(file, id)
+		branch, err := s.BranchProtected(file, id, password)
 		if err != nil {
 			return "", err
 		}
@@ -164,7 +175,7 @@ func (a *app) savePendingCompact(reload bool) {
 	go func() {
 		var err error
 		if reload {
-			file, err = store.Read(result.file.Path)
+			file, err = store.Reload(result.file)
 		}
 		if err == nil && !sameCompactSources(result.file.Document, file.Document, result.ids) {
 			err = errors.New("Selected source messages changed. Copy or discard the generated summary; originals were not changed")

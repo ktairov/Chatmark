@@ -31,7 +31,7 @@ func folderFor(path string) string {
 }
 
 func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {
-	if a.blocked() || a.store == nil {
+	if a.protectedDraftBlocksNavigation() || a.blocked() || a.store == nil {
 		return
 	}
 	a.keepDraft()
@@ -83,6 +83,8 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 				}
 			}
 			a.entries, a.folders, a.file = entries, folders, selected
+			a.attachmentPaths = nil
+			a.assetPreview = nil
 			a.previews = map[string]*markdown.Options{}
 			a.draft = ""
 			if selected != nil {

@@ -159,12 +159,14 @@ func (a *app) generate(mode, id string) {
 		return
 	}
 	request := d
+	paths := slices.Clone(a.attachmentPaths)
+	copyAttachments := !a.linkAttachments
 	var user *conversation.Message
 	var initial func(conversation.Document) (conversation.Document, error)
 	reply := conversation.NewMessage("assistant", "")
 	reply.Provider, reply.Model = responseIdentity(cfg), cfg.Model
 	if mode == "send" {
-		if strings.TrimSpace(a.draft) == "" {
+		if strings.TrimSpace(a.draft) == "" && len(paths) == 0 {
 			return
 		}
 		m := conversation.NewMessage("user", strings.TrimSpace(a.draft))
@@ -217,17 +219,6 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 	}
-	messages, err := provider.Context(request)
-	if err != nil {
-		a.status = err.Error()
-		return
-	}
-	if user != nil {
-		messages = append(messages, provider.Message{Role: "user", Content: user.Content})
-	}
-	if mode == "continue" {
-		messages = append(messages, provider.Message{Role: "user", Content: "Continue the immediately preceding assistant response without repeating existing text or adding a preamble."})
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	a.persistSession()
 	a.cancel, a.busy = cancel, true
@@ -236,7 +227,9 @@ func (a *app) generate(mode, id string) {
 		defer cancel()
 		saved := file
 		var err error
-		if initial != nil {
+		if mode == "send" && len(paths) > 0 {
+			saved, err = store.AppendWithAttachments(file, *user, paths, copyAttachments, responseIdentity(cfg), cfg.Model)
+		} else if initial != nil {
 			saved, err = store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
 				changed, err := initial(d)
 				if err != nil {
@@ -245,8 +238,8 @@ func (a *app) generate(mode, id string) {
 				return changed.WithModel(responseIdentity(cfg), cfg.Model)
 			})
 		} else {
-			saved, err = store.Read(file.Path)
-			if err == nil && saved.Document.Raw != file.Document.Raw {
+			saved, err = store.Reload(file)
+			if err == nil && !saved.SameRevision(file) {
 				err = errors.New("Chat changed on disk. Reload before continuing")
 			}
 		}
@@ -259,6 +252,7 @@ func (a *app) generate(mode, id string) {
 			a.file = &saved
 			if mode == "send" {
 				a.draft = ""
+				a.attachmentPaths = nil
 				delete(a.drafts, key)
 			}
 			if mode == "regenerate" {
@@ -270,16 +264,25 @@ func (a *app) generate(mode, id string) {
 			a.live, a.status = &initialReply, "Receiving response…"
 		})
 		lastUpdate := time.Time{}
-		err = provider.Stream(ctx, cfg, messages, func(delta provider.Delta) {
-			reply.Content += delta.Content
-			reply.Reasoning += delta.Reasoning
-			if time.Since(lastUpdate) < 30*time.Millisecond {
-				return
-			}
-			lastUpdate = time.Now()
-			copy := reply
-			a.update(func() { a.live = &copy })
-		})
+		if mode != "continue" {
+			request = saved.Document
+		}
+		messages, err := provider.ContextWithAttachments(store, saved, request)
+		if mode == "continue" {
+			messages = append(messages, provider.Message{Role: "user", Content: "Continue the immediately preceding assistant response without repeating existing text or adding a preamble."})
+		}
+		if err == nil {
+			err = provider.Stream(ctx, cfg, messages, func(delta provider.Delta) {
+				reply.Content += delta.Content
+				reply.Reasoning += delta.Reasoning
+				if time.Since(lastUpdate) < 30*time.Millisecond {
+					return
+				}
+				lastUpdate = time.Now()
+				copy := reply
+				a.update(func() { a.live = &copy })
+			})
+		}
 		if err != nil {
 			reply.Error, reply.Interrupted = err.Error(), true
 		}

@@ -30,6 +30,8 @@ type File struct {
 	Path     string
 	Document conversation.Document
 	revision [32]byte
+	key      []byte
+	sealed   *conversation.Crypto
 }
 
 func Open(root string) (*Store, error) {
@@ -163,7 +165,7 @@ func (s *Store) Read(path string) (File, error) {
 		return File{}, err
 	}
 	d, err := conversation.Parse(string(data))
-	return File{path, d, sha256.Sum256(data)}, err
+	return File{Path: path, Document: d, revision: sha256.Sum256(data)}, err
 }
 
 func (s *Store) Create(title string) (File, error) {
@@ -223,6 +225,13 @@ func (s *Store) mutate(file File, metadata bool, change func(conversation.Docume
 	if err != nil {
 		return file, err
 	}
+	disk := current
+	if !metadata && file.IsUnlocked() {
+		current, err = unlockWith(current, file.key)
+		if err != nil {
+			return file, err
+		}
+	}
 	if !metadata && current.Document.ReadOnly != "" {
 		return file, errors.New(current.Document.ReadOnly)
 	}
@@ -233,7 +242,7 @@ func (s *Store) mutate(file File, metadata bool, change func(conversation.Docume
 	if d.Meta.ID != current.Document.Meta.ID {
 		return file, errors.New("Conversation identity cannot change")
 	}
-	return s.replace(current, d)
+	return s.saveView(disk, current, d)
 }
 func (s *Store) check(file File) (File, error) {
 	current, err := s.Read(file.Path)
@@ -278,5 +287,5 @@ func (s *Store) replace(file File, d conversation.Document) (File, error) {
 	if err = os.Rename(tmp.Name(), full); err != nil {
 		return file, err
 	}
-	return File{file.Path, d, sha256.Sum256([]byte(d.Raw))}, nil
+	return File{Path: file.Path, Document: d, revision: sha256.Sum256([]byte(d.Raw))}, nil
 }

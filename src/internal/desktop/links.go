@@ -117,6 +117,9 @@ func parseConversationLink(href string) (conversationLink, error) {
 }
 
 func (a *app) followLink(href string) {
+	if a.protectedDraftBlocksNavigation() {
+		return
+	}
 	if a.navigationBlocked() || a.store == nil {
 		return
 	}
@@ -162,6 +165,8 @@ func (a *app) followLink(href string) {
 				return
 			}
 			a.file = &f
+			a.attachmentPaths = nil
+			a.assetPreview = nil
 			a.draft = a.drafts[a.key()]
 			a.showArchive = f.Document.Meta.Archived
 			if !a.showArchive {

@@ -1,0 +1,291 @@
+package workspace
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	"chatmark/internal/conversation"
+)
+
+func (f File) IsUnlocked() bool  { return f.sealed != nil && len(f.key) == 32 }
+func (f File) IsProtected() bool { return f.Document.Meta.Encrypted || f.IsUnlocked() }
+
+func unlockWith(file File, key []byte) (File, error) {
+	plain, err := conversation.OpenDocument(file.Document, key)
+	if err != nil {
+		return file, err
+	}
+	file.sealed, file.key, file.Document = file.Document.Meta.Crypto, key, plain
+	return file, nil
+}
+
+func (s *Store) Unlock(file File, password string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	disk, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	key, err := conversation.UnwrapKey(disk.Document, password)
+	if err != nil {
+		return file, err
+	}
+	unlocked, err := unlockWith(disk, key)
+	if err == nil && disk.Document.Meta.ProtectionPending {
+		disk, err = s.finishProtection(disk, key)
+		if err == nil {
+			unlocked, err = unlockWith(disk, key)
+		}
+	}
+	if err != nil {
+		clear(key)
+	}
+	return unlocked, err
+}
+
+func (s *Store) Reload(file File) (File, error) {
+	disk, err := s.Read(file.Path)
+	if err != nil {
+		return file, err
+	}
+	if disk.Document.Meta.ID != file.Document.Meta.ID {
+		return file, errors.New("File now belongs to a different chat")
+	}
+	if file.IsUnlocked() {
+		if !disk.Document.Meta.Encrypted || disk.Document.Meta.Crypto == nil || *disk.Document.Meta.Crypto != *file.sealed {
+			return file, errors.New("Encryption changed on disk. Lock the conversation and unlock again")
+		}
+		return unlockWith(disk, file.key)
+	}
+	return disk, nil
+}
+
+func (s *Store) saveView(disk, view File, d conversation.Document) (File, error) {
+	if !view.IsUnlocked() {
+		return s.replace(disk, d)
+	}
+	if d.Raw == view.Document.Raw {
+		return view, nil
+	}
+	sealed, err := conversation.SealDocument(d, view.key, view.sealed)
+	if err != nil {
+		return view, err
+	}
+	saved, err := s.replace(disk, sealed)
+	if err != nil {
+		return view, err
+	}
+	saved.Document, saved.key, saved.sealed = d, view.key, view.sealed
+	return saved, nil
+}
+
+func (s *Store) Protect(file File, password string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	disk, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	if disk.Document.Meta.Encrypted || disk.Document.Meta.Archived || len(disk.Document.Meta.Tasks) > 0 {
+		return file, errors.New("Only active unencrypted chats without scheduled tasks can be encrypted")
+	}
+	key, err := conversation.NewKey()
+	if err != nil {
+		return file, err
+	}
+	defer clear(key)
+	meta, err := conversation.WrapKey(disk.Document.Meta.ID, password, key)
+	if err != nil {
+		return file, err
+	}
+	sealed, err := conversation.SealDocument(disk.Document, key, meta)
+	if err != nil {
+		return file, err
+	}
+	return s.convertProtection(disk, sealed, key, true)
+}
+
+func (s *Store) ChangePassword(file File, currentPassword, nextPassword string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	disk, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	if disk.Document.Meta.Archived {
+		return file, errors.New("Restore the conversation first")
+	}
+	key, err := conversation.UnwrapKey(disk.Document, currentPassword)
+	if err != nil {
+		return file, err
+	}
+	defer clear(key)
+	if _, err = conversation.OpenDocument(disk.Document, key); err != nil {
+		return file, err
+	}
+	meta, err := conversation.WrapKey(disk.Document.Meta.ID, nextPassword, key)
+	if err != nil {
+		return file, err
+	}
+	next, err := disk.Document.Rewrap(meta)
+	if err != nil {
+		return file, err
+	}
+	if disk.Document.Meta.ProtectionPending {
+		return file, errors.New("Unlock the conversation to finish protecting its attachments")
+	}
+	return s.replace(disk, next)
+}
+
+func (s *Store) RemoveProtection(file File, password string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	disk, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	if disk.Document.Meta.Archived {
+		return file, errors.New("Restore the conversation first")
+	}
+	key, err := conversation.UnwrapKey(disk.Document, password)
+	if err != nil {
+		return file, err
+	}
+	defer clear(key)
+	plain, err := conversation.OpenDocument(disk.Document, key)
+	if err != nil {
+		return file, err
+	}
+	return s.convertProtection(disk, plain, key, false)
+}
+
+// Publish the wrapped key before converting assets, so encrypted assets remain
+// recoverable if the process exits. Removal publishes plaintext only after the
+// assets are ready. On ordinary failures, restore every completed write.
+func (s *Store) convertProtection(disk File, next conversation.Document, key []byte, encrypt bool) (File, error) {
+	assets, err := s.assets(disk.Document.Meta.ID)
+	if err != nil {
+		return disk, err
+	}
+	converted := make([]assetFile, len(assets))
+	for i, asset := range assets {
+		converted[i].name = asset.name
+		if encrypt {
+			converted[i].data, err = conversation.SealAsset(disk.Document.Meta.ID, key, asset.data)
+		} else {
+			converted[i].data, err = openExistingAsset(disk.Document.Meta.ID, key, asset.data)
+		}
+		if err != nil {
+			return disk, err
+		}
+	}
+	defer func() {
+		for _, asset := range assets {
+			clear(asset.data)
+		}
+		for _, asset := range converted {
+			clear(asset.data)
+		}
+	}()
+	directory, err := s.assetDir(disk.Document.Meta.ID)
+	if err != nil {
+		return disk, err
+	}
+	if len(assets) == 0 {
+		return s.replace(disk, next)
+	}
+	original := disk
+	marked := disk.Document
+	if encrypt {
+		marked = next
+	}
+	marked, err = marked.ProtectionTransition(true)
+	if err != nil {
+		return disk, err
+	}
+	saved, err := s.replace(disk, marked)
+	if err != nil {
+		return disk, err
+	}
+	rollback := func(count int, cause error) (File, error) {
+		var restore error
+		for _, asset := range assets[:count] {
+			restore = errors.Join(restore, atomicAsset(filepath.Join(directory, asset.name), asset.data))
+		}
+		if restore == nil {
+			_, restore = s.replace(saved, original.Document)
+		}
+		return original, errors.Join(cause, restore)
+	}
+
+	for i, asset := range converted {
+		if err := atomicAsset(filepath.Join(directory, asset.name), asset.data); err != nil {
+			return rollback(i, err)
+		}
+	}
+	next, err = next.ProtectionTransition(false)
+	if err != nil {
+		return rollback(len(assets), err)
+	}
+	result, err := s.replace(saved, next)
+	if err != nil {
+		return rollback(len(assets), err)
+	}
+	return result, nil
+}
+
+// If conversion was interrupted, restore the encrypted state before making
+// the conversation available. Already sealed assets are authenticated first.
+func (s *Store) finishProtection(file File, key []byte) (File, error) {
+	dir, err := s.assetDir(file.Document.Meta.ID)
+	if err != nil {
+		return file, err
+	}
+	assets, err := s.assets(file.Document.Meta.ID)
+	if err != nil {
+		return file, err
+	}
+	for _, asset := range assets {
+		if encryptedAsset(asset.data) {
+			plain, err := conversation.OpenAsset(file.Document.Meta.ID, key, asset.data)
+			clear(plain)
+			if err != nil {
+				return file, err
+			}
+			continue
+		}
+		sealed, err := conversation.SealAsset(file.Document.Meta.ID, key, asset.data)
+		clear(asset.data)
+		if err != nil {
+			return file, err
+		}
+		if err = atomicAsset(filepath.Join(dir, asset.name), sealed); err != nil {
+			return file, err
+		}
+	}
+	done, err := file.Document.ProtectionTransition(false)
+	if err != nil {
+		return file, err
+	}
+	return s.replace(file, done)
+}
+
+func atomicAsset(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".chatmark-asset-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	err = errors.Join(err, tmp.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func (f File) SameRevision(other File) bool { return f.revision == other.revision }

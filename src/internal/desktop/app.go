@@ -71,6 +71,11 @@ type app struct {
 	selectedMessages     map[string]bool
 	showHidden           bool
 	pendingCompact       *compactSave
+	password             *passwordForm
+	attachmentPaths      []string
+	linkAttachments      bool
+	assetPreview         ui.ImageSource
+	previewID            string
 }
 
 func Run(root string) error {
@@ -132,10 +137,10 @@ func (a *app) update(fn func()) {
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
 func (a *app) navigationBlocked() bool {
-	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil
+	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
 func (a *app) canClose() bool {
-	if a.navigationBlocked() || strings.TrimSpace(a.draft) != "" {
+	if a.navigationBlocked() || a.hasDraft() {
 		return false
 	}
 	active := ""
@@ -168,6 +173,9 @@ func (a *app) choose() {
 }
 
 func (a *app) switchWorkspace(root string) {
+	if a.protectedDraftBlocksNavigation() {
+		return
+	}
 	if a.navigationBlocked() {
 		return
 	}
@@ -189,6 +197,8 @@ func (a *app) switchWorkspace(root string) {
 				a.selectedMessages, a.showHidden = nil, false
 				a.keepDraft()
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
+				a.attachmentPaths = nil
+				a.assetPreview = nil
 				if file != nil {
 					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
 				}
@@ -202,6 +212,10 @@ func (a *app) switchWorkspace(root string) {
 }
 
 func (a *app) keepDraft() {
+	if a.file != nil && a.file.IsUnlocked() {
+		a.clearProtectedView()
+		return
+	}
 	if a.file != nil {
 		a.drafts[filepath.Join(a.store.Root, a.file.Path)] = a.draft
 	}
@@ -230,6 +244,9 @@ func (a *app) refresh() {
 	}()
 }
 func (a *app) open(path string) {
+	if a.protectedDraftBlocksNavigation() {
+		return
+	}
 	if a.navigationBlocked() {
 		return
 	}
@@ -242,6 +259,8 @@ func (a *app) open(path string) {
 			a.busy = false
 			if err == nil {
 				a.file = &f
+				a.attachmentPaths = nil
+				a.assetPreview = nil
 				a.selectChatModel()
 				a.showArchive = f.Document.Meta.Archived
 				a.selectedMessages, a.showHidden = nil, false
@@ -259,6 +278,9 @@ func (a *app) open(path string) {
 	}()
 }
 func (a *app) create() {
+	if a.protectedDraftBlocksNavigation() {
+		return
+	}
 	if a.navigationBlocked() || a.store == nil {
 		return
 	}
@@ -289,6 +311,8 @@ func (a *app) create() {
 			a.busy = false
 			if err == nil {
 				a.file = &f
+				a.attachmentPaths = nil
+				a.assetPreview = nil
 				a.config = cfg
 				a.selectedMessages, a.showHidden = nil, false
 				a.showArchive, a.query, a.tagFilter = false, "", ""
@@ -339,7 +363,7 @@ func (a *app) reloadPending() {
 	a.busy = true
 	file, store := *a.file, a.store
 	go func() {
-		current, err := store.Read(file.Path)
+		current, err := store.Reload(file)
 		if err == nil && current.Document.Meta.ID != file.Document.Meta.ID {
 			err = errors.New("File now belongs to a different chat")
 		}
@@ -362,7 +386,7 @@ func (a *app) menu() {
 	}
 	prefs := item("Settings", "CmdOrCtrl+,", a.openSettings)
 	edit := []*mygo.MenuItem{{Role: mygo.RoleUndo}, {Role: mygo.RoleRedo}, mygo.Separator(), {Role: mygo.RoleCut}, {Role: mygo.RoleCopy}, {Role: mygo.RolePaste}, {Role: mygo.RoleSelectAll}, mygo.Separator(), item("Undo change", "CmdOrCtrl+Alt+Z", a.undoLast)}
-	file := []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh)}
+	file := []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh), item("Import conversation", "CmdOrCtrl+Shift+O", a.importChat)}
 	menus := []*mygo.MenuItem{{Label: a.t("File"), Submenu: file}, {Label: a.t("Edit"), Submenu: edit}}
 	if runtime.GOOS == "darwin" {
 		menus = append([]*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{{Role: mygo.RoleAbout}, prefs, mygo.Separator(), {Role: mygo.RoleQuit}}}}, menus...)
@@ -389,6 +413,8 @@ func (a *app) view(c *ui.Context) {
 						a.draft = ""
 						a.editingID, a.editDraft, a.renaming = "", "", false
 						a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
+						a.password = nil
+						a.attachmentPaths = nil
 						clear(a.drafts)
 						mygo.App.Quit()
 					}
@@ -429,6 +455,8 @@ func (a *app) view(c *ui.Context) {
 					})
 				}
 				a.chatOrganization(c)
+				a.protectView(c)
+				a.passwordView(c)
 				a.contextToolbar(c)
 				if reason := a.file.Document.ReadOnly; reason != "" {
 					ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
@@ -467,10 +495,11 @@ func (a *app) view(c *ui.Context) {
 						a.reloadPending()
 					}
 				}
+				a.attachmentComposer(c)
 				c.Key("composer:" + documentKey)
 				ui.TextArea(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Write a message… (Cmd/Ctrl+Enter to send)")).Height(110).FillWidth().Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
 				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, a.t("Send")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || strings.TrimSpace(a.draft) == "").Clicked() {
+					if ui.Button(c, a.t("Send")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || !a.hasDraft()).Clicked() {
 						a.send()
 					}
 					if ui.Button(c, a.t("Stop")).Disabled(a.cancel == nil).Clicked() {
@@ -507,6 +536,7 @@ func (a *app) view(c *ui.Context) {
 		} else if !a.busy {
 			a.editingID, a.editDraft, a.renaming = "", "", false
 			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
+			a.password = nil
 		}
 	}
 }
@@ -649,6 +679,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		if a.editingID != m.ID {
 			a.messageContextActions(c, m)
 		}
+		a.messageAttachments(c, m)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}

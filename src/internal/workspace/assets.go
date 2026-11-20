@@ -1,0 +1,237 @@
+package workspace
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"chatmark/internal/conversation"
+)
+
+const maxAttachment = 32 << 20
+
+type Attachment struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Path   string `json:"path"`
+	Copied bool   `json:"copied"`
+}
+type assetFile struct {
+	name string
+	data []byte
+}
+
+func (s *Store) assetDir(id string) (string, error) {
+	if !safeID(id) || !filepath.IsLocal(id) || strings.Contains(id, ":") {
+		return "", errors.New("Invalid conversation asset ID")
+	}
+	return s.safe(filepath.Join(".chatmark", "assets", id))
+}
+
+func readAsset(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("Attachment must be a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxAttachment+128))
+	if len(data) >= maxAttachment+128 {
+		return nil, errors.New("Attachment exceeds 32 MiB")
+	}
+	return data, err
+}
+
+func assetFiles(directory string) ([]assetFile, error) {
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var assets []assetFile
+	total := 0
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".chatmark-asset-") {
+			continue
+		}
+		data, err := readAsset(filepath.Join(directory, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		total += len(data)
+		if total > 128<<20 {
+			return nil, errors.New("Copied attachments exceed 128 MiB")
+		}
+		assets = append(assets, assetFile{entry.Name(), data})
+	}
+	return assets, nil
+}
+
+func (s *Store) assets(id string) ([]assetFile, error) {
+	dir, err := s.assetDir(id)
+	if err != nil {
+		return nil, err
+	}
+	return assetFiles(dir)
+}
+
+func openExistingAsset(id string, key, data []byte) ([]byte, error) {
+	if !encryptedAsset(data) {
+		return bytes.Clone(data), nil
+	}
+	return conversation.OpenAsset(id, key, data)
+}
+
+func (s *Store) ReadAttachment(file File, a Attachment) ([]byte, error) {
+	if file.IsProtected() && !file.IsUnlocked() {
+		return nil, errors.New("Unlock this conversation first")
+	}
+	if !a.Copied {
+		if !filepath.IsAbs(a.Path) {
+			return nil, errors.New("Linked attachment must have an absolute path")
+		}
+		return readAsset(a.Path)
+	}
+	dir, err := s.assetDir(file.Document.Meta.ID)
+	if err != nil {
+		return nil, err
+	}
+	prefix := filepath.ToSlash(filepath.Join(".chatmark", "assets", file.Document.Meta.ID)) + "/"
+	name, ok := strings.CutPrefix(a.Path, prefix)
+	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
+		return nil, errors.New("Invalid copied attachment path")
+	}
+	data, err := readAsset(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	if file.IsUnlocked() {
+		return openExistingAsset(file.Document.Meta.ID, file.key, data)
+	}
+	return data, nil
+}
+
+// AppendWithAttachments commits the message only after its owned files exist.
+func (s *Store) AppendWithAttachments(file File, m conversation.Message, paths []string, copyFiles bool, provider, model string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	disk, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	view := disk
+	if file.IsUnlocked() {
+		view, err = unlockWith(disk, file.key)
+		if err != nil {
+			return file, err
+		}
+	}
+	if view.Document.ReadOnly != "" {
+		return file, errors.New(view.Document.ReadOnly)
+	}
+	dir, err := s.assetDir(view.Document.Meta.ID)
+	if err != nil {
+		return file, err
+	}
+	var created []string
+	committed := false
+	defer func() {
+		if !committed {
+			for _, path := range created {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	total := 0
+	for _, source := range paths {
+		data, err := readAsset(source)
+		if err != nil {
+			return file, err
+		}
+		total += len(data)
+		if total > maxAttachment {
+			return file, errors.New("Attachments exceed 32 MiB per message")
+		}
+		name := filepath.Base(source)
+		a := Attachment{ID: conversation.ID(), Name: name, Kind: "file", Path: source, Copied: copyFiles}
+		switch http.DetectContentType(data) {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+			a.Kind = "image"
+		}
+		if copyFiles {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return file, err
+			}
+			if view.IsUnlocked() {
+				data, err = conversation.SealAsset(view.Document.Meta.ID, view.key, data)
+				if err != nil {
+					return file, err
+				}
+			}
+			filename := a.ID + filepath.Ext(name)
+			target := filepath.Join(dir, filename)
+			if err = exclusiveFile(target, data); err != nil {
+				return file, err
+			}
+			created = append(created, target)
+			a.Path = filepath.ToSlash(filepath.Join(".chatmark", "assets", view.Document.Meta.ID, filename))
+		} else if !filepath.IsAbs(source) {
+			return file, fmt.Errorf("Attachment requires an absolute path: %s", name)
+		}
+		value, err := json.Marshal(a)
+		if err != nil {
+			return file, err
+		}
+		m.Attachments = append(m.Attachments, value)
+	}
+	next, err := view.Document.Append(m)
+	if err != nil {
+		return file, err
+	}
+	next, err = next.WithAttachmentCount()
+	if err != nil {
+		return file, err
+	}
+	if provider != "" {
+		next, err = next.WithModel(provider, model)
+		if err != nil {
+			return file, err
+		}
+	}
+	saved, err := s.saveView(disk, view, next)
+	committed = err == nil
+	return saved, err
+}
+
+func exclusiveFile(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	err = errors.Join(err, file.Close())
+	if err != nil {
+		err = errors.Join(err, os.Remove(path))
+	}
+	return err
+}
+
+func encryptedAsset(data []byte) bool { return bytes.HasPrefix(data, []byte("CHATMARK-ASSET-V1\n")) }

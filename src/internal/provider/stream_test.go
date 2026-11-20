@@ -42,7 +42,7 @@ func TestProtocols(t *testing.T) {
 			}))
 			defer s.Close()
 			var content, reasoning string
-			err := Stream(context.Background(), Config{Kind: kind, BaseURL: s.URL + "/v1", Model: "test", APIKey: "test-key"}, []Message{{"user", "Привет"}}, func(d Delta) { content += d.Content; reasoning += d.Reasoning })
+			err := Stream(context.Background(), Config{Kind: kind, BaseURL: s.URL + "/v1", Model: "test", APIKey: "test-key"}, []Message{{Role: "user", Content: "Привет"}}, func(d Delta) { content += d.Content; reasoning += d.Reasoning })
 			if err != nil || content != "Привет" || reasoning != "λ" {
 				t.Fatalf("%q %q %v", content, reasoning, err)
 			}

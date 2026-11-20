@@ -30,10 +30,15 @@ func Supported(kind string) bool {
 }
 
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string       `json:"role"`
+	Content string       `json:"content"`
+	Images  []ImageInput `json:"-"`
 }
 type Delta struct{ Content, Reasoning string }
+
+func included(d conversation.Document, m conversation.Message) bool {
+	return (m.State == "" || m.State == "active") && !slices.Contains(d.Context.Excluded, m.ID) && m.Role != "note" && (d.Context.IncludeSummaries || m.Role != "summary")
+}
 
 func Context(d conversation.Document) ([]Message, error) {
 	if d.ReadOnly != "" {
@@ -41,23 +46,20 @@ func Context(d conversation.Document) ([]Message, error) {
 	}
 	var messages []Message
 	if d.Context.IncludeSystem && d.System != "" {
-		messages = append(messages, Message{"system", d.System})
+		messages = append(messages, Message{Role: "system", Content: d.System})
 	}
 	for _, m := range d.Messages {
-		if m.State != "" && m.State != "active" || slices.Contains(d.Context.Excluded, m.ID) || m.Role == "note" {
+		if !included(d, m) {
 			continue
 		}
 		role := m.Role
 		if role == "summary" {
-			if !d.Context.IncludeSummaries {
-				continue
-			}
 			role = "system"
 		}
 		if role != "system" && role != "user" && role != "assistant" {
 			return nil, fmt.Errorf("Unsupported context role %q", role)
 		}
-		messages = append(messages, Message{role, m.Content})
+		messages = append(messages, Message{Role: role, Content: m.Content})
 	}
 	return messages, nil
 }
@@ -78,7 +80,7 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 	} else {
 		u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	}
-	payload, err := json.Marshal(map[string]any{"model": cfg.Model, "messages": messages, "stream": true})
+	payload, err := json.Marshal(map[string]any{"model": cfg.Model, "messages": wireMessages(cfg.Kind, messages), "stream": true})
 	if err != nil {
 		return err
 	}

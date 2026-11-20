@@ -400,6 +400,35 @@ mod tests {
         split_frontmatter, ContextSettings, ConversationMeta, Message, MessageRole, MessageState,
     };
     #[test]
+    fn go_protection_fixture_unlocks_in_rust() {
+        let root = tempfile::tempdir().unwrap();
+        crate::conversations::ensure_layout(root.path()).unwrap();
+        let path = root.path().join("fixture.md");
+        let raw = include_str!("../../internal/conversation/testdata/go-protected.md");
+        atomic_write(&path, raw).unwrap();
+        let meta = crate::conversations::parse_meta(raw).unwrap();
+        let crypto = meta.crypto.as_ref().unwrap();
+        let salt = STANDARD.decode(&crypto.salt).unwrap();
+        let nonce = STANDARD.decode(&crypto.wrap_nonce).unwrap();
+        let wrapped = STANDARD.decode(&crypto.wrapped_content_key).unwrap();
+        let derived = derive("fixture λ", &salt).unwrap();
+        let key = decrypt(&derived, &nonce, &wrapped, &key_aad(&meta.id)).unwrap();
+        let unlocks = UnlockedChats::default();
+        unlocks.keys.lock().unwrap().insert(meta.id.clone(), Zeroizing::new(key));
+        let mut chat = load_unlocked(root.path(), &meta.id, &unlocks).unwrap();
+        assert_eq!(chat.messages[0].content, "Go body λ");
+        let asset = STANDARD.decode(include_str!("../../internal/conversation/testdata/go-asset.b64").trim()).unwrap();
+        assert_eq!(decrypt_asset(&meta.id, &asset, &unlocks).unwrap(), "Go asset λ".as_bytes());
+        if let Some(directory) = std::env::var_os("CHATMARK_RUST_CRYPTO_FIXTURES") {
+            let directory = std::path::PathBuf::from(directory);
+            chat.messages[0].content = "Rust body λ".into();
+            let path = directory.join("rust-protected.md");
+            let chat = encrypt_new(&path, chat, "fixture λ", &unlocks).unwrap();
+            let asset = encrypt_asset(&chat.meta.id, "Rust asset λ".as_bytes(), &unlocks).unwrap();
+            std::fs::write(directory.join("rust-asset.b64"), format!("{}\n", STANDARD.encode(asset))).unwrap();
+        }
+    }
+    #[test]
     fn malformed_nonce_lengths_return_errors_without_panicking() {
         for length in [0, 1, 23, 25, 4096] {
             let nonce = vec![0; length];

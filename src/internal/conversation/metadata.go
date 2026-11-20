@@ -36,7 +36,9 @@ func (d Document) withHeader(fields map[string]any, remove ...string) (Document,
 			i += 2
 		}
 	}
-	fields["updated_at"] = Now()
+	if _, ok := fields["updated_at"]; !ok {
+		fields["updated_at"] = Now()
+	}
 	for key, value := range fields {
 		field := &yaml.Node{}
 		if err := field.Encode(value); err != nil {
@@ -120,4 +122,15 @@ func (d Document) Metadata(p MetadataPatch) (Document, error) {
 		return d, nil
 	}
 	return d.withHeader(fields)
+}
+
+func (d Document) WithAttachmentCount() (Document, error) {
+	count := 0
+	for _, message := range d.Messages {
+		count += len(message.Attachments)
+	}
+	if count == d.Meta.AttachmentCount {
+		return d, nil
+	}
+	return d.withHeader(map[string]any{"attachment_count": count})
 }
