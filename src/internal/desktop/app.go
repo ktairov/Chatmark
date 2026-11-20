@@ -60,6 +60,14 @@ type app struct {
 	nativeLocale         string
 	nativeDark           *bool
 	workspaceOptions     []string
+	folders              []string
+	activeFolder         string
+	showArchive          bool
+	tagFilter            string
+	expanded             map[string]*bool
+	form                 *organizationForm
+	trash                func(string) error
+	revealMessage        string
 }
 
 func Run(root string) error {
@@ -121,7 +129,7 @@ func (a *app) update(fn func()) {
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
 func (a *app) navigationBlocked() bool {
-	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen
+	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil
 }
 func (a *app) canClose() bool {
 	if a.navigationBlocked() || strings.TrimSpace(a.draft) != "" {
@@ -166,10 +174,15 @@ func (a *app) switchWorkspace(root string) {
 	go func() {
 		s, entries, file, err := loadWorkspace(root, navigation)
 		options := canonicalRoots(roots)
+		var folders []string
+		if s != nil {
+			folders, _ = s.Folders()
+		}
 		a.update(func() {
 			a.busy = false
 			if s != nil {
 				a.workspaceOptions = options
+				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
 				a.keepDraft()
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
 				if file != nil {
@@ -203,8 +216,13 @@ func (a *app) refresh() {
 	a.busy = true
 	s := a.store
 	go func() {
-		entries, err := s.List()
-		a.update(func() { a.busy = false; a.entries = entries; a.result("Chat list refreshed", err) })
+		entries, err := s.ListAll()
+		folders, folderErr := s.Folders()
+		a.update(func() {
+			a.busy = false
+			a.entries, a.folders = entries, folders
+			a.result("Chat list refreshed", errors.Join(err, folderErr))
+		})
 	}()
 }
 func (a *app) open(path string) {
@@ -221,6 +239,10 @@ func (a *app) open(path string) {
 			if err == nil {
 				a.file = &f
 				a.selectChatModel()
+				a.showArchive = f.Document.Meta.Archived
+				if !a.showArchive {
+					a.activeFolder = folderFor(f.Path)
+				}
 				a.draft = a.drafts[filepath.Join(s.Root, path)]
 				a.previews = map[string]*markdown.Options{}
 			}
@@ -246,19 +268,24 @@ func (a *app) create() {
 	}
 	a.config = previous
 	title := a.t("New conversation")
+	folder := a.activeFolder
 	go func() {
 		f, err := s.Create(title)
+		if err == nil && folder != "" {
+			f, err = s.Move(f, folder)
+		}
 		if err == nil {
 			f, err = s.Mutate(f, func(d conversation.Document) (conversation.Document, error) {
 				return d.WithModel(responseIdentity(cfg), cfg.Model)
 			})
 		}
-		entries, listErr := s.List()
+		entries, listErr := s.ListAll()
 		a.update(func() {
 			a.busy = false
 			if err == nil {
 				a.file = &f
 				a.config = cfg
+				a.showArchive, a.query, a.tagFilter = false, "", ""
 				a.draft = ""
 				a.entries = entries
 				a.previews = map[string]*markdown.Options{}
@@ -344,59 +371,7 @@ func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
 	ui.Row(c).Fill().Background(t.Background).Children(func() {
-		ui.Column(c).Width(250).FillHeight().Padding(12).Gap(10).Background(t.Surface).Children(func() {
-			ui.Text(c, a.t("Chatmark")).Bold().FontSize(22)
-			ui.Text(c, a.t("Go / MyGo preview")).TextColor(t.TextMuted)
-			if ui.Button(c, a.t("Open workspace…")).FillWidth().Disabled(a.navigationBlocked()).Clicked() {
-				a.choose()
-			}
-			ui.Row(c).Gap(6).Children(func() {
-				if ui.Button(c, a.t("New chat")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
-					a.create()
-				}
-				if ui.Button(c, a.t("Refresh")).Disabled(a.store == nil || a.blocked()).Clicked() {
-					a.refresh()
-				}
-			})
-
-			roots := a.workspaceOptions
-			if len(roots) > 1 {
-				selected := ""
-				if a.store != nil {
-					selected = a.store.Root
-				}
-				c.Key("recent-workspaces")
-				if ui.Select(c, &selected, roots).Label(a.t("Recent workspaces")).FillWidth().Disabled(a.navigationBlocked()).Changed() {
-					a.switchWorkspace(selected)
-				}
-			}
-			c.Key("search")
-			search := ui.TextInput(c, &a.query).Placeholder(a.t("Search titles…")).Label(a.t("Search conversations")).FillWidth()
-			if a.focusSearch {
-				search.Focus()
-				a.focusSearch = false
-			}
-			ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
-					for _, entry := range a.entries {
-						if !strings.Contains(strings.ToLower(entry.Title+" "+entry.Path), strings.ToLower(a.query)) {
-							continue
-						}
-						label := entry.Title
-						if entry.Encrypted {
-							label = a.t("[Locked] ") + label
-						}
-						active := a.file != nil && a.file.Path == entry.Path
-						if ui.Button(c, label).Key(entry.Path).FillWidth().Selected(active).Disabled(a.navigationBlocked()).Tooltip(entry.Path).Clicked() {
-							a.open(entry.Path)
-						}
-					}
-				})
-			})
-			if a.store != nil {
-				ui.Text(c, a.store.Root).FontSize(11).TextColor(t.TextMuted)
-			}
-		})
+		a.sidebar(c)
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(16).Gap(10).Children(func() {
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
@@ -407,7 +382,7 @@ func (a *app) view(c *ui.Context) {
 					if ui.Button(c, a.t("Discard drafts and quit")).Disabled(a.blocked()).Clicked() {
 						a.draft = ""
 						a.editingID, a.editDraft, a.renaming = "", "", false
-						a.settingsOpen, a.settingsDraft = false, nil
+						a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 						clear(a.drafts)
 						mygo.App.Quit()
 					}
@@ -416,6 +391,9 @@ func (a *app) view(c *ui.Context) {
 			if a.settingsOpen {
 				a.settingsView(c)
 				return
+			}
+			if a.form != nil {
+				a.organizationFormView(c)
 			}
 			a.connection(c)
 			if a.file == nil {
@@ -435,7 +413,7 @@ func (a *app) view(c *ui.Context) {
 				} else {
 					ui.Row(c).Gap(8).FillWidth().Children(func() {
 						ui.Text(c, a.file.Document.Meta.Title).Bold().FontSize(20).Grow(1)
-						if ui.Button(c, a.t("Rename")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
+						if ui.Button(c, a.t("Rename")).Disabled(a.navigationBlocked() || a.file.Document.Meta.Archived).Clicked() {
 							a.startRename()
 						}
 						_, canUndo := a.undo[a.key()]
@@ -444,6 +422,7 @@ func (a *app) view(c *ui.Context) {
 						}
 					})
 				}
+				a.chatOrganization(c)
 				if reason := a.file.Document.ReadOnly; reason != "" {
 					ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
 				}
@@ -520,7 +499,7 @@ func (a *app) view(c *ui.Context) {
 			a.cancel()
 		} else if !a.busy {
 			a.editingID, a.editDraft, a.renaming = "", "", false
-			a.settingsOpen, a.settingsDraft = false, nil
+			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 		}
 	}
 }
@@ -591,13 +570,21 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 	if m.State != "" && m.State != "active" {
 		return
 	}
-	ui.Column(c).Key(m.ID).FillWidth().Gap(5).Padding(10).Radius(8).Background(c.Theme().Surface).Children(func() {
+	card := ui.Column(c).Key(m.ID).FillWidth().Gap(5).Padding(10).Radius(8).Background(c.Theme().Surface)
+	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			ui.Text(c, a.t(strings.ToUpper(m.Role))).Bold().Grow(1)
+			if ui.Button(c, a.t("Copy link")).Clicked() {
+				mygo.Clipboard.WriteText("chatmark://conversation/" + a.file.Document.Meta.ID + "#" + m.ID)
+			}
 			if ui.Button(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
 				mygo.Clipboard.WriteText(m.Content)
 			}
 		})
+		if a.revealMessage == m.ID {
+			card.ScrollIntoView()
+			a.revealMessage = ""
+		}
 		if m.Inconsistent {
 			ui.Text(c, a.t("Earlier messages changed; this answer may be outdated")).TextColor(c.Theme().Warning)
 		}
@@ -617,6 +604,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			opts = &markdown.Options{}
 			a.previews[m.ID] = opts
 		}
+		opts.OnLink = a.followLink
 		if a.editingID == m.ID {
 			c.Key("edit:" + m.ID)
 			ui.TextArea(c, &a.editDraft).Label(a.t("Edit message")).Height(180).FillWidth().Disabled(a.blocked())
@@ -629,7 +617,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				}
 			})
 		} else {
-			markdown.View(c, m.Content, opts).FillWidth()
+			markdown.View(c, linkifyConversations(m.Content), opts).FillWidth()
 			ui.Row(c).Gap(8).Children(func() {
 				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
 				if ui.Button(c, a.t("Edit")).Disabled(disabled).Clicked() {

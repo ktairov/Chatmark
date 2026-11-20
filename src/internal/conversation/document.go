@@ -50,6 +50,11 @@ type Meta struct {
 	Tasks           []yaml.Node `yaml:"tasks"`
 	DefaultProvider *string     `yaml:"default_provider"`
 	DefaultModel    *string     `yaml:"default_model"`
+	Folder          string      `yaml:"folder"`
+	Tags            []string    `yaml:"tags"`
+	Pinned          bool        `yaml:"pinned"`
+	ParentID        *string     `yaml:"parent_conversation_id"`
+	ForkID          *string     `yaml:"forked_from_message_id"`
 }
 
 type Document struct {

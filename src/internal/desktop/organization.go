@@ -1,0 +1,280 @@
+package desktop
+
+import (
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"chatmark/internal/conversation"
+	"chatmark/internal/workspace"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+type organizationForm struct {
+	operation, path, value string
+	file                   *workspace.File
+}
+type fileDrag struct {
+	Path   string
+	Folder bool
+}
+
+func folderFor(path string) string {
+	folder := filepath.ToSlash(filepath.Dir(path))
+	if folder == "." {
+		return ""
+	}
+	return folder
+}
+
+func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {
+	if a.blocked() || a.store == nil {
+		return
+	}
+	a.keepDraft()
+	store, oldEntries, id := a.store, slices.Clone(a.entries), ""
+	if a.file != nil {
+		id = a.file.Document.Meta.ID
+	}
+	removeDrafts := a.form != nil && strings.HasPrefix(a.form.operation, "trash")
+	a.busy = true
+	go func() {
+		focus, err := work(store)
+		if focus != "" {
+			id = focus
+		}
+		entries, listErr := store.ListAll()
+		folders, folderErr := store.Folders()
+		var selected *workspace.File
+		if id != "" {
+			for _, entry := range entries {
+				if entry.ID == id {
+					f, readErr := store.Read(entry.Path)
+					if readErr != nil {
+						err = errors.Join(err, readErr)
+					} else {
+						selected = &f
+					}
+					break
+				}
+			}
+		}
+		a.update(func() {
+			a.busy = false
+			for _, old := range oldEntries {
+				oldKey := filepath.Join(store.Root, old.Path)
+				i := slices.IndexFunc(entries, func(e workspace.Entry) bool { return e.ID == old.ID })
+				if i >= 0 && entries[i].Path != old.Path {
+					newKey := filepath.Join(store.Root, entries[i].Path)
+					if draft, ok := a.drafts[oldKey]; ok {
+						a.drafts[newKey] = draft
+						delete(a.drafts, oldKey)
+					}
+					if change, ok := a.undo[oldKey]; ok {
+						a.undo[newKey] = change
+						delete(a.undo, oldKey)
+					}
+				} else if i < 0 && removeDrafts {
+					delete(a.drafts, oldKey)
+					delete(a.undo, oldKey)
+				}
+			}
+			a.entries, a.folders, a.file = entries, folders, selected
+			a.previews = map[string]*markdown.Options{}
+			a.draft = ""
+			if selected != nil {
+				a.draft = a.drafts[a.key()]
+				a.showArchive = selected.Document.Meta.Archived
+				if !a.showArchive {
+					a.activeFolder = folderFor(selected.Path)
+				}
+			}
+			if !slices.Contains(folders, a.activeFolder) {
+				a.activeFolder = ""
+			}
+			if err == nil {
+				a.form = nil
+				if done != nil {
+					done()
+				}
+			}
+			a.rememberWorkspace()
+			a.result("Changes saved", errors.Join(err, listErr, folderErr))
+		})
+	}()
+}
+
+func (a *app) changeMetadata(file workspace.File, p conversation.MetadataPatch) {
+	a.workspaceAction(func(s *workspace.Store) (string, error) { _, err := s.Organize(file, p); return "", err }, nil)
+}
+func (a *app) beginFolderForm(operation, path string) {
+	if a.navigationBlocked() {
+		return
+	}
+	value := ""
+	if operation == "rename-folder" {
+		value = filepath.Base(path)
+	}
+	a.form = &organizationForm{operation: operation, path: path, value: value}
+}
+func (a *app) beginChatForm(operation, path string) {
+	if a.navigationBlocked() || a.store == nil {
+		return
+	}
+	a.busy = true
+	s := a.store
+	go func() {
+		f, err := s.Read(path)
+		a.update(func() {
+			a.busy = false
+			if err != nil {
+				a.status = err.Error()
+				return
+			}
+			value := ""
+			if operation == "tags" {
+				value = strings.Join(f.Document.Meta.Tags, ", ")
+			}
+			if operation == "move-chat" {
+				value = folderFor(path)
+			}
+			a.form = &organizationForm{operation: operation, path: path, value: value, file: &f}
+		})
+	}()
+}
+func (a *app) applyOrganizationForm() {
+	if a.form == nil || a.blocked() {
+		return
+	}
+	f := *a.form
+	trash := a.trash
+	if trash == nil {
+		trash = func(path string) error { return mygo.Shell.TrashItem(path) }
+	}
+	a.workspaceAction(func(s *workspace.Store) (string, error) {
+		var err error
+		switch f.operation {
+		case "new-folder":
+			if strings.ContainsAny(f.value, "/\\") || strings.TrimSpace(f.value) == "" {
+				return "", errors.New("Invalid folder name")
+			}
+			err = s.CreateFolder(filepath.ToSlash(filepath.Join(f.path, strings.TrimSpace(f.value))))
+		case "rename-folder":
+			if strings.ContainsAny(f.value, "/\\") || strings.TrimSpace(f.value) == "" {
+				return "", errors.New("Invalid folder name")
+			}
+			err = s.MoveFolder(f.path, filepath.ToSlash(filepath.Join(filepath.Dir(f.path), f.value)))
+		case "move-folder":
+			err = s.MoveFolder(f.path, filepath.ToSlash(filepath.Join(f.value, filepath.Base(f.path))))
+		case "trash-folder":
+			err = s.TrashFolder(f.path, trash)
+		case "move-chat":
+			_, err = s.Move(*f.file, f.value)
+		case "tags":
+			tags := strings.Split(f.value, ",")
+			_, err = s.Organize(*f.file, conversation.MetadataPatch{Tags: &tags})
+		case "trash-chat":
+			err = s.Trash(*f.file, trash)
+		case "delete-tag":
+			err = s.RemoveTag(f.value)
+		}
+		return "", err
+	}, nil)
+}
+
+func (a *app) organizationFormView(c *ui.Context) {
+	f := a.form
+	ui.Column(c).FillWidth().Gap(6).Padding(10).Border(1, c.Theme().Border).Children(func() {
+		label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere"}[f.operation]
+		ui.Text(c, a.t(label)).Bold()
+		if strings.HasPrefix(f.operation, "trash") {
+			ui.Text(c, a.t("This moves the selected files to the system Trash."))
+		} else if f.operation == "move-chat" || f.operation == "move-folder" {
+			options := append([]string{a.t("Workspace root")}, a.folders...)
+			selected := f.value
+			if selected == "" {
+				selected = a.t("Workspace root")
+			}
+			c.Key("destination")
+			if ui.Select(c, &selected, options).Label(a.t("Destination folder")).FillWidth().Disabled(a.busy).Changed() {
+				if selected == a.t("Workspace root") {
+					f.value = ""
+				} else {
+					f.value = selected
+				}
+			}
+		} else {
+			c.Key("organization-input")
+			ui.TextInput(c, &f.value).Label(a.t("Folder name or tags")).FillWidth().Disabled(a.busy)
+		}
+		ui.Row(c).Gap(8).Children(func() {
+			apply := "Apply"
+			if strings.HasPrefix(f.operation, "trash") {
+				apply = "Move to Trash"
+			}
+			if ui.Button(c, a.t(apply)).Disabled(a.busy).Clicked() {
+				a.applyOrganizationForm()
+			}
+			if ui.Button(c, a.t("Cancel")).Disabled(a.busy).Clicked() {
+				a.form = nil
+			}
+		})
+	})
+}
+
+func (a *app) chatOrganization(c *ui.Context) {
+	f := *a.file
+	ui.Row(c).FillWidth().Gap(6).Children(func() {
+		if ui.Button(c, a.t("Tags")).Disabled(a.navigationBlocked()).Clicked() {
+			a.beginChatForm("tags", f.Path)
+		}
+		pin := "Pin"
+		if f.Document.Meta.Pinned {
+			pin = "Unpin"
+		}
+		if ui.Button(c, a.t(pin)).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
+			a.changeMetadata(f, conversation.MetadataPatch{Pinned: conversation.Bool(!f.Document.Meta.Pinned)})
+		}
+		archive := "Archive"
+		if f.Document.Meta.Archived {
+			archive = "Restore"
+		}
+		if ui.Button(c, a.t(archive)).Disabled(a.navigationBlocked()).Clicked() {
+			a.changeMetadata(f, conversation.MetadataPatch{Archived: conversation.Bool(!f.Document.Meta.Archived)})
+		}
+		if ui.Button(c, a.t("Move")).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
+			a.beginChatForm("move-chat", f.Path)
+		}
+		if ui.Button(c, a.t("Trash")).Disabled(a.navigationBlocked()).Clicked() {
+			a.beginChatForm("trash-chat", f.Path)
+		}
+		if ui.Button(c, a.t("Copy link")).Disabled(a.navigationBlocked()).Clicked() {
+			mygo.Clipboard.WriteText("chatmark://conversation/" + f.Document.Meta.ID)
+		}
+	})
+	if len(f.Document.Meta.Tags) > 0 {
+		ui.Text(c, strings.Join(f.Document.Meta.Tags, " · ")).TextColor(c.Theme().TextMuted)
+	}
+}
+
+func (a *app) dropFolder(row ui.Element, folder string, accent ui.Color) {
+	if _, over := ui.DragOver[fileDrag](row); over {
+		row.Border(1, accent)
+	}
+	if drag, ok := ui.Drop[fileDrag](row); ok && !a.navigationBlocked() {
+		a.workspaceAction(func(s *workspace.Store) (string, error) {
+			if drag.Folder {
+				return "", s.MoveFolder(drag.Path, filepath.ToSlash(filepath.Join(folder, filepath.Base(drag.Path))))
+			}
+			file, err := s.Read(drag.Path)
+			if err != nil {
+				return "", err
+			}
+			_, err = s.Move(file, folder)
+			return "", err
+		}, nil)
+	}
+}

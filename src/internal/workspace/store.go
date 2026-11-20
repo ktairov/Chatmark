@@ -21,6 +21,10 @@ type Store struct {
 type Entry struct {
 	Path, Title, ID, Updated string
 	Encrypted                bool
+	Archived, Pinned         bool
+	Folder                   string
+	Tags                     []string
+	Text                     string
 }
 type File struct {
 	Path     string
@@ -65,11 +69,44 @@ func (s *Store) safe(path string) (string, error) {
 	return full, nil
 }
 
-// List never enters hidden directories, archives or symlinked directories.
-// Malformed documents are reported alongside valid entries.
-func (s *Store) List() ([]Entry, error) {
+// List returns active conversations; ListAll also includes the flat archive.
+func (s *Store) List() ([]Entry, error)    { return s.list(false) }
+func (s *Store) ListAll() ([]Entry, error) { return s.list(true) }
+func (s *Store) list(archive bool) ([]Entry, error) {
 	var entries []Entry
 	var problems []error
+	add := func(path string) {
+		rel, err := filepath.Rel(s.Root, path)
+		if err != nil {
+			problems = append(problems, err)
+			return
+		}
+		f, err := s.Read(rel)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", rel, err))
+			return
+		}
+		m := f.Document.Meta
+		if !archive && m.Archived {
+			return
+		}
+		folder := m.Folder
+		if !m.Archived {
+			folder = filepath.ToSlash(filepath.Dir(rel))
+			if folder == "." {
+				folder = ""
+			}
+		}
+		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Encrypted: m.Encrypted, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned}
+		if !m.Encrypted {
+			for _, message := range f.Document.Messages {
+				if message.State == "" || message.State == "active" {
+					e.Text += message.Content + "\n"
+				}
+			}
+		}
+		entries = append(entries, e)
+	}
 	err := filepath.WalkDir(s.Root, func(path string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			problems = append(problems, walkErr)
@@ -84,25 +121,35 @@ func (s *Store) List() ([]Entry, error) {
 		if item.Type()&os.ModeSymlink != 0 || item.IsDir() || !strings.EqualFold(filepath.Ext(path), ".md") {
 			return nil
 		}
-		rel, err := filepath.Rel(s.Root, path)
-		if err != nil {
-			return err
-		}
-		f, err := s.Read(rel)
-		if err != nil {
-			problems = append(problems, fmt.Errorf("%s: %w", rel, err))
-			return nil
-		}
-		m := f.Document.Meta
-		if !m.Archived {
-			entries = append(entries, Entry{rel, m.Title, m.ID, m.UpdatedAt, m.Encrypted})
-		}
+		add(path)
 		return nil
 	})
 	if err != nil {
 		problems = append(problems, err)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Updated > entries[j].Updated })
+	if archive {
+		dir, err := s.safe(filepath.FromSlash(".chatmark/archive"))
+		if err != nil {
+			problems = append(problems, err)
+		} else if items, err := os.ReadDir(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			problems = append(problems, err)
+		} else {
+			for _, item := range items {
+				if !item.IsDir() && item.Type()&os.ModeSymlink == 0 && strings.EqualFold(filepath.Ext(item.Name()), ".md") {
+					add(filepath.Join(dir, item.Name()))
+				}
+			}
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Pinned != entries[j].Pinned {
+			return entries[i].Pinned
+		}
+		if entries[i].Updated == entries[j].Updated {
+			return entries[i].Path < entries[j].Path
+		}
+		return entries[i].Updated > entries[j].Updated
+	})
 	return entries, errors.Join(problems...)
 }
 
@@ -167,16 +214,16 @@ func (s *Store) Append(file File, messages ...conversation.Message) (File, error
 // Mutate performs a typed document change under the same revision guard used
 // for appends. A failed mutation never touches the existing file.
 func (s *Store) Mutate(file File, change func(conversation.Document) (conversation.Document, error)) (File, error) {
+	return s.mutate(file, false, change)
+}
+func (s *Store) mutate(file File, metadata bool, change func(conversation.Document) (conversation.Document, error)) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, err := s.Read(file.Path)
+	current, err := s.check(file)
 	if err != nil {
 		return file, err
 	}
-	if current.revision != file.revision {
-		return file, errors.New("Chat changed on disk. Reload before saving; the pending reply is kept in memory")
-	}
-	if current.Document.ReadOnly != "" {
+	if !metadata && current.Document.ReadOnly != "" {
 		return file, errors.New(current.Document.ReadOnly)
 	}
 	d, err := change(current.Document)
@@ -185,6 +232,22 @@ func (s *Store) Mutate(file File, change func(conversation.Document) (conversati
 	}
 	if d.Meta.ID != current.Document.Meta.ID {
 		return file, errors.New("Conversation identity cannot change")
+	}
+	return s.replace(current, d)
+}
+func (s *Store) check(file File) (File, error) {
+	current, err := s.Read(file.Path)
+	if err != nil {
+		return file, err
+	}
+	if current.revision != file.revision {
+		return file, errors.New("Chat changed on disk. Reload before saving; the pending reply is kept in memory")
+	}
+	return current, nil
+}
+func (s *Store) replace(file File, d conversation.Document) (File, error) {
+	if d.Raw == file.Document.Raw {
+		return file, nil
 	}
 	full, err := s.safe(file.Path)
 	if err != nil {

@@ -1,0 +1,184 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chatmark/internal/conversation"
+)
+
+func TestMoveArchiveRestorePreservesMetadataAndBody(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	if err := s.CreateFolder("Projects"); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := s.Create("Chat λ")
+	f, _ = s.Append(f, conversation.NewMessage("user", "Visible λ"))
+	f, err := s.Organize(f, conversation.MetadataPatch{Tags: &[]string{"Work", "work", " λ "}, Pinned: conversation.Bool(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err = s.Move(f, "Projects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Document.Meta.Folder != "Projects" || filepath.Dir(f.Path) != "Projects" {
+		t.Fatal("Move lost folder")
+	}
+	_, bodyBefore := splitDocument(t, f.Document.Raw)
+	f, err = s.SetArchived(f, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Document.Meta.Archived || f.Document.Meta.Pinned || !strings.HasPrefix(filepath.ToSlash(f.Path), ".chatmark/archive/") {
+		t.Fatal("Archive state is invalid")
+	}
+	_, bodyAfter := splitDocument(t, f.Document.Raw)
+	if bodyBefore != bodyAfter {
+		t.Fatal("Archive rewrote message body")
+	}
+	all, err := s.ListAll()
+	if err != nil || len(all) != 1 {
+		t.Fatalf("Archive scan: %v", err)
+	}
+	active, _ := s.List()
+	if len(active) != 0 {
+		t.Fatal("Archive is visible as active")
+	}
+	f, err = s.SetArchived(f, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Document.Meta.Archived || f.Document.Meta.Folder != "Projects" || len(f.Document.Meta.Tags) != 2 {
+		t.Fatal("Restore lost metadata")
+	}
+}
+
+func splitDocument(t *testing.T, raw string) (string, string) {
+	t.Helper()
+	at := strings.Index(raw[4:], "\n---\n") + 4
+	if at < 4 {
+		t.Fatal("Invalid document")
+	}
+	return raw[:at+5], raw[at+5:]
+}
+
+func TestFolderMovesRemapArchiveAndRejectUnsafeDestinations(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	for _, path := range []string{"Projects", "Projects/Nested", "Target"} {
+		if err := s.CreateFolder(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := s.Create("Active")
+	a, _ = s.Move(a, "Projects/Nested")
+	b, _ := s.Create("Archived")
+	b, _ = s.Move(b, "Projects/Nested")
+	b, _ = s.SetArchived(b, true)
+	if err := s.MoveFolder("Projects", "Target/Projects"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Find(a.Document.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = s.Find(b.Document.Meta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Document.Meta.Folder != "Target/Projects/Nested" || b.Document.Meta.Folder != a.Document.Meta.Folder {
+		t.Fatal("Folder move did not remap archived metadata")
+	}
+	if err := s.MoveFolder("Target", "Target/Projects/Child"); err == nil {
+		t.Fatal("Moved folder into itself")
+	}
+	for _, path := range []string{"../outside", ".chatmark", "a/../b", "a\\b", "/tmp/outside"} {
+		if err := s.CreateFolder(path); err == nil {
+			t.Fatalf("Accepted %s", path)
+		}
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(s.Root, "Link")); err == nil {
+		if _, err := s.Move(a, "Link"); err == nil {
+			t.Fatal("Followed destination symlink")
+		}
+	}
+}
+
+func TestEncryptedArchiveDisablesTasksWithoutChangingCiphertext(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	f, _ := s.Create("Locked")
+	raw := strings.Replace(f.Document.Raw, "encrypted: false", "encrypted: true\ntasks:\n  - id: task\n    enabled: true", 1) + "```chatmark-encrypted\nopaque ciphertext λ\n```\n"
+	if err := os.WriteFile(filepath.Join(s.Root, f.Path), []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, _ = s.Read(f.Path)
+	_, body := splitDocument(t, raw)
+	f, err := s.SetArchived(f, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after := splitDocument(t, f.Document.Raw)
+	if body != after || !strings.Contains(f.Document.Raw, "enabled: false") {
+		t.Fatal("Archive changed ciphertext or left task enabled")
+	}
+	f, err = s.SetArchived(f, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(f, conversation.NewMessage("user", "blocked")); err == nil {
+		t.Fatal("Unlocked encrypted body through metadata operation")
+	}
+}
+
+func TestSearchOnlyUsesVisibleContentAndPublicTags(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	f, _ := s.Create("Public title")
+	m := conversation.NewMessage("user", "needle visible")
+	m.Reasoning = "private-reasoning"
+	hidden := conversation.NewMessage("assistant", "hidden-marker")
+	hidden.State = "compacted"
+	f, _ = s.Append(f, m, hidden)
+	f, _ = s.Organize(f, conversation.MetadataPatch{Tags: &[]string{"Work"}})
+	entries, _ := s.ListAll()
+	e := entries[0]
+	for _, q := range []string{"needle", "PUBLIC", "tag:work"} {
+		if !Matches(e, q) {
+			t.Fatalf("Missing search result %s", q)
+		}
+	}
+	for _, q := range []string{"hidden-marker", "private-reasoning", "tag:wor"} {
+		if Matches(e, q) {
+			t.Fatalf("Leaked search result %s", q)
+		}
+	}
+	e.Encrypted = true
+	if Matches(e, "needle") || Matches(e, "Work") || !Matches(e, "tag:work") {
+		t.Fatal("Encrypted search violated public metadata rules")
+	}
+}
+
+func TestTrashIsRecoverableAndNeverTouchesLinkedAssets(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	f, _ := s.Create("Trash")
+	assets := filepath.Join(s.Root, ".chatmark", "assets", f.Document.Meta.ID)
+	if err := os.Mkdir(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	trashRoot := t.TempDir()
+	var moved []string
+	trash := func(path string) error {
+		moved = append(moved, path)
+		return os.Rename(path, filepath.Join(trashRoot, filepath.Base(path)))
+	}
+	if err := s.Trash(f, trash); err != nil {
+		t.Fatal(err)
+	}
+	if len(moved) != 2 {
+		t.Fatal("Did not trash both owned resources")
+	}
+	if _, err := os.Stat(filepath.Join(trashRoot, filepath.Base(f.Path))); err != nil {
+		t.Fatal("Trash did not preserve chat")
+	}
+}

@@ -53,7 +53,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 	file, store, key := *a.file, a.store, a.key()
 	go func() {
 		saved, err := store.Mutate(file, change)
-		entries, listErr := store.List()
+		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.busy = false
 			if err == nil {
@@ -72,7 +72,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 }
 
 func (a *app) startRename() {
-	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly != "" {
+	if a.navigationBlocked() || a.file == nil || a.file.Document.Meta.Archived {
 		return
 	}
 	a.titleDraft, a.renaming = a.file.Document.Meta.Title, true
@@ -82,6 +82,14 @@ func (a *app) saveTitle() {
 		return
 	}
 	title := a.titleDraft
+	if a.file != nil && a.file.Document.ReadOnly != "" {
+		file := *a.file
+		a.workspaceAction(func(s *workspace.Store) (string, error) {
+			_, err := s.Organize(file, conversation.MetadataPatch{Title: &title})
+			return "", err
+		}, func() { a.renaming = false })
+		return
+	}
 	a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.Update(&title, nil) }, func() { a.renaming = false })
 }
 func (a *app) startEdit(m conversation.Message) {
@@ -273,7 +281,7 @@ func (a *app) generate(mode, id string) {
 			reply.Error, reply.Interrupted = err.Error(), true
 		}
 		final, saveErr := writeReply(store, saved, reply)
-		entries, listErr := store.List()
+		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.busy, a.cancel, a.live, a.entries = false, nil, nil, entries
 			if saveErr != nil {

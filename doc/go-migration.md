@@ -168,3 +168,18 @@ writer and is parsed by Rust's `native_go_settings_preserve_the_rust_schema` tes
 Go tests additionally check unknown-field/credential preservation and settings
 conflict handling. Original keybinding/font/layout fields remain intact even
 where their native controls have not yet been implemented.
+
+## Organization slice
+
+The native sidebar now has a folder tree, chat/folder drag-and-drop, folder
+creation/rename/move/trash actions, pinning, tags with exact `tag:name` search,
+global tag removal, active/archive views, and full-text search over visible
+message content. Root-relative Markdown links and stable `chatmark://conversation/`
+links open chats/messages; the latter survive file moves.
+
+Archive remains flat under `.chatmark/archive`; restoring uses the saved folder.
+Archiving disables task definitions and clears pins. Public metadata operations
+preserve encrypted bodies exactly and do not unlock a chat. Trash uses the system
+Trash for the selected file/folder and owned copied-assets directories; external
+linked files are not touched. Filesystem moves reject escaping paths, symlinks,
+collisions and cycles. Folder moves also remap archived folder references.

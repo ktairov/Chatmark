@@ -1,0 +1,466 @@
+package workspace
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"chatmark/internal/conversation"
+)
+
+func ValidateFolder(path string) error {
+	if path == "" {
+		return nil
+	}
+	if filepath.IsAbs(path) || !filepath.IsLocal(path) || strings.ContainsAny(path, `\:<>"|?*`) {
+		return errors.New("Invalid workspace folder path")
+	}
+	for _, part := range strings.Split(path, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.TrimSpace(part) != part {
+			return errors.New("Invalid workspace folder path")
+		}
+		for _, r := range part {
+			if r < 32 || r == 127 {
+				return errors.New("Invalid workspace folder path")
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) Folders() ([]string, error) {
+	var folders []string
+	err := filepath.WalkDir(s.Root, func(path string, item fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == s.Root || !item.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(item.Name(), ".") {
+			return filepath.SkipDir
+		}
+		rel, err := filepath.Rel(s.Root, path)
+		if err != nil {
+			return err
+		}
+		folders = append(folders, filepath.ToSlash(rel))
+		return nil
+	})
+	slices.Sort(folders)
+	return folders, err
+}
+
+func (s *Store) CreateFolder(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if path == "" {
+		return errors.New("The workspace root already exists")
+	}
+	if err := ValidateFolder(path); err != nil {
+		return err
+	}
+	full, err := s.safe(filepath.FromSlash(path))
+	if err != nil {
+		return err
+	}
+	return os.Mkdir(full, 0700)
+}
+
+func (s *Store) Organize(file File, p conversation.MetadataPatch) (File, error) {
+	if p.Archived != nil {
+		return s.SetArchived(file, *p.Archived)
+	}
+	if p.Folder != nil {
+		return s.Move(file, *p.Folder)
+	}
+	return s.mutate(file, true, func(d conversation.Document) (conversation.Document, error) { return d.Metadata(p) })
+}
+
+func (s *Store) Move(file File, folder string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ValidateFolder(folder); err != nil {
+		return file, err
+	}
+	current, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	if current.Document.Meta.Archived {
+		return file, errors.New("Restore the conversation before moving it")
+	}
+	destination := filepath.Join(filepath.FromSlash(folder), filepath.Base(file.Path))
+	d, err := current.Document.Metadata(conversation.MetadataPatch{Folder: &folder})
+	if err != nil {
+		return file, err
+	}
+	return s.relocate(current, d, destination, false)
+}
+
+func (s *Store) SetArchived(file File, archived bool) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.check(file)
+	if err != nil {
+		return file, err
+	}
+	if current.Document.Meta.Archived == archived {
+		return current, nil
+	}
+	folder := current.Document.Meta.Folder
+	if !current.Document.Meta.Archived {
+		folder = filepath.ToSlash(filepath.Dir(file.Path))
+		if folder == "." {
+			folder = ""
+		}
+	}
+	if err := ValidateFolder(folder); err != nil {
+		return file, err
+	}
+	d, err := current.Document.Metadata(conversation.MetadataPatch{Archived: &archived, Folder: &folder})
+	if err != nil {
+		return file, err
+	}
+	parent := filepath.FromSlash(folder)
+	if archived {
+		parent = filepath.FromSlash(".chatmark/archive")
+	}
+	destination := filepath.Join(parent, filepath.Base(file.Path))
+	return s.relocate(current, d, destination, true)
+}
+
+// relocate preserves the source on failed writes. Like the original storage
+// layer, it assumes a single external writer during a checked filesystem move.
+func (s *Store) relocate(file File, d conversation.Document, destination string, unique bool) (File, error) {
+	source, err := s.safe(file.Path)
+	if err != nil {
+		return file, err
+	}
+	target, err := s.safe(destination)
+	if err != nil {
+		return file, err
+	}
+	if source == target {
+		return s.replace(file, d)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		if !unique {
+			return file, errors.New("A file with this name already exists in the destination")
+		}
+		destination = strings.TrimSuffix(destination, filepath.Ext(destination)) + "-" + conversation.ID() + ".md"
+		target, err = s.safe(destination)
+		if err != nil {
+			return file, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return file, err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		return file, err
+	}
+	if err := os.Rename(source, target); err != nil {
+		return file, err
+	}
+	moved := file
+	moved.Path = destination
+	saved, err := s.replace(moved, d)
+	if err != nil {
+		rollback := os.Rename(target, source)
+		return file, errors.Join(err, rollback)
+	}
+	return saved, nil
+}
+
+func remap(folder, from, to string) (string, bool) {
+	if folder == from {
+		return to, true
+	}
+	if strings.HasPrefix(folder, from+"/") {
+		return strings.TrimPrefix(to+"/"+strings.TrimPrefix(folder, from+"/"), "/"), true
+	}
+	return folder, false
+}
+
+func (s *Store) MoveFolder(from, to string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if from == "" || to == "" {
+		return errors.New("The workspace root cannot be moved")
+	}
+	if err := ValidateFolder(from); err != nil {
+		return err
+	}
+	if err := ValidateFolder(to); err != nil {
+		return err
+	}
+	if from == to {
+		return nil
+	}
+	if strings.HasPrefix(to, from+"/") {
+		return errors.New("A folder cannot be moved into itself or its child")
+	}
+	source, err := s.safe(filepath.FromSlash(from))
+	if err != nil {
+		return err
+	}
+	target, err := s.safe(filepath.FromSlash(to))
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("Folder not found")
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return errors.New("A folder with this name already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	info, err = os.Stat(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("Destination folder does not exist")
+	}
+	entries, err := s.ListAll()
+	if err != nil {
+		return err
+	}
+	type update struct {
+		before File
+		next   conversation.Document
+		path   string
+	}
+	var updates []update
+	for _, entry := range entries {
+		folder, affected := remap(entry.Folder, from, to)
+		if !affected {
+			continue
+		}
+		file, err := s.Read(entry.Path)
+		if err != nil {
+			return err
+		}
+		next, err := file.Document.Metadata(conversation.MetadataPatch{Folder: &folder})
+		if err != nil {
+			return err
+		}
+		path := entry.Path
+		if !entry.Archived {
+			path = filepath.Join(filepath.FromSlash(folder), filepath.Base(path))
+		}
+		updates = append(updates, update{file, next, path})
+	}
+	if err := os.Rename(source, target); err != nil {
+		return err
+	}
+	for i, u := range updates {
+		moved := u.before
+		moved.Path = u.path
+		if _, err := s.replace(moved, u.next); err != nil {
+			var rollback []error
+			for _, previous := range updates[:i] {
+				f := previous.before
+				f.Path = previous.path
+				f.Document = previous.next
+				_, e := s.replace(f, previous.before.Document)
+				rollback = append(rollback, e)
+			}
+			rollback = append(rollback, os.Rename(target, source))
+			return errors.Join(append([]error{err}, rollback...)...)
+		}
+	}
+	return nil
+}
+
+func safeID(id string) bool {
+	return id != "" && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, "/\\\x00") && id != ".."
+}
+
+// Trash uses the platform's recoverable trash service, injected for tests.
+// Linked assets are never touched; only .chatmark/assets/<conversation-id> moves.
+func (s *Store) Trash(file File, trash func(string) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if trash == nil {
+		return errors.New("System trash is unavailable")
+	}
+	current, err := s.check(file)
+	if err != nil {
+		return err
+	}
+	if !safeID(current.Document.Meta.ID) {
+		return errors.New("Unsafe conversation asset ID")
+	}
+	full, err := s.safe(file.Path)
+	if err != nil {
+		return err
+	}
+	assets, err := s.safe(filepath.Join(".chatmark", "assets", current.Document.Meta.ID))
+	if err != nil {
+		return err
+	}
+	if err := trash(full); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(assets); err == nil {
+		return trash(assets)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) TrashFolder(folder string, trash func(string) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if folder == "" {
+		return errors.New("The workspace root cannot be deleted")
+	}
+	if trash == nil {
+		return errors.New("System trash is unavailable")
+	}
+	if err := ValidateFolder(folder); err != nil {
+		return err
+	}
+	full, err := s.safe(filepath.FromSlash(folder))
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("Folder not found")
+	}
+	entries, err := s.ListAll()
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if _, ok := remap(e.Folder, folder, ""); ok && !safeID(e.ID) {
+			return errors.New("Unsafe conversation asset ID")
+		}
+	}
+	if err := trash(full); err != nil {
+		return err
+	}
+	var problems []error
+	for _, e := range entries {
+		if _, ok := remap(e.Folder, folder, ""); !ok {
+			continue
+		}
+		if e.Archived {
+			file, err := s.Read(e.Path)
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			next, err := file.Document.Metadata(conversation.MetadataPatch{Folder: conversation.String("")})
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			_, err = s.replace(file, next)
+			problems = append(problems, err)
+		} else {
+			assets, err := s.safe(filepath.Join(".chatmark", "assets", e.ID))
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			if _, err := os.Lstat(assets); err == nil {
+				problems = append(problems, trash(assets))
+			} else if !errors.Is(err, os.ErrNotExist) {
+				problems = append(problems, err)
+			}
+		}
+	}
+	return errors.Join(problems...)
+}
+
+func (s *Store) Find(id string) (File, error) {
+	entries, err := s.ListAll()
+	if err != nil {
+		return File{}, err
+	}
+	var path string
+	for _, e := range entries {
+		if e.ID == id {
+			if path != "" {
+				return File{}, fmt.Errorf("Duplicate conversation ID %s", id)
+			}
+			path = e.Path
+		}
+	}
+	if path == "" {
+		return File{}, errors.New("Conversation not found")
+	}
+	return s.Read(path)
+}
+
+// Matches only indexes visible message content and public metadata. Reasoning,
+// system prompts, hidden originals, task logs and encrypted bodies are excluded.
+func Matches(e Entry, query string) bool {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if tag, ok := strings.CutPrefix(needle, "tag:"); ok {
+		tag = strings.TrimSpace(tag)
+		return tag != "" && slices.ContainsFunc(e.Tags, func(t string) bool { return strings.EqualFold(t, tag) })
+	}
+	if needle == "" || strings.Contains(strings.ToLower(e.Title), needle) {
+		return true
+	}
+	if e.Encrypted {
+		return false
+	}
+	return strings.Contains(strings.ToLower(e.Text), needle) || slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.Contains(strings.ToLower(tag), needle) })
+}
+
+func (s *Store) RemoveTag(tag string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.ListAll()
+	if err != nil {
+		return err
+	}
+	type savedFile struct {
+		before File
+		after  File
+	}
+	var saved []savedFile
+	for _, e := range entries {
+		if !slices.ContainsFunc(e.Tags, func(t string) bool { return strings.EqualFold(t, tag) }) {
+			continue
+		}
+		file, err := s.Read(e.Path)
+		if err != nil {
+			return err
+		}
+		tags := slices.DeleteFunc(slices.Clone(file.Document.Meta.Tags), func(t string) bool { return strings.EqualFold(t, tag) })
+		d, err := file.Document.Metadata(conversation.MetadataPatch{Tags: &tags})
+		if err != nil {
+			return err
+		}
+		next, err := s.replace(file, d)
+		if err != nil {
+			var rollback []error
+			for _, f := range saved {
+				_, e := s.replace(f.after, f.before.Document)
+				rollback = append(rollback, e)
+			}
+			return errors.Join(append([]error{err}, rollback...)...)
+		}
+		saved = append(saved, savedFile{file, next})
+	}
+	return nil
+}

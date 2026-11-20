@@ -39,6 +39,13 @@ func loadApp(root string) (*app, error) {
 		s, entries, file, loadErr := loadWorkspace(root, a.state.Workspaces)
 		if s != nil {
 			a.store, a.entries, a.file = s, entries, file
+			a.folders, _ = s.Folders()
+			if file != nil {
+				a.showArchive = file.Document.Meta.Archived
+				if !a.showArchive {
+					a.activeFolder = folderFor(file.Path)
+				}
+			}
 			a.restoreSelection()
 		}
 		err = loadErr
@@ -94,7 +101,7 @@ func loadWorkspace(root string, navigation map[string]settings.Navigation) (*wor
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	entries, listErr := s.List()
+	entries, listErr := s.ListAll()
 	nav := navigation[s.Root]
 	for _, entry := range entries {
 		if nav.ChatID != "" && entry.ID == nav.ChatID || nav.ChatID == "" && nav.ChatPath != "" && entry.Path == nav.ChatPath {
