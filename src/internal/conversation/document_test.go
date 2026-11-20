@@ -1,0 +1,99 @@
+package conversation
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestAppendPreservesUnknownMetadataAndQuotedFrames(t *testing.T) {
+	d, err := New("Русский λ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Raw = strings.Replace(d.Raw, "chatmark_version: 1", "future_field: {nested: [one, two]}\nchatmark_version: 1", 1)
+	content := "Привет λ\n```md\n<!-- chatmark:message {\"id\":\"quoted\"} -->\nquoted\n<!-- /chatmark:message -->\n```"
+	d, err = d.Append(NewMessage("user", content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := d.Raw
+	d, err = d.Append(NewMessage("assistant", "Ответ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Messages) != 2 || d.Messages[0].Content != content || d.Messages[1].Content != "Ответ" {
+		t.Fatalf("Wrong message boundaries: %+v", d.Messages)
+	}
+	_, oldBody, _ := split(original)
+	_, newBody, _ := split(d.Raw)
+	if !strings.HasPrefix(newBody, oldBody) || !strings.Contains(d.Raw, "future_field:") {
+		t.Fatal("Append discarded existing data")
+	}
+}
+
+func TestLegacyAndStaleHintBoundaries(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		d, _ := New("Test")
+		first := NewMessage("assistant", "An interrupted answer:\n```md\npartial")
+		second := NewMessage("user", "Follow-up λ")
+		d, err := d.Append(first, second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := d.Raw
+		if legacy {
+			for _, m := range d.Messages {
+				raw = strings.ReplaceAll(raw, "\"content_bytes\":"+strconv.Itoa(*m.ContentBytes)+",", "")
+			}
+		} else {
+			raw = strings.Replace(raw, "Follow-up λ", "Externally edited follow-up λ", 1)
+		}
+		parsed, err := Parse(raw)
+		if err != nil || len(parsed.Messages) != 2 || parsed.Messages[0].Content != first.Content {
+			t.Fatalf("legacy=%t: %+v, %v", legacy, parsed.Messages, err)
+		}
+	}
+}
+
+func TestReadOnlyAndInvalidDocuments(t *testing.T) {
+	d, _ := New("Test")
+	for _, change := range []struct{ old, new string }{
+		{"encrypted: false", "encrypted: true"},
+		{"archived: false", "archived: true"},
+		{"chatmark_version: 1", "tasks: [{id: scheduled}]\nchatmark_version: 1"},
+	} {
+		parsed, err := Parse(strings.Replace(d.Raw, change.old, change.new, 1))
+		if err != nil || parsed.ReadOnly == "" {
+			t.Fatalf("Expected read-only: %v", err)
+		}
+		if _, err := parsed.Append(NewMessage("user", "blocked")); err == nil {
+			t.Fatal("Read-only append succeeded")
+		}
+	}
+	if _, err := Parse(strings.Replace(d.Raw, "chatmark_version: 1", "chatmark_version: 2", 1)); err == nil {
+		t.Fatal("Accepted unknown version")
+	}
+	if _, err := Parse(d.Raw + start + "{} -->\nunclosed"); err == nil {
+		t.Fatal("Accepted malformed frame")
+	}
+}
+
+func TestRustFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/rust-v1.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Parse(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Meta.Title != "Native migration λ" || len(d.Messages) != 2 || d.Messages[1].Reasoning != "Thinking λ" {
+		t.Fatalf("Rust fixture changed: %+v", d)
+	}
+	d, err = d.Append(NewMessage("user", "Go follow-up λ"))
+	if err != nil || len(d.Messages) != 3 {
+		t.Fatalf("Append to Rust fixture: %v", err)
+	}
+}

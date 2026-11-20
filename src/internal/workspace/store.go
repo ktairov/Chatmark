@@ -1,0 +1,207 @@
+package workspace
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	"chatmark/internal/conversation"
+)
+
+type Store struct {
+	Root string
+	mu   sync.Mutex
+}
+type Entry struct {
+	Path, Title, ID, Updated string
+	Encrypted                bool
+}
+type File struct {
+	Path     string
+	Document conversation.Document
+	revision [32]byte
+}
+
+func Open(root string) (*Store, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("Workspace must be a directory")
+	}
+	return &Store{Root: root}, nil
+}
+
+func (s *Store) safe(path string) (string, error) {
+	if filepath.IsAbs(path) || !filepath.IsLocal(path) {
+		return "", errors.New("Path escapes workspace")
+	}
+	full := s.Root
+	for _, part := range strings.Split(filepath.Clean(path), string(filepath.Separator)) {
+		full = filepath.Join(full, part)
+		info, err := os.Lstat(full)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("Symlinks are not supported")
+		}
+	}
+	return full, nil
+}
+
+// List never enters hidden directories, archives or symlinked directories.
+// Malformed documents are reported alongside valid entries.
+func (s *Store) List() ([]Entry, error) {
+	var entries []Entry
+	var problems []error
+	err := filepath.WalkDir(s.Root, func(path string, item fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			problems = append(problems, walkErr)
+			return nil
+		}
+		if path == s.Root {
+			return nil
+		}
+		if item.IsDir() && strings.HasPrefix(item.Name(), ".") {
+			return filepath.SkipDir
+		}
+		if item.Type()&os.ModeSymlink != 0 || item.IsDir() || !strings.EqualFold(filepath.Ext(path), ".md") {
+			return nil
+		}
+		rel, err := filepath.Rel(s.Root, path)
+		if err != nil {
+			return err
+		}
+		f, err := s.Read(rel)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s: %w", rel, err))
+			return nil
+		}
+		m := f.Document.Meta
+		if !m.Archived {
+			entries = append(entries, Entry{rel, m.Title, m.ID, m.UpdatedAt, m.Encrypted})
+		}
+		return nil
+	})
+	if err != nil {
+		problems = append(problems, err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Updated > entries[j].Updated })
+	return entries, errors.Join(problems...)
+}
+
+func (s *Store) Read(path string) (File, error) {
+	full, err := s.safe(path)
+	if err != nil {
+		return File{}, err
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return File{}, err
+	}
+	d, err := conversation.Parse(string(data))
+	return File{path, d, sha256.Sum256(data)}, err
+}
+
+func (s *Store) Create(title string) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Match the original workspace layout so newly created workspaces also open
+	// in the Tauri version. Merely opening a workspace remains read-only.
+	for _, path := range []string{".chatmark/archive", ".chatmark/assets"} {
+		full, err := s.safe(filepath.FromSlash(path))
+		if err != nil {
+			return File{}, err
+		}
+		if err := os.MkdirAll(full, 0700); err != nil {
+			return File{}, err
+		}
+	}
+	d, err := conversation.New(title)
+	if err != nil {
+		return File{}, err
+	}
+	path := "chat-or" + strings.ReplaceAll(d.Meta.ID, "-", "") + ".md"
+	full, err := s.safe(path)
+	if err != nil {
+		return File{}, err
+	}
+	f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return File{}, err
+	}
+	_, err = f.WriteString(d.Raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		return File{}, err
+	}
+	return s.Read(path)
+}
+
+// Append checks the on-disk revision before atomically replacing a file.
+// The mutex serializes this process; external edits between check and rename
+// still require the same single-writer discipline as the original application.
+func (s *Store) Append(file File, messages ...conversation.Message) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.Read(file.Path)
+	if err != nil {
+		return file, err
+	}
+	if current.revision != file.revision {
+		return file, errors.New("Chat changed on disk. Reload before saving; the pending reply is kept in memory")
+	}
+	d, err := current.Document.Append(messages...)
+	if err != nil {
+		return file, err
+	}
+	full, err := s.safe(file.Path)
+	if err != nil {
+		return file, err
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return file, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(full), ".chatmark-save-*")
+	if err != nil {
+		return file, err
+	}
+	defer os.Remove(tmp.Name())
+	if err = tmp.Chmod(info.Mode().Perm()); err == nil {
+		_, err = tmp.WriteString(d.Raw)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	err = errors.Join(err, tmp.Close())
+	if err != nil {
+		return file, err
+	}
+	if _, err = s.safe(file.Path); err != nil {
+		return file, err
+	}
+	if err = os.Rename(tmp.Name(), full); err != nil {
+		return file, err
+	}
+	return File{file.Path, d, sha256.Sum256([]byte(d.Raw))}, nil
+}

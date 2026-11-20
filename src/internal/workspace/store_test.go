@@ -1,0 +1,84 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chatmark/internal/conversation"
+)
+
+func TestPersistReopenAndRejectStaleWrite(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	f, err := s.Create("Привет")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(s.Root, f.Path), 0640); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Append(f, conversation.NewMessage("user", "Hello λ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(f, conversation.NewMessage("user", "stale")); err == nil {
+		t.Fatal("Accepted stale revision")
+	}
+	reopened, err := s.Read(next.Path)
+	if err != nil || len(reopened.Document.Messages) != 1 || reopened.Document.Messages[0].Content != "Hello λ" {
+		t.Fatalf("Reopen: %+v %v", reopened, err)
+	}
+	info, _ := os.Stat(filepath.Join(s.Root, f.Path))
+	if info.Mode().Perm() != 0640 {
+		t.Fatal("Permissions changed")
+	}
+	entries, err := s.List()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("List: %v %v", entries, err)
+	}
+	for _, path := range []string{"../outside.md", "/tmp/outside.md"} {
+		if _, err := s.Read(path); err == nil {
+			t.Fatal("Accepted escaping path")
+		}
+	}
+}
+
+func TestSymlinksAndHiddenDirectories(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(s.Root, "link")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := s.Read("link/chat.md"); err == nil {
+		t.Fatal("Followed symlink")
+	}
+	if err := os.MkdirAll(filepath.Join(s.Root, ".chatmark", "archive"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := s.Create("Hidden")
+	if err := os.Rename(filepath.Join(s.Root, f.Path), filepath.Join(s.Root, ".chatmark", "archive", f.Path)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.List()
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("Listed hidden or symlinked chat: %v %v", entries, err)
+	}
+}
+
+func TestExternalChangeDoesNotLoseData(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	f, _ := s.Create("Original")
+	full := filepath.Join(s.Root, f.Path)
+	external := strings.Replace(f.Document.Raw, "Original", "External", 1)
+	if err := os.WriteFile(full, []byte(external), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(f, conversation.NewMessage("assistant", "Pending")); err == nil {
+		t.Fatal("Overwrote external edit")
+	}
+	data, _ := os.ReadFile(full)
+	if string(data) != external {
+		t.Fatal("External data changed")
+	}
+}

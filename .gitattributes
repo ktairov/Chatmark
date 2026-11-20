@@ -1,0 +1,2 @@
+# Preserve the exact trailing newlines emitted by both conversation writers.
+src/internal/conversation/testdata/*.md whitespace=-blank-at-eof

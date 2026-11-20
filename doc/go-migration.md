@@ -1,0 +1,132 @@
+# Go / MyGo migration preview
+
+Branch: `codex/go-mygo-migration`. The Tauri baseline is
+`9a152e295006532e6000e4af77c013d9de952833`.
+
+This is the first working migration slice, not a feature-complete replacement.
+The existing React/Rust application and its build remain available. The native
+application uses Go 1.27.3+ and MyGo v0.7.4, matching the Plainmark migration
+reference. MyGo renders the controls and Markdown directly; no webview or IPC
+bridge is used.
+
+The implementation follows `/Users/user/Projects/Plainmark/MIGRATION_GUIDE.md`
+and its desktop ownership pattern: domain packages do not import UI widgets,
+workers capture their inputs, and UI updates go through `Window.Update`.
+
+## Run and build
+
+From `src/`:
+
+```sh
+go run ./cmd/chatmark /absolute/path/to/a/test-workspace
+# Or start without a workspace and choose a folder in the application:
+make native-dev
+
+make native-test
+make native-build
+```
+
+`native-build` creates an ad hoc signed macOS arm64 preview:
+`src/build/native/darwin-arm64/Chatmark Go Preview.app`.
+It uses the existing app icon, a separate app identifier, and a separate output
+directory. The Tauri release version/build counter is not incremented for this
+experimental preview. Linux and Windows packages have not been built or tested.
+
+For Ollama, enter its base URL (default `http://localhost:11434`) and an installed
+model ID. For OpenAI, select `openai` and use `https://api.openai.com/v1` and a
+chat-completions model. OpenRouter and compatible endpoints can use the same
+protocol with their own base URL/model/key. Model catalogs and capability checks
+are not ported. A model requiring Responses API is not supported by this adapter.
+
+Optional environment variables:
+
+```sh
+CHATMARK_MODEL=model-id go run ./cmd/chatmark /path/to/test-workspace
+# CHATMARK_BASE_URL selects the OpenAI-compatible protocol when set.
+# CHATMARK_API_KEY supplies a key for the current process only.
+```
+
+Provider fields and keys are session-only. The preview does not read or rewrite
+the original `settings.json` or `auth.json`. Start with a disposable copy of a
+workspace when evaluating it.
+
+## Workflow contract
+
+| User action | Native behavior and failure handling | Go owner | Verification |
+| --- | --- | --- | --- |
+| Open workspace | Scan active `.md` files recursively, skip hidden directories/symlinks, report malformed files; no import or conversion | `internal/workspace` | Path, symlink and hidden-directory tests; packaged macOS launch |
+| Find/open chat | Filter title/path, display native Markdown and reasoning; encrypted chats expose metadata only | `internal/desktop`, `internal/conversation` | Native control tests and macOS pointer input |
+| Create chat | Create an exclusive UUID-named v1 Markdown file and original `.chatmark/archive` / `.chatmark/assets` layout | `internal/workspace` | Reopen tests and native macOS creation |
+| Send text | Confirm user message is saved before HTTP; select active context, respect system/summary/exclusion flags | `internal/provider`, `internal/desktop` | Request inspection with local HTTP fixtures; native Send button |
+| Receive response | Stream Ollama NDJSON or OpenAI SSE, show text/reasoning, save on completion or error | `internal/provider` | Both protocol tests, malformed/truncated/error streams, native mock response |
+| Stop | Cancel request, persist partial text and interruption/error metadata | `internal/desktop` | Stop button against a streaming HTTP test server; cancellation test |
+| Save conflict | Reject stale content hashes, retain reply in memory; allow copying, loading disk version for review, then retrying | `internal/workspace`, `internal/desktop` | External edit and retry integration tests |
+| Switch chat/workspace | Keep composer drafts in memory; block navigation while saving/generating or while a reply is pending | `internal/desktop` | UI ownership/race checks; persistent session restoration still pending |
+| Close/quit | Guard unsent drafts and pending writes; cancel active response and keep window open until it is saved | `internal/desktop` | Guard exercised by integration tests; OS shutdown behavior still pending |
+
+Existing message body bytes and unknown message/header metadata are preserved
+when appending. Only the YAML header's `updated_at` is changed; YAML formatting
+may be normalized. No existing message edit/delete/rewrite operation is exposed.
+Messages written by Go include the original UTF-8 `content_bytes` framing hint.
+The reader also handles legacy frames and stale hints after external edits.
+
+Encrypted chats, archived chats, chats with scheduled tasks, context skills,
+attachments or tool messages are read-only. They cannot be sent to a provider or
+overwritten by this preview. No decrypted content or passwords are persisted.
+New conversations use text inference without tools.
+
+The revision check and rename are not an interprocess lock or protection against
+concurrent external path replacement. Use one writer per chat, as in the original
+application. Drafts and an actively streaming response are in-memory; a process
+crash can lose them. Atomic saves preserve existing file permissions.
+
+## Remaining migration
+
+| Area | Remaining work |
+| --- | --- |
+| Conversation operations | Message editing/undo, regenerate/continue, branches, compact/restore, articles, tags/pins/archive/trash, folder operations and drag-and-drop |
+| Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs, retries and parallel generations |
+| Encryption | Chatmark Argon2id/XChaCha20 formats and asset compatibility; Plainmark's encrypted-block format must not be substituted |
+| Tools and automation | All built-in tools, skills/resources, memory, scheduled tasks and headless execution |
+| Attachments and content | Image/file input and rendering, internal chat/message links, full-text/tag search, exports/imports |
+| Presentation | Russian UI, preference/theme controls, collapsible thinking, polished sidebar, full keyboard shortcuts, settings and restart restoration |
+| Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
+| Packaging | Release numbering, installer/distribution workflow, platform-specific acceptance |
+
+Do not remove legacy sources until these workflows have acceptance coverage.
+
+## Verification performed
+
+```sh
+cd src
+go test ./...
+go vet ./...
+go test -race ./...
+go run github.com/egoist/mygo/cmd/mygo@v0.7.4 vet .
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+make native-build
+```
+
+All Go checks and all 354 Rust tests passed. Native widget tests exercise Unicode
+input, actual Send/Stop clicks, Markdown rendering, persisted partial replies,
+failed user-message saves, and conflict recovery. A rendered widget screenshot
+was visually inspected. The packaged macOS app was launched with isolated test
+data and exercised through native pointer/clipboard input and a loopback mock
+provider. Live inference with external providers has not been verified.
+
+`internal/conversation/testdata/native-v1.md` was written by Go. Rust's
+`go_fixture_is_readable_by_rust` test reads it and verifies a full Rust round trip.
+`rust-v1.md` was rendered by the original Rust code and is read/appended in Go
+tests. Refresh the latter explicitly when changing the format:
+
+```sh
+CHATMARK_NATIVE_FIXTURE_OUT="$PWD/internal/conversation/testdata/rust-v1.md" \
+  cargo test --lib --manifest-path src-tauri/Cargo.toml go_fixture_is_readable_by_rust
+```
+
+To capture the native widget test's rendered image:
+
+```sh
+CHATMARK_NATIVE_SCREENSHOT=/tmp/chatmark-native-preview.png \
+  go test ./internal/desktop -run TestNativeComposerStreamAndReopen -count=1
+```

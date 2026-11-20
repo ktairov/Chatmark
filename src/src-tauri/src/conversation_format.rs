@@ -315,3 +315,24 @@ pub(crate) fn parse(markdown: &str) -> Result<Conversation, String> {
     let (_, body) = split_frontmatter(markdown)?;
     parse_body(meta, body)
 }
+
+#[cfg(test)]
+mod native_migration_tests {
+    use super::*;
+
+    #[test]
+    fn go_fixture_is_readable_by_rust() {
+        let fixture = include_str!("../../internal/conversation/testdata/native-v1.md");
+        let conversation = parse(fixture).unwrap();
+        assert_eq!(conversation.meta.title, "Native migration λ");
+        assert_eq!(conversation.messages.len(), 2);
+        assert_eq!(conversation.messages[0].content, "Привет λ");
+        assert_eq!(conversation.messages[1].reasoning, "Thinking λ");
+        let rendered = render(&conversation).unwrap();
+        assert_eq!(parse(&rendered).unwrap(), conversation);
+        // The explicit export is used to refresh the Go reader's Rust fixture.
+        if let Ok(path) = std::env::var("CHATMARK_NATIVE_FIXTURE_OUT") {
+            std::fs::write(path, rendered).unwrap();
+        }
+    }
+}

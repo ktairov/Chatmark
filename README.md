@@ -40,6 +40,12 @@
 
 ## Разработка
 
+В ветке `codex/go-mygo-migration` добавлен экспериментальный нативный клиент
+на **Go + MyGo**. Первый рабочий срез: Markdown-чаты, создание беседы,
+Ollama/OpenAI-compatible streaming и Stop. Полный перенос ещё не завершён;
+инструкции запуска, проверки и оставшиеся функции — в
+[руководстве по миграции](doc/go-migration.md).
+
 Нужны Node.js/npm, Rust/Cargo и системные зависимости Tauri 2. На macOS — Xcode Command Line Tools. Исходники приложения находятся в `src/`.
 
 ```sh
