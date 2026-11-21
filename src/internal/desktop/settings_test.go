@@ -249,3 +249,29 @@ func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
 		t.Fatal("Escape did not dismiss settings")
 	}
 }
+
+func TestComposerProviderDropdownInsideModelMenu(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.preferences = settings.Defaults()
+	a.preferences.Providers = append(a.preferences.Providers, settings.Provider{
+		ID: "review", Name: "Review provider", Kind: "openai", DefaultModel: settings.Ptr("review-model"),
+	})
+	a.selectProvider(a.preferences.Providers[0].ID)
+	tt.Frame()
+	for _, label := range []string{"Model", "Provider", "2 · Review provider"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !a.modelOpen || a.config.ID != "review" || a.config.Model != "review-model" {
+		t.Fatal("The nested selector should update the connection and keep the model menu open")
+	}
+	if err := tt.Click("Model ID"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("custom-model")
+	if a.config.Model != "custom-model" {
+		t.Fatal("The model ID field did not accept input")
+	}
+}

@@ -590,8 +590,9 @@ func (a *app) connection(c *ui.Context) {
 			options = append(options, m.ID)
 		}
 	}
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+	disabled := a.navigationBlocked()
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			labels := []string{}
 			selected := ""
 			for i, p := range a.preferences.Providers {
@@ -603,32 +604,28 @@ func (a *app) connection(c *ui.Context) {
 			}
 			if len(labels) > 0 {
 				c.Key("provider-picker")
-				if formSelect(c, a.t("Provider"), &selected, labels, a.navigationBlocked()).Width(154).Changed() {
-					for i, label := range labels {
-						if label == selected {
-							a.selectProvider(a.preferences.Providers[i].ID)
-							a.persistSession()
-							break
-						}
+				if formSelect(c, a.t("Provider"), &selected, labels, disabled).Grow(1).Changed() {
+					if i := slices.Index(labels, selected); i >= 0 {
+						a.selectProvider(a.preferences.Providers[i].ID)
+						a.persistSession()
 					}
 				}
 			} else {
 				ui.Text(c, a.t("Session connection"))
 			}
-			c.Key("model")
-			textControl(c, a.t("Model ID"), &a.config.Model).Placeholder(a.t("Model ID")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked())
 			if len(options) > 0 {
 				selectedModel := a.config.Model
 				c.Key("model-picker")
-				if formSelect(c, a.t("Model"), &selectedModel, options, a.navigationBlocked()).Width(150).MinWidth(0).Changed() {
+				if formSelect(c, a.t("Model"), &selectedModel, options, disabled).Grow(1).Changed() {
 					a.config.Model = selectedModel
 					a.persistSession()
 				}
 			}
-			if quietButton(c, a.t("Refresh model catalog")).Disabled(a.navigationBlocked() || a.catalogBusy).Clicked() {
-				a.fetchCatalog(false)
-			}
 		})
+		labeledInput(c, a.t("Model ID"), &a.config.Model).Placeholder(a.t("Model ID")).Disabled(disabled)
+		if quietButton(c, a.t("Refresh model catalog")).AlignSelf(ui.Start).Disabled(disabled || a.catalogBusy).Clicked() {
+			a.fetchCatalog(false)
+		}
 	})
 	if !provider.Supported(a.config.Kind) {
 		ui.Text(c, a.t("This provider's inference protocol is not yet ported")).TextColor(c.Theme().Warning)
