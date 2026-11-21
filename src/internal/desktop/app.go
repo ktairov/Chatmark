@@ -596,9 +596,10 @@ func (a *app) view(c *ui.Context) {
 		a.quitDialog(c)
 	}
 	if a.problem != "" {
-		c.AddToast(ui.Toast{ID: "chatmark-error", Title: a.t(a.problem), Type: "error"})
+		c.AddToast(ui.Toast{ID: "chatmark-error", Title: a.t(a.problem), Timeout: -1})
 		a.problem = ""
 	}
+	a.errorToasts(c)
 
 	dialogOpen := a.modalOpen()
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {
@@ -738,7 +739,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		a.articleCards(c, m.ID)
 		a.messageToolActivity(c, m.ID, streaming)
 		if m.Error != "" {
-			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
+			a.messageError(c, m.Error)
 		}
 		a.messageAttachments(c, m)
 		if a.editingID != m.ID {
