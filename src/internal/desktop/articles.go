@@ -5,6 +5,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+var iconArrowUpRight = chromeIcon(`<path d="M7 17 17 7M7 7h10v10"/>`)
+
 func (a *app) articleCards(c *ui.Context, messageID string) {
 	if a.file == nil {
 		return
@@ -15,17 +17,37 @@ func (a *app) articleCards(c *ui.Context, messageID string) {
 		if entry.Archived || reference == nil || reference.ConversationID != sourceID || reference.MessageID != messageID {
 			continue
 		}
+		t := c.Theme()
 		c.Key("article-card:" + entry.ID)
-		ui.Row(c).Wrap().Gap(6).Children(func() {
-			ui.Text(c, entry.Title).Bold()
-			if a.actionButton(c, a.t("Open article"), "primary").Disabled(a.navigationBlocked()).Clicked() {
-				a.followLink("chatmark://conversation/" + entry.ID)
-			}
-			if a.actionButton(c, a.t("Export article Markdown"), "").Disabled(a.navigationBlocked() || entry.Encrypted).Clicked() {
-				a.exportArticle(entry.Path)
-			}
+		ui.Row(c).FillWidth().MinWidth(0).Margin(6, 0).Padding(12, 14).Gap(10).
+			AlignItems(ui.Center).Border(1, t.Border).Radius(9).Background(t.Surface).Children(func() {
+			ui.Icon(c, iconContext).Size(17, 17).Shrink(0).TextColor(a.chromeMuted(c))
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, entry.Title).FontSize(14).FontWeight(600).FixedLineHeight(28).Grow(1).Basis(90).MinWidth(0)
+				ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					if a.articleCardButton(c, "Open", "Open article", iconArrowUpRight).Disabled(a.navigationBlocked()).Clicked() {
+						a.followLink("chatmark://conversation/" + entry.ID)
+					}
+					if a.articleCardButton(c, "Export", "Export article Markdown", iconImport).Disabled(a.navigationBlocked() || entry.Encrypted).Clicked() {
+						a.exportArticle(entry.Path)
+					}
+				})
+			})
 		})
 	}
+}
+
+func (a *app) articleCardButton(c *ui.Context, label, help string, glyph *ui.SVG) ui.Element {
+	t := c.Theme()
+	button := ui.ButtonBase(c).Label(a.t(help)).Tooltip(a.t(help)).Height(28).Padding(0, 9).
+		Gap(5).AlignItems(ui.Center).Radius(6).Border(1, t.Border).Background(a.paletteColor("code", t.Surface))
+	if button.Hovered() {
+		button.Background(t.SurfaceHover)
+	}
+	return button.Children(func() {
+		ui.Icon(c, glyph).Size(14, 14)
+		ui.Text(c, a.t(label)).FontSize(12).SingleLine()
+	})
 }
 
 func (a *app) articleSourceView(c *ui.Context) {

@@ -726,6 +726,9 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			})
 		} else {
 			a.messageMarkdown(c, card, m)
+		}
+		a.articleCards(c, m.ID)
+		if a.editingID != m.ID {
 			actions := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(3).MinHeight(23)
 			if !card.Hovered() && !card.FocusWithin() && !a.selectedMessages[m.ID] {
 				actions.Opacity(0)
@@ -755,7 +758,6 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			})
 		}
 		a.messageAttachments(c, m)
-		a.articleCards(c, m.ID)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}
