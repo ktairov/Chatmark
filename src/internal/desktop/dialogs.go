@@ -1,6 +1,9 @@
 package desktop
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
 
 func (a *app) dialog(c *ui.Context, title string, width, height float32, disabled bool, dismiss func(), contents func()) {
 	open := true
@@ -38,4 +41,31 @@ func dialogBody(c *ui.Context, contents func()) {
 func dialogFooter(c *ui.Context, contents func()) {
 	ui.Row(c).FillWidth().MinHeight(64).Shrink(0).Padding(10, 20).AlignItems(ui.Center).
 		Justify(ui.End).Gap(7).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(contents)
+}
+
+func (a *app) quitDialog(c *ui.Context) {
+	stay := func() { a.quitPrompt = false }
+	a.dialog(c, a.t("Quit Chatmark"), 440, 0, false, stay, func() {
+		dialogBody(c, func() {
+			if a.busy {
+				ui.Text(c, a.t("Waiting for the current operation to finish…"))
+			} else {
+				ui.Text(c, a.t("Discard unsaved changes before quitting?"))
+			}
+		})
+		dialogFooter(c, func() {
+			if a.actionButton(c, a.t("Cancel"), "").Clicked() {
+				stay()
+			}
+			if a.actionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked()).Clicked() {
+				a.draft = ""
+				a.editingID, a.editDraft, a.renaming = "", "", false
+				a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
+				a.password, a.composerSkills, a.attachmentPaths = nil, nil, nil
+				clear(a.drafts)
+				stay()
+				mygo.App.Quit()
+			}
+		})
+	})
 }

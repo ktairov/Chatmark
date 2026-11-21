@@ -64,7 +64,7 @@ type app struct {
 	cancel                                                                   context.CancelFunc
 	live                                                                     *conversation.Message
 	pending                                                                  []conversation.Message
-	closePrompt                                                              bool
+	quitPrompt                                                               bool
 	markdownOptions                                                          markdown.Options
 	mathRenderer                                                             *mathrender.Renderer
 	mathInitialized                                                          bool
@@ -128,23 +128,31 @@ func Run(root string) error {
 		a.win.OnClose(func(e *mygo.CloseEvent) {
 			if a.canClose() {
 				a.persistSession()
-			} else {
-				e.PreventDefault()
-				a.closePrompt = true
-				if a.cancel != nil {
-					a.cancel()
-				}
+				return
+			}
+			e.PreventDefault()
+			if a.cancel != nil {
+				a.cancel()
+			}
+			a.win.Hide()
+		})
+		mygo.App.OnActivate(func(hasVisibleWindows bool) {
+			if !hasVisibleWindows {
+				a.win.Show()
 			}
 		})
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 			if a.canClose() {
 				a.persistSession()
-			} else {
-				e.PreventDefault()
-				a.closePrompt = true
-				if a.cancel != nil {
-					a.cancel()
-				}
+				return
+			}
+			e.PreventDefault()
+			if a.cancel != nil {
+				a.cancel()
+			}
+			a.win.Show()
+			if len(a.pending) == 0 && a.pendingCompact == nil {
+				a.quitPrompt = true
 			}
 		})
 		if a.store != nil {
@@ -440,24 +448,6 @@ func (a *app) view(c *ui.Context) {
 
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 0, 8).Gap(7).Children(func() {
 
-			if a.closePrompt {
-				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
-				ui.Row(c).Gap(8).Children(func() {
-					if a.actionButton(c, a.t("Stay"), "").Clicked() {
-						a.closePrompt = false
-					}
-					if a.actionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked()).Clicked() {
-						a.draft = ""
-						a.editingID, a.editDraft, a.renaming = "", "", false
-						a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
-						a.password = nil
-						a.composerSkills = nil
-						a.attachmentPaths = nil
-						clear(a.drafts)
-						mygo.App.Quit()
-					}
-				})
-			}
 			if a.tasksPage != nil {
 				a.taskPageView(c)
 				return
@@ -571,6 +561,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	if a.tasksPage != nil && a.tasksPage.remove != nil {
 		a.taskRemoveDialog(c)
+	}
+	if a.quitPrompt {
+		a.quitDialog(c)
 	}
 	if a.problem != "" {
 		c.AddToast(ui.Toast{ID: "chatmark-error", Title: a.t(a.problem), Type: "error"})

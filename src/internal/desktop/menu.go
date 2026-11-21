@@ -13,7 +13,7 @@ import (
 )
 
 func (a *app) modalOpen() bool {
-	return a.modelConnectionOpen || a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen ||
+	return a.quitPrompt || a.modelConnectionOpen || a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen ||
 		a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
 }
 

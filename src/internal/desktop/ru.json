@@ -7,6 +7,8 @@
   "Right-click for tool permissions": "Правый клик для настройки разрешений",
   "Remove skill": "Убрать навык",
   "Remove attachment": "Убрать вложение",
+  "Waiting for the current operation to finish…": "Ожидание завершения текущей операции…",
+  "Discard unsaved changes before quitting?": "Отменить несохранённые изменения перед выходом?",
   "⌘ Enter to run the selected action": "⌘ Enter для выбранного действия",
   "Edit shortcut": "Изменить сочетание клавиш",
   "Clear shortcut": "Удалить сочетание клавиш",
