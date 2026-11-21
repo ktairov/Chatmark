@@ -680,6 +680,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 	if m.State != "" && m.State != "active" && !a.showHidden {
 		return
 	}
+	streaming := a.live != nil && a.live.ID == m.ID
 	card := ui.Column(c).Key(m.ID).Grow(1).MinWidth(0).Gap(6).Padding(5, 0, 0)
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
@@ -708,17 +709,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		if slices.Contains(a.file.Document.Context.Excluded, m.ID) {
 			ui.Text(c, a.t("Excluded from context")).TextColor(c.Theme().TextMuted)
 		}
-		if m.Reasoning != "" {
-			if a.thinking == nil {
-				a.thinking = map[string]bool{}
-			}
-			if tabButton(c, a.t("Thinking"), a.thinking[m.ID]).Clicked() {
-				a.thinking[m.ID] = !a.thinking[m.ID]
-			}
-			if a.thinking[m.ID] {
-				ui.Text(c, m.Reasoning).TextColor(c.Theme().TextMuted)
-			}
-		}
+		a.messageThinking(c, m, streaming)
 		if a.editingID == m.ID {
 			c.Key("edit:" + m.ID)
 			textAreaControl(c, a.t("Edit message"), &a.editDraft, 180).Disabled(a.blocked())
@@ -731,14 +722,14 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				}
 			})
 		} else {
-			a.messageMarkdown(c, card, m)
+			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions)
 		}
 		a.articleCards(c, m.ID)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}
 		a.messageAttachments(c, m)
-		if a.editingID != m.ID && (a.live == nil || a.live.ID != m.ID) {
+		if a.editingID != m.ID && !streaming {
 			a.messageActions(c, card, m)
 		}
 	})

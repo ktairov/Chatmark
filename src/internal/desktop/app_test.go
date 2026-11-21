@@ -225,6 +225,30 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	}
 }
 
+func TestThinkingPickerOpensAboveComposer(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.config.ThinkingModes = []string{"low", "high"}
+	tt.Frame()
+	trigger, ok := tt.Find("Thinking mode")
+	if !ok {
+		t.Fatal("Thinking trigger is missing")
+	}
+	if err := tt.Click("Thinking mode"); err != nil {
+		t.Fatal(err)
+	}
+	high, ok := tt.Find("High")
+	if !ok || high.Y+high.H >= trigger.Y {
+		t.Fatalf("Thinking options should open above the trigger: %+v, %+v", high, trigger)
+	}
+	if err := tt.Click("High"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Meta.ThinkingMode != "high" || !tt.HasText("Thinking: High") {
+		t.Fatal("Thinking selection was not saved and displayed")
+	}
+}
+
 func TestRegenerateAndContinue(t *testing.T) {
 	for _, mode := range []string{"regenerate", "continue"} {
 		t.Run(mode, func(t *testing.T) {

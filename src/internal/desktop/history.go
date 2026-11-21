@@ -104,15 +104,15 @@ func (a *app) configureMarkdown(c *ui.Context) {
 
 type previewText struct{ original, rendered string }
 
-func (a *app) messageMarkdown(c *ui.Context, card ui.Element, message conversation.Message) {
+func messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options) {
 	cached := ui.Local(card, previewText{}, func() previewText { return previewText{} })
-	if cached.original != message.Content {
-		cached.original = message.Content
-		cached.rendered = linkifyConversations(chatmarkdown.Prepare(message.Content))
+	if cached.original != source {
+		cached.original = source
+		cached.rendered = linkifyConversations(chatmarkdown.Prepare(source))
 	}
-	if a.live != nil && a.live.ID == message.ID {
-		markdown.Stream(c, cached.rendered, &a.markdownOptions).FillWidth()
+	if streaming {
+		markdown.Stream(c, cached.rendered, options).FillWidth()
 	} else {
-		markdown.View(c, cached.rendered, &a.markdownOptions).FillWidth()
+		markdown.View(c, cached.rendered, options).FillWidth()
 	}
 }
