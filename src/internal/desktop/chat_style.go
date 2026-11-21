@@ -189,6 +189,7 @@ func (a *app) composer(c *ui.Context, key string) {
 		return
 	}
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
+	ids := a.compactIDs()
 	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, 49).Gap(5).Children(func() {
 		panel := ui.Column(c).FillWidth().Gap(2).Padding(7, 8).Radius(13).Border(1, t.Border).
 			Background(t.Surface).Shadow(0, 8, 30, 0, ui.RGBA(3, 8, 20, .11))
@@ -196,15 +197,14 @@ func (a *app) composer(c *ui.Context, key string) {
 			panel.BorderColor(t.Accent)
 		}
 		panel.Children(func() {
-			if ids := a.compactIDs(); len(ids) > 0 {
+			if len(ids) > 0 {
 				a.compactComposer(c, ids, disabled)
 				return
 			}
 			a.skillChips(c, disabled)
 			a.pendingAttachmentChips(c, disabled)
 			c.Key("composer:" + key)
-			ui.TextAreaBase(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Message the model…")).
-				Height(63).Padding(6, 6).FillWidth().Disabled(disabled)
+			a.composerInput(c, disabled)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
 				a.attachmentComposer(c, disabled)
 				a.skillPicker(c, disabled)
@@ -215,13 +215,17 @@ func (a *app) composer(c *ui.Context, key string) {
 				a.sendControls(c, disabled)
 			})
 		})
-		hint := "⌘ Enter to run the selected action"
-		if len(a.compactIDs()) == 1 {
-			hint = "Select the last message to compact a range"
-		} else if a.toolsEnabled() && len(a.compactIDs()) == 0 {
-			hint = "Tools enabled · Results may be sent to the selected model"
+		hint := ""
+		if len(ids) == 1 {
+			hint = a.t("Select the last message to compact a range")
+		} else if len(ids) >= 2 {
+			hint = a.t("⌘ Enter to run the selected action")
+		} else if a.toolsEnabled() {
+			hint = a.t("Tools enabled · Results may be sent to the selected model")
+		} else if binding := a.configuredShortcut(composerSubmit); binding != "" {
+			hint = strings.ReplaceAll(a.t("{value0} to run the selected action"), "{value0}", displayShortcut(binding))
 		}
-		ui.Text(c, a.t(hint)).TextAlign(ui.Center).FillWidth().TextColor(t.TextMuted).FontSize(10).Margin(0, 0, 7)
+		ui.Text(c, hint).TextAlign(ui.Center).FillWidth().TextColor(t.TextMuted).FontSize(10).Margin(0, 0, 7)
 	})
 }
 

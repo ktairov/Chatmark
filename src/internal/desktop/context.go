@@ -53,7 +53,7 @@ func (a *app) createBranch(id, password string) {
 }
 
 func (a *app) compactIDs() []string {
-	if a.file == nil {
+	if a.file == nil || len(a.selectedMessages) == 0 {
 		return nil
 	}
 	var ids []string

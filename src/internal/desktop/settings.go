@@ -243,7 +243,7 @@ func (a *app) settingsView(c *ui.Context) {
 						switch a.settingsSection {
 						case "Keybindings":
 							if a.actionButton(c, a.t("Restore defaults"), "").FontSize(13).Disabled(disabled).Clicked() {
-								a.resetMenuShortcuts(draft)
+								a.resetShortcuts(draft)
 							}
 						case "Skills", "Memory":
 							a.resourceHeaderActions(c, disabled)

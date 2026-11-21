@@ -18,6 +18,15 @@ type shortcutAction struct {
 	ID, Label, Group, Shortcut string
 }
 
+const (
+	composerSubmit  = "chatmark.composer.submit"
+	composerNewline = "chatmark.composer.newline"
+)
+
+func isComposerShortcut(id string) bool {
+	return id == composerSubmit || id == composerNewline
+}
+
 var shortcutRegistry = func() struct {
 	Actions  []shortcutAction
 	Reserved []string
@@ -41,6 +50,15 @@ func actionBinding(action shortcutAction, overrides map[string]string) string {
 	return action.Shortcut
 }
 
+func (a *app) configuredShortcut(id string) string {
+	for _, action := range shortcutRegistry.Actions {
+		if action.ID == id {
+			return actionBinding(action, a.preferences.Keybindings)
+		}
+	}
+	return ""
+}
+
 func displayShortcut(binding string) string {
 	if runtime.GOOS == "darwin" {
 		return strings.NewReplacer("CmdOrCtrl+", "⌘", "Alt+", "⌥", "Shift+", "⇧", "Comma", ",").Replace(binding)
@@ -52,7 +70,8 @@ func validateShortcut(action shortcutAction, binding string, overrides map[strin
 	if binding == "" {
 		return nil
 	}
-	if !shortcutSyntax.MatchString(binding) {
+	composerEnter := isComposerShortcut(action.ID) && (binding == "Enter" || binding == "Shift+Enter")
+	if !composerEnter && !shortcutSyntax.MatchString(binding) {
 		return fmt.Errorf("Use CmdOrCtrl with a supported key")
 	}
 	if slices.Contains(shortcutRegistry.Reserved, binding) {
@@ -74,8 +93,7 @@ func (a *app) shortcutSettings(c *ui.Context, disabled bool) {
 	textControl(c, a.t("Search keybindings"), &a.shortcutSearch).Placeholder(a.t("Search commands…")).FillWidth().Disabled(disabled)
 	group := ""
 	for _, action := range shortcutRegistry.Actions {
-		if strings.HasPrefix(action.ID, "chatmark.composer.") ||
-			!strings.Contains(strings.ToLower(a.t(action.Label)+" "+a.t(action.Group)), strings.ToLower(a.shortcutSearch)) {
+		if !strings.Contains(strings.ToLower(a.t(action.Label)+" "+a.t(action.Group)), strings.ToLower(a.shortcutSearch)) {
 			continue
 		}
 		if group != action.Group {
@@ -101,7 +119,7 @@ func (a *app) shortcutSettings(c *ui.Context, disabled bool) {
 					record.BorderColor(t.Accent).Background(t.Selection)
 					if record.Shortcut(0, ui.KeyEscape) {
 						a.shortcutEditing, a.settingsError = "", ""
-					} else if value := recordShortcut(record); value != "" {
+					} else if value := recordShortcut(record, isComposerShortcut(action.ID)); value != "" {
 						if err := validateShortcut(action, value, draft.Keybindings); err != nil {
 							a.settingsError = err.Error()
 						} else {
@@ -162,7 +180,15 @@ var shortcutKeys = func() []struct {
 	return keys
 }()
 
-func recordShortcut(element ui.Element) string {
+func recordShortcut(element ui.Element, composer bool) string {
+	if composer {
+		if element.Shortcut(0, ui.KeyEnter) {
+			return "Enter"
+		}
+		if element.Shortcut(ui.Shift, ui.KeyEnter) {
+			return "Shift+Enter"
+		}
+	}
 	for _, mods := range []struct {
 		mod    ui.Modifiers
 		suffix string
@@ -176,11 +202,9 @@ func recordShortcut(element ui.Element) string {
 	return ""
 }
 
-func (a *app) resetMenuShortcuts(draft *settings.Settings) {
+func (a *app) resetShortcuts(draft *settings.Settings) {
 	for _, action := range shortcutRegistry.Actions {
-		if !strings.HasPrefix(action.ID, "chatmark.composer.") {
-			delete(draft.Keybindings, action.ID)
-		}
+		delete(draft.Keybindings, action.ID)
 	}
 	a.shortcutEditing, a.settingsError = "", ""
 }

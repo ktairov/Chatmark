@@ -604,15 +604,13 @@ func (a *app) view(c *ui.Context) {
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {
 		a.win.Close()
 	}
-	if (!dialogOpen || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+	if ((!dialogOpen && (a.editingID != "" || len(a.compactIDs()) >= 2)) || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
 		} else if a.renaming {
 			a.saveTitle()
-		} else if len(a.compactIDs()) >= 2 {
+		} else {
 			a.compactSelected()
-		} else if len(a.compactIDs()) == 0 {
-			a.activateSendAction()
 		}
 	}
 	if !dialogOpen && (a.win == nil && c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {

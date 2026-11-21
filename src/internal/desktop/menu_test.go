@@ -76,3 +76,59 @@ func TestRecordingShortcutUpdatesNativeMenuAfterSaving(t *testing.T) {
 		t.Fatalf("Saved shortcut did not reach menu: %q", item.Accelerator)
 	}
 }
+
+func TestComposerShortcutsMatchRegistryAndHonorSavedOverrides(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	a.sendAction = "send-only"
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("Message")
+	tt.Type("abc")
+	tt.Key(0, ui.KeyLeft)
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	tt.Type("X")
+	if a.draft != "ab\nXc" {
+		t.Fatalf("Default newline did not preserve the caret: %q", a.draft)
+	}
+	tt.Key(0, ui.KeyEnter)
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.file.Document.Messages) != 1 || a.file.Document.Messages[0].Content != "ab\nXc" {
+		t.Fatal("Enter did not run the selected send action")
+	}
+
+	a.openSettingsSection("Keybindings")
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	click("Search keybindings")
+	tt.Type("Send message")
+	click("Edit shortcut · Send message")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	if a.settingsDraft.Keybindings[composerSubmit] != "Shift+Enter" {
+		t.Fatal("Could not record Shift Enter for Send message")
+	}
+	click("Search keybindings")
+	tt.Command("selectAll")
+	tt.Type("Insert new line")
+	click("Edit shortcut · Insert new line")
+	tt.Key(0, ui.KeyEnter)
+	if a.settingsDraft.Keybindings[composerNewline] != "Enter" {
+		t.Fatal("Could not record Enter for Insert new line")
+	}
+	click("Save settings")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	click("Message")
+	tt.Type("first")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Type("second")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "first\nsecond" {
+		t.Fatalf("Saved shortcuts did not take effect: %v", a.file.Document.Messages)
+	}
+}
