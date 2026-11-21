@@ -142,6 +142,7 @@
   "Details": "Подробнее",
   "Disable": "Отключить",
   "Disable shortcut for {value0}": "Отключить сочетание для «{value0}»",
+  "Discard conversation?": "Отменить создание разговора?",
   "Discard": "Не сохранять",
   "Discard “{value0}”?": "Удалить несохранённый разговор «{value0}»?",
   "Discover and load installed skills; read their references, assets and script source without executing scripts automatically.": "Находить и загружать установленные навыки; читать их материалы, ресурсы и исходный код скриптов без автоматического выполнения.",

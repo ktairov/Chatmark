@@ -81,7 +81,7 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 		action(label, iconContext, false, false, func() { a.showHidden = !a.showHidden })
 	}
 	menuDivider(c)
-	action(archive, iconArchive, false, false, func() {
+	action(archive, iconArchive, false, file.IsDraft(), func() {
 		a.changeMetadata(file, conversation.MetadataPatch{Archived: conversation.Bool(!meta.Archived)})
 	})
 	switch {
@@ -108,12 +108,16 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 		}
 	}
 	menuDivider(c)
-	action("Move to Trash…", iconTrash, true, false, func() { a.beginChatForm("trash-chat", file.Path) })
+	deleteLabel := "Move to Trash…"
+	if file.IsDraft() {
+		deleteLabel = "Discard"
+	}
+	action(deleteLabel, iconTrash, true, false, func() { a.beginChatForm("trash-chat", file.Path) })
 	menuDivider(c)
 	label := a.t("Created") + " " + menuDate(meta.CreatedAt) + " " + a.t("· Updated") + " " + menuDate(meta.UpdatedAt)
 	ui.Row(c).Height(20).FillWidth().Gap(4).AlignItems(ui.Center).Padding(0, 4, 0, 9).Children(func() {
 		ui.Text(c, label).Tooltip(label).FontSize(10).TextColor(c.Theme().TextMuted).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
-		if iconButton(c, a.t("Copy link"), iconLink).Size(18, 18).Disabled(disabled).Clicked() {
+		if iconButton(c, a.t("Copy link"), iconLink).Size(18, 18).Disabled(disabled || file.IsDraft()).Clicked() {
 			a.toolboxOpen = false
 			mygo.Clipboard.WriteText("chatmark://conversation/" + meta.ID)
 		}

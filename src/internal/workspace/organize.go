@@ -109,6 +109,16 @@ func (s *Store) Move(file File, folder string) (File, error) {
 	if err != nil {
 		return file, err
 	}
+	if current.IsDraft() {
+		if destination == current.Path {
+			return current, nil
+		}
+		saved, err := s.publishDraft(File{Path: destination, Document: current.Document, draft: true}, d)
+		if err != nil {
+			return file, err
+		}
+		return saved, nil
+	}
 	return s.relocate(current, d, destination, false)
 }
 
@@ -126,6 +136,9 @@ func (s *Store) SetArchived(file File, archived bool) (File, error) {
 	}
 	if current.Document.Meta.Archived == archived {
 		return current, nil
+	}
+	if current.IsDraft() {
+		return current, errors.New("Send a message before archiving this conversation.")
 	}
 	folder := current.Document.Meta.Folder
 	if !current.Document.Meta.Archived {

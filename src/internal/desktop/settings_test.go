@@ -119,10 +119,37 @@ func TestNewConversationUsesSavedDefaultAndModelMetadata(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.preferences = settings.Defaults()
 	a.preferences.DefaultProvider, a.preferences.DefaultModel = settings.Ptr("ollama"), settings.Ptr("default-model")
+	if err := a.store.CreateFolder("Research"); err != nil {
+		t.Fatal(err)
+	}
+	a.activeFolder = "Research"
 	a.create()
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.config.Model != "default-model" || settings.Value(a.file.Document.Meta.DefaultModel) != "default-model" || settings.Value(a.file.Document.Meta.DefaultProvider) != "ollama" {
 		t.Fatal("New chat ignored saved defaults")
+	}
+	draft := *a.file
+	if !draft.IsDraft() {
+		t.Fatal("New conversation was published before the first message")
+	}
+	entries, err := a.store.ListAll()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("Draft appeared in workspace index: %+v, %v", entries, err)
+	}
+	if _, err := a.store.Read(draft.Path); !os.IsNotExist(err) {
+		t.Fatalf("Draft has an on-disk file: %v", err)
+	}
+	a.draft = "First message in the new chat"
+	a.generate("send-only", "")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	saved, err := a.store.Read(draft.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.file.IsDraft() || saved.Document.Meta.ID != draft.Document.Meta.ID ||
+		saved.Document.Meta.Folder != "Research" || saved.Document.Meta.Title != "First message in the new chat" ||
+		len(saved.Document.Messages) != 1 || len(a.entries) != 2 {
+		t.Fatalf("First send did not publish the draft: %+v", saved.Document.Meta)
 	}
 	data, _ := json.Marshal(a.preferences)
 	if !strings.Contains(string(data), `"default_model":"default-model"`) {

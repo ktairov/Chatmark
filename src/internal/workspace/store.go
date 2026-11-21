@@ -33,6 +33,7 @@ type File struct {
 	Path     string
 	Document conversation.Document
 	revision [32]byte
+	draft    bool
 	key      []byte
 	sealed   *conversation.Crypto
 }
@@ -174,39 +175,11 @@ func (s *Store) Read(path string) (File, error) {
 func (s *Store) Create(title string) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Match the original workspace layout so newly created workspaces also open
-	// in the Tauri version. Merely opening a workspace remains read-only.
-	for _, path := range []string{".chatmark/archive", ".chatmark/assets"} {
-		full, err := s.safe(filepath.FromSlash(path))
-		if err != nil {
-			return File{}, err
-		}
-		if err := os.MkdirAll(full, 0700); err != nil {
-			return File{}, err
-		}
-	}
-	d, err := conversation.New(title)
+	file, err := s.NewDraft(title, "")
 	if err != nil {
 		return File{}, err
 	}
-	path := "chat-or" + strings.ReplaceAll(d.Meta.ID, "-", "") + ".md"
-	full, err := s.safe(path)
-	if err != nil {
-		return File{}, err
-	}
-	f, err := os.OpenFile(full, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return File{}, err
-	}
-	_, err = f.WriteString(d.Raw)
-	if err == nil {
-		err = f.Sync()
-	}
-	err = errors.Join(err, f.Close())
-	if err != nil {
-		return File{}, err
-	}
-	return s.Read(path)
+	return s.publishDraft(file, file.Document)
 }
 
 // Append checks the on-disk revision before atomically replacing a file.
@@ -253,6 +226,9 @@ func (s *Store) mutate(file File, metadata bool, change func(conversation.Docume
 	return s.saveView(disk, current, d)
 }
 func (s *Store) check(file File) (File, error) {
+	if file.IsDraft() {
+		return file, nil
+	}
 	current, err := s.Read(file.Path)
 	if err != nil {
 		return file, err
@@ -265,6 +241,9 @@ func (s *Store) check(file File) (File, error) {
 func (s *Store) replace(file File, d conversation.Document) (File, error) {
 	if d.Raw == file.Document.Raw {
 		return file, nil
+	}
+	if file.IsDraft() {
+		return s.publishDraft(file, d)
 	}
 	full, err := s.safe(file.Path)
 	if err != nil {

@@ -254,10 +254,23 @@ func (a *app) generate(mode, id string) {
 		defer cancel()
 		saved := file
 		var err error
+		if sending && file.IsDraft() {
+			title := strings.Join(strings.Fields(user.Content), " ")
+			if title == "" {
+				title = filepath.Base(paths[0])
+			}
+			characters := []rune(title)
+			title = string(characters[:min(64, len(characters))])
+			saved.Document, err = saved.Document.Update(&title, nil)
+		}
+		if err != nil {
+			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
+			return
+		}
 		if sending && len(paths) > 0 {
-			saved, err = store.AppendWithAttachments(file, *user, paths, copyAttachments, responseIdentity(cfg), cfg.Model)
+			saved, err = store.AppendWithAttachments(saved, *user, paths, copyAttachments, responseIdentity(cfg), cfg.Model)
 		} else if initial != nil {
-			saved, err = store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+			saved, err = store.Mutate(saved, func(d conversation.Document) (conversation.Document, error) {
 				changed, err := initial(d)
 				if err != nil {
 					return d, err
@@ -276,7 +289,7 @@ func (a *app) generate(mode, id string) {
 		}
 		var addedEntries []workspace.Entry
 		var addedListErr error
-		if saveOnly {
+		if saveOnly || file.IsDraft() {
 			addedEntries, addedListErr = store.ListAll()
 		}
 		initialReply := reply
@@ -287,11 +300,14 @@ func (a *app) generate(mode, id string) {
 				a.attachmentPaths = nil
 				delete(a.drafts, key)
 			}
+			if (saveOnly || file.IsDraft()) && addedListErr == nil {
+				a.entries = addedEntries
+			}
+			if file.IsDraft() {
+				a.persistSession()
+			}
 			if saveOnly {
 				a.busy = false
-				if addedListErr == nil {
-					a.entries = addedEntries
-				}
 				a.result("Message saved", addedListErr)
 				return
 			}

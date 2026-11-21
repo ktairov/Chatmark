@@ -184,11 +184,13 @@ func (a *app) persistSession() {
 	if a.state.Workspaces == nil {
 		a.state.Workspaces = map[string]settings.Navigation{}
 	}
-	nav := settings.Navigation{Provider: a.config.ID, Model: a.config.Model}
-	if a.file != nil {
-		nav.ChatID, nav.ChatPath = a.file.Document.Meta.ID, a.file.Path
+	if a.file == nil || !a.file.IsDraft() {
+		nav := settings.Navigation{Provider: a.config.ID, Model: a.config.Model}
+		if a.file != nil {
+			nav.ChatID, nav.ChatPath = a.file.Document.Meta.ID, a.file.Path
+		}
+		a.state.Workspaces[a.store.Root] = nav
 	}
-	a.state.Workspaces[a.store.Root] = nav
 	result := a.stateWriter.Write(a.state)
 	go func() {
 		if err := <-result; err != nil {

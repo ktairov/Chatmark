@@ -130,6 +130,10 @@ func (a *app) beginChatForm(operation, path string) {
 	if a.navigationBlocked() || a.store == nil {
 		return
 	}
+	if a.file != nil && a.file.IsDraft() && a.file.Path == path {
+		a.setChatForm(operation, *a.file)
+		return
+	}
 	a.busy = true
 	s := a.store
 	go func() {
@@ -140,25 +144,39 @@ func (a *app) beginChatForm(operation, path string) {
 				a.reportProblem(err.Error())
 				return
 			}
-			value := ""
-			if operation == "tags" {
-				value = strings.Join(f.Document.Meta.Tags, ", ")
-			}
-			if operation == "rename-chat" {
-				value = f.Document.Meta.Title
-			}
-			if operation == "move-chat" {
-				value = folderFor(path)
-			}
-			a.form = &organizationForm{operation: operation, path: path, value: value, file: &f}
+			a.setChatForm(operation, f)
 		})
 	}()
 }
+
+func (a *app) setChatForm(operation string, file workspace.File) {
+	value := ""
+	switch operation {
+	case "tags":
+		value = strings.Join(file.Document.Meta.Tags, ", ")
+	case "rename-chat":
+		value = file.Document.Meta.Title
+	case "move-chat":
+		value = folderFor(file.Path)
+	case "trash-chat":
+		if file.IsDraft() {
+			operation = "discard-draft"
+		}
+	}
+	a.form = &organizationForm{operation: operation, path: file.Path, value: value, file: &file}
+}
+
 func (a *app) applyOrganizationForm() {
 	if a.form == nil || a.blocked() {
 		return
 	}
 	f := *a.form
+	if f.operation == "discard-draft" {
+		a.form, a.file = nil, nil
+		a.draft, a.attachmentPaths, a.selectedMessages = "", nil, nil
+		a.status = "Draft discarded"
+		return
+	}
 	trash := a.trash
 	if trash == nil {
 		trash = func(path string) error { return mygo.Shell.TrashItem(path) }
@@ -198,14 +216,16 @@ func (a *app) applyOrganizationForm() {
 
 func (a *app) organizationFormView(c *ui.Context) {
 	f := a.form
-	label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere"}[f.operation]
+	label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere", "discard-draft": "Discard conversation?"}[f.operation]
 	cancel := func() { a.form = nil }
 	a.dialog(c, a.t(label), 460, 0, a.busy, cancel, func() {
 		dialogBody(c, func() {
 			if f.errorText != "" {
 				ui.Text(c, a.t(f.errorText)).TextColor(c.Theme().Danger)
 			}
-			if strings.HasPrefix(f.operation, "trash") {
+			if f.operation == "discard-draft" {
+				ui.Text(c, a.t("This unsaved conversation will be discarded."))
+			} else if strings.HasPrefix(f.operation, "trash") {
 				ui.Text(c, a.t("This moves the selected files to the system Trash."))
 			} else if f.operation == "delete-tag" {
 				ui.Text(c, f.value).FontWeight(650)
@@ -238,7 +258,9 @@ func (a *app) organizationFormView(c *ui.Context) {
 				cancel()
 			}
 			apply, style := "Apply", "primary"
-			if strings.HasPrefix(f.operation, "trash") {
+			if f.operation == "discard-draft" {
+				apply, style = "Discard", "danger"
+			} else if strings.HasPrefix(f.operation, "trash") {
 				apply, style = "Move to Trash", "danger"
 			} else if f.operation == "delete-tag" {
 				apply, style = "Delete", "danger"

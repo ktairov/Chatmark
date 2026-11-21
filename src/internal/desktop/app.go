@@ -260,7 +260,7 @@ func (a *app) keepDraft() {
 		a.clearProtectedView()
 		return
 	}
-	if a.file != nil {
+	if a.file != nil && !a.file.IsDraft() {
 		a.drafts[filepath.Join(a.store.Root, a.file.Path)] = a.draft
 	}
 }
@@ -343,31 +343,25 @@ func (a *app) create() {
 	a.config = previous
 	title := a.t("New conversation")
 	folder := a.activeFolder
+	if a.showArchive {
+		folder = ""
+	}
 	go func() {
-		f, err := s.Create(title)
-		if err == nil && folder != "" {
-			f, err = s.Move(f, folder)
-		}
+		f, err := s.NewDraft(title, folder)
 		if err == nil {
-			var skills []string
 			if session, openErr := localtools.Open(s.Root, ""); openErr == nil {
-				skills, _ = session.DefaultSkills()
+				skills, _ := session.DefaultSkills()
 				_ = session.Close()
-			}
-			f, err = s.Mutate(f, func(d conversation.Document) (conversation.Document, error) {
 				if len(skills) > 0 {
-					ctx := d.Context
+					ctx := f.Document.Context
 					ctx.Skills = skills
-					updated, err := d.WithContext(ctx)
-					if err != nil {
-						return d, err
-					}
-					d = updated
+					f.Document, err = f.Document.WithContext(ctx)
 				}
-				return d.WithModel(responseIdentity(cfg), cfg.Model)
-			})
+			}
+			if err == nil {
+				f.Document, err = f.Document.WithModel(responseIdentity(cfg), cfg.Model)
+			}
 		}
-		entries, listErr := s.ListAll()
 		a.update(func() {
 			a.busy = false
 			if err == nil {
@@ -379,12 +373,12 @@ func (a *app) create() {
 				a.selectedMessages, a.showHidden = nil, false
 				a.showArchive, a.query, a.tagFilter = false, "", ""
 				a.draft = ""
-				a.entries = entries
+				a.activeFolder = folder
 			}
 			if err == nil {
 				a.rememberWorkspace()
 			}
-			a.result("Conversation created", errors.Join(err, listErr))
+			a.result("Conversation draft", err)
 		})
 	}()
 }

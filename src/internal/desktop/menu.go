@@ -155,7 +155,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 				}),
 			item("chatmark.conversation.password", "Change Password…", "", ready && chat && protected && !archived && !a.hasDraft(), password("change")),
 			item("chatmark.conversation.decrypt", "Remove Encryption…", "", ready && chat && unlocked && !archived && !a.hasDraft(), password("remove")), sep(),
-			item("chatmark.archive", verb(archived, "Restore Conversation", "Archive Conversation"), "CmdOrCtrl+Shift+A", ready && chat, func() {
+			item("chatmark.archive", verb(archived, "Restore Conversation", "Archive Conversation"), "CmdOrCtrl+Shift+A", ready && chat && !a.file.IsDraft(), func() {
 				file := *a.file
 				a.changeMetadata(file, conversation.MetadataPatch{Archived: conversation.Bool(!file.Document.Meta.Archived)})
 			}),
