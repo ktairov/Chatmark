@@ -731,16 +731,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		}
 		a.messageThinking(c, m, streaming)
 		if a.editingID == m.ID {
-			c.Key("edit:" + m.ID)
-			textAreaControl(c, a.t("Edit message"), &a.editDraft, 180).Disabled(a.blocked())
-			ui.Row(c).Gap(8).Children(func() {
-				if a.actionButton(c, a.t("Save edit"), "primary").Disabled(a.blocked()).Clicked() {
-					a.saveEdit()
-				}
-				if a.actionButton(c, a.t("Cancel edit"), "").Disabled(a.blocked()).Clicked() {
-					a.editingID, a.editDraft = "", ""
-				}
-			})
+			a.inlineMessageEditor(c)
 		} else {
 			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions)
 		}

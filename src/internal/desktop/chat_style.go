@@ -102,6 +102,37 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 	})
 }
 
+func (a *app) inlineMessageEditor(c *ui.Context) {
+	t := c.Theme()
+	reading := a.markdownOptions.Theme
+	line := reading.FontSize * 1.55
+	_, height := c.Size()
+	disabled := a.blocked()
+	ui.Column(c).Key("edit").FillWidth().MinWidth(0).Margin(3, 0, 0).Gap(7).Children(func() {
+		ui.TextAreaBase(c, &a.editDraft).Label(a.t("Edit message")).AutoFocus().FocusRing(false).
+			FillWidth().MinWidth(0).MinHeight(48).Lines(1, max(1, int(height/line))).
+			Font(reading.Font).FontSize(reading.FontSize).FixedLineHeight(line).TextColor(t.Text).
+			Padding(11, 12, 9).Radius(9).Border(1, t.Accent).Background(a.paletteColor("code", t.Surface)).
+			Shadow(0, 0, 0, 2, t.Accent.Alpha(.12)).Disabled(disabled)
+		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.t("Markdown · ⌘ Enter to save")).FontSize(10).TextColor(a.chromeMuted(c)).
+				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if a.dialogActionButton(c, a.t("Cancel"), "").Label(a.t("Cancel edit")).Height(27).
+				FontSize(11).Padding(0, 10).Radius(7).Disabled(disabled).Clicked() {
+				a.editingID, a.editDraft = "", ""
+			}
+			label := "Save"
+			if a.busy {
+				label = "Saving…"
+			}
+			if a.dialogActionButton(c, a.t(label), "primary").Label(a.t("Save edit")).Height(27).
+				FontSize(11).Padding(0, 11).Disabled(disabled).Clicked() {
+				a.saveEdit()
+			}
+		})
+	})
+}
+
 func (a *app) messageFooter(c *ui.Context, card ui.Element, m conversation.Message, streaming bool) {
 	ui.Row(c).Key("message-footer").FillWidth().MinHeight(25).Gap(10).AlignItems(ui.End).Children(func() {
 		if streaming {

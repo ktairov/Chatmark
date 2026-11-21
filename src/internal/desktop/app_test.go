@@ -246,6 +246,41 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	}
 }
 
+func TestInlineMessageEditorFocusesAndGrows(t *testing.T) {
+	a, tt, _ := testApp(t)
+	message := conversation.NewMessage("user", "Original text")
+	file, err := a.store.Append(*a.file, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	if err := tt.Click("Edit"); err != nil {
+		t.Fatal(err)
+	}
+	single, ok := tt.Find("Edit message")
+	if !ok || single.H < 48 || single.H > 52 {
+		t.Fatalf("Unexpected single-line editor size: %+v", single)
+	}
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("Opening the message editor did not focus its field")
+	}
+	tt.Command("selectAll")
+	tt.Type("First line")
+	tt.Key(0, ui.KeyEnter)
+	tt.Type("Second line")
+	multiline, ok := tt.Find("Edit message")
+	if !ok || multiline.H < single.H+20 || multiline.W != single.W {
+		t.Fatalf("Editor did not grow with the draft: %+v -> %+v", single, multiline)
+	}
+	if err := tt.Click("Cancel edit"); err != nil {
+		t.Fatal(err)
+	}
+	if a.editingID != "" || a.file.Document.Messages[0].Content != message.Content {
+		t.Fatal("Cancel did not restore the message")
+	}
+}
+
 func TestThinkingPickerOpensAboveComposer(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.config.ThinkingModes = []string{"low", "high"}
