@@ -729,8 +729,8 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}
 		a.messageAttachments(c, m)
-		if a.editingID != m.ID && !streaming {
-			a.messageActions(c, card, m)
+		if a.editingID != m.ID {
+			a.messageFooter(c, card, m, streaming)
 		}
 	})
 }

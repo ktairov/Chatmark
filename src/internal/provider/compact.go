@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"chatmark/internal/conversation"
@@ -97,7 +98,9 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 		if attempt > 0 {
 			messages = append(messages, Message{Role: "user", Content: "The previous handoff omitted too much detail. Re-read the full source, preserve facts and tables, and generate a detailed replacement. " + compactTask})
 		}
+		var rate GenerationRate
 		err := Stream(ctx, cfg, messages, func(delta Delta) {
+			rate.Observe(delta, time.Now())
 			summary.Content += delta.Content
 			summary.Reasoning += delta.Reasoning
 			if delta.Usage.Input != nil {
@@ -110,6 +113,7 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 				emit(CompactEvent{Delta: delta})
 			}
 		})
+		summary.TokensPerSecond = rate.Final(time.Now())
 		if err != nil {
 			return summary, err
 		}

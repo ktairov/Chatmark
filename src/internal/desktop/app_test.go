@@ -51,7 +51,7 @@ func pump(t *testing.T, tt *ui.Tester, queue chan func(), done func() bool) {
 
 func TestNativeComposerStreamAndReopen(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Ответ **Markdown** λ\"}}]}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Ответ **Markdown** λ\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":7}}\n\ndata: [DONE]\n\n")
 	}))
 	defer s.Close()
 	a, tt, queue := testApp(t)
@@ -77,6 +77,13 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	if !tt.HasText("Markdown") {
 		t.Fatalf("Missing native Markdown: %v", tt.Texts())
 	}
+	reply := f.Document.Messages[1]
+	if reply.OutputTokens == nil || *reply.OutputTokens != 7 || reply.TokensPerSecond == nil || *reply.TokensPerSecond <= 0 {
+		t.Fatalf("Missing usage or speed in saved reply: %+v", reply)
+	}
+	if !tt.HasText(fmt.Sprintf("%.1f tok/s", *reply.TokensPerSecond)) {
+		t.Fatalf("Missing generation speed: %v", tt.Texts())
+	}
 	if path := os.Getenv("CHATMARK_NATIVE_SCREENSHOT"); path != "" {
 		out, err := os.Create(path)
 		if err != nil {
@@ -92,8 +99,16 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 }
 
 func TestStopPersistsPartialReply(t *testing.T) {
+	nextChunk := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial λ\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-nextChunk:
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\" streamed\"}}]}\n\n")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	}))
@@ -106,6 +121,12 @@ func TestStopPersistsPartialReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content == "Partial λ" })
+	time.Sleep(35 * time.Millisecond) // The UI publishes at most once every 30 ms.
+	close(nextChunk)
+	pump(t, tt, queue, func() bool { return a.live != nil && a.live.TokensPerSecond != nil })
+	if !tt.HasText(fmt.Sprintf("%.1f tok/s", *a.live.TokensPerSecond)) {
+		t.Fatalf("Missing live generation speed: %v", tt.Texts())
+	}
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +136,7 @@ func TestStopPersistsPartialReply(t *testing.T) {
 		t.Fatalf("Stop save: %v", err)
 	}
 	last := f.Document.Messages[1]
-	if last.Content != "Partial λ" || !last.Interrupted || last.Error == "" {
+	if last.Content != "Partial λ streamed" || !last.Interrupted || last.Error == "" || last.TokensPerSecond == nil {
 		t.Fatalf("Lost partial response: %+v", last)
 	}
 }

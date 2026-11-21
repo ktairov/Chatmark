@@ -115,18 +115,23 @@ func (a *app) compactSelected() {
 	go func() {
 		defer cancel()
 		lastUpdate := time.Time{}
+		var rate provider.GenerationRate
 		summary, err := provider.GenerateCompact(ctx, cfg, file.Document, ids, prompt, func(event provider.CompactEvent) {
+			now := time.Now()
 			if event.Reset {
 				preview.Content, preview.Reasoning = "", ""
+				rate = provider.GenerationRate{}
 			} else {
+				rate.Observe(event.Delta, now)
 				preview.Content += event.Delta.Content
 				preview.Reasoning += event.Delta.Reasoning
 			}
-			if !event.Reset && time.Since(lastUpdate) < 30*time.Millisecond {
+			if !event.Reset && now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
 			}
-			lastUpdate = time.Now()
+			lastUpdate = now
 			copy := preview
+			copy.TokensPerSecond = rate.Estimate(now)
 			a.update(func() {
 				a.live = &copy
 				if event.Status != "" {

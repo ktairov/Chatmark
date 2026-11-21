@@ -208,6 +208,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	streamContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	limitReached := false
+	var rate provider.GenerationRate
 	emit := func(d provider.Delta) {
 		if len(d.Content)+len(d.Reasoning)+len(reply.Content)+len(reply.Reasoning) > 512<<10 {
 			limitReached = true
@@ -216,6 +217,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		}
 		reply.Content += d.Content
 		reply.Reasoning += d.Reasoning
+		rate.Observe(d, time.Now())
 		if d.Usage.Input != nil {
 			reply.InputTokens = d.Usage.Input
 		}
@@ -231,6 +233,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	if limitReached {
 		err = errors.New("Task report exceeds 512 KiB")
 	}
+	reply.TokensPerSecond = rate.Final(time.Now())
 	if err != nil {
 		reply.Error, reply.Interrupted = err.Error(), true
 	}

@@ -224,6 +224,7 @@ func (a *app) generate(mode, id string) {
 			}
 			reply = m
 			reply.Error, reply.Interrupted = "", false
+			reply.TokensPerSecond = nil
 			if !m.Interrupted && m.Content != "" {
 				reply.Content = strings.TrimRight(m.Content, "\n") + "\n\n"
 			}
@@ -351,7 +352,10 @@ func (a *app) generate(mode, id string) {
 		if mode == "continue" {
 			messages = append(messages, provider.Message{Role: "user", Content: "Continue the immediately preceding assistant response without repeating existing text or adding a preamble."})
 		}
+		var rate provider.GenerationRate
 		emit := func(delta provider.Delta) {
+			now := time.Now()
+			rate.Observe(delta, now)
 			reply.Content += delta.Content
 			reply.Reasoning += delta.Reasoning
 			if delta.Usage.Input != nil {
@@ -360,11 +364,12 @@ func (a *app) generate(mode, id string) {
 			if delta.Usage.Output != nil {
 				reply.OutputTokens = delta.Usage.Output
 			}
-			if time.Since(lastUpdate) < 30*time.Millisecond {
+			if now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
 			}
-			lastUpdate = time.Now()
+			lastUpdate = now
 			copy := reply
+			copy.TokensPerSecond = rate.Estimate(now)
 			a.update(func() {
 				generation.live = &copy
 				if a.activeGeneration == generation {
@@ -407,6 +412,7 @@ func (a *app) generate(mode, id string) {
 		if err != nil {
 			reply.Error, reply.Interrupted = err.Error(), true
 		}
+		reply.TokensPerSecond = rate.Final(time.Now())
 		final, saveErr := writeReply(store, saved, reply)
 		entries, listErr := store.ListAll()
 		a.update(func() {

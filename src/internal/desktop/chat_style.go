@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"chatmark/internal/conversation"
@@ -101,8 +102,27 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 	})
 }
 
+func (a *app) messageFooter(c *ui.Context, card ui.Element, m conversation.Message, streaming bool) {
+	ui.Row(c).Key("message-footer").FillWidth().MinHeight(25).Gap(10).AlignItems(ui.End).Children(func() {
+		if streaming {
+			ui.Spacer(c)
+		} else {
+			a.messageActions(c, card, m)
+		}
+		if (m.Role == "assistant" || m.Role == "summary") && m.TokensPerSecond != nil {
+			hint := a.t("Generation speed")
+			if m.OutputTokens != nil && !streaming {
+				hint = strings.ReplaceAll(a.t("{value0} generated tokens"), "{value0}", a.contextTokenLabel(*m.OutputTokens))
+			}
+			label := fmt.Sprintf("%.1f %s", *m.TokensPerSecond, a.t("tok/s"))
+			ui.Text(c, label).FontSize(10).TextColor(a.chromeMuted(c)).SingleLine().Shrink(0).
+				Padding(4, 0).Tooltip(hint)
+		}
+	})
+}
+
 func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Message) {
-	actions := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(3)
+	actions := ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(3)
 	if !card.Hovered() && !card.FocusWithin() && !a.selectedMessages[m.ID] {
 		actions.Opacity(0)
 	}
