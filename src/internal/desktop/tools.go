@@ -14,26 +14,31 @@ func (a *app) toolsControls(c *ui.Context, disabled bool) {
 	}
 	tools := a.composerIcon(c, a.t("Workspace tools"), iconTools, 17, enabled, disabled).
 		Role(ui.RoleSwitch).Checked(enabled)
-	canSetPermissions := enabled && !disabled && !a.file.IsProtected()
-	tip = a.t(tip)
-	if canSetPermissions {
-		tip += " · " + a.t("Right-click for tool permissions")
-	}
-	tools.Tooltip(tip)
+	tools.Tooltip(a.t(tip))
 	if tools.Clicked() {
-		a.setToolsEnabled(!enabled)
+		enabled = !enabled
+		a.setToolsEnabled(enabled)
 	}
-	if canSetPermissions && (tools.RightClicked() || tools.Shortcut(ui.Shift, ui.KeyF10)) {
+	permissions := a.composerIcon(c, a.t("Tool permissions"), iconChevronUp, 13, a.toolPermissionsOpen, disabled).
+		Width(22).Expanded(a.toolPermissionsOpen)
+	if !disabled && (permissions.Clicked() || tools.RightClicked() || tools.Shortcut(ui.Shift, ui.KeyF10)) {
 		a.toolPermissionsOpen = !a.toolPermissionsOpen
 	}
-	if canSetPermissions {
-		ui.PopoverBase(c, tools, &a.toolPermissionsOpen, func(panel ui.Element) {
+	if !disabled {
+		ui.PopoverBase(c, permissions, &a.toolPermissionsOpen, func(panel ui.Element) {
 			popupSurface(c, panel)
-			panel.AttachTo(tools, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-7).Width(340).Padding(10)
+			panel.AttachTo(tools, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-7).
+				Width(340).Padding(10).Label(a.t("Tool permissions"))
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				ui.Text(c, a.t("Tool permissions")).FontSize(12).FontWeight(650)
-				a.toolPermission(c, &a.toolChangesRequest, "Allow file and memory changes for next reply")
-				a.toolPermission(c, &a.articleRequest, "Allow article creation for next reply")
+				a.toolPermission(c, &a.toolChangesRequest, "Allow file and memory changes for next reply", !enabled || a.file.IsProtected())
+				info := "Tools can save an article when requested."
+				if !enabled {
+					info = "Enable Tools to save articles from this chat."
+				} else if a.file.IsProtected() {
+					info = "Articles require an active unprotected conversation"
+				}
+				ui.Text(c, a.t(info)).FontSize(11).TextColor(c.Theme().TextMuted).FillWidth()
 			})
 		})
 	}
@@ -51,14 +56,14 @@ func (a *app) setToolsEnabled(enabled bool) {
 		a.state.Tools[root][id] = true
 	} else {
 		delete(a.state.Tools[root], id)
-		a.articleRequest, a.toolChangesRequest, a.toolPermissionsOpen = "", "", false
+		a.toolChangesRequest, a.toolPermissionsOpen = "", false
 	}
 	a.persistSession()
 }
 
-func (a *app) toolPermission(c *ui.Context, permission *string, label string) {
+func (a *app) toolPermission(c *ui.Context, permission *string, label string, disabled bool) {
 	value, key := *permission == a.toolPermissionKey(), a.toolPermissionKey()
-	if ui.Checkbox(c, &value, a.t(label)).FontSize(12).Changed() {
+	if ui.Checkbox(c, &value, a.t(label)).FontSize(12).Disabled(disabled).Changed() {
 		*permission = ""
 		if value {
 			*permission = key

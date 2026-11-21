@@ -58,7 +58,6 @@ type app struct {
 	composerSkills                                                           *composerSkills
 	toolPermissionsOpen                                                      bool
 	toolChangesRequest                                                       string
-	articleRequest                                                           string
 	win                                                                      *mygo.Window
 	store                                                                    *workspace.Store
 	entries                                                                  []workspace.Entry

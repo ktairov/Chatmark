@@ -62,7 +62,7 @@ func (s *Session) Definitions() []provider.Tool {
 		tools = tools[:1]
 	}
 	if !s.DisableFiles && s.ArticleWriter != nil {
-		tools = append(tools, define("create_article", "Save a new Markdown article only when the user asks for one. Preserve details and citations. Returns a link.", `{"title":{"type":"string"},"content":{"type":"string"},"folder":{"type":"string"}}`, "title", "content"))
+		tools = append(tools, define("create_article", "When the user asks to create or save an article from this conversation, save the complete Markdown as a new workspace document. Preserve substantive details and sources. Omit folder or use null for the conversation's folder. Use the returned link in the reply.", `{"title":{"type":"string","maxLength":200},"content":{"type":"string","description":"Complete Markdown article"},"folder":{"type":["string","null"]}}`, "title", "content"))
 	}
 	if !s.DisableWeb {
 		tools = append(tools, define("read_web_page", "Read a public web page or PDF. Supply query for BM25 selection or offset for sequential reading.", `{"url":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "url"))

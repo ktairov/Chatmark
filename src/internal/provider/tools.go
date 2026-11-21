@@ -102,7 +102,7 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 			}
 		}
 		argumentLimit := 128 << 10
-		if next.Name == "write_file" {
+		if next.Name == "write_file" || next.Name == "create_article" {
 			argumentLimit = 6 << 20
 		}
 		if len(next.Arguments) > argumentLimit || len(next.Name) > 128 || len(next.ID) > 256 {
