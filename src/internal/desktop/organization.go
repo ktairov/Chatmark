@@ -10,7 +10,6 @@ import (
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 type organizationForm struct {
@@ -85,7 +84,6 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 			a.entries, a.folders, a.file = entries, folders, selected
 			a.attachmentPaths = nil
 			a.assetPreview = nil
-			a.previews = map[string]*markdown.Options{}
 			a.draft = ""
 			if selected != nil {
 				a.draft = a.drafts[a.key()]

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/mathrender"
 	"chatmark/internal/provider"
 	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
@@ -39,9 +39,12 @@ type app struct {
 	live                 *conversation.Message
 	pending              []conversation.Message
 	closePrompt          bool
-	previews             map[string]*markdown.Options
+	markdownOptions      markdown.Options
+	mathRenderer         *mathrender.Renderer
+	mathInitialized      bool
 	dispatch             func(func())
-	scrolls              map[string]*ui.ScrollState
+	histories            map[string]*ui.ListState
+	historyRows          []conversation.Message
 	editingID, editDraft string
 	renaming             bool
 	titleDraft           string
@@ -207,7 +210,6 @@ func (a *app) switchWorkspace(root string) {
 				if file != nil {
 					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
 				}
-				a.previews = map[string]*markdown.Options{}
 				a.restoreSelection()
 				a.rememberWorkspace()
 			}
@@ -273,7 +275,6 @@ func (a *app) open(path string) {
 					a.activeFolder = folderFor(f.Path)
 				}
 				a.draft = a.drafts[filepath.Join(s.Root, path)]
-				a.previews = map[string]*markdown.Options{}
 			}
 			if err == nil {
 				a.rememberWorkspace()
@@ -323,7 +324,6 @@ func (a *app) create() {
 				a.showArchive, a.query, a.tagFilter = false, "", ""
 				a.draft = ""
 				a.entries = entries
-				a.previews = map[string]*markdown.Options{}
 			}
 			if err == nil {
 				a.rememberWorkspace()
@@ -474,29 +474,7 @@ func (a *app) view(c *ui.Context) {
 				}
 				documentKey := filepath.Join(a.store.Root, a.file.Path)
 				c.Key(documentKey)
-				if a.scrolls == nil {
-					a.scrolls = map[string]*ui.ScrollState{}
-				}
-				scroll := a.scrolls[documentKey]
-				if scroll == nil {
-					scroll = &ui.ScrollState{Y: math.MaxFloat32}
-					a.scrolls[documentKey] = scroll
-				}
-				if scroll.Y >= scroll.MaxY-2 {
-					scroll.Y = math.MaxFloat32
-				}
-				ui.Scroll(c).TrackScroll(scroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(18).Children(func() {
-						for _, message := range a.displayedMessages() {
-							a.message(c, message)
-						}
-					})
-				})
-				if scroll.Y < scroll.MaxY-20 {
-					if ui.Button(c, a.t("Jump to latest")).Clicked() {
-						scroll.Y = math.MaxFloat32
-					}
-				}
+				a.historyView(c)
 				if len(a.pending) > 0 {
 					ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
 					if ui.Button(c, a.t("Retry saving reply")).Disabled(a.busy).Clicked() {
@@ -632,10 +610,6 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				mygo.Clipboard.WriteText(m.Content)
 			}
 		})
-		if a.revealMessage == m.ID {
-			card.ScrollIntoView()
-			a.revealMessage = ""
-		}
 		if m.Inconsistent {
 			ui.Text(c, a.t("Earlier messages changed; this answer may be outdated")).TextColor(c.Theme().Warning)
 		}
@@ -656,12 +630,6 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				ui.Text(c, m.Reasoning).TextColor(c.Theme().TextMuted)
 			}
 		}
-		opts := a.previews[m.ID]
-		if opts == nil {
-			opts = &markdown.Options{}
-			a.previews[m.ID] = opts
-		}
-		opts.OnLink = a.followLink
 		if a.editingID == m.ID {
 			c.Key("edit:" + m.ID)
 			ui.TextArea(c, &a.editDraft).Label(a.t("Edit message")).Height(180).FillWidth().Disabled(a.blocked())
@@ -674,7 +642,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				}
 			})
 		} else {
-			markdown.View(c, linkifyConversations(m.Content), opts).FillWidth()
+			a.messageMarkdown(c, card, m)
 			ui.Row(c).Gap(8).Children(func() {
 				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || (m.State != "" && m.State != "active")
 				if ui.Button(c, a.t("Edit")).Disabled(disabled).Clicked() {

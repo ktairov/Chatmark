@@ -27,6 +27,9 @@ func (a *app) displayedMessages() []conversation.Message {
 	if a.file == nil {
 		return nil
 	}
+	if a.live == nil && len(a.pending) == 0 && a.pendingCompact == nil {
+		return a.file.Document.Messages
+	}
 	result := slices.Clone(a.file.Document.Messages)
 	put := func(m conversation.Message) {
 		for i := range result {
