@@ -43,6 +43,7 @@ type Settings struct {
 	ColorMode       string     `json:"color_mode"`
 	DayTheme        string     `json:"day_theme"`
 	NightTheme      string     `json:"night_theme"`
+	BraveSearchKey  string     `json:"brave_search_key,omitempty"`
 	CompactPrompt   string     `json:"compact_prompt"`
 	extra           map[string]json.RawMessage
 	revision        [32]byte

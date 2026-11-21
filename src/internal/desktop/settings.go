@@ -214,6 +214,7 @@ func (a *app) settingsView(c *ui.Context) {
 					draft.DefaultModel = settings.Ptr(model)
 				}
 			})
+			field(c, a.t("Brave Search API key"), &draft.BraveSearchKey, disabled, true)
 			ui.Text(c, a.t("Compact instructions")).Bold()
 			c.Key("compact-instructions")
 			ui.TextArea(c, &draft.CompactPrompt).Label(a.t("Compact instructions")).Height(120).FillWidth().Disabled(disabled)

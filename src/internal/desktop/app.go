@@ -24,6 +24,7 @@ import (
 
 type app struct {
 	skillDraft           *string
+	toolChangesRequest   string
 	articleRequest       string
 	win                  *mygo.Window
 	store                *workspace.Store

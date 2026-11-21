@@ -15,7 +15,7 @@ func (a *app) toolsEnabled() bool {
 
 func (a *app) toolsControls(c *ui.Context) {
 	enabled := a.toolsEnabled()
-	if ui.Checkbox(c, &enabled, a.t("Workspace tools")).Tooltip(a.t("Allow the model to read workspace files, installed skills and saved memory.")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Changed() {
+	if ui.Checkbox(c, &enabled, a.t("Workspace tools")).Tooltip(a.t("Allow the model to read workspace files, skills and memory, fetch public web pages, and run sandboxed Python.")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Changed() {
 		if a.state.Tools == nil {
 			a.state.Tools = map[string]map[string]bool{}
 		}
@@ -28,6 +28,7 @@ func (a *app) toolsControls(c *ui.Context) {
 		} else {
 			delete(a.state.Tools[root], id)
 			a.articleRequest = ""
+			a.toolChangesRequest = ""
 		}
 		a.persistSession()
 	}
@@ -36,11 +37,18 @@ func (a *app) toolsControls(c *ui.Context) {
 		a.skillDraft = &value
 	}
 	if enabled && !a.file.IsProtected() && a.file.Document.ReadOnly == "" {
-		create := a.articleRequest == a.articlePermissionKey()
+		change := a.toolChangesRequest == a.toolPermissionKey()
+		if ui.Checkbox(c, &change, a.t("Allow file and memory changes for next reply")).Tooltip(a.t("The model can write or delete generated files and saved memory.")).Disabled(a.navigationBlocked()).Changed() {
+			a.toolChangesRequest = ""
+			if change {
+				a.toolChangesRequest = a.toolPermissionKey()
+			}
+		}
+		create := a.articleRequest == a.toolPermissionKey()
 		if ui.Checkbox(c, &create, a.t("Allow article creation for next reply")).Tooltip(a.t("The model can save new Markdown articles in this workspace.")).Disabled(a.navigationBlocked()).Changed() {
 			a.articleRequest = ""
 			if create {
-				a.articleRequest = a.articlePermissionKey()
+				a.articleRequest = a.toolPermissionKey()
 			}
 		}
 	}
@@ -85,7 +93,7 @@ func (a *app) skillEditor(c *ui.Context) {
 	})
 }
 
-func (a *app) articlePermissionKey() string {
+func (a *app) toolPermissionKey() string {
 	if a.store == nil || a.file == nil {
 		return ""
 	}

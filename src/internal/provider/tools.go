@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+const (
+	maxToolCalls       = 25
+	maxToolResultBytes = 120 << 10
+)
+
 type Tool struct {
 	Name        string
 	Description string
@@ -42,7 +47,7 @@ type wireCall struct {
 }
 
 func (r *toolRound) accept(in []wireCall, ollama bool) error {
-	if len(in) > 8 {
+	if len(in) > maxToolCalls {
 		return errors.New("Too many tool calls in one response")
 	}
 	for position, w := range in {
@@ -52,7 +57,7 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 		} else if !ollama && len(r.calls) > 0 && len(in) == 1 && w.ID != "" {
 			return errors.New("Provider omitted the tool call index")
 		}
-		if index < 0 || index >= 8 {
+		if index < 0 || index >= maxToolCalls {
 			return errors.New("Invalid tool call index")
 		}
 		next := r.calls[index]
@@ -79,10 +84,21 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 				next.Arguments += fragment
 			}
 		}
-		if len(next.Arguments) > 128<<10 || len(next.Name) > 128 || len(next.ID) > 256 {
+		argumentLimit := 128 << 10
+		if next.Name == "write_file" {
+			argumentLimit = 6 << 20
+		}
+		if len(next.Arguments) > argumentLimit || len(next.Name) > 128 || len(next.ID) > 256 {
 			return errors.New("Tool call exceeds size limit")
 		}
 		r.calls[index] = next
+	}
+	total := 0
+	for _, c := range r.calls {
+		total += len(c.Arguments)
+	}
+	if total > 8<<20 {
+		return errors.New("Tool round arguments exceed size limit")
 	}
 	return nil
 }
@@ -99,11 +115,12 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 	for _, tool := range definitions {
 		allowed[tool.Name] = true
 	}
-	callsUsed := 0
-	for step := 0; step <= 5; step++ {
+	callsUsed, resultBytes := 0, 0
+	for step := 0; step <= maxToolCalls; step++ {
 		round := &toolRound{definitions: definitions, calls: map[int]call{}}
-		if step == 5 {
+		if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
 			round.definitions = nil
+			messages = append(messages, Message{Role: "system", Content: "The tool budget has been reached. Answer the user from the information already gathered and mention any relevant gaps."})
 		}
 		var content strings.Builder
 		err := streamRound(ctx, cfg, messages, round, func(d Delta) {
@@ -119,7 +136,7 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 		if !round.terminal {
 			return errors.New("Provider did not finish its tool call round")
 		}
-		if step == 5 || callsUsed+len(round.calls) > 16 {
+		if round.definitions == nil {
 			return errors.New("Tool call budget reached")
 		}
 		ordered := make([]call, 0, len(round.calls))
@@ -154,7 +171,9 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			}
 			result := ""
 			var err error
-			if !allowed[c.Name] {
+			if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
+				err = errors.New("Tool call budget reached")
+			} else if !allowed[c.Name] {
 				err = errors.New("Tool is unavailable")
 			} else {
 				if activity != nil {
@@ -171,6 +190,12 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			}
 			if len(result) > 32<<10 {
 				result = `{"error":"Tool result exceeds size limit"}`
+			}
+			if len(result) > maxToolResultBytes-resultBytes {
+				result = `{"error":"Tool result exceeds remaining response budget"}`
+				resultBytes = maxToolResultBytes
+			} else {
+				resultBytes += len(result)
 			}
 			messages = append(messages, Message{Role: "tool", Content: result, toolID: c.ID, toolName: c.Name})
 			callsUsed++

@@ -1,7 +1,8 @@
-// Package localtools exposes bounded, read-only workspace data to one response.
+// Package localtools runs bounded workspace and web tools for one response.
 package localtools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,6 +21,9 @@ import (
 )
 
 type Session struct {
+	BraveKey      string
+	AllowChanges  bool
+	Protected     bool
 	ArticleWriter func(context.Context, string, string, *string) (any, error)
 	root          *os.Root
 	chatID        string
@@ -37,22 +41,42 @@ func Open(root, chatID string) (*Session, error) {
 func (s *Session) Close() error { return s.root.Close() }
 
 func (s *Session) Definitions() []provider.Tool {
+	listDescription := "List regular files and folders (up to 25 entries per page). Optionally filter with a case-insensitive glob: * and ? match parts of names, ** can cross folders. Use path outputs to list generated files."
+	if memoryID.MatchString(s.chatID) && !s.Protected {
+		listDescription += " Use path .chatmark/assets/" + s.chatID + " to find copied attachments in the current chat."
+	}
 	tools := []provider.Tool{
 		define("get_current_datetime", "Return the current local date, time, UTC offset and UTC datetime.", `{}`),
-		define("list_files", "List regular files and folders in the workspace (up to 50 entries per page). Hidden paths and symlinks are excluded.", `{"path":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`),
-		define("read_file", "Read a UTF-8 workspace file or a resource of an already loaded skill. Returns numbered lines and a continuation position.", `{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"start_column":{"type":"integer"}}`, "path"),
-		define("search_files", "Find case-insensitive literal matches in workspace text files. Returns paths and line numbers.", `{"query":{"type":"string"},"path":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
+		define("list_files", listDescription, `{"path":{"type":"string"},"pattern":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`),
+		define("read_file", "Read a UTF-8 text file, PDF or resource of a loaded skill. Returns numbered lines and a continuation position.", `{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"start_column":{"type":"integer"}}`, "path"),
+		define("search_files", "Rank workspace text and PDFs with BM25, or use literal phrase search. Returns source line ranges.", `{"query":{"type":"string"},"path":{"type":"string"},"mode":{"type":"string","enum":["bm25","literal"]},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("search_conversations", "Find active and archived chats by title, tags or visible message text. Returns links. Search tag:name for an exact tag.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("list_skills", "Find installed skills by name, ID or description. Returns metadata only.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`),
 		define("load_skill", "Load guidance from an installed skill by exact ID and identify its resource paths. Never execute scripts.", `{"id":{"type":"string"}}`, "id"),
-		define("search_memory", "Find saved workspace or current-chat memory by literal title, tag or text matches. Results contain entry IDs.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
+		define("search_memory", "Rank saved workspace or current-chat memory by title, tag and text using BM25. Results contain entry IDs.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("read_memory", "Read a saved memory entry by ID if it belongs to the workspace or current chat.", `{"id":{"type":"string"}}`, "id"),
 	}
 	if s.ArticleWriter != nil {
 		tools = append(tools, define("create_article", "Save a new Markdown article only when the user asks for one. Preserve details and citations. Returns a link.", `{"title":{"type":"string"},"content":{"type":"string"},"folder":{"type":"string"}}`, "title", "content"))
 	}
+	tools = append(tools,
+		define("read_web_page", "Read a public web page or PDF. Supply query for BM25 selection or offset for sequential reading.", `{"url":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "url"),
+		define("run_python", "Run isolated Python for calculations and text processing. No host files, network or third-party packages.", `{"code":{"type":"string"}}`, "code"),
+	)
+	if s.BraveKey != "" {
+		tools = append(tools, define("web_search", "Search the public web with Brave. Returns up to five results.", `{"query":{"type":"string"}}`, "query"))
+	}
+	if s.AllowChanges && !s.Protected {
+		tools = append(tools,
+			define("write_file", "Create or fully replace one UTF-8 file under outputs/ (up to 1 MB) only if the user explicitly requested it.", `{"path":{"type":"string"},"content":{"type":"string"}}`, "path", "content"),
+			define("delete_file", "Permanently delete one exact file from outputs/ only if the user explicitly requested it.", `{"path":{"type":"string"}}`, "path"),
+		)
+		tools = append(tools,
+			define("write_memory", "Save a fact only when explicitly requested. Never save secrets. To update, first read the current ID and revision.", `{"id":{"type":"string"},"expected_revision":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"scope":{"type":"string","enum":["workspace","conversation"]}}`, "title", "content", "scope"),
+			define("delete_memory", "Delete one accessible memory only when explicitly requested, with its exact ID and current revision.", `{"id":{"type":"string"},"expected_revision":{"type":"string"}}`, "id", "expected_revision"),
+		)
+	}
 	return tools
-
 }
 func define(name, description, properties string, required ...string) provider.Tool {
 	keys, _ := json.Marshal(required)
@@ -64,8 +88,16 @@ func define(name, description, properties string, required ...string) provider.T
 }
 
 type args struct {
+	URL      string   `json:"url"`
+	Code     string   `json:"code"`
+	Mode     string   `json:"mode"`
+	Scope    string   `json:"scope"`
+	Tags     []string `json:"tags"`
+	Revision string   `json:"expected_revision"`
+
 	Title   string  `json:"title"`
-	Content string  `json:"content"`
+	Content *string `json:"content"`
+	Pattern string  `json:"pattern"`
 	Folder  *string `json:"folder"`
 	Path    string  `json:"path"`
 	Query   string  `json:"query"`
@@ -87,8 +119,11 @@ func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (s
 	if !json.Valid(raw) || len(raw) == 0 || strings.TrimSpace(string(raw))[0] != '{' || dec.Decode(&a) != nil {
 		return "", errors.New("Invalid tool arguments")
 	}
-	if a.Limit < 0 || a.Offset < 0 || a.Start < 0 || a.End < 0 || a.Column < 0 || len(a.Query) > 800 {
+	if a.Limit < 0 || a.Offset < 0 || a.Start < 0 || a.End < 0 || a.Column < 0 || utf8.RuneCountInString(a.Query) > 600 {
 		return "", errors.New("Tool arguments exceed allowed range")
+	}
+	if (name == "write_file" || name == "write_memory" || name == "create_article") && a.Content == nil {
+		return "", errors.New("Content is required")
 	}
 	var value any
 	var err error
@@ -100,7 +135,7 @@ func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (s
 	case "list_files":
 		value, err = s.list(ctx, a)
 	case "read_file":
-		value, err = s.read(a)
+		value, err = s.read(ctx, a)
 	case "search_files":
 		value, err = s.search(ctx, a)
 	case "search_conversations":
@@ -113,7 +148,17 @@ func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (s
 		if s.ArticleWriter == nil {
 			return "", errors.New("Article creation is unavailable")
 		}
-		value, err = s.ArticleWriter(ctx, a.Title, a.Content, a.Folder)
+		value, err = s.ArticleWriter(ctx, a.Title, *a.Content, a.Folder)
+	case "read_web_page":
+		value, err = readWeb(ctx, a)
+	case "web_search":
+		value, err = webSearch(ctx, s.BraveKey, a.Query)
+	case "run_python":
+		value, err = runPython(ctx, a.Code)
+	case "write_file", "delete_file":
+		value, err = s.output(ctx, a, name == "delete_file")
+	case "write_memory", "delete_memory":
+		value, err = s.changeMemory(ctx, a, name == "delete_memory")
 	case "search_memory":
 		value, err = s.searchMemory(ctx, a)
 	case "read_memory":
@@ -164,28 +209,55 @@ func (s *Session) checked(name string) (fs.FileInfo, error) {
 	return nil, errors.New("Workspace path is unavailable")
 }
 
-func (s *Session) text(name string, limit int64) (string, error) {
+func (s *Session) fileBytes(name string, limit int64) ([]byte, error) {
 	info, err := s.checked(name)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > limit {
-		return "", errors.New("Expected a bounded regular text file")
+		return nil, errors.New("Expected a bounded regular text file")
 	}
 	f, err := s.root.Open(filepath.FromSlash(name))
 	if err != nil {
-		return "", errors.New("Workspace file could not be opened")
+		return nil, errors.New("Workspace file could not be opened")
 	}
 	defer f.Close()
 	info, err = f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("Expected a regular file")
+		return nil, errors.New("Expected a regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(data)) > limit || !utf8.Valid(data) || slices.Contains(data, byte(0)) {
-		return "", errors.New("File is unreadable, oversized or not UTF-8 text")
+	if err != nil || int64(len(data)) > limit {
+		return nil, errors.New("File is unreadable, oversized or not UTF-8 text")
+	}
+	return data, nil
+}
+
+func (s *Session) text(name string, limit int64) (string, error) {
+	data, err := s.fileBytes(name, limit)
+	if err != nil {
+		return "", err
+	}
+	if !utf8.Valid(data) || bytes.Contains(data, []byte{0}) {
+		return "", errors.New("File is not UTF-8 text")
 	}
 	return string(data), nil
+}
+
+func (s *Session) fileText(ctx context.Context, name string) (string, int, error) {
+	data, err := s.fileBytes(name, pdfLimit)
+	if err != nil {
+		return "", 0, err
+	}
+	if strings.EqualFold(path.Ext(name), ".pdf") || bytes.HasPrefix(data, []byte("%PDF-")) {
+		pdf, err := extractPDF(ctx, data)
+		return pdf.Text, pdf.Pages, err
+	}
+	if len(data) > 1<<20 || !utf8.Valid(data) || bytes.Contains(data, []byte{0}) {
+		return "", 0, errors.New("Expected UTF-8 text of at most 1 MiB")
+	}
+	text, err := visibleText(string(data))
+	return text, 0, err
 }
 
 type page[T any] struct {
@@ -229,6 +301,9 @@ func (s *Session) walk(ctx context.Context, base string, visit func(string, fs.D
 			}
 			return nil
 		}
+		if base == "." && name == "outputs" && item.IsDir() {
+			return fs.SkipDir
+		}
 		if item.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
@@ -253,41 +328,93 @@ type listed struct {
 	Modified  time.Time `json:"modified_at"`
 }
 
+func fileGlob(pattern string) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(pattern, "/") || utf8.RuneCountInString(pattern) > 200 {
+		return nil, errors.New("Expected a relative glob of at most 200 characters")
+	}
+	var expression strings.Builder
+	expression.WriteString("(?is)^")
+	for pattern != "" {
+		switch {
+		case strings.HasPrefix(pattern, "**/"):
+			expression.WriteString("(?:.*/)?")
+			pattern = pattern[3:]
+		case strings.HasPrefix(pattern, "**"):
+			expression.WriteString(".*")
+			pattern = pattern[2:]
+		case pattern[0] == '*':
+			expression.WriteString("[^/]*")
+			pattern = pattern[1:]
+		case pattern[0] == '?':
+			expression.WriteString("[^/]")
+			pattern = pattern[1:]
+		default:
+			_, size := utf8.DecodeRuneInString(pattern)
+			expression.WriteString(regexp.QuoteMeta(pattern[:size]))
+			pattern = pattern[size:]
+		}
+	}
+	expression.WriteString("$")
+	return regexp.Compile(expression.String())
+}
+
 func (s *Session) list(ctx context.Context, a args) (any, error) {
-	base, err := basePath(a.Path)
+	base, err := readPath(a.Path)
 	if err != nil {
-		if s.skillPath(a.Path) {
+		if s.skillPath(a.Path) || s.assetPath(a.Path) {
 			base = a.Path
 		} else {
 			return nil, err
 		}
 	}
+	matcher, err := fileGlob(a.Pattern)
+	if err != nil {
+		return nil, err
+	}
 	var items []listed
+	if base == outputsBase || s.assetPath(base) {
+		if _, err := s.root.Lstat(filepath.FromSlash(base)); errors.Is(err, fs.ErrNotExist) {
+			return slicePage(items, a, 25), nil
+		}
+	}
 	err = s.walk(ctx, base, func(name string, item fs.DirEntry) error {
 		if name == base && item.IsDir() || len(name) > 1024 {
 			return nil
 		}
+		display := displayPath(name)
+		candidate := item.Name()
+		if strings.Contains(a.Pattern, "/") {
+			candidate = display
+		}
+		if matcher != nil && !matcher.MatchString(candidate) {
+			return nil
+		}
 		info, err := item.Info()
 		if err == nil && (info.IsDir() || info.Mode().IsRegular()) {
-			items = append(items, listed{name, info.IsDir(), info.Size(), info.ModTime()})
+			items = append(items, listed{display, info.IsDir(), info.Size(), info.ModTime()})
 		}
 		return nil
 	})
 	return slicePage(items, a, 25), err
 }
 
-func (s *Session) read(a args) (any, error) {
-	if !publicPath(a.Path) && !s.skillPath(a.Path) {
-		return nil, errors.New("Expected a public workspace-relative or loaded skill resource path")
+func (s *Session) read(ctx context.Context, a args) (any, error) {
+	name, err := readPath(a.Path)
+	if err != nil {
+		if s.skillPath(a.Path) || s.assetPath(a.Path) {
+			name = a.Path
+		} else {
+			return nil, err
+		}
 	}
-	text, err := s.text(a.Path, 1<<20)
+	text, pages, err := s.fileText(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	text, err = visibleText(text)
-	if err != nil {
-		return nil, err
-	}
+
 	lines := strings.Split(text, "\n")
 	start := max(1, a.Start)
 	column := max(1, a.Column)
@@ -324,45 +451,84 @@ func (s *Session) read(a args) (any, error) {
 			break
 		}
 	}
-	return map[string]any{"path": a.Path, "lines": output, "next_line": nextLine, "next_column": nextColumn}, nil
+	result := map[string]any{"path": displayPath(name), "lines": output, "next_line": nextLine, "next_column": nextColumn}
+	if pages > 0 {
+		result["format"] = "pdf"
+		result["page_count"] = pages
+	}
+	return result, nil
 }
 
 type match struct {
-	Path    string `json:"path"`
-	Line    int    `json:"line"`
-	Snippet string `json:"snippet"`
+	Path      string  `json:"path"`
+	Line      int     `json:"line"`
+	Column    int     `json:"column"`
+	EndLine   int     `json:"end_line"`
+	Snippet   string  `json:"snippet"`
+	Score     float64 `json:"score,omitempty"`
+	PageCount int     `json:"page_count,omitempty"`
 }
 
 func (s *Session) search(ctx context.Context, a args) (any, error) {
 	needle := strings.ToLower(strings.TrimSpace(a.Query))
-	if needle == "" {
-		return nil, errors.New("Search query cannot be empty")
+	if needle == "" || len(a.Query) > 200 {
+		return nil, errors.New("File search query must contain 1 to 200 UTF-8 bytes")
 	}
-	base, err := basePath(a.Path)
+	if a.Mode != "" && a.Mode != "literal" && a.Mode != "bm25" {
+		return nil, errors.New("Choose bm25 or literal search")
+	}
+	base, err := readPath(a.Path)
 	if err != nil {
 		return nil, err
 	}
-	var hits []match
-	scanned := 0
+	hits := []match{}
+	corpus := []chunk{}
+	scanned, skipped := 0, 0
 	err = s.walk(ctx, base, func(name string, item fs.DirEntry) error {
 		if item.IsDir() || !item.Type().IsRegular() {
 			return nil
 		}
-		text, err := s.text(name, 1<<20)
+		info, err := item.Info()
 		if err != nil {
+			skipped++
 			return nil
 		}
-		text, err = visibleText(text)
+		if info.Size() > pdfLimit {
+			skipped++
+			return nil
+		}
+		if info.Size() > int64((64<<20)-scanned) {
+			return errors.New("File scan exceeds the byte limit. Narrow the path")
+		}
+		scanned += int(info.Size())
+		text, pages, err := s.fileText(ctx, name)
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if name == base {
+				return err
+			}
+			skipped++
 			return nil
 		}
 		scanned += len(text)
-		if scanned > 32<<20 {
-			return errors.New("Text scan is too large. Narrow the path")
+		if scanned > 64<<20 {
+			return errors.New("File scan exceeds the byte limit. Narrow the path")
+		}
+		name = displayPath(name)
+		if a.Mode != "literal" {
+			corpus = append(corpus, textChunks(text, name, pages)...)
+			if len(corpus) > 30000 {
+				return errors.New("Too many searchable chunks. Narrow the path")
+			}
+			return nil
 		}
 		for i, line := range strings.Split(text, "\n") {
-			if strings.Contains(strings.ToLower(line), needle) {
-				hits = append(hits, match{name, i + 1, clip(line, 200)})
+			folded := strings.ToLower(line)
+			if index := strings.Index(folded, needle); index >= 0 {
+				column := utf8.RuneCountInString(folded[:index]) + 1
+				hits = append(hits, match{Path: name, Line: i + 1, Column: column, EndLine: i + 1, Snippet: clip(line, 200), PageCount: pages})
 			}
 			if len(hits) > 20000 {
 				return errors.New("Too many matches. Narrow the query")
@@ -370,7 +536,31 @@ func (s *Session) search(ctx context.Context, a args) (any, error) {
 		}
 		return nil
 	})
-	return slicePage(hits, a, 15), err
+	if err != nil {
+		return nil, err
+	}
+	mode := "literal"
+	if a.Mode != "literal" {
+		mode = "bm25"
+		for _, c := range rank(corpus, a.Query) {
+			hits = append(hits, match{Path: c.name, Line: c.line, Column: c.column, EndLine: c.endLine, Snippet: clip(c.text, 240), Score: c.score, PageCount: c.pages})
+		}
+	}
+	paths := map[string]bool{}
+	for _, hit := range hits {
+		paths[hit.Path] = true
+	}
+	paged := slicePage(hits, a, 15)
+	return map[string]any{"mode": mode, "results": paged.Results, "next_offset": paged.Next, "total_matches": paged.Total, "total_matched_files": len(paths), "complete": skipped == 0, "skipped_files": skipped}, nil
+}
+
+func (s *Session) assetPath(name string) bool {
+	if s.Protected || !memoryID.MatchString(s.chatID) {
+		return false
+	}
+	base := ".chatmark/assets/" + s.chatID
+	child, ok := strings.CutPrefix(name, base+"/")
+	return name == base || ok && publicPath(child)
 }
 
 func clip(s string, n int) string {

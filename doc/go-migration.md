@@ -116,8 +116,8 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | Conversation operations | Remaining message lifecycle actions such as soft deletion/restoration |
 | Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
 
-| Tools and automation | File writes/deletes, memory writes/deletes, web, Python, scheduled tasks and headless execution |
-| Attachments and content | Clipboard image input, PDF and other binary document extraction, and attachment content in Compact |
+| Automation | Scheduled tasks and headless execution |
+| Attachments and content | Clipboard image input, other binary document formats, and attachment content in Compact |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
 | Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
 | Packaging | Release numbering, installer/distribution workflow, platform-specific acceptance |
@@ -276,16 +276,28 @@ controls with test data. Model attachment encoding is verified locally.
 
 ## Workspace tools and skill guidance
 
-Enable **Workspace tools** on a conversation to let the selected model read
-public workspace files, inspect installed skills, and retrieve saved workspace
-or current-conversation memory. The opt-in persists per workspace and chat.
-The runner offers the clock, file listing and UTF-8 range reads, literal file
-and conversation search, skill discovery/loading, and memory search/reads.
-Hidden paths, symlinks, encrypted bodies and other conversations' private
-memory are excluded. File reads of Chatmark documents expose visible message
-text with line numbers in the rendered text. Reads and searches have size
-limits. File results are sent to the selected provider only within that
-response's tool loop.
+Enable **Workspace tools** on a conversation to give the selected model access
+to public workspace files, installed skills, saved memory from the workspace or
+current conversation, public web pages and sandboxed Python. The opt-in persists
+per workspace and chat. The model can list files using a glob and search file
+content using BM25 or a literal phrase. It can read numbered UTF-8 or PDF text
+ranges from workspace files, generated outputs and copied attachments belonging
+to the current unprotected chat. Reads exclude hidden paths, symlinks and
+encrypted bodies.
+
+Public HTTP(S) reads support HTML, text and PDFs with sequential pagination or
+BM25 selection. HTML is converted to Markdown. Add a **Brave Search API key**
+in Settings to enable web search. PDF extraction uses macOS PDFKit in a
+separate process. It returns page headings and extracted text. OCR and
+password-protected PDF support are outside the current preview. Python 3.14
+runs with an individual WASI instance per call, access to its bundled standard
+library and limits of 256 MiB guest memory and 10 seconds of execution.
+
+Select **Allow file and memory changes for next reply** in an unprotected
+conversation and explicitly ask for the change. This expires after one reply.
+File changes are confined to `outputs/`, which is stored in
+`.chatmark/outputs/`. A memory update or deletion requires the current
+revision and respects the entry's workspace or conversation scope.
 
 **Select skills** accepts installed skill folder IDs. The saved selection uses
 Chatmark's existing context metadata. Selected skills can supply guidance even
@@ -294,8 +306,8 @@ resources during that response. Scripts are never executed. Compact keeps its
 separate summarization request.
 
 Tool calls run only after the provider completes the call round. Calls and
-results stay in memory. Each response has limits of five tool rounds and
-sixteen calls, and cancellation stops dispatch. Tests exercise fragmented
+results stay in memory. Each response allows up to 25 tool calls and a cumulative tool-result budget.
+Cancellation stops further calls. Tests exercise fragmented
 OpenAI tool calls, Ollama tool messages, cancellation, workspace boundaries,
 and memory and skill access scopes with local fixtures.
 

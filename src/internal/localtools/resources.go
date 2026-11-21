@@ -236,6 +236,8 @@ func (s *Session) Guidance(ids []string) (string, error) {
 var memoryID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type memoryEntry struct {
+	CreatedAt      string   `yaml:"created_at" json:"created_at,omitempty"`
+	UpdatedAt      string   `yaml:"updated_at" json:"updated_at,omitempty"`
 	ID             string   `yaml:"id" json:"id"`
 	Title          string   `yaml:"title" json:"title"`
 	Tags           []string `yaml:"tags" json:"tags"`
@@ -258,7 +260,7 @@ func (s *Session) memory(id string) (memoryEntry, error) {
 	if !ok || decodeYAML(header, &item) != nil || item.ID != id || !(item.Scope == "workspace" && item.ConversationID == "" || item.Scope == "conversation" && s.chatID != "" && item.ConversationID == s.chatID) {
 		return memoryEntry{}, errors.New("Memory entry is unavailable")
 	}
-	item.Content = clip(strings.TrimSpace(body), 3500)
+	item.Content = clip(strings.TrimSpace(body), 4000)
 	item.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 	return item, nil
 }
@@ -274,7 +276,8 @@ func (s *Session) searchMemory(ctx context.Context, a args) (any, error) {
 	if len(entries) > 2000 {
 		return nil, errors.New("Memory catalog is too large")
 	}
-	var hits []memoryEntry
+	items := map[string]memoryEntry{}
+	var candidates []chunk
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -286,12 +289,16 @@ func (s *Session) searchMemory(ctx context.Context, a args) (any, error) {
 		if err != nil {
 			continue
 		}
-		if strings.Contains(strings.ToLower(item.Title+" "+strings.Join(item.Tags, " ")+" "+item.Content), needle) {
-			item.Content = ""
-			item.Title = clip(item.Title, 120)
-			item.Tags = nil
-			hits = append(hits, item)
-		}
+		text := item.Title + " " + strings.Join(item.Tags, " ") + " " + item.Content
+		candidates = append(candidates, chunk{name: item.ID, text: text})
+		item.Content = ""
+		item.Title = clip(item.Title, 120)
+		item.Tags = nil
+		items[item.ID] = item
+	}
+	var hits []memoryEntry
+	for _, match := range rank(candidates, needle) {
+		hits = append(hits, items[match.name])
 	}
 	return slicePage(hits, a, 20), nil
 }
