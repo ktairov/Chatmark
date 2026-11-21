@@ -70,12 +70,7 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 		a.changeMetadata(file, conversation.MetadataPatch{Pinned: conversation.Bool(!meta.Pinned)})
 	})
 	if !file.IsProtected() && !meta.Archived && file.Document.ReadOnly == "" {
-		action("Schedule task…", iconClock, false, false, func() {
-			a.openTasks()
-			if a.tasksPage != nil {
-				a.taskDraftFor(nil)
-			}
-		})
+		action("Schedule task…", iconClock, false, false, a.scheduleCurrentConversation)
 	}
 	menuDivider(c)
 	action(archive, iconArchive, false, false, func() {

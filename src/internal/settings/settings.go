@@ -34,22 +34,23 @@ type Provider struct {
 }
 
 type Settings struct {
-	Language        string     `json:"language"`
-	WorkspaceRoot   string     `json:"workspace_root"`
-	WorkspaceRoots  []string   `json:"workspace_roots"`
-	DefaultProvider *string    `json:"default_provider"`
-	DefaultModel    *string    `json:"default_model"`
-	Providers       []Provider `json:"providers"`
-	UIFont          string     `json:"ui_font"`
-	ReadingFont     string     `json:"reading_font"`
-	SidebarFontSize int        `json:"sidebar_font_size"`
-	ContentFontSize int        `json:"content_font_size"`
-	ContentWidth    int        `json:"content_width"`
-	ColorMode       string     `json:"color_mode"`
-	DayTheme        string     `json:"day_theme"`
-	NightTheme      string     `json:"night_theme"`
-	BraveSearchKey  string     `json:"brave_search_key,omitempty"`
-	CompactPrompt   string     `json:"compact_prompt"`
+	Keybindings     map[string]string `json:"keybindings"`
+	Language        string            `json:"language"`
+	WorkspaceRoot   string            `json:"workspace_root"`
+	WorkspaceRoots  []string          `json:"workspace_roots"`
+	DefaultProvider *string           `json:"default_provider"`
+	DefaultModel    *string           `json:"default_model"`
+	Providers       []Provider        `json:"providers"`
+	UIFont          string            `json:"ui_font"`
+	ReadingFont     string            `json:"reading_font"`
+	SidebarFontSize int               `json:"sidebar_font_size"`
+	ContentFontSize int               `json:"content_font_size"`
+	ContentWidth    int               `json:"content_width"`
+	ColorMode       string            `json:"color_mode"`
+	DayTheme        string            `json:"day_theme"`
+	NightTheme      string            `json:"night_theme"`
+	BraveSearchKey  string            `json:"brave_search_key,omitempty"`
+	CompactPrompt   string            `json:"compact_prompt"`
 	extra           map[string]json.RawMessage
 	revision        [32]byte
 }
@@ -109,6 +110,9 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 }
 func (s Settings) MarshalJSON() ([]byte, error) {
 	type plain Settings
+	if s.Keybindings == nil {
+		s.Keybindings = map[string]string{}
+	}
 	if s.Providers == nil {
 		s.Providers = []Provider{}
 	}
@@ -283,4 +287,26 @@ func AtomicWrite(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// Export copies portable settings without stored credentials or opaque fields.
+func (s Settings) Export() ([]byte, error) {
+	s.extra = nil
+	s.BraveSearchKey = ""
+	s.Providers = slices.Clone(s.Providers)
+	for i := range s.Providers {
+		p := &s.Providers[i]
+		p.APIKey, p.Headers, p.extra = "", nil, nil
+		if endpoint, err := url.Parse(p.BaseURL); err == nil && endpoint.Host != "" {
+			endpoint.User, endpoint.RawQuery, endpoint.Fragment, endpoint.RawFragment = nil, "", "", ""
+			p.BaseURL = endpoint.String()
+		} else {
+			p.BaseURL = ""
+		}
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }

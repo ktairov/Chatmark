@@ -248,6 +248,13 @@ type memoryEntry struct {
 }
 
 func (s *Session) memory(id string) (memoryEntry, error) {
+	return s.readMemory(id, func(item memoryEntry) bool {
+		return item.Scope == "workspace" && item.ConversationID == "" ||
+			item.Scope == "conversation" && s.chatID != "" && item.ConversationID == s.chatID
+	})
+}
+
+func (s *Session) readMemory(id string, allows func(memoryEntry) bool) (memoryEntry, error) {
 	if !memoryID.MatchString(id) {
 		return memoryEntry{}, errors.New("Expected a memory UUID")
 	}
@@ -257,7 +264,7 @@ func (s *Session) memory(id string) (memoryEntry, error) {
 	}
 	header, body, ok := frontmatter(text)
 	var item memoryEntry
-	if !ok || decodeYAML(header, &item) != nil || item.ID != id || !(item.Scope == "workspace" && item.ConversationID == "" || item.Scope == "conversation" && s.chatID != "" && item.ConversationID == s.chatID) {
+	if !ok || decodeYAML(header, &item) != nil || item.ID != id || !allows(item) {
 		return memoryEntry{}, errors.New("Memory entry is unavailable")
 	}
 	item.Content = clip(strings.TrimSpace(body), 4000)

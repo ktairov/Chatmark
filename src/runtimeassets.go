@@ -7,3 +7,8 @@ import _ "embed"
 //
 //go:embed src-tauri/vendor/python-wasi-3.14.7.zip
 var PythonWASI []byte
+
+// Keybindings is the shortcut registry shared with Chatmark's Tauri frontend.
+//
+//go:embed keybindings.json
+var Keybindings []byte

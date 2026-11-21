@@ -42,7 +42,7 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	}
 	a.settingsDraft.ColorMode = "dark"
 	a.settingsDraft.NightTheme = "nord"
-	if err := tt.Click("Save settings"); err != nil {
+	if err := tt.Click("Сохранить настройки"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
@@ -247,7 +247,7 @@ func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
 	if a.settingsDraft.Language != "ru" {
 		t.Fatal("Keyboard selection did not update the language")
 	}
-	click("Interface language")
+	click("Язык интерфейса")
 	tt.Key(0, ui.KeyEscape)
 	if !a.settingsOpen || tt.HasText("English") {
 		t.Fatal("Escape should close only the dropdown")
@@ -312,5 +312,40 @@ func TestModelMenuSetsDefaultWithoutChangingActiveModel(t *testing.T) {
 	saved, err := settings.Load(a.configPath)
 	if err != nil || settings.Value(saved.DefaultModel) != "next-model" || a.config.Model != "active-model" {
 		t.Fatalf("Default model was not saved independently of the active model: %v", err)
+	}
+}
+
+func TestProviderBrowserAddsManualModelAndKeepsSettingsOpen(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.preferences = settings.Defaults()
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	if _, err := settings.Save(a.configPath, a.preferences); err != nil {
+		t.Fatal(err)
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("Settings")
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	click("Providers")
+	click("Configure")
+	if !a.providerEditorOpen {
+		t.Fatal("Provider editor did not open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if !a.settingsOpen || a.providerEditorOpen {
+		t.Fatal("Escape should close only the provider editor")
+	}
+	click("Model ID")
+	tt.Type("new-local-model")
+	click("Add")
+	click("Save settings")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	saved, err := settings.Load(a.configPath)
+	if err != nil || a.settingsOpen || len(saved.Providers[0].Models) != 1 || saved.Providers[0].Models[0] != "new-local-model" {
+		t.Fatalf("Manual model did not persist: %+v %v", saved.Providers, err)
 	}
 }

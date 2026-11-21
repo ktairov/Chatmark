@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/localtools"
 	"chatmark/internal/mathrender"
 	"chatmark/internal/provider"
 	"chatmark/internal/settings"
@@ -24,6 +24,15 @@ import (
 )
 
 type app struct {
+	settingsBraveInput                   string
+	settingsBraveRemove                  bool
+	settingsNotice, settingsThemePreview string
+	providerEditorOpen, providerAdvanced bool
+	providerQuery, providerManualModel   string
+	settingsResources                    *settingsResources
+	shortcutEditing, shortcutSearch      string
+	menuSignature, menuColorMode         string
+
 	treeMenu                                                                 *treeMenuState
 	treeMenuFocus                                                            string
 	problem                                                                  string
@@ -72,31 +81,31 @@ type app struct {
 	settingsOpen                                                             bool
 	settingsDraft                                                            *settings.Settings
 	settingsProvider                                                         int
-	settingsModels                                                           string
-	settingsHeaders                                                          string
-	settingsError                                                            string
-	catalogs                                                                 map[string][]provider.Model
-	catalogBusy                                                              bool
-	resolvedLanguage                                                         string
-	nativeLocale                                                             string
-	nativeDark                                                               *bool
-	workspaceOptions                                                         []string
-	folders                                                                  []string
-	activeFolder                                                             string
-	showArchive                                                              bool
-	tagFilter                                                                string
-	expanded                                                                 map[string]*bool
-	form                                                                     *organizationForm
-	trash                                                                    func(string) error
-	revealMessage                                                            string
-	selectedMessages                                                         map[string]bool
-	showHidden                                                               bool
-	pendingCompact                                                           *compactSave
-	password                                                                 *passwordForm
-	attachmentPaths                                                          []string
-	linkAttachments                                                          bool
-	assetPreview                                                             ui.ImageSource
-	previewID                                                                string
+
+	settingsHeaders  string
+	settingsError    string
+	catalogs         map[string][]provider.Model
+	catalogBusy      bool
+	resolvedLanguage string
+	nativeLocale     string
+	nativeDark       *bool
+	workspaceOptions []string
+	folders          []string
+	activeFolder     string
+	showArchive      bool
+	tagFilter        string
+	expanded         map[string]*bool
+	form             *organizationForm
+	trash            func(string) error
+	revealMessage    string
+	selectedMessages map[string]bool
+	showHidden       bool
+	pendingCompact   *compactSave
+	password         *passwordForm
+	attachmentPaths  []string
+	linkAttachments  bool
+	assetPreview     ui.ImageSource
+	previewID        string
 }
 
 func Run(root string) error {
@@ -327,7 +336,21 @@ func (a *app) create() {
 			f, err = s.Move(f, folder)
 		}
 		if err == nil {
+			var skills []string
+			if session, openErr := localtools.Open(s.Root, ""); openErr == nil {
+				skills, _ = session.DefaultSkills()
+				_ = session.Close()
+			}
 			f, err = s.Mutate(f, func(d conversation.Document) (conversation.Document, error) {
+				if len(skills) > 0 {
+					ctx := d.Context
+					ctx.Skills = skills
+					updated, err := d.WithContext(ctx)
+					if err != nil {
+						return d, err
+					}
+					d = updated
+				}
 				return d.WithModel(responseIdentity(cfg), cfg.Model)
 			})
 		}
@@ -402,23 +425,6 @@ func (a *app) reloadPending() {
 			a.result("Disk version loaded. Review it, then retry saving the pending reply", err)
 		})
 	}()
-}
-
-func (a *app) menu() {
-	item := func(label, shortcut string, fn func()) *mygo.MenuItem {
-		return &mygo.MenuItem{Label: a.t(label), Accelerator: shortcut, Click: func(*mygo.MenuItem, *mygo.Window) { a.update(fn) }}
-	}
-	prefs := item("Settings", "CmdOrCtrl+,", a.openSettings)
-	edit := []*mygo.MenuItem{{Role: mygo.RoleUndo}, {Role: mygo.RoleRedo}, mygo.Separator(), {Role: mygo.RoleCut}, {Role: mygo.RoleCopy}, {Role: mygo.RolePaste}, {Role: mygo.RoleSelectAll}, mygo.Separator(), item("Undo change", "CmdOrCtrl+Alt+Z", a.undoLast)}
-	file := []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh), item("Scheduled tasks", "", a.openTasks), item("Import conversation", "CmdOrCtrl+Shift+O", a.importChat)}
-	menus := []*mygo.MenuItem{{Label: a.t("File"), Submenu: file}, {Label: a.t("Edit"), Submenu: edit}}
-	if runtime.GOOS == "darwin" {
-		menus = append([]*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{{Role: mygo.RoleAbout}, prefs, mygo.Separator(), {Role: mygo.RoleQuit}}}}, menus...)
-	} else {
-		menus[1].Submenu = append(edit, mygo.Separator(), prefs)
-		menus[0].Submenu = append(file, mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleQuit})
-	}
-	mygo.App.SetMenu(mygo.NewMenu(menus))
 }
 
 func (a *app) view(c *ui.Context) {
@@ -564,7 +570,7 @@ func (a *app) view(c *ui.Context) {
 		a.problem = ""
 	}
 
-	dialogOpen := a.modelConnectionOpen || a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
+	dialogOpen := a.modalOpen()
 	if (!dialogOpen || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
@@ -574,8 +580,14 @@ func (a *app) view(c *ui.Context) {
 			a.send()
 		}
 	}
-	if !dialogOpen && (c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {
-		a.focusSearch = true
+	if !dialogOpen && (a.win == nil && c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {
+		a.searchFromMenu()
+	}
+	if !dialogOpen && c.Shortcut(ui.Cmd, ui.KeyR) {
+		a.refresh()
+	}
+	if !dialogOpen && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyO) {
+		a.importChat()
 	}
 	if !dialogOpen && c.Shortcut(0, ui.KeyF2) {
 		a.startRename()
@@ -592,6 +604,9 @@ func (a *app) view(c *ui.Context) {
 			a.password = nil
 			a.skillDraft = nil
 		}
+	}
+	if a.win != nil {
+		a.menu()
 	}
 }
 

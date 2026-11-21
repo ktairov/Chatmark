@@ -119,3 +119,21 @@ func TestStateWriterFlushesLastSnapshotWithoutSecrets(t *testing.T) {
 		t.Fatal("Accepted write after close")
 	}
 }
+
+func TestSettingsExportOmitsCredentialsAndOpaqueFields(t *testing.T) {
+	prefs := Defaults()
+	prefs.BraveSearchKey = "secret-brave-key"
+	prefs.Providers[0].APIKey = "secret-provider-key"
+	prefs.Providers[0].Headers = map[string]string{"Authorization": "secret-header"}
+	prefs.Providers[0].BaseURL = "https://user:secret-password@example.com/v1?token=secret-token"
+	prefs.extra = map[string]json.RawMessage{"unknown": json.RawMessage(`"secret-unknown"`)}
+	data, err := prefs.Export()
+	if err != nil || strings.Contains(string(data), "secret-") {
+		t.Fatalf("Expected credential-free export: %v", err)
+	}
+	var imported Settings
+	if err := json.Unmarshal(data, &imported); err != nil || len(imported.Providers) != 1 ||
+		imported.Providers[0].BaseURL != "https://example.com/v1" || prefs.Providers[0].APIKey == "" {
+		t.Fatalf("Export lost the endpoint or changed the original: %v", err)
+	}
+}

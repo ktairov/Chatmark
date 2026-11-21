@@ -34,6 +34,9 @@ var russian = func() map[string]string {
 
 func (a *app) t(text string) string {
 	language := a.preferences.Language
+	if a.settingsOpen && a.settingsDraft != nil {
+		language = a.settingsDraft.Language
+	}
 	if language == "system" {
 		language = a.resolvedLanguage
 	}
@@ -53,6 +56,11 @@ func (a *app) applyAppearance(c *ui.Context) {
 	prefs := a.preferences
 	if a.settingsOpen && a.settingsDraft != nil {
 		prefs = *a.settingsDraft
+		if a.settingsThemePreview != "" {
+			prefs.ColorMode = a.settingsThemePreview
+		}
+	} else if a.menuColorMode != "" {
+		prefs.ColorMode = a.menuColorMode
 	}
 	dark := c.Theme().Dark
 	if prefs.ColorMode == "dark" {

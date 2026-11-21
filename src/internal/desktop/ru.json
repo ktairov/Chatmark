@@ -1,4 +1,13 @@
 {
+  "Edit shortcut": "Изменить сочетание клавиш",
+  "Clear shortcut": "Удалить сочетание клавиш",
+  "Reset shortcut": "Сбросить сочетание клавиш",
+  "Not assigned": "Не назначено",
+  "Settings exported": "Настройки экспортированы",
+  "Maximize": "Развернуть",
+  "Select a skill to read its SKILL.md.": "Выберите навык, чтобы прочитать его SKILL.md.",
+  "Select a memory to view its content.": "Выберите запись памяти, чтобы прочитать её содержимое.",
+  "Recall saved workspace or conversation memories.": "Читать сохранённые записи памяти рабочего пространства или разговора.",
   " (unavailable)": " (недоступно)",
   " This also signs out its ChatGPT account immediately, even if settings are later cancelled.": " При этом выход из аккаунта ChatGPT произойдёт сразу, даже если затем отменить изменения настроек.",
   " · Current": " · Текущее",
