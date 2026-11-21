@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -170,7 +171,7 @@ func (a *app) settingsView(c *ui.Context) {
 	close := func() { a.settingsOpen, a.settingsDraft = false, nil }
 	a.dialog(c, a.t("Settings"), 820, 650, disabled, close, func() {
 		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Column(c).Width(190).Shrink(0).FillHeight().Padding(14).Gap(5).
+			ui.Column(c).Width(180).Shrink(0).FillHeight().Padding(14).Gap(5).Background(c.Theme().Surface).
 				BorderEndWidth(1).BorderColor(c.Theme().Border).Children(func() {
 				for _, item := range []struct {
 					name string
@@ -208,37 +209,19 @@ func (a *app) settingsView(c *ui.Context) {
 					}
 					switch a.settingsSection {
 					case "Language":
-						choice(c, a.t("Interface language"), &draft.Language, []string{"system", "en", "ru"}, disabled, func(value string) string {
-							return a.t(map[string]string{"system": "System", "en": "English", "ru": "Русский"}[value])
+						a.settingsHint(c, "Choose the language used for menus, settings and controls.")
+						a.settingsRow(c, "Interface language", "Conversation text and model instructions are not translated.", func() {
+							c.Key("interface-language")
+							namedSelect(c, a.t("Interface language"), &draft.Language, []string{"system", "en", "ru"}, disabled, func(value string) string {
+								return a.t(map[string]string{"system": "System", "en": "English", "ru": "Русский"}[value])
+							}).Width(150)
 						})
 					case "Appearance":
-						formLabel(c, a.t("Appearance"))
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							for _, item := range []struct{ id, label string }{{"system", "System"}, {"light", "Day"}, {"dark", "Night"}} {
-								if tabButton(c, a.t(item.label), draft.ColorMode == item.id).Disabled(disabled).Clicked() {
-									draft.ColorMode = item.id
-								}
-							}
-						})
-						ui.Row(c).Gap(8).Children(func() {
-							fonts := []string{"system", "humanist", "serif", "mono"}
-							fontName := func(value string) string {
-								names := map[string]string{"system": "System", "humanist": "Humanist", "serif": "Serif", "mono": "Monospace"}
-								if name, ok := names[value]; ok {
-									return a.t(name)
-								}
-								return value
-							}
-							choice(c, a.t("Interface font"), &draft.UIFont, fonts, disabled, fontName)
-							choice(c, a.t("Reading font"), &draft.ReadingFont, fonts, disabled, fontName)
-						})
-						ui.Row(c).Gap(12).Wrap().Children(func() {
-							sizeControl(c, a.t("Sidebar text size"), &draft.SidebarFontSize, 11, 21, 1, disabled)
-							sizeControl(c, a.t("Reading text size"), &draft.ContentFontSize, 13, 26, 1, disabled)
-							sizeControl(c, a.t("Reading width"), &draft.ContentWidth, 560, 1400, 20, disabled)
-						})
+						a.appearanceSettings(c, draft, disabled)
 
 					case "Themes":
+						a.settingsHint(c, "Original Plainmark palettes for Day and Night modes.")
+						ui.Divider(c)
 						a.themeCards(c, a.t("Day theme"), "light", &draft.DayTheme, disabled)
 						a.themeCards(c, a.t("Night theme"), "dark", &draft.NightTheme, disabled)
 
@@ -247,6 +230,8 @@ func (a *app) settingsView(c *ui.Context) {
 					case "Tools":
 						field(c, a.t("Brave Search API key"), &draft.BraveSearchKey, disabled, true)
 					case "Compact":
+						a.settingsHint(c, "Global prompt used for future context compaction.")
+						ui.Divider(c)
 						formLabel(c, a.t("Compact instructions"))
 						c.Key("compact-instructions")
 						textAreaControl(c, a.t("Compact instructions"), &draft.CompactPrompt, 220).Disabled(disabled)
@@ -404,14 +389,85 @@ func (a *app) themeCards(c *ui.Context, title, mode string, selected *string, di
 	})
 }
 
-func sizeControl(c *ui.Context, label string, value *int, low, high, step int, disabled bool) {
-	ui.Column(c).Grow(1).Gap(4).Children(func() {
-		ui.Text(c, fmt.Sprintf("%s · %d", label, *value)).FontSize(12)
-		size := float64(min(high, max(low, *value)))
-		c.Key(label)
-		if ui.Slider(c, &size, float64(low), float64(high)).Step(float64(step)).Label(label).FillWidth().Disabled(disabled).Changed() {
-			*value = int(size)
-		}
+func (a *app) settingsHint(c *ui.Context, description string) {
+	ui.Text(c, a.t(description)).FontSize(12).TextColor(c.Theme().TextMuted)
+}
+
+func (a *app) settingsRow(c *ui.Context, label, description string, controls func()) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(12, 0).
+		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Text(c, a.t(label)+":").FontSize(14).FontWeight(650)
+			if description != "" {
+				a.settingsHint(c, description)
+			}
+		})
+		controls()
+	})
+}
+
+func (a *app) appearanceSettings(c *ui.Context, draft *settings.Settings, disabled bool) {
+	t := c.Theme()
+	a.settingsHint(c, "Fonts and dimensions adapted from Plainmark.")
+	a.settingsRow(c, "Color mode", "", func() {
+		ui.Row(c).Padding(2).Radius(7).Border(1, t.Border).Background(t.Background).
+			Role(ui.RoleRadioGroup).Label(a.t("Color mode")).Children(func() {
+			for _, item := range []struct{ id, label string }{{"system", "System"}, {"light", "Day"}, {"dark", "Night"}} {
+				selected := draft.ColorMode == item.id
+				label := a.t(item.label)
+				button := ui.ButtonBase(c).Key(item.id).Role(ui.RoleRadio).Label(label).Selected(selected).
+					Height(30).Padding(0, 10).Radius(5).AlignItems(ui.Center).TextColor(t.TextMuted).Disabled(disabled)
+				if selected {
+					button.Background(t.Surface).TextColor(readableColor(t.Accent, t.Surface, t.Text)).
+						Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, .13))
+				} else if button.Hovered() {
+					button.Background(t.SurfaceHover)
+				}
+				button.Children(func() { ui.Text(c, label).SingleLine() })
+				if button.Clicked() {
+					draft.ColorMode = item.id
+				}
+			}
+		})
+	})
+	a.fontSettings(c, "Interface font", "Sidebar and controls", "Sidebar text size", &draft.UIFont, &draft.SidebarFontSize, 11, 21, disabled)
+	a.fontSettings(c, "Reading font", "Messages and Markdown", "Reading text size", &draft.ReadingFont, &draft.ContentFontSize, 13, 26, disabled)
+
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(8, 0, 0).Children(func() {
+		ui.Text(c, a.t("Reading width")).FontSize(14).FontWeight(650).Grow(1)
+		ui.Text(c, fmt.Sprintf("%d %s", draft.ContentWidth, a.t("px"))).FontSize(12).TextColor(t.TextMuted)
+	})
+	width := float64(draft.ContentWidth)
+	c.Key("reading-width")
+	if ui.Slider(c, &width, 560, 1400).Step(20).Label(a.t("Reading width")).FillWidth().Disabled(disabled).Changed() {
+		draft.ContentWidth = int(width)
+	}
+}
+
+func (a *app) fontSettings(c *ui.Context, label, hint, sizeLabel string, font *string, size *int, low, high int, disabled bool) {
+	fontNames := map[string]string{"system": "System", "humanist": "Humanist", "serif": "Serif", "mono": "Monospace"}
+	a.settingsRow(c, label, hint, func() {
+		ui.Row(c).Gap(8).Shrink(0).Children(func() {
+			c.Key(label)
+			namedSelect(c, a.t(label), font, []string{"system", "humanist", "serif", "mono"}, disabled, func(value string) string {
+				if name, ok := fontNames[value]; ok {
+					return a.t(name)
+				}
+				return value
+			}).Width(136)
+			sizes := make([]string, 0, high-low+1)
+			for n := low; n <= high; n++ {
+				sizes = append(sizes, strconv.Itoa(n))
+			}
+			value := strconv.Itoa(*size)
+			c.Key(sizeLabel)
+			if namedSelect(c, a.t(sizeLabel), &value, sizes, disabled, func(value string) string {
+				return value + " " + a.t("px")
+			}).Width(80).Changed() {
+				*size, _ = strconv.Atoi(value)
+			}
+		})
 	})
 }
 

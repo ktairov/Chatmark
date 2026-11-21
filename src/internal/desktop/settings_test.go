@@ -216,6 +216,14 @@ func TestSettingsOverlayDismissesWithoutChangingTheConversation(t *testing.T) {
 	if a.settingsSection != "Appearance" {
 		t.Fatal("Settings section did not open")
 	}
+	if err := tt.Click("Reading text size"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(0, ui.KeyEnter)
+	if a.settingsDraft.ContentFontSize != 26 {
+		t.Fatal("Keyboard selection did not reach the last font size")
+	}
 	tt.Key(0, ui.KeyEscape)
 	if a.settingsOpen || a.settingsDraft != nil || a.file.Document.Meta.ID != conversationID || a.draft != "Unsent text" {
 		t.Fatal("Dismissing the overlay changed the active conversation or its draft")
