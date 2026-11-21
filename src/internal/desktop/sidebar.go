@@ -9,12 +9,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) sidebar(c *ui.Context) {
+func (a *app) sidebarFontSize() float32 {
 	size := a.preferences.SidebarFontSize
 	if size == 0 {
 		size = 13
 	}
-	ui.Column(c).Fill().Padding(8, 10).Gap(7).FontSize(float32(min(21, max(11, size)))).
+	return float32(min(21, max(11, size)))
+}
+
+func (a *app) sidebar(c *ui.Context) {
+	ui.Column(c).Fill().Padding(8, 10).Gap(7).FontSize(a.sidebarFontSize()).
 		Background(c.Theme().Surface).Children(func() {
 		ui.Row(c).FillWidth().Padding(0, 4).AlignItems(ui.Center).Gap(6).MinHeight(53).Children(func() {
 			if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {

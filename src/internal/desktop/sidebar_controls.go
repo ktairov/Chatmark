@@ -10,13 +10,13 @@ import (
 
 func (a *app) sidebarSearch(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(5).AlignItems(ui.Center).
+	ui.Row(c).FillWidth().Height(36).MarginX(2).Padding(0, 9).Gap(7).AlignItems(ui.Center).
 		Radius(8).Border(1, t.Border).Background(a.paletteColor("code", t.Background)).
 		Children(func() {
-			ui.Icon(c, iconSearch).Size(15, 15).TextColor(t.TextMuted)
+			ui.Icon(c, iconSearch).Size(17, 17).TextColor(a.chromeMuted(c))
 			c.Key("search")
 			input := ui.TextInputBase(c, &a.query).Placeholder(a.t("Search or tag:name, name")).
-				Label(a.t("Search conversations")).Grow(1).MinWidth(0)
+				Label(a.t("Search conversations")).PlaceholderColor(a.chromeMuted(c)).Grow(1).MinWidth(0)
 			if a.focusSearch {
 				input.Focus()
 				a.focusSearch = false
@@ -33,7 +33,7 @@ func (a *app) sidebarSearch(c *ui.Context) {
 
 func (a *app) sidebarTabs(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Gap(3).FillWidth().Height(34).Margin(4, 0, 0).AlignItems(ui.Stretch).
+	ui.Row(c).Gap(4).Wrap().FillWidth().Margin(6, 2, 4).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		for i, label := range []string{"Conversations", "Archive", "Tasks"} {
 			active := a.tasksPage == nil && a.showArchive == (i == 1)
@@ -46,8 +46,8 @@ func (a *app) sidebarTabs(c *ui.Context) {
 				accessibleName = a.t("Scheduled tasks")
 			}
 			button := ui.ButtonBase(c).Key("sidebar-tab:"+label).Label(accessibleName).
-				Padding(0, 7).Radius(0).AlignItems(ui.Center).Disabled(a.navigationBlocked() || i == 2 && a.store == nil)
-			ink := t.TextMuted
+				Height(33).Padding(0, 7).Radius(0).AlignItems(ui.Center).Disabled(a.navigationBlocked() || i == 2 && a.store == nil)
+			ink := a.chromeMuted(c)
 			if active {
 				button.BorderWidth(0, 0, 2).BorderColor(t.Accent)
 				ink = t.Text
@@ -63,9 +63,10 @@ func (a *app) sidebarTabs(c *ui.Context) {
 				}
 			}
 		}
-	})
-	if a.tasksPage == nil {
-		ui.Row(c).FillWidth().Height(17).Justify(ui.End).Children(func() {
+		if a.tasksPage != nil {
+			return
+		}
+		ui.Row(c).Grow(1).MinWidth(56).Height(14).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			mode := a.sidebarSort
 			if mode == "" {
 				mode = "Updated"
@@ -73,15 +74,15 @@ func (a *app) sidebarTabs(c *ui.Context) {
 			c.Key("sidebar-sort")
 			picker := ui.SelectBase(c, &mode)
 			picker.Trigger.Label(a.t("Sort conversations")).Gap(2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.t(mode)).FontSize(10).TextColor(t.TextMuted)
-				ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(t.TextMuted)
+				ui.Text(c, a.t(mode)).FontSize(10).TextColor(a.chromeMuted(c))
+				ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(a.chromeMuted(c))
 			})
 			selectList(c, picker, mode, []string{"Updated", "Created", "Title"}, a.t, nil, 122)
 			if picker.Trigger.Changed() {
 				a.sidebarSort = mode
 			}
 		})
-	}
+	})
 }
 
 func (a *app) sidebarChip(c *ui.Context, tag, count string, active bool) ui.Element {

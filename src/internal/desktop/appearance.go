@@ -111,6 +111,13 @@ func (a *app) applyAppearance(c *ui.Context) {
 	a.syncLocale()
 }
 
+func (a *app) chromeMuted(c *ui.Context) ui.Color {
+	if c.Preferences().HighContrast {
+		return c.Theme().TextMuted
+	}
+	return a.paletteColor("muted", c.Theme().TextMuted)
+}
+
 func luminance(color ui.Color) float64 {
 	linear := func(v uint8) float64 {
 		x := float64(v) / 255

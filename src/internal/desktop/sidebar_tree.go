@@ -187,7 +187,7 @@ func (a *app) renderSidebarTree(c *ui.Context, tree sidebarTree, folder string) 
 		}
 		hasChildren := len(tree.folders[path])+len(tree.chats[path]) > 0
 		row := a.sidebarTreeRow(c, "folder:"+path, a.t("Folder")+" "+path, a.activeFolder == path, true, a.navigationBlocked()).
-			Drag(fileDrag{Path: path, Folder: true})
+			Padding(0, 8, 0, 2).Gap(6).Drag(fileDrag{Path: path, Folder: true})
 		if hasChildren {
 			row.Expanded(*open)
 		}
@@ -197,14 +197,12 @@ func (a *app) renderSidebarTree(c *ui.Context, tree sidebarTree, folder string) 
 					*open = !*open
 				}
 			} else {
-				ui.Box(c).Width(20)
+				ui.Box(c).Width(22)
 			}
-			icon := iconFolderClosed
-			if hasChildren && *open {
-				icon = iconFolderOpen
-			}
-			ui.Icon(c, icon).Size(14, 14).TextColor(c.Theme().TextMuted)
-			ui.Text(c, filepath.Base(path)).SingleLine().Grow(1).MinWidth(0)
+			ink := a.sidebarFolderInk(c, row, a.activeFolder == path)
+			size := a.sidebarFontSize()
+			ui.Icon(c, iconFolderClosed).Size(size, size).TextColor(ink)
+			ui.Text(c, filepath.Base(path)).FontSize(size).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
 		})
 		if row.Clicked() {
 			a.activeFolder = path
@@ -232,7 +230,7 @@ func (a *app) sidebarTreeRow(c *ui.Context, key, label string, active, folder, d
 	if active {
 		bg := a.paletteColor("selected", t.Selection)
 		if folder {
-			bg = t.Selection
+			bg = t.SurfaceHover
 		}
 		row.Background(bg)
 	} else if row.Hovered() {
@@ -243,17 +241,26 @@ func (a *app) sidebarTreeRow(c *ui.Context, key, label string, active, folder, d
 
 func (a *app) sidebarRoot(c *ui.Context, key, label string, icon *ui.SVG, open, selected bool) ui.Element {
 	row := a.sidebarTreeRow(c, key, label, selected, true, a.navigationBlocked()).Expanded(open)
-	row.Padding(0, 9).Gap(7).Children(func() {
-		t := c.Theme()
-		ui.Icon(c, icon).Size(14, 14).TextColor(t.TextMuted)
-		ui.Text(c, label)
+	row.Padding(0, 9).Gap(6).Children(func() {
+		ink := a.sidebarFolderInk(c, row, selected)
+		size := a.sidebarFontSize()
+		ui.Icon(c, icon).Size(size, size).TextColor(ink)
+		ui.Text(c, label).FontSize(size).TextColor(ink)
+		ui.Spacer(c)
 		chevron := iconChevronRight
 		if open {
 			chevron = iconChevronDown
 		}
-		ui.Icon(c, chevron).Size(13, 13).TextColor(t.TextMuted)
+		ui.Icon(c, chevron).Size(13, 13).TextColor(ink)
 	})
 	return row
+}
+
+func (a *app) sidebarFolderInk(c *ui.Context, row ui.Element, selected bool) ui.Color {
+	if selected || row.Hovered() {
+		return c.Theme().Text
+	}
+	return a.chromeMuted(c)
 }
 
 func (a *app) sidebarDisclosure(c *ui.Context, label string, open bool) ui.Element {
@@ -265,7 +272,8 @@ func (a *app) sidebarDisclosure(c *ui.Context, label string, open bool) ui.Eleme
 	if open {
 		action = "Collapse"
 	}
-	return iconButton(c, a.t(action)+" "+label, chevron).Size(20, 26).Expanded(open)
+	button := ui.ButtonBase(c).Label(a.t(action)+" "+label).Size(22, 28).AlignItems(ui.Center).Justify(ui.Center).Expanded(open)
+	return button.Children(func() { ui.Icon(c, chevron).Size(14, 14).TextColor(a.chromeMuted(c)) })
 }
 
 func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]workspace.Entry, parent *workspace.Entry) {
