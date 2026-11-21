@@ -220,7 +220,7 @@ func (a *app) restoreSummary(id string) {
 func (a *app) contextToolbar(c *ui.Context) {
 	file := *a.file
 	if file.Document.Meta.ParentID != nil {
-		if ui.Button(c, a.t("Open branch source")).Disabled(a.navigationBlocked()).Clicked() {
+		if a.actionButton(c, a.t("Open branch source"), "").Disabled(a.navigationBlocked()).Clicked() {
 			href := "chatmark://conversation/" + *file.Document.Meta.ParentID
 			if file.Document.Meta.ForkID != nil {
 				href += "#" + *file.Document.Meta.ForkID
@@ -240,10 +240,10 @@ func (a *app) contextToolbar(c *ui.Context) {
 	})
 	if len(a.compactIDs()) > 0 {
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			if ui.Button(c, a.t("Compact selected")).Disabled(a.navigationBlocked() || file.Document.ReadOnly != "").Clicked() {
+			if a.actionButton(c, a.t("Compact selected"), "primary").Disabled(a.navigationBlocked() || file.Document.ReadOnly != "").Clicked() {
 				a.compactSelected()
 			}
-			if ui.Button(c, a.t("Clear selection")).Disabled(a.busy).Clicked() {
+			if a.actionButton(c, a.t("Clear selection"), "").Disabled(a.busy).Clicked() {
 				a.selectedMessages = nil
 			}
 		})
@@ -251,13 +251,13 @@ func (a *app) contextToolbar(c *ui.Context) {
 	if a.pendingCompact != nil {
 		ui.Text(c, a.t("Summary is in memory; originals were not changed.")).TextColor(c.Theme().Warning)
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			if ui.Button(c, a.t("Retry saving summary")).Disabled(a.busy).Clicked() {
+			if a.actionButton(c, a.t("Retry saving summary"), "primary").Disabled(a.busy).Clicked() {
 				a.savePendingCompact(false)
 			}
-			if ui.Button(c, a.t("Reload disk version")).Disabled(a.busy).Clicked() {
+			if a.actionButton(c, a.t("Reload disk version"), "").Disabled(a.busy).Clicked() {
 				a.savePendingCompact(true)
 			}
-			if ui.Button(c, a.t("Discard summary")).Disabled(a.busy).Clicked() {
+			if a.actionButton(c, a.t("Discard summary"), "danger").Disabled(a.busy).Clicked() {
 				a.pendingCompact = nil
 			}
 		})

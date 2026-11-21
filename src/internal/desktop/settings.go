@@ -202,8 +202,7 @@ func (a *app) settingsView(c *ui.Context) {
 			c.Key("settings-section:" + a.settingsSection)
 			ui.Scroll(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				dialogBody(c, func() {
-					ui.Text(c, a.t(a.settingsSection)).FontSize(19).Bold()
-					ui.Divider(c)
+					ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650)
 					if a.settingsError != "" {
 						ui.Text(c, a.t(a.settingsError)).TextColor(c.Theme().Danger)
 					}
@@ -211,7 +210,8 @@ func (a *app) settingsView(c *ui.Context) {
 					case "Language":
 						choice(c, a.t("Interface language"), &draft.Language, []string{"system", "en", "ru"}, disabled)
 					case "Appearance":
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						formLabel(c, a.t("Appearance"))
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 							for _, item := range []struct{ id, label string }{{"system", "System"}, {"light", "Day"}, {"dark", "Night"}} {
 								if tabButton(c, a.t(item.label), draft.ColorMode == item.id).Disabled(disabled).Clicked() {
 									draft.ColorMode = item.id
@@ -238,8 +238,9 @@ func (a *app) settingsView(c *ui.Context) {
 					case "Tools":
 						field(c, a.t("Brave Search API key"), &draft.BraveSearchKey, disabled, true)
 					case "Compact":
+						formLabel(c, a.t("Compact instructions"))
 						c.Key("compact-instructions")
-						ui.TextArea(c, &draft.CompactPrompt).Label(a.t("Compact instructions")).Height(220).FillWidth().Disabled(disabled)
+						textAreaControl(c, a.t("Compact instructions"), &draft.CompactPrompt, 220).Disabled(disabled)
 					default:
 						ui.Text(c, a.t("Workspace")).FontWeight(650)
 						ui.Text(c, draft.WorkspaceRoot).TextColor(c.Theme().TextMuted)
@@ -275,7 +276,7 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 			}
 		}
 		c.Key("default-provider")
-		if ui.Select(c, &selected, labels).Label(a.t("Default provider")).Grow(1).Disabled(disabled).Changed() {
+		if formSelect(c, a.t("Default provider"), &selected, labels, disabled).Grow(1).Changed() {
 			if i := slices.Index(labels, selected); i >= 0 {
 				draft.DefaultProvider = settings.Ptr(ids[i])
 				draft.DefaultModel = draft.Providers[i].DefaultModel
@@ -283,7 +284,7 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 		}
 		model := settings.Value(draft.DefaultModel)
 		c.Key("default-model")
-		if ui.TextInput(c, &model).Label(a.t("Default model")).Placeholder(a.t("Model ID")).Grow(1).Disabled(disabled).Changed() {
+		if textControl(c, a.t("Default model"), &model).Placeholder(a.t("Model ID")).Grow(1).Disabled(disabled).Changed() {
 			draft.DefaultModel = settings.Ptr(model)
 		}
 	})
@@ -298,13 +299,13 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 			selected = labels[a.settingsProvider]
 		}
 		c.Key("settings-provider")
-		if ui.Select(c, &selected, labels).Label(a.t("Provider connection")).Grow(1).Disabled(disabled).Changed() {
+		if formSelect(c, a.t("Provider connection"), &selected, labels, disabled).Grow(1).Changed() {
 			if i := slices.Index(labels, selected); i >= 0 && a.flushProviderFields() {
 				a.settingsProvider = i
 				a.editProviderFields()
 			}
 		}
-		if ui.Button(c, a.t("Add provider")).Disabled(disabled).Clicked() {
+		if a.actionButton(c, a.t("Add provider"), "").AlignSelf(ui.Start).Disabled(disabled).Clicked() {
 			if a.flushProviderFields() {
 				p := settings.NewProvider()
 				p.ID = conversation.ID()
@@ -334,27 +335,27 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 			}
 			model := settings.Value(p.DefaultModel)
 			c.Key("provider-default")
-			if ui.TextInput(c, &model).Label(a.t("Provider default model")).Placeholder(a.t("Provider default model")).FillWidth().Disabled(disabled).Changed() {
+			if textControl(c, a.t("Provider default model"), &model).Placeholder(a.t("Provider default model")).FillWidth().Disabled(disabled).Changed() {
 				p.DefaultModel = settings.Ptr(model)
 			}
-			ui.Text(c, a.t("Enabled models (one ID per line)"))
+			formLabel(c, a.t("Enabled models (one ID per line)"))
 			c.Key("enabled-models")
-			ui.TextArea(c, &a.settingsModels).Label(a.t("Enabled models")).Height(90).FillWidth().Disabled(disabled)
-			if ui.Button(c, a.t("Refresh model catalog")).Disabled(disabled).Clicked() {
+			textAreaControl(c, a.t("Enabled models"), &a.settingsModels, 90).Disabled(disabled)
+			if a.actionButton(c, a.t("Refresh model catalog"), "").AlignSelf(ui.Start).Disabled(disabled).Clicked() {
 				a.fetchCatalog(true)
 			}
 			for _, model := range a.catalogs[p.ID] {
-				if ui.Button(c, model.Name+" · "+model.ID).Key(model.ID).FillWidth().Disabled(disabled).Clicked() {
+				if a.actionButton(c, model.Name+" · "+model.ID, "").Key(model.ID).FillWidth().Disabled(disabled).Clicked() {
 					if a.flushProviderFields() && !slices.Contains(p.Models, model.ID) {
 						p.Models = append(p.Models, model.ID)
 						a.settingsModels = strings.Join(p.Models, "\n")
 					}
 				}
 			}
-			ui.Text(c, a.t("HTTP headers (JSON)"))
+			formLabel(c, a.t("HTTP headers (JSON)"))
 			c.Key("provider-headers")
-			ui.TextArea(c, &a.settingsHeaders).Label(a.t("HTTP headers")).Height(80).FillWidth().Disabled(disabled)
-			if ui.Button(c, a.t("Remove provider")).Disabled(disabled).Clicked() {
+			textAreaControl(c, a.t("HTTP headers"), &a.settingsHeaders, 80).Disabled(disabled)
+			if a.actionButton(c, a.t("Remove provider"), "danger").AlignSelf(ui.Start).Disabled(disabled).Clicked() {
 				if settings.Value(draft.DefaultProvider) == p.ID {
 					draft.DefaultProvider, draft.DefaultModel = nil, nil
 				}
@@ -402,22 +403,6 @@ func sizeControl(c *ui.Context, label string, value *int, low, high, step int, d
 		if ui.Slider(c, &size, float64(low), float64(high)).Step(float64(step)).Label(label).FillWidth().Disabled(disabled).Changed() {
 			*value = int(size)
 		}
-	})
-}
-
-func field(c *ui.Context, label string, value *string, disabled, password bool) {
-	ui.Text(c, label).FontSize(13).TextColor(c.Theme().TextMuted)
-	c.Key(label)
-	input := ui.TextInput(c, value).Label(label).Height(38).FillWidth().Radius(6).Disabled(disabled)
-	if password {
-		input.Password()
-	}
-}
-func choice(c *ui.Context, label string, value *string, options []string, disabled bool) {
-	ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-		ui.Text(c, label)
-		c.Key(label)
-		ui.Select(c, value, options).Label(label).FillWidth().Disabled(disabled)
 	})
 }
 

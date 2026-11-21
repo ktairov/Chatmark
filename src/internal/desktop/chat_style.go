@@ -134,7 +134,7 @@ func (a *app) composer(c *ui.Context, key string) {
 				if model.Clicked() {
 					a.modelOpen = !a.modelOpen
 				}
-				ui.Popover(c, model, &a.modelOpen, func() {
+				chromePopover(c, model, &a.modelOpen, func() {
 					ui.Column(c).Width(380).Padding(10).Children(func() { a.connection(c) })
 				})
 				ui.Spacer(c)
@@ -202,7 +202,7 @@ func (a *app) chatHeader(c *ui.Context) {
 		if more.Clicked() {
 			a.toolboxOpen = !a.toolboxOpen
 		}
-		ui.Popover(c, more, &a.toolboxOpen, func() {
+		chromePopover(c, more, &a.toolboxOpen, func() {
 			ui.Column(c).Width(330).Gap(8).Padding(8).Children(func() {
 				a.chatOrganization(c)
 				a.protectView(c)
@@ -223,7 +223,7 @@ func (a *app) chatHeader(c *ui.Context) {
 		}
 		width, _ := c.Size()
 		if width < 1020 {
-			ui.Popover(c, context, &a.contextOpen, func() {
+			chromePopover(c, context, &a.contextOpen, func() {
 				ui.Column(c).Width(310).Padding(10).Gap(8).Children(func() { a.contextToolbar(c) })
 			})
 		}

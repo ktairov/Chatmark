@@ -68,8 +68,8 @@ func (a *app) skillEditor(c *ui.Context) {
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 		c.Key("skill-ids")
-		ui.TextInput(c, a.skillDraft).Label(a.t("Installed skill IDs")).Placeholder(a.t("Installed skill IDs, separated by commas")).Grow(1).Disabled(a.blocked())
-		if ui.Button(c, a.t("Apply skills")).Disabled(a.blocked()).Clicked() {
+		textControl(c, a.t("Installed skill IDs"), a.skillDraft).Placeholder(a.t("Installed skill IDs, separated by commas")).Grow(1).Disabled(a.blocked())
+		if a.actionButton(c, a.t("Apply skills"), "primary").Disabled(a.blocked()).Clicked() {
 			var ids []string
 			for _, id := range strings.Split(*a.skillDraft, ",") {
 				id = strings.TrimSpace(id)
@@ -92,7 +92,7 @@ func (a *app) skillEditor(c *ui.Context) {
 				return d.WithContext(next)
 			}, func() { a.skillDraft = nil })
 		}
-		if ui.Button(c, a.t("Cancel")).Disabled(a.blocked()).Clicked() {
+		if a.actionButton(c, a.t("Cancel"), "").Disabled(a.blocked()).Clicked() {
 			a.skillDraft = nil
 		}
 	})

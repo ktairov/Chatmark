@@ -429,10 +429,10 @@ func (a *app) view(c *ui.Context) {
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
 				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, a.t("Stay")).Clicked() {
+					if a.actionButton(c, a.t("Stay"), "").Clicked() {
 						a.closePrompt = false
 					}
-					if ui.Button(c, a.t("Discard drafts and quit")).Disabled(a.blocked()).Clicked() {
+					if a.actionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked()).Clicked() {
 						a.draft = ""
 						a.editingID, a.editDraft, a.renaming = "", "", false
 						a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
@@ -480,10 +480,10 @@ func (a *app) view(c *ui.Context) {
 						a.historyView(c)
 						if len(a.pending) > 0 {
 							ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
-							if ui.Button(c, a.t("Retry saving reply")).Disabled(a.busy).Clicked() {
+							if a.actionButton(c, a.t("Retry saving reply"), "primary").Disabled(a.busy).Clicked() {
 								a.retry()
 							}
-							if ui.Button(c, a.t("Reload disk version (keep reply)")).Disabled(a.busy).Clicked() {
+							if a.actionButton(c, a.t("Reload disk version (keep reply)"), "").Disabled(a.busy).Clicked() {
 								a.reloadPending()
 							}
 						}
@@ -603,7 +603,7 @@ func (a *app) connection(c *ui.Context) {
 			}
 			if len(labels) > 0 {
 				c.Key("provider-picker")
-				if ui.Select(c, &selected, labels).Label(a.t("Provider")).Width(154).Disabled(a.navigationBlocked()).Changed() {
+				if formSelect(c, a.t("Provider"), &selected, labels, a.navigationBlocked()).Width(154).Changed() {
 					for i, label := range labels {
 						if label == selected {
 							a.selectProvider(a.preferences.Providers[i].ID)
@@ -616,11 +616,11 @@ func (a *app) connection(c *ui.Context) {
 				ui.Text(c, a.t("Session connection"))
 			}
 			c.Key("model")
-			ui.TextInput(c, &a.config.Model).Placeholder(a.t("Model ID")).Label(a.t("Model ID")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked())
+			textControl(c, a.t("Model ID"), &a.config.Model).Placeholder(a.t("Model ID")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked())
 			if len(options) > 0 {
 				selectedModel := a.config.Model
 				c.Key("model-picker")
-				if ui.Select(c, &selectedModel, options).Label(a.t("Model")).Width(150).MinWidth(0).Disabled(a.navigationBlocked()).Changed() {
+				if formSelect(c, a.t("Model"), &selectedModel, options, a.navigationBlocked()).Width(150).MinWidth(0).Changed() {
 					a.config.Model = selectedModel
 					a.persistSession()
 				}
@@ -680,12 +680,12 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		}
 		if a.editingID == m.ID {
 			c.Key("edit:" + m.ID)
-			ui.TextArea(c, &a.editDraft).Label(a.t("Edit message")).Height(180).FillWidth().Disabled(a.blocked())
+			textAreaControl(c, a.t("Edit message"), &a.editDraft, 180).Disabled(a.blocked())
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, a.t("Save edit")).Disabled(a.blocked()).Clicked() {
+				if a.actionButton(c, a.t("Save edit"), "primary").Disabled(a.blocked()).Clicked() {
 					a.saveEdit()
 				}
-				if ui.Button(c, a.t("Cancel edit")).Disabled(a.blocked()).Clicked() {
+				if a.actionButton(c, a.t("Cancel edit"), "").Disabled(a.blocked()).Clicked() {
 					a.editingID, a.editDraft = "", ""
 				}
 			})

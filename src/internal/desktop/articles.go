@@ -18,10 +18,10 @@ func (a *app) articleCards(c *ui.Context, messageID string) {
 		c.Key("article-card:" + entry.ID)
 		ui.Row(c).Wrap().Gap(6).Children(func() {
 			ui.Text(c, entry.Title).Bold()
-			if ui.Button(c, a.t("Open article")).Disabled(a.navigationBlocked()).Clicked() {
+			if a.actionButton(c, a.t("Open article"), "primary").Disabled(a.navigationBlocked()).Clicked() {
 				a.followLink("chatmark://conversation/" + entry.ID)
 			}
-			if ui.Button(c, a.t("Export article Markdown")).Disabled(a.navigationBlocked() || entry.Encrypted).Clicked() {
+			if a.actionButton(c, a.t("Export article Markdown"), "").Disabled(a.navigationBlocked() || entry.Encrypted).Clicked() {
 				a.exportArticle(entry.Path)
 			}
 		})
@@ -34,10 +34,10 @@ func (a *app) articleSourceView(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Wrap().Gap(6).Children(func() {
-		if ui.Button(c, a.t("Source conversation")).Disabled(a.navigationBlocked()).Clicked() {
+		if a.actionButton(c, a.t("Source conversation"), "").Disabled(a.navigationBlocked()).Clicked() {
 			a.followLink("chatmark://conversation/" + reference.ConversationID + "#" + reference.MessageID)
 		}
-		if ui.Button(c, a.t("Export article Markdown")).Disabled(a.navigationBlocked() || a.file.IsProtected()).Clicked() {
+		if a.actionButton(c, a.t("Export article Markdown"), "").Disabled(a.navigationBlocked() || a.file.IsProtected()).Clicked() {
 			a.exportArticle(a.file.Path)
 		}
 	})

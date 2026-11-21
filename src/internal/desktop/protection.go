@@ -257,16 +257,16 @@ func (a *app) messageAttachments(c *ui.Context, m conversation.Message) {
 		c.Key("attachment:" + attachment.ID)
 		ui.Row(c).Wrap().Gap(6).Children(func() {
 			ui.Text(c, attachment.Name)
-			if attachment.Kind == "image" && ui.Button(c, a.t("Preview image")).Disabled(a.navigationBlocked()).Clicked() {
+			if attachment.Kind == "image" && a.actionButton(c, a.t("Preview image"), "").Disabled(a.navigationBlocked()).Clicked() {
 				a.readAttachment(attachment, true)
 			}
-			if ui.Button(c, a.t("Save attachment")).Disabled(a.navigationBlocked()).Clicked() {
+			if a.actionButton(c, a.t("Save attachment"), "").Disabled(a.navigationBlocked()).Clicked() {
 				a.readAttachment(attachment, false)
 			}
 		})
 		if a.assetPreview != nil && attachment.ID == a.previewID {
 			ui.Image(c, a.assetPreview).Fit(ui.Contain).Height(240).FillWidth()
-			if ui.Button(c, a.t("Close preview")).Clicked() {
+			if a.actionButton(c, a.t("Close preview"), "").Clicked() {
 				a.assetPreview = nil
 			}
 		}

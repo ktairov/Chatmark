@@ -212,7 +212,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 					selected = a.t("Workspace root")
 				}
 				c.Key("destination")
-				if ui.Select(c, &selected, options).Label(a.t("Destination folder")).FillWidth().Disabled(a.busy).Changed() {
+				if formSelect(c, a.t("Destination folder"), &selected, options, a.busy).FillWidth().Changed() {
 					if selected == a.t("Workspace root") {
 						f.value = ""
 					} else {

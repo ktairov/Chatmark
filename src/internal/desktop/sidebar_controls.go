@@ -78,7 +78,7 @@ func (a *app) sidebarTabs(c *ui.Context) {
 			if button.Clicked() {
 				a.sidebarSortOpen = !a.sidebarSortOpen
 			}
-			ui.Popover(c, button, &a.sidebarSortOpen, func() {
+			chromePopover(c, button, &a.sidebarSortOpen, func() {
 				for _, option := range []string{"Updated", "Created", "Title"} {
 					if a.sidebarItem(c, "sort:"+option, a.t(option), mode == option, false).Clicked() {
 						a.sidebarSort, a.sidebarSortOpen = option, false
@@ -152,7 +152,7 @@ func (a *app) workspaceFooter(c *ui.Context) {
 				a.workspacePicker = !a.workspacePicker
 			}
 		}
-		ui.Popover(c, button, &a.workspacePicker, func() {
+		chromePopover(c, button, &a.workspacePicker, func() {
 			ui.Column(c).Width(250).Gap(3).Children(func() {
 				ui.Scroll(c).Height(float32(min(len(roots), 7) * 36)).FillWidth().Children(func() {
 					ui.Column(c).FillWidth().Gap(2).Children(func() {

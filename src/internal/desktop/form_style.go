@@ -28,13 +28,107 @@ func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 }
 
 func (a *app) formInput(c *ui.Context, key, label string, value *string) ui.Element {
-	t := c.Theme()
 	var input ui.Element
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label+":").FontSize(13).TextColor(t.TextMuted)
+		formLabel(c, label)
 		c.Key(key)
-		input = ui.TextInput(c, value).Label(label).Height(38).FillWidth().Padding(9).Radius(6).
-			Border(1, t.Border.Mix(t.Text, .25)).Background(t.Surface).TextColor(t.Text).FontSize(16)
+		input = textControl(c, label, value).FillWidth()
 	})
 	return input
+}
+
+// popupSurface follows Plainmark's menu styling while MyGo handles placement.
+func popupSurface(c *ui.Context, panel ui.Element) {
+	t := c.Theme()
+	panel.Margin(5, 0, 0, 0).Padding(5).Radius(8).Background(t.Surface).
+		Border(1, t.Border).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, .2))
+}
+
+func chromePopover(c *ui.Context, anchor ui.Element, open *bool, contents func()) {
+	ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
+		panel.MinWidth(anchor.Bounds().W)
+		popupSurface(c, panel)
+		contents()
+	})
+}
+
+func formSelect(c *ui.Context, label string, value *string, options []string, disabled bool) ui.Element {
+	t := c.Theme()
+	selectParts := ui.SelectBase(c, value)
+	button := selectParts.Trigger.Label(label).Height(38).MinWidth(0).Padding(0, 9).Gap(8).
+		Radius(6).Border(1, formBorder(c)).Background(t.Surface).AlignItems(ui.Center).
+		Disabled(disabled || len(options) == 0)
+	if button.Hovered() || selectParts.Open() {
+		button.Background(t.SurfaceHover)
+	}
+	button.Children(func() {
+		ui.Text(c, *value).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+		ui.Icon(c, iconChevronDown).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
+	})
+	selectParts.Popup(func(panel ui.Element) {
+		popupSurface(c, panel)
+		ui.Scroll(c).FillWidth().Height(float32(min(len(options), 7) * 32)).Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				for _, option := range options {
+					row := selectParts.Item(option).Height(32).FillWidth().Padding(0, 9).Gap(8).
+						Radius(5).AlignItems(ui.Center)
+					if row.Highlighted() {
+						row.Background(t.Background)
+					}
+					row.Children(func() {
+						ui.Text(c, option).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+						if option == *value {
+							ui.Icon(c, iconCheck).Size(14, 14).Shrink(0).TextColor(t.Accent)
+						}
+					})
+				}
+			})
+		})
+	})
+	return button
+}
+
+func formBorder(c *ui.Context) ui.Color {
+	t := c.Theme()
+	return t.Border.Mix(t.Text, .25)
+}
+
+func textControl(c *ui.Context, label string, value *string) ui.Element {
+	t := c.Theme()
+	return ui.TextInput(c, value).Label(label).Height(38).Padding(9).Radius(6).
+		Border(1, formBorder(c)).Background(t.Surface).TextColor(t.Text).FontSize(16)
+}
+
+func textAreaControl(c *ui.Context, label string, value *string, height float32) ui.Element {
+	t := c.Theme()
+	return ui.TextArea(c, value).Label(label).Height(height).FillWidth().Padding(9).Radius(6).
+		Border(1, formBorder(c)).Background(t.Surface).TextColor(t.Text).FontSize(14)
+}
+
+func formLabel(c *ui.Context, label string) {
+	ui.Text(c, label+":").FontSize(13).TextColor(c.Theme().TextMuted)
+}
+
+func labeledInput(c *ui.Context, label string, value *string) ui.Element {
+	var input ui.Element
+	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+		formLabel(c, label)
+		c.Key(label)
+		input = textControl(c, label, value).FillWidth()
+	})
+	return input
+}
+
+func field(c *ui.Context, label string, value *string, disabled, password bool) {
+	input := labeledInput(c, label, value).Disabled(disabled)
+	if password {
+		input.Password()
+	}
+}
+func choice(c *ui.Context, label string, value *string, options []string, disabled bool) {
+	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+		formLabel(c, label)
+		c.Key(label)
+		formSelect(c, label, value, options, disabled).FillWidth()
+	})
 }

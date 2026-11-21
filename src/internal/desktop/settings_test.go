@@ -221,3 +221,31 @@ func TestSettingsOverlayDismissesWithoutChangingTheConversation(t *testing.T) {
 		t.Fatal("Dismissing the overlay changed the active conversation or its draft")
 	}
 }
+
+func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
+	a, tt, queue := testApp(t)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("Settings")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	click("Language")
+	click("Interface language")
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(0, ui.KeyEnter)
+	if a.settingsDraft.Language != "ru" {
+		t.Fatal("Keyboard selection did not update the language")
+	}
+	click("Interface language")
+	tt.Key(0, ui.KeyEscape)
+	if !a.settingsOpen || tt.HasText("system") {
+		t.Fatal("Escape should close only the dropdown")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.settingsOpen {
+		t.Fatal("Escape did not dismiss settings")
+	}
+}
