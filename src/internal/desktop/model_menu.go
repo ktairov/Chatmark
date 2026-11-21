@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"strings"
+
 	"chatmark/internal/provider"
 	"chatmark/internal/settings"
 	"github.com/egoist/mygo/ui"
@@ -16,6 +18,13 @@ type modelGroup struct {
 	models    []provider.Model
 }
 
+func modelDisplayName(connection settings.Provider, id string) string {
+	if name := strings.TrimSpace(connection.ModelNames[id]); name != "" {
+		return name
+	}
+	return id
+}
+
 func (a *app) modelGroups() []modelGroup {
 	var groups []modelGroup
 	for _, connection := range a.preferences.Providers {
@@ -27,19 +36,19 @@ func (a *app) modelGroups() []modelGroup {
 		for _, id := range connection.Models {
 			if _, exists := positions[id]; !exists {
 				positions[id] = len(group.models)
-				group.models = append(group.models, provider.Model{ID: id, Name: id})
+				group.models = append(group.models, provider.Model{ID: id, Name: modelDisplayName(connection, id)})
 			}
 		}
 		if model := settings.Value(connection.DefaultModel); model != "" && len(group.models) == 0 {
 			positions[model] = len(group.models)
-			group.models = append(group.models, provider.Model{ID: model, Name: model})
+			group.models = append(group.models, provider.Model{ID: model, Name: modelDisplayName(connection, model)})
 		}
 		for _, model := range a.catalogs[connection.ID] {
 			index, exists := positions[model.ID]
 			if !exists {
 				positions[model.ID] = len(group.models)
 				group.models = append(group.models, model)
-			} else if model.Name != "" {
+			} else if model.Name != "" && model.Name != model.ID {
 				group.models[index].Name = model.Name
 			}
 		}
@@ -58,7 +67,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		label = current.model
 		for _, connection := range a.preferences.Providers {
 			if connection.ID == current.provider {
-				label = connection.Name + " · " + label
+				label = connection.Name + " · " + a.catalogModelName(connection, current.model)
 				break
 			}
 		}
@@ -139,6 +148,15 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 			a.persistSession()
 		}
 	}
+}
+
+func (a *app) catalogModelName(connection settings.Provider, id string) string {
+	for _, model := range a.catalogs[connection.ID] {
+		if model.ID == id && model.Name != "" && model.Name != id {
+			return model.Name
+		}
+	}
+	return modelDisplayName(connection, id)
 }
 
 func (a *app) modelMenuOption(c *ui.Context, picker ui.SelectParts[modelChoice], current modelChoice, id string, model provider.Model) {

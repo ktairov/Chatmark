@@ -84,7 +84,7 @@ func (a *app) defaultModelSettings(c *ui.Context, draft *settings.Settings, disa
 		for _, model := range models {
 			id := p.ID + "\x00" + model
 			choices = append(choices, id)
-			labels[id] = model + " · " + p.Name
+			labels[id] = modelDisplayName(p, model) + " · " + p.Name
 			if p.ID == settings.Value(draft.DefaultProvider) && model == settings.Value(draft.DefaultModel) {
 				current = id
 			}
@@ -124,11 +124,13 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 	})
 	models := []provider.Model{}
 	for _, model := range p.Models {
-		models = append(models, provider.Model{ID: model, Name: model})
+		models = append(models, provider.Model{ID: model, Name: modelDisplayName(*p, model)})
 	}
 	for _, model := range a.catalogs[p.ID] {
 		if i := slices.IndexFunc(models, func(item provider.Model) bool { return item.ID == model.ID }); i >= 0 {
-			models[i] = model
+			if model.Name != "" && model.Name != model.ID {
+				models[i] = model
+			}
 		} else {
 			models = append(models, model)
 		}
@@ -162,7 +164,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 				c.Key(model.ID)
 				ui.Row(c).Height(rowHeight).FillWidth().AlignItems(ui.Center).Padding(0, 5).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 					if ui.Checkbox(c, &selected, model.Name).Grow(1).FontSize(12).Disabled(disabled).Changed() {
-						a.toggleProviderModel(draft, p, model.ID, selected)
+						a.toggleProviderModel(draft, p, model, selected)
 					}
 					if selected {
 						ui.Icon(c, iconCheck).Size(13, 13).TextColor(t.Accent)
@@ -183,7 +185,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 		textControl(c, a.t("Model ID"), &a.providerManualModel).Placeholder(a.t("Or enter a model ID manually")).Grow(1).MinWidth(0).Disabled(disabled)
 		model := strings.TrimSpace(a.providerManualModel)
 		if a.actionButton(c, a.t("Add"), "").Height(36).FontSize(13).Disabled(disabled || model == "").Clicked() {
-			a.toggleProviderModel(draft, p, model, true)
+			a.toggleProviderModel(draft, p, provider.Model{ID: model}, true)
 			a.providerManualModel = ""
 		}
 	})
@@ -195,19 +197,22 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			if id == "" {
 				return a.t("No preference")
 			}
-			return id
+			return modelDisplayName(*p, id)
 		}).FillWidth().Changed() {
 			p.DefaultModel = settings.Ptr(current)
 		}
 	}
 }
 
-func (a *app) toggleProviderModel(draft *settings.Settings, p *settings.Provider, model string, selected bool) {
+func (a *app) toggleProviderModel(draft *settings.Settings, p *settings.Provider, entry provider.Model, selected bool) {
+	model := entry.ID
 	if selected {
 		if !slices.Contains(p.Models, model) {
 			p.Models = append(p.Models, model)
 		}
+		rememberModelName(p, entry)
 	} else {
+		delete(p.ModelNames, model)
 		p.Models = slices.DeleteFunc(p.Models, func(id string) bool { return id == model })
 		if settings.Value(p.DefaultModel) == model {
 			p.DefaultModel = nil
@@ -216,6 +221,17 @@ func (a *app) toggleProviderModel(draft *settings.Settings, p *settings.Provider
 			draft.DefaultProvider, draft.DefaultModel = nil, nil
 		}
 	}
+}
+
+func rememberModelName(p *settings.Provider, model provider.Model) {
+	name := strings.TrimSpace(model.Name)
+	if name == "" || name == model.ID {
+		return
+	}
+	if p.ModelNames == nil {
+		p.ModelNames = map[string]string{}
+	}
+	p.ModelNames[model.ID] = name
 }
 
 func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled bool) {
@@ -240,6 +256,7 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 						p.BaseURL = bases[p.Kind]
 					}
 					p.Local = p.Kind == "ollama"
+					p.ModelNames = nil
 					delete(a.catalogs, p.ID)
 				}
 				field(c, a.t("Connection name"), &p.Name, disabled, false)

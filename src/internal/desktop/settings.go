@@ -175,6 +175,19 @@ func (a *app) fetchCatalog(draft bool) {
 				a.catalogs = map[string][]provider.Model{}
 			}
 			a.catalogs[cfg.ID] = models
+			if draft && a.settingsDraft != nil {
+				for i := range a.settingsDraft.Providers {
+					p := &a.settingsDraft.Providers[i]
+					if p.ID == cfg.ID {
+						for _, model := range models {
+							if slices.Contains(p.Models, model.ID) || settings.Value(p.DefaultModel) == model.ID {
+								rememberModelName(p, model)
+							}
+						}
+						break
+					}
+				}
+			}
 			a.status = "Model catalog updated"
 		})
 	}()

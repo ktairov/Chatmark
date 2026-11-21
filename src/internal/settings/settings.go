@@ -26,6 +26,7 @@ type Provider struct {
 	BaseURL        string            `json:"base_url"`
 	APIKey         string            `json:"api_key"`
 	Models         []string          `json:"models"`
+	ModelNames     map[string]string `json:"model_names"`
 	DefaultModel   *string           `json:"default_model"`
 	Headers        map[string]string `json:"headers"`
 	ContextWindows map[string]uint64 `json:"context_windows,omitempty"`
@@ -100,6 +101,9 @@ func (p Provider) MarshalJSON() ([]byte, error) {
 	}
 	if p.Headers == nil {
 		p.Headers = map[string]string{}
+	}
+	if p.ModelNames == nil {
+		p.ModelNames = map[string]string{}
 	}
 	return merge(p.extra, plain(p))
 }

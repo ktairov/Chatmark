@@ -3,6 +3,8 @@ package desktop
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,6 +316,56 @@ func TestComposerModelMenuSelectsModelAndOpensConnectionSettings(t *testing.T) {
 	tt.Type("custom-model")
 	if a.config.Model != "custom-model" {
 		t.Fatal("The model ID field did not accept input")
+	}
+}
+
+func TestOpenRouterCatalogNamesSurviveSavingSettings(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"vendor/example","name":"Vendor: Example"}]}`)
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs := settings.Defaults()
+	prefs.Providers = []settings.Provider{{
+		ID: "router", Name: "OpenRouter", Kind: "openrouter", BaseURL: server.URL + "/api/v1",
+		Models: []string{"vendor/example"}, DefaultModel: settings.Ptr("vendor/example"),
+	}}
+	var err error
+	a.preferences, err = settings.Save(a.configPath, prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.selectProvider("router")
+	a.openSettingsSection("Providers")
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	if err := tt.Click("Refresh model catalog"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.catalogBusy })
+	if !tt.HasText("Vendor: Example") {
+		t.Fatal("The provider catalog did not show the display name")
+	}
+	if err := tt.Click("Save settings"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	saved, err := settings.Load(a.configPath)
+	if err != nil || saved.Providers[0].ModelNames["vendor/example"] != "Vendor: Example" {
+		t.Fatalf("Missing saved model name: %v", err)
+	}
+	if a.config.Model != "vendor/example" || !tt.HasText("OpenRouter · Vendor: Example") {
+		t.Fatalf("The selected model lost its name or ID: %v", tt.Texts())
+	}
+	if err := tt.Click("Model"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := tt.Find("Vendor: Example"); !found {
+		t.Fatal("The composer menu did not show the stored display name")
 	}
 }
 
