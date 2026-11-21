@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"chatmark/internal/conversation"
 	"chatmark/internal/provider"
 	"github.com/egoist/mygo/ui"
 )
@@ -15,11 +16,6 @@ type toolActivityRow struct {
 	icon                    *ui.SVG
 	args                    [][2]string
 	status                  provider.ToolStatus
-}
-
-type chatToolActivity struct {
-	messageID string
-	rows      []toolActivityRow
 }
 
 type toolDisplay struct {
@@ -97,51 +93,67 @@ func toolDisplayURL(value string) string {
 func (a *app) recordToolActivity(chatID, messageID string, index int, status provider.ToolStatus, row toolActivityRow) {
 	activity := a.toolActivities[chatID]
 	if status == provider.ToolStarted {
-		if activity == nil || activity.messageID != messageID {
-			activity = &chatToolActivity{messageID: messageID}
+		if activity == nil {
+			activity = map[string][]toolActivityRow{}
 			if a.toolActivities == nil {
-				a.toolActivities = map[string]*chatToolActivity{}
+				a.toolActivities = map[string]map[string][]toolActivityRow{}
 			}
 			a.toolActivities[chatID] = activity
 		}
-		activity.rows = append(activity.rows, row)
-	} else if activity != nil && activity.messageID == messageID && index < len(activity.rows) {
-		activity.rows[index].status = status
+		activity[messageID] = append(activity[messageID], row)
+	} else if rows := activity[messageID]; index < len(rows) {
+		rows[index].status = status
 	}
 }
 
-func (a *app) messageToolActivity(c *ui.Context, messageID string, streaming bool) {
-	activity := a.toolActivities[a.file.Document.Meta.ID]
-	if activity == nil || activity.messageID != messageID {
+func (a *app) messageToolActivity(c *ui.Context, messageID string) {
+	rows := a.toolActivities[a.file.Document.Meta.ID][messageID]
+	if len(rows) == 0 {
 		return
 	}
 	muted := a.chromeMuted(c)
 	panel := ui.Column(c).Key("tool-activity").FillWidth().MinWidth(0).Margin(4, 0).Gap(5)
-	type disclosure struct{ expanded, streaming bool }
-	state := ui.Local(panel, "disclosure", func() disclosure { return disclosure{streaming, streaming} })
-	if state.streaming != streaming {
-		state.streaming, state.expanded = streaming, streaming
-	}
+	expanded := ui.Local(panel, "expanded", func() bool { return true })
 	panel.Children(func() {
-		button := ui.ButtonBase(c).Label(a.t("Tool activity")).Expanded(state.expanded).
+		button := ui.ButtonBase(c).Label(a.t("Tool activity")).Expanded(*expanded).
 			AlignSelf(ui.Start).AlignItems(ui.Center).Height(20).Gap(6)
 		button.Children(func() {
 			ui.Icon(c, iconWrench).Size(13, 13).TextColor(muted)
 			ui.Text(c, a.t("Tools")).FontSize(12).TextColor(muted)
-			ui.Text(c, strconv.Itoa(len(activity.rows))).FontSize(11).TextColor(muted)
+			ui.Text(c, strconv.Itoa(len(rows))).FontSize(11).TextColor(muted)
 		})
 		if button.Clicked() {
-			state.expanded = !state.expanded
+			*expanded = !*expanded
 		}
-		if state.expanded {
+		if *expanded {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Margin(0, 0, 0, 6).Padding(0, 0, 0, 11).
 				BorderStartWidth(1).BorderColor(c.Theme().Border).Children(func() {
-				for i, row := range activity.rows {
+				for i, row := range rows {
 					c.Key(i)
 					a.toolActivityItem(c, row)
 				}
 			})
 		}
+	})
+}
+
+func (a *app) generationActivity(c *ui.Context, message conversation.Message) {
+	label := "Generating response…"
+	if message.Reasoning != "" && message.Content == "" {
+		label = "Thinking…"
+	}
+	for _, row := range a.toolActivities[a.file.Document.Meta.ID][message.ID] {
+		if row.status == provider.ToolStarted {
+			label = "Running tool…"
+			if row.label == "Create article" {
+				label = "Saving article…"
+			}
+			break
+		}
+	}
+	ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Spinner(c).Size(13, 13).Shrink(0).Label(a.t("Response in progress"))
+		ui.Text(c, a.t(label)).FontSize(11).SingleLine().TextColor(a.chromeMuted(c))
 	})
 }
 

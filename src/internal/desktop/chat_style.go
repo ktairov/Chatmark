@@ -105,7 +105,7 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 func (a *app) messageFooter(c *ui.Context, card ui.Element, m conversation.Message, streaming bool) {
 	ui.Row(c).Key("message-footer").FillWidth().MinHeight(25).Gap(10).AlignItems(ui.End).Children(func() {
 		if streaming {
-			ui.Spacer(c)
+			a.generationActivity(c, m)
 		} else {
 			a.messageActions(c, card, m)
 		}

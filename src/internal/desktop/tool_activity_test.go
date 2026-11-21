@@ -21,6 +21,10 @@ func TestOpenRouterShowsToolActivityInTheReply(t *testing.T) {
 			return
 		}
 		last := request.Messages[len(request.Messages)-1]
+		if last.Content == "Follow-up without tools" {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Follow-up response\"}}]}\n\ndata: [DONE]\n\n")
+			return
+		}
 		if last.Role != "tool" {
 			fmt.Fprintln(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"clock","function":{"name":"get_current_datetime","arguments":"{}"}},{"index":1,"id":"file","function":{"name":"read_file","arguments":"{\"path\":\"missing.md\"}"}}]},"finish_reason":"tool_calls"}]}`)
 			fmt.Fprint(w, "\ndata: [DONE]\n\n")
@@ -41,26 +45,34 @@ func TestOpenRouterShowsToolActivityInTheReply(t *testing.T) {
 	id := a.file.Document.Meta.ID
 	a.send()
 	pump(t, tt, queue, func() bool {
-		activity := a.toolActivities[id]
-		return activity != nil && len(activity.rows) == 2 && activity.rows[1].status == provider.ToolFailed
+		if a.live == nil {
+			return false
+		}
+		rows := a.toolActivities[id][a.live.ID]
+		return len(rows) == 2 && rows[1].status == provider.ToolFailed
 	})
-	if a.live == nil || a.toolActivities[id].messageID != a.live.ID ||
-		a.toolActivities[id].rows[0].status != provider.ToolCompleted ||
+	responseID := a.live.ID
+	if a.toolActivities[id][responseID][0].status != provider.ToolCompleted ||
 		!tt.HasText("Current date and time") || !tt.HasText("missing.md") {
 		t.Fatalf("Missing tool activity in the live reply: %v", tt.Texts())
 	}
 	close(finish)
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if !tt.HasText("Tool round finished") || tt.HasText("Current date and time") {
-		t.Fatal("Tool activity did not collapse after generation")
+	if !tt.HasText("Tool round finished") || !tt.HasText("Current date and time") {
+		t.Fatal("Tool activity disappeared after generation")
 	}
-	for _, label := range []string{"Tool activity", "Read file"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
+	if err := tt.Click("Read file"); err != nil {
+		t.Fatal(err)
 	}
 	if !tt.HasText("Failed") || !tt.HasText("path") {
 		t.Fatalf("Missing outcome or argument after expanding tool details: %v", tt.Texts())
+	}
+	a.setToolsEnabled(false)
+	a.draft = "Follow-up without tools"
+	a.send()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.toolActivities[id][responseID]) != 2 {
+		t.Fatal("The next reply removed the earlier response's tool calls")
 	}
 }
 

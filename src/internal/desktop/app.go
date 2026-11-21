@@ -32,7 +32,7 @@ type app struct {
 	providerEditorOpen, providerAdvanced     bool
 	chatGPTAccounts                          map[string]*chatGPTAccountView
 	generations                              map[string]*chatGeneration
-	toolActivities                           map[string]*chatToolActivity
+	toolActivities                           map[string]map[string][]toolActivityRow
 	activeGeneration                         *chatGeneration
 	openingChat                              *chatOpen
 	providerQuery, providerManualModel       string
@@ -747,7 +747,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions)
 		}
 		a.articleCards(c, m.ID)
-		a.messageToolActivity(c, m.ID, streaming)
+		a.messageToolActivity(c, m.ID)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}

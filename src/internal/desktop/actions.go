@@ -332,7 +332,7 @@ func (a *app) generate(mode, id string) {
 			}
 			generation.file, generation.live = saved, &initialReply
 			a.generations[key], a.activeGeneration = generation, generation
-			delete(a.toolActivities, activityChatID)
+			delete(a.toolActivities[activityChatID], initialReply.ID)
 			a.live, a.status = &initialReply, "Receiving response…"
 		})
 		if saveOnly {
