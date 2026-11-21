@@ -78,10 +78,20 @@ func (s *Store) Organize(file File, p conversation.MetadataPatch) (File, error) 
 	if p.Folder != nil {
 		return s.Move(file, *p.Folder)
 	}
+	unlock, err := s.lockIfScheduled(file)
+	if err != nil {
+		return file, err
+	}
+	defer unlock()
 	return s.mutate(file, true, func(d conversation.Document) (conversation.Document, error) { return d.Metadata(p) })
 }
 
 func (s *Store) Move(file File, folder string) (File, error) {
+	unlock, err := s.lockIfScheduled(file)
+	if err != nil {
+		return file, err
+	}
+	defer unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ValidateFolder(folder); err != nil {
@@ -103,6 +113,11 @@ func (s *Store) Move(file File, folder string) (File, error) {
 }
 
 func (s *Store) SetArchived(file File, archived bool) (File, error) {
+	unlock, err := s.lockIfScheduled(file)
+	if err != nil {
+		return file, err
+	}
+	defer unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.check(file)
@@ -235,6 +250,17 @@ func (s *Store) MoveFolder(from, to string) error {
 	if err != nil {
 		return err
 	}
+	lock, err := s.lockWorkspaceTasks(entries)
+	if err != nil {
+		return err
+	}
+	if lock != nil {
+		defer lock.Close()
+		entries, err = s.ListAll()
+		if err != nil {
+			return err
+		}
+	}
 	type update struct {
 		before File
 		next   conversation.Document
@@ -289,6 +315,11 @@ func safeID(id string) bool {
 // Trash uses the platform's recoverable trash service, injected for tests.
 // Linked assets are never touched; only .chatmark/assets/<conversation-id> moves.
 func (s *Store) Trash(file File, trash func(string) error) error {
+	unlock, err := s.lockIfScheduled(file)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if trash == nil {
@@ -346,6 +377,17 @@ func (s *Store) TrashFolder(folder string, trash func(string) error) error {
 	entries, err := s.ListAll()
 	if err != nil {
 		return err
+	}
+	lock, err := s.lockWorkspaceTasks(entries)
+	if err != nil {
+		return err
+	}
+	if lock != nil {
+		defer lock.Close()
+		entries, err = s.ListAll()
+		if err != nil {
+			return err
+		}
 	}
 	for _, e := range entries {
 		if _, ok := remap(e.Folder, folder, ""); ok && !safeID(e.ID) {
@@ -432,6 +474,17 @@ func (s *Store) RemoveTag(tag string) error {
 	entries, err := s.ListAll()
 	if err != nil {
 		return err
+	}
+	lock, err := s.lockWorkspaceTasks(entries)
+	if err != nil {
+		return err
+	}
+	if lock != nil {
+		defer lock.Close()
+		entries, err = s.ListAll()
+		if err != nil {
+			return err
+		}
 	}
 	type savedFile struct {
 		before File

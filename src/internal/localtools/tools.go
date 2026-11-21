@@ -22,6 +22,8 @@ import (
 
 type Session struct {
 	BraveKey      string
+	DisableFiles  bool
+	DisableWeb    bool
 	AllowChanges  bool
 	Protected     bool
 	ArticleWriter func(context.Context, string, string, *string) (any, error)
@@ -56,17 +58,24 @@ func (s *Session) Definitions() []provider.Tool {
 		define("search_memory", "Rank saved workspace or current-chat memory by title, tag and text using BM25. Results contain entry IDs.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("read_memory", "Read a saved memory entry by ID if it belongs to the workspace or current chat.", `{"id":{"type":"string"}}`, "id"),
 	}
-	if s.ArticleWriter != nil {
+	if s.DisableFiles {
+		tools = tools[:1]
+	}
+	if !s.DisableFiles && s.ArticleWriter != nil {
 		tools = append(tools, define("create_article", "Save a new Markdown article only when the user asks for one. Preserve details and citations. Returns a link.", `{"title":{"type":"string"},"content":{"type":"string"},"folder":{"type":"string"}}`, "title", "content"))
 	}
-	tools = append(tools,
-		define("read_web_page", "Read a public web page or PDF. Supply query for BM25 selection or offset for sequential reading.", `{"url":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "url"),
-		define("run_python", "Run isolated Python for calculations and text processing. No host files, network or third-party packages.", `{"code":{"type":"string"}}`, "code"),
-	)
-	if s.BraveKey != "" {
+	if !s.DisableWeb {
+		tools = append(tools, define("read_web_page", "Read a public web page or PDF. Supply query for BM25 selection or offset for sequential reading.", `{"url":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "url"))
+	}
+	if !s.DisableFiles {
+		tools = append(tools,
+			define("run_python", "Run isolated Python for calculations and text processing. No host files, network or third-party packages.", `{"code":{"type":"string"}}`, "code"),
+		)
+	}
+	if !s.DisableWeb && s.BraveKey != "" {
 		tools = append(tools, define("web_search", "Search the public web with Brave. Returns up to five results.", `{"query":{"type":"string"}}`, "query"))
 	}
-	if s.AllowChanges && !s.Protected {
+	if !s.DisableFiles && s.AllowChanges && !s.Protected {
 		tools = append(tools,
 			define("write_file", "Create or fully replace one UTF-8 file under outputs/ (up to 1 MB) only if the user explicitly requested it.", `{"path":{"type":"string"},"content":{"type":"string"}}`, "path", "content"),
 			define("delete_file", "Permanently delete one exact file from outputs/ only if the user explicitly requested it.", `{"path":{"type":"string"}}`, "path"),

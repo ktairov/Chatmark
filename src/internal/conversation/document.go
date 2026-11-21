@@ -17,6 +17,9 @@ const start = "<!-- chatmark:message "
 const end = "<!-- /chatmark:message -->"
 
 type Message struct {
+	TaskID        string            `json:"task_id,omitempty"`
+	RunID         string            `json:"run_id,omitempty"`
+	Author        string            `json:"author,omitempty"`
 	ID            string            `json:"id"`
 	Role          string            `json:"role"`
 	CreatedAt     string            `json:"created_at"`
@@ -70,6 +73,7 @@ type Document struct {
 	System   string
 	Context  Context
 	Messages []Message
+	TaskRuns []TaskRun
 	Raw      string
 	ReadOnly string
 	frames   []frame
@@ -136,13 +140,35 @@ func Parse(raw string) (Document, error) {
 		return d, nil
 	}
 	if len(d.Meta.Tasks) > 0 {
-		d.ReadOnly = "Scheduled tasks are not yet ported"
+		d.ReadOnly = "Invalid task definition"
+		for _, node := range d.Meta.Tasks {
+			var task Task
+			if node.Decode(&task) == nil && task.ConversationID == d.Meta.ID && task.ID != "" {
+				d.ReadOnly = ""
+				break
+			}
+		}
 	}
 	if d.Meta.Archived {
 		d.ReadOnly = "Archived chat"
 	}
 	_, first, _ := marker(body, start)
 	prefix := body[:first]
+	runPrefix := prefix
+	for _, tag := range []string{"<!-- chatmark:system -->", "<!-- chatmark:context "} {
+		if i := strings.Index(runPrefix, tag); i >= 0 {
+			runPrefix = runPrefix[:i]
+		}
+	}
+	for line := range strings.SplitSeq(runPrefix, "\n") {
+		if body, ok := strings.CutPrefix(line, taskRunStart); ok {
+			var run TaskRun
+			data, valid := strings.CutSuffix(strings.TrimSuffix(body, "\r"), " -->")
+			if valid && json.Unmarshal([]byte(data), &run) == nil && run.TaskID != "" && run.ID != "" {
+				d.TaskRuns = append(d.TaskRuns, run)
+			}
+		}
+	}
 	if i := strings.Index(prefix, "<!-- chatmark:system -->"); i >= 0 {
 		s := prefix[i+len("<!-- chatmark:system -->"):]
 		j := strings.Index(s, "<!-- /chatmark:system -->")

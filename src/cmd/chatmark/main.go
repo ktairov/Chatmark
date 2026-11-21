@@ -21,6 +21,15 @@ func main() {
 		log.Fatal(err)
 	}
 	localtools.PDFExecutable = executable
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "run-task", "scheduler-tick", "scheduler-enable", "scheduler-disable":
+			if err := taskCLI(os.Args[1:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	flag.Parse()
 	if err := desktop.Run(flag.Arg(0)); err != nil {
 		log.Fatal(err)

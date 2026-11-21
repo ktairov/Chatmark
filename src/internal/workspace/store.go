@@ -21,6 +21,7 @@ type Store struct {
 type Entry struct {
 	Path, Title, ID, Updated string
 	Encrypted                bool
+	HasTasks                 bool
 	Archived, Pinned         bool
 	Folder                   string
 	Tags                     []string
@@ -100,7 +101,7 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 				folder = ""
 			}
 		}
-		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Encrypted: m.Encrypted, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
+		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
 		if !m.Encrypted {
 			for _, message := range f.Document.Messages {
 				if message.State == "" || message.State == "active" {
@@ -217,6 +218,11 @@ func (s *Store) Append(file File, messages ...conversation.Message) (File, error
 // Mutate performs a typed document change under the same revision guard used
 // for appends. A failed mutation never touches the existing file.
 func (s *Store) Mutate(file File, change func(conversation.Document) (conversation.Document, error)) (File, error) {
+	unlock, err := s.lockIfScheduled(file)
+	if err != nil {
+		return file, err
+	}
+	defer unlock()
 	return s.mutate(file, false, change)
 }
 func (s *Store) mutate(file File, metadata bool, change func(conversation.Document) (conversation.Document, error)) (File, error) {

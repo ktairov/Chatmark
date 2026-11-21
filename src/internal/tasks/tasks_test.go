@@ -1,0 +1,243 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"chatmark/internal/conversation"
+	"chatmark/internal/settings"
+	"chatmark/internal/workspace"
+)
+
+func TestCalendarUsesLegacySlotsAcrossClockChanges(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily := conversation.Schedule{Frequency: "daily", Time: "01:30"}
+	fold := time.Date(2025, 11, 2, 12, 0, 0, 0, loc)
+	got := Slot(daily, fold, false)
+	if got.UTC().Format(time.RFC3339) != "2025-11-02T05:30:00Z" || SlotID(daily, got) != "2025-11-02-0130" {
+		t.Fatalf("Unexpected fall-back slot: %s", got)
+	}
+	daily.Time = "02:30"
+	spring := time.Date(2025, 3, 9, 12, 0, 0, 0, loc)
+	got = Slot(daily, spring, false)
+	if got.Day() != 8 || got.Hour() != 2 {
+		t.Fatalf("Nonexistent time was scheduled: %s", got)
+	}
+	weekly := conversation.Schedule{Frequency: "weekly", Time: "09:00", Days: []int{int(time.Monday)}}
+	got = Slot(weekly, spring, true)
+	if got.Day() != 10 || got.Hour() != 9 {
+		t.Fatalf("Unexpected weekly slot: %s", got)
+	}
+	interval := 15
+	s := conversation.Schedule{Frequency: "interval", IntervalMinutes: &interval}
+	got = Slot(s, time.Unix(1799, 0), false)
+	if SlotID(s, got) != "interval-15-900" || Slot(s, time.Unix(1799, 0), true).Unix() != 1800 {
+		t.Fatalf("Unexpected interval slot: %s", got)
+	}
+}
+
+func TestRunsShareSlotLockAndMonitorBaseline(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		seen := calls.Add(1)
+		var request struct{ Messages []map[string]any }
+		if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		text, _ := request.Messages[len(request.Messages)-1]["content"].(string)
+		if !strings.Contains(text, "Selected before scheduling") || strings.Contains(text, "Added later") || !strings.Contains(text, "Check status") {
+			t.Errorf("Unexpected task context: %q", text)
+		}
+		result := "Initial report"
+		if seen == 2 {
+			if !strings.Contains(text, "Initial report") {
+				t.Errorf("Missing baseline: %q", text)
+			}
+			result = noChange
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", result)
+	}))
+	defer server.Close()
+	store, file, prefs, task := fixture(t, server.URL, "monitor")
+	file, err := store.Append(file, conversation.NewMessage("user", "Added later"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := Slot(task.Schedule, time.Now(), false)
+	lease, err := store.LockTask(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), store, prefs, task.ID, slot); !errors.Is(err, workspace.ErrTaskBusy) {
+		t.Fatalf("A task already locked by another runner was started: %v", err)
+	}
+	lease.Close()
+	ctx := context.Background()
+	first, err := Run(ctx, store, prefs, task.ID, slot)
+	if err != nil || first.Status != "completed" {
+		t.Fatalf("First run: %+v, %v", first, err)
+	}
+	reopened, err := workspace.Open(store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := Run(ctx, reopened, prefs, task.ID, slot)
+	if err != nil || repeated.ID != first.ID || calls.Load() != 1 {
+		t.Fatalf("Repeated slot executed again: %+v, %v", repeated, err)
+	}
+	manual, err := Run(ctx, reopened, prefs, task.ID, time.Time{})
+	if err != nil || manual.Status != "unchanged" || calls.Load() != 2 {
+		t.Fatalf("Manual monitor run: %+v, %v", manual, err)
+	}
+	saved, err := reopened.Read(file.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Document.Messages) != 4 || len(saved.Document.TaskRuns) != 2 || saved.Document.Messages[3].Content != "Initial report" {
+		t.Fatalf("Unexpected persisted task messages: %+v, runs: %+v", saved.Document.Messages, saved.Document.TaskRuns)
+	}
+}
+
+func TestFinishedJournalRecoversWithoutRepeatingProviderCall(t *testing.T) {
+	store, file, prefs, task := fixture(t, "http://127.0.0.1:1", "report")
+	slot := Slot(task.Schedule, time.Now(), false)
+	run := conversation.TaskRun{
+		TaskID: task.ID, ID: SlotID(task.Schedule, slot), StartedAt: conversation.Now(), Status: "completed",
+		FinishedAt: conversation.String(conversation.Now()),
+	}
+	message := conversation.NewMessage("assistant", "Recovered content")
+	message.TaskID, message.RunID = task.ID, run.ID
+	message.ID = "task-" + task.ID + "-" + run.ID + "-assistant"
+	run.Progress, _ = json.Marshal(progress{RunID: run.ID, Pending: []pendingMessage{{message, message.Content}}})
+	if err := writeActive(store, run); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := Run(context.Background(), store, prefs, task.ID, slot)
+	if err != nil || recovered.Status != "completed" {
+		t.Fatalf("Recover saved journal: %+v, %v", recovered, err)
+	}
+	saved, err := store.Read(file.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Document.TaskRuns) != 1 || len(saved.Document.Messages) != 2 || saved.Document.Messages[1].Content != message.Content {
+		t.Fatalf("Lost journal or report during recovery")
+	}
+	if runs, err := activeRuns(store, task.ID); err != nil || len(runs) != 0 {
+		t.Fatalf("Runtime was not cleaned: %+v, %v", runs, err)
+	}
+}
+
+func fixture(t *testing.T, baseURL, mode string) (*workspace.Store, workspace.File, settings.Settings, conversation.Task) {
+	t.Helper()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := store.Create("Task test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err = store.Append(file, conversation.NewMessage("user", "Selected before scheduling"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs := settings.Defaults()
+	prefs.Providers = []settings.Provider{{ID: "test-provider", Name: "Test", Kind: "openai", BaseURL: baseURL}}
+	interval := 15
+	task := conversation.Task{Name: "Check", Prompt: "Check status", Model: "test", ProviderID: "test-provider", ResultMode: mode, Schedule: conversation.Schedule{Frequency: "interval", IntervalMinutes: &interval}}
+	file, err = Save(store, file, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task = ForDocument(file.Document)[0].Task
+	task.Enabled, task.ScheduledAfter = true, conversation.String("2020-01-01T00:00:00Z")
+	file, err = store.Mutate(file, func(doc conversation.Document) (conversation.Document, error) { return doc.WithTask(task.ID, &task) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, file, prefs, task
+}
+
+func TestStopTargetsTheActiveRun(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial report\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-req.Context().Done()
+	}))
+	defer server.Close()
+	store, file, prefs, task := fixture(t, server.URL, "report")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	type result struct {
+		run conversation.TaskRun
+		err error
+	}
+	finished := make(chan result, 1)
+	go func() {
+		run, err := Run(ctx, store, prefs, task.ID, time.Time{})
+		finished <- result{run, err}
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	entries, err := Catalog(store)
+	if err != nil || len(entries) != 1 || entries[0].Last == nil || entries[0].Last.Status != "running" {
+		t.Fatalf("Active run is unavailable: %+v, %v", entries, err)
+	}
+	if err := Stop(store, task.ID, "old-run"); err == nil {
+		t.Fatal("Accepted a stop request for a different run")
+	}
+	if err := Stop(store, task.ID, entries[0].Last.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-finished:
+		if got.err != nil || got.run.Status != "stopped" {
+			t.Fatalf("Stop returned %+v, %v", got.run, got.err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	saved, err := store.Read(file.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := saved.Document.Messages[len(saved.Document.Messages)-1]; !last.Interrupted || last.Content != "Partial report" {
+		t.Fatalf("Did not preserve interrupted output: %+v", last)
+	}
+}
+
+func TestRegistrationEscapesPathsAndInvokesHeadlessTick(t *testing.T) {
+	var plist struct {
+		Args []string `xml:"dict>array>string"`
+	}
+	// ProgramArguments is the first array and the bundle association comes last.
+	executable := "/Applications/Chatmark & Notes.app/Contents/MacOS/chatmark"
+	config := "/Users/Example Settings/Work & Home/settings.json"
+	if err := xml.Unmarshal(registrationXML(executable, config), &plist); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{executable, "scheduler-tick", "--config", config, "com.chatmark.go-preview"}
+	if !slices.Equal(plist.Args, want) {
+		t.Fatalf("Unexpected LaunchAgent arguments: %q", plist.Args)
+	}
+}

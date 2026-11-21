@@ -128,6 +128,11 @@ func (s *Store) ReadAttachment(file File, a Attachment) ([]byte, error) {
 
 // AppendWithAttachments commits the message only after its owned files exist.
 func (s *Store) AppendWithAttachments(file File, m conversation.Message, paths []string, copyFiles bool, provider, model string) (File, error) {
+	unlock, err := s.lockIfScheduled(file)
+	if err != nil {
+		return file, err
+	}
+	defer unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	disk, err := s.check(file)
