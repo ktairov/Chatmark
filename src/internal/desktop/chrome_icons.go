@@ -7,6 +7,7 @@ func chromeIcon(paths string) *ui.SVG {
 }
 
 var (
+	iconWrench       = chromeIcon(`<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 8L6 21a2.1 2.1 0 0 1-3-3l7.5-7.6a6 6 0 0 1 8-7.9z"/>`)
 	iconClose        = chromeIcon(`<path d="m6 6 12 12M18 6 6 18"/>`)
 	iconSettings     = chromeIcon(`<path d="m9 3-.7 2.3-2 .9L4 5.5l-2 3.4 1.8 1.7v2.8L2 15.1l2 3.4 2.3-.7 2 .9L9 21h4l.7-2.3 2-.9 2.3.7 2-3.4-1.8-1.7v-2.8L20 8.9l-2-3.4-2.3.7-2-.9L13 3z"/><circle cx="11" cy="12" r="3"/>`)
 	iconFolder       = chromeIcon(`<path d="M12 10v6M9 13h6M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>`)

@@ -44,6 +44,9 @@ func (a *app) lockChat() {
 }
 
 func (a *app) clearProtectedView() {
+	if a.file != nil {
+		delete(a.toolActivities, a.file.Document.Meta.ID)
+	}
 	if a.file != nil && a.file.IsUnlocked() {
 		delete(a.drafts, a.key())
 		delete(a.undo, a.key())

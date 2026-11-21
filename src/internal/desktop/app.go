@@ -32,6 +32,7 @@ type app struct {
 	providerEditorOpen, providerAdvanced     bool
 	chatGPTAccounts                          map[string]*chatGPTAccountView
 	generations                              map[string]*chatGeneration
+	toolActivities                           map[string]*chatToolActivity
 	activeGeneration                         *chatGeneration
 	openingChat                              *chatOpen
 	providerQuery, providerManualModel       string
@@ -248,6 +249,7 @@ func (a *app) switchWorkspace(root string) {
 				a.selectedMessages, a.showHidden = nil, false
 				a.keepDraft()
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
+				a.toolActivities = nil
 				a.attachmentPaths = nil
 				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
 				a.assetPreview = nil
@@ -746,6 +748,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions)
 		}
 		a.articleCards(c, m.ID)
+		a.messageToolActivity(c, m.ID, streaming)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}

@@ -25,6 +25,22 @@ type ToolRunner interface {
 	Call(context.Context, string, json.RawMessage) (string, error)
 }
 
+type ToolStatus string
+
+const (
+	ToolStarted   ToolStatus = "started"
+	ToolCompleted ToolStatus = "completed"
+	ToolFailed    ToolStatus = "failed"
+	ToolStopped   ToolStatus = "stopped"
+)
+
+type ToolActivity struct {
+	Index     int
+	Name      string
+	Status    ToolStatus
+	Arguments json.RawMessage // Only populated for ToolStarted.
+}
+
 type call struct {
 	ID        string
 	Name      string
@@ -106,7 +122,7 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 
 // StreamWithTools executes only advertised calls after a complete provider
 // round. Results are request-local and are never added to saved chat history.
-func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner ToolRunner, activity func(string), emit func(Delta)) error {
+func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner ToolRunner, activity func(ToolActivity), emit func(Delta)) error {
 	definitions := runner.Definitions()
 	if len(definitions) == 0 {
 		return Stream(ctx, cfg, messages, emit)
@@ -185,6 +201,10 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			report := activity != nil && callsUsed < maxToolCalls && resultBytes < maxToolResultBytes
+			if report {
+				activity(ToolActivity{Index: callsUsed, Name: c.Name, Status: ToolStarted, Arguments: json.RawMessage(c.Arguments)})
+			}
 			result := ""
 			var err error
 			if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
@@ -192,13 +212,20 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			} else if !allowed[c.Name] {
 				err = errors.New("Tool is unavailable")
 			} else {
-				if activity != nil {
-					activity(c.Name)
-				}
 				result, err = runner.Call(ctx, c.Name, json.RawMessage(c.Arguments))
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
+			stopped := ctx.Err()
+			if report {
+				status := ToolCompleted
+				if stopped != nil {
+					status = ToolStopped
+				} else if err != nil || len(result) > 32<<10 || len(result) > maxToolResultBytes-resultBytes {
+					status = ToolFailed
+				}
+				activity(ToolActivity{Index: callsUsed, Name: c.Name, Status: status})
+			}
+			if stopped != nil {
+				return stopped
 			}
 			if err != nil {
 				value, _ := json.Marshal(map[string]string{"error": err.Error()})
