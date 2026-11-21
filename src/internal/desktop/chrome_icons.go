@@ -48,7 +48,8 @@ var (
 	iconPin          = chromeIcon(`<path d="m14 4 6 6-3 1-2 4v3l-9-9h3l4-2zM10 14l-6 6"/>`)
 	iconLock         = chromeIcon(`<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`)
 	iconBranch       = chromeIcon(`<path d="M6 8v9m0-7a8 8 0 0 0 10-3"/><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="17" cy="5" r="2"/>`)
-	iconRefresh      = chromeIcon(`<path d="M20 7v5h-5M4 17v-5h5M5 10a7 7 0 0 1 12-4l3 3M4 15l3 3a7 7 0 0 0 12-4"/>`)
+	// Match the Lucide RefreshCw used by the Tauri frontend.
+	iconRefresh = chromeIcon(`<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>`)
 )
 
 func iconButton(c *ui.Context, label string, glyph *ui.SVG) ui.Element {
