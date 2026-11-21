@@ -9,3 +9,6 @@ playwright-report/
 src-tauri/.build-number.lock
 src-tauri/.tauri-build-*.json
 src-tauri/build-number.json.*.tmp
+
+.native-build.lock
+.mygo-build-*.json

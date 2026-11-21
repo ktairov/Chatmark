@@ -32,13 +32,21 @@ make native-dev
 
 make native-test
 make native-build
+make native-package
 ```
 
-`native-build` creates an ad hoc signed macOS arm64 preview:
-`src/build/native/darwin-arm64/Chatmark Go Preview.app`.
-It uses the existing app icon, a separate app identifier, and a separate output
-directory. The Tauri release version/build counter is not incremented for this
-experimental preview. Linux and Windows packages have not been built or tested.
+`native-build` builds an ad hoc signed `Chatmark Go Preview.app` for the
+current Mac architecture, under `src/build/native/darwin-<arch>/`.
+`native-package` creates a universal Apple Silicon and Intel app and a
+drag-to-Applications DMG under `src/build/native/darwin-universal/`.
+Each invocation reserves the next patch number in `src/mygo.json` before
+building. The bundle's short version, build version and DMG filename use that
+number. The preview has its own app identifier and build counter.
+
+For a macOS build with a signing identity available locally, use
+`go run ./tools/buildapp -platform darwin/universal -dmg -sign "Developer ID Application: …"`.
+The Make targets use ad hoc signing for local testing. Developer ID signing
+and notarization need separate release verification.
 
 For Ollama, enter its base URL (default `http://localhost:11434`) and an installed
 model ID. For OpenAI, select `openai` and use `https://api.openai.com/v1` and a
@@ -119,8 +127,7 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | Automation | Background registration outside macOS and further task context/notification parity |
 | Attachments and content | Clipboard image input, other binary document formats, and attachment content in Compact |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
-| Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
-| Packaging | Release numbering, installer/distribution workflow, platform-specific acceptance |
+| Packaging | Developer ID signing and notarization acceptance, Linux and Windows distribution |
 
 Do not remove legacy sources until these workflows have acceptance coverage.
 
@@ -358,3 +365,20 @@ a window:
 
 Use `--config /path/to/settings.json` for isolated runs. Background processing
 currently uses the Go preview's supported Ollama and OpenAI-compatible protocols.
+
+## Markdown and long conversations
+
+Message Markdown uses the baseline-aware TeX-to-SVG adapter from Plainmark.
+It renders inline and display math, including numeric expressions and TeX
+bracket delimiters. Prices and fenced code keep their literal text. Unsupported
+formulas fall back to visible TeX. MyGo renders labeled code with syntax
+highlighting, selection, horizontal scrolling and a per-block copy action.
+GFM tables wrap long cell values and scroll horizontally when wide. List
+shorthand and line breaks in table cells are rendered without executing HTML.
+The message **Copy** action, edits and exports keep the original Markdown.
+
+A virtual list lays out only the messages near the viewport. It follows the
+latest reply while the end is visible, keeps the current position while
+reading older messages, and can reveal an arbitrary linked message. A native
+control test covers a 1,200-message conversation, an internal link to an
+older hidden message, an incoming reply and **Jump to latest**.

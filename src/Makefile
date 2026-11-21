@@ -1,4 +1,4 @@
-.PHONY: native-dev native-test native-build
+.PHONY: native-dev native-test native-build native-package
 
 # Use a disposable workspace while evaluating the native migration.
 native-dev:
@@ -9,6 +9,9 @@ native-test:
 	go vet ./...
 	go test -race ./...
 
-# A separate preview bundle; the Tauri release and build counter stay independent.
+# Preview numbering stays independent from Tauri.
 native-build:
-	go run github.com/egoist/mygo/cmd/mygo@v0.7.4 build -platform darwin/arm64 -skip-dmg
+	go run ./tools/buildapp
+
+native-package:
+	go run ./tools/buildapp -platform darwin/universal -dmg
