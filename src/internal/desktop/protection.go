@@ -26,12 +26,14 @@ func (a *app) protectView(c *ui.Context) {
 	ui.Row(c).Wrap().Gap(3).Children(func() {
 		button := func(label, operation string, disabled bool) {
 			if quietButton(c, a.t(label)).Disabled(disabled || a.navigationBlocked()).Clicked() {
+				a.toolboxOpen = false
 				a.password = &passwordForm{operation: operation}
 			}
 		}
 		switch {
 		case f.IsUnlocked():
 			if quietButton(c, a.t("Lock")).Disabled(a.navigationBlocked() || a.hasDraft()).Clicked() {
+				a.toolboxOpen = false
 				a.lockChat()
 			}
 			button("Change password", "change", f.Document.Meta.Archived || a.hasDraft())
@@ -43,9 +45,11 @@ func (a *app) protectView(c *ui.Context) {
 			button("Set password", "protect", f.Document.Meta.Archived || len(f.Document.Meta.Tasks) > 0 || a.hasDraft())
 		}
 		if quietButton(c, a.t("Export conversation")).Disabled(a.navigationBlocked()).Clicked() {
+			a.toolboxOpen = false
 			a.exportChat(false)
 		}
 		if f.IsUnlocked() && quietButton(c, a.t("Export decrypted copy")).Disabled(a.navigationBlocked()).Clicked() {
+			a.toolboxOpen = false
 			a.password = &passwordForm{operation: "export"}
 		}
 	})
@@ -88,29 +92,31 @@ func (a *app) passwordView(c *ui.Context) {
 	if f == nil {
 		return
 	}
-	ui.Column(c).FillWidth().Gap(6).Padding(8).Border(1, c.Theme().Border).Children(func() {
-		title := map[string]string{"unlock": "Unlock", "protect": "Set password", "change": "Change password", "remove": "Remove password", "export": "Export decrypted copy", "branch": "Password for the branch"}[f.operation]
-		ui.Text(c, a.t(title)).Bold()
-		if f.operation == "export" {
-			ui.Text(c, a.t("The exported Markdown and copied attachments will be readable without a password."))
-		} else {
-			if f.operation != "protect" && f.operation != "branch" {
-				c.Key("current-password")
-				ui.TextInput(c, &f.current).Password().Label(a.t("Current password")).Placeholder(a.t("Current password")).FillWidth()
+	title := map[string]string{"unlock": "Unlock", "protect": "Set password", "change": "Change password", "remove": "Remove password", "export": "Export decrypted copy", "branch": "Password for the branch"}[f.operation]
+	cancel := func() { a.password = nil }
+	a.dialog(c, a.t(title), 460, 0, a.busy, cancel, func() {
+		dialogBody(c, func() {
+			if a.status == "Passwords must match and cannot be empty" {
+				ui.Text(c, a.t(a.status)).TextColor(c.Theme().Danger)
 			}
-			if f.operation == "protect" || f.operation == "change" || f.operation == "branch" {
-				c.Key("new-password")
-				ui.TextInput(c, &f.next).Password().Label(a.t("New password")).Placeholder(a.t("New password")).FillWidth()
-				c.Key("confirm-password")
-				ui.TextInput(c, &f.confirm).Password().Label(a.t("Confirm password")).Placeholder(a.t("Confirm password")).FillWidth()
+			if f.operation == "export" {
+				ui.Text(c, a.t("The exported Markdown and copied attachments will be readable without a password."))
+			} else {
+				if f.operation != "protect" && f.operation != "branch" {
+					a.formInput(c, "current-password", a.t("Current password"), &f.current).Password().Disabled(a.busy)
+				}
+				if f.operation == "protect" || f.operation == "change" || f.operation == "branch" {
+					a.formInput(c, "new-password", a.t("New password"), &f.next).Password().Disabled(a.busy)
+					a.formInput(c, "confirm-password", a.t("Confirm password"), &f.confirm).Password().Disabled(a.busy)
+				}
 			}
-		}
-		ui.Row(c).Gap(6).Children(func() {
-			if ui.Button(c, a.t("Apply")).Clicked() {
+		})
+		dialogFooter(c, func() {
+			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+				cancel()
+			}
+			if a.actionButton(c, a.t("Apply"), "primary").Disabled(a.busy).Clicked() {
 				a.applyPassword()
-			}
-			if ui.Button(c, a.t("Cancel")).Clicked() {
-				a.password = nil
 			}
 		})
 	})
@@ -224,7 +230,7 @@ func (a *app) attachmentComposer(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Wrap().Gap(5).Children(func() {
-		if quietButton(c, a.t("Attach files")).Disabled(a.navigationBlocked()).Clicked() {
+		if iconButton(c, a.t("Attach files"), iconAttach).Disabled(a.navigationBlocked()).Clicked() {
 			a.chooseAttachments()
 		}
 		if len(a.attachmentPaths) == 0 {

@@ -25,10 +25,11 @@ type taskPage struct {
 	running    bool
 }
 type taskDraft struct {
-	file     workspace.File
-	task     conversation.Task
-	interval string
-	skills   string
+	file      workspace.File
+	task      conversation.Task
+	interval  string
+	errorText string
+	skills    string
 }
 
 func (a *app) openTasks() {
@@ -79,6 +80,9 @@ func (a *app) taskOperation(work func() error, done func()) {
 			switch {
 			case failure != nil:
 				a.status = failure.Error()
+				if page.draft != nil {
+					page.draft.errorText = a.status
+				}
 			case err != nil:
 				a.status = err.Error()
 			default:
@@ -136,7 +140,7 @@ func (a *app) saveTaskDraft() {
 	if task.Schedule.Frequency == "interval" {
 		value, err := strconv.Atoi(strings.TrimSpace(draft.interval))
 		if err != nil {
-			a.status = "Choose a whole-minute interval from 1 to 525600"
+			draft.errorText = "Choose a whole-minute interval from 1 to 525600"
 			return
 		}
 		task.Schedule.IntervalMinutes = &value
@@ -212,10 +216,6 @@ func (a *app) taskPageView(c *ui.Context) {
 	}
 	ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Padding(2).Gap(10).Children(func() {
-			if page.draft != nil {
-				a.taskForm(c, page.draft)
-				return
-			}
 			if runtime.GOOS == "darwin" {
 				label := "Enable background scheduling"
 				if page.registered {
@@ -265,18 +265,7 @@ func (a *app) taskRow(c *ui.Context, entry tasks.Entry) {
 				ui.Text(c, *last.Error).TextColor(c.Theme().Warning)
 			}
 		}
-		if a.tasksPage.remove != nil && a.tasksPage.remove.Task.ID == task.ID && a.tasksPage.remove.Path == entry.Path {
-			ui.Text(c, a.t("Remove this schedule? Conversation history is kept."))
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, a.t("Remove schedule")).Disabled(a.busy).Clicked() {
-					a.updateTask(entry, true)
-				}
-				if ui.Button(c, a.t("Cancel")).Disabled(a.busy).Clicked() {
-					a.tasksPage.remove = nil
-				}
-			})
-			return
-		}
+
 		ui.Row(c).Gap(6).Wrap().Children(func() {
 			running := entry.Last != nil && entry.Last.FinishedAt == nil
 			if running && ui.Button(c, a.t("Stop task run")).Disabled(a.busy).Clicked() {
@@ -298,6 +287,53 @@ func (a *app) taskRow(c *ui.Context, entry tasks.Entry) {
 			}
 			if ui.Button(c, a.t("Remove schedule")).Disabled(a.busy || entry.Err != nil || running).Clicked() {
 				a.tasksPage.remove = &entry
+			}
+		})
+	})
+}
+
+func (a *app) taskRemoveDialog(c *ui.Context) {
+	page := a.tasksPage
+	entry := *page.remove
+	cancel := func() { page.remove = nil }
+	a.dialog(c, a.t("Remove schedule"), 460, 0, a.busy, cancel, func() {
+		dialogBody(c, func() {
+			ui.Text(c, entry.Task.Name).FontWeight(650)
+			ui.Text(c, a.t("Remove this schedule? Conversation history is kept."))
+		})
+		dialogFooter(c, func() {
+			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+				cancel()
+			}
+			if a.actionButton(c, a.t("Remove schedule"), "danger").Disabled(a.busy).Clicked() {
+				a.updateTask(entry, true)
+			}
+		})
+	})
+}
+
+func (a *app) taskDialog(c *ui.Context) {
+	page := a.tasksPage
+	title := "Schedule task"
+	if page.draft.task.ID != "" {
+		title = "Edit schedule"
+	}
+	cancel := func() { page.draft = nil }
+	a.dialog(c, a.t(title), 680, 680, a.busy, cancel, func() {
+		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			dialogBody(c, func() {
+				if page.draft.errorText != "" {
+					ui.Text(c, a.t(page.draft.errorText)).TextColor(c.Theme().Danger)
+				}
+				a.taskForm(c, page.draft)
+			})
+		})
+		dialogFooter(c, func() {
+			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+				cancel()
+			}
+			if a.actionButton(c, a.t("Save schedule"), "primary").Disabled(a.busy).Clicked() {
+				a.saveTaskDraft()
 			}
 		})
 	})
@@ -366,12 +402,4 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 	if ui.Checkbox(c, &previous, a.t("Include last successful result")).Disabled(disabled).Changed() {
 		task.IncludeLastResult = conversation.Bool(previous)
 	}
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, a.t("Save schedule")).Disabled(disabled).Clicked() {
-			a.saveTaskDraft()
-		}
-		if ui.Button(c, a.t("Cancel")).Disabled(disabled).Clicked() {
-			a.tasksPage.draft = nil
-		}
-	})
 }

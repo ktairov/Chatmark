@@ -199,6 +199,9 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if a.file.Document.Messages[0].Content != "Edited λ" {
 		t.Fatal("Message edit not saved")
 	}
+	if err := tt.Click("Conversation actions"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Undo change"); err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	if len(a.folders) != 1 || a.folders[0] != "Research" {
 		t.Fatal("Folder creation failed")
 	}
-	if err := tt.Click("Tags"); err != nil {
+	if err := tt.Click("Edit Tags"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
@@ -47,6 +47,9 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if len(a.file.Document.Meta.Tags) != 2 {
 		t.Fatal("Tags were not saved")
+	}
+	if err := tt.Click("Conversation actions"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tt.Click("Pin"); err != nil {
 		t.Fatal(err)
@@ -71,6 +74,9 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if !a.showArchive || !a.file.Document.Meta.Archived {
 		t.Fatal("Archive did not navigate to archived file")
+	}
+	if err := tt.Click("Conversation actions"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tt.Click("Restore"); err != nil {
 		t.Fatal(err)
@@ -122,6 +128,9 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	}
 	trashRoot := t.TempDir()
 	a.trash = func(path string) error { return os.Rename(path, filepath.Join(trashRoot, filepath.Base(path))) }
+	if err := tt.Click("Conversation actions"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Trash"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,80 +15,54 @@ func (a *app) sidebar(c *ui.Context) {
 	if size == 0 {
 		size = 13
 	}
-	ui.Column(c).Width(290).FillHeight().Padding(12).Gap(8).FontSize(float32(min(21, max(11, size)))).
+	ui.Column(c).Width(290).FillHeight().Padding(8, 12).Gap(8).FontSize(float32(min(21, max(11, size)))).
 		BorderEndWidth(1).BorderColor(c.Theme().Border).Background(c.Theme().Surface).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).MinHeight(42).Children(func() {
-			ui.Text(c, "Chatmark").FontWeight(700).FontSize(16).Grow(1)
-			if quietButton(c, a.t("Open workspace…")).Disabled(a.navigationBlocked()).Clicked() {
-				a.choose()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).MinHeight(52).Children(func() {
+			if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {
+				a.openSettings()
 			}
-		})
-		ui.Row(c).Gap(6).Children(func() {
-			if ui.Button(c, a.t("New chat")).Grow(1).Height(34).Background(c.Theme().Selection).TextColor(c.Theme().Accent).FontWeight(650).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
-				a.create()
-			}
-			if quietButton(c, a.t("New folder")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			ui.Column(c).MinWidth(0).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, "Chatmark").FontWeight(700).FontSize(15)
+				ui.Text(c, a.t("Local conversations")).TextColor(c.Theme().TextMuted).FontSize(11).SingleLine()
+			})
+			if iconButton(c, a.t("New folder"), iconFolder).Border(1, c.Theme().Border).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 				a.beginFolderForm("new-folder", a.activeFolder)
 			}
+			if iconButton(c, a.t("New chat"), iconNewChat).Border(1, c.Theme().Border).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+				a.create()
+			}
 		})
+
 		c.Key("search")
-		search := ui.TextInput(c, &a.query).Placeholder(a.t("Search conversations or tag:name")).Label(a.t("Search conversations")).FillWidth()
+		search := ui.TextInput(c, &a.query).Placeholder(a.t("Search or tag:name, name")).Label(a.t("Search conversations")).FillWidth()
 		if a.focusSearch {
 			search.Focus()
 			a.focusSearch = false
 		}
-		ui.Row(c).Gap(6).FillWidth().BorderWidth(0, 0, 1).BorderColor(c.Theme().Border).Children(func() {
-			if tabButton(c, a.t("Chats"), !a.showArchive).Disabled(a.navigationBlocked()).Clicked() {
+		ui.Row(c).Gap(4).FillWidth().Height(35).Margin(4, 0, 0).AlignItems(ui.End).BorderWidth(0, 0, 1).BorderColor(c.Theme().Border).Children(func() {
+			if tabButton(c, a.t("Conversations"), !a.showArchive && a.tasksPage == nil).Disabled(a.navigationBlocked()).Clicked() {
 				a.showArchive = false
+				a.tasksPage = nil
 			}
-			if tabButton(c, a.t("Archive"), a.showArchive).Disabled(a.navigationBlocked()).Clicked() {
+			if tabButton(c, a.t("Archive"), a.showArchive && a.tasksPage == nil).Disabled(a.navigationBlocked()).Clicked() {
 				a.showArchive = true
+				a.tasksPage = nil
 			}
-			if quietButton(c, a.t("Refresh")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
-				a.refresh()
+			if tabButton(c, a.t("Tasks"), a.tasksPage != nil).Label(a.t("Scheduled tasks")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+				a.openTasks()
 			}
 		})
-		if tabButton(c, a.t("Scheduled tasks"), a.tasksPage != nil).FillWidth().Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
-			a.openTasks()
-		}
-		if len(a.workspaceOptions) > 1 {
-			selected := ""
-			if a.store != nil {
-				selected = a.store.Root
-			}
-			c.Key("recent-workspaces")
-			if ui.Select(c, &selected, a.workspaceOptions).Label(a.t("Recent workspaces")).FillWidth().Disabled(a.navigationBlocked()).Changed() {
-				a.switchWorkspace(selected)
-			}
-		}
 
-		tags := []string{a.t("All tags")}
+		tags := map[string]int{}
 		for _, entry := range a.entries {
 			for _, tag := range entry.Tags {
-				if !slices.Contains(tags, tag) {
-					tags = append(tags, tag)
-				}
+				tags[tag]++
 			}
 		}
-		if a.tagFilter != "" && !slices.Contains(tags, a.tagFilter) {
+		if tags[a.tagFilter] == 0 {
 			a.tagFilter = ""
 		}
-		if len(tags) > 1 {
-			selected := a.tagFilter
-			if selected == "" {
-				selected = a.t("All tags")
-			}
-			c.Key("tag-filter")
-			if ui.Select(c, &selected, tags).Label(a.t("Filter by tag")).FillWidth().Changed() {
-				a.tagFilter = selected
-				if selected == a.t("All tags") {
-					a.tagFilter = ""
-				}
-			}
-		}
-		if a.tagFilter != "" && ui.Button(c, a.t("Delete tag everywhere")).Disabled(a.navigationBlocked()).Clicked() {
-			a.form = &organizationForm{operation: "delete-tag", value: a.tagFilter}
-		}
+
 		ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				if a.showArchive || strings.TrimSpace(a.query) != "" || a.tagFilter != "" {
@@ -102,7 +77,10 @@ func (a *app) sidebar(c *ui.Context) {
 							a.chatRow(c, entry)
 						}
 					}
-					root := a.sidebarItem(c, "root-folder", a.t("Workspace root"), a.activeFolder == "", a.navigationBlocked())
+					root := a.sidebarItem(c, "root-folder", a.t("Chats")+"  ⌄", a.activeFolder == "", a.navigationBlocked()).Label(a.t("Workspace root"))
+					if a.activeFolder == "" {
+						root.Background(c.Theme().Selection)
+					}
 					if root.Clicked() {
 						a.activeFolder = ""
 					}
@@ -111,12 +89,67 @@ func (a *app) sidebar(c *ui.Context) {
 				}
 			})
 		})
-		if a.store != nil {
-			ui.Row(c).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).FillWidth().Padding(8, 4, 0).
-				Children(func() {
-					ui.Text(c, filepath.Base(a.store.Root)).FontSize(11).TextColor(c.Theme().TextMuted).NoWrap().Tooltip(a.store.Root)
+		if a.tasksPage == nil {
+			ui.Column(c).FillWidth().Padding(6, 0).Gap(3).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+					ui.Icon(c, iconTag).Size(13, 13).TextColor(c.Theme().TextMuted)
+					ui.Text(c, a.t("Tags")).FontSize(11).TextColor(c.Theme().TextMuted)
+					ui.Spacer(c)
+					if a.tagFilter != "" && quietButton(c, a.t("Delete tag everywhere")).Disabled(a.navigationBlocked()).Clicked() {
+						a.form = &organizationForm{operation: "delete-tag", value: a.tagFilter}
+					}
 				})
+				if len(tags) == 0 {
+					ui.Text(c, a.t("No tags yet")).FontSize(11).TextColor(c.Theme().TextMuted)
+					return
+				}
+				ui.ScrollHorizontal(c).FillWidth().Children(func() {
+					ui.Row(c).Gap(5).Shrink(0).Children(func() {
+						names := make([]string, 0, len(tags))
+						for tag := range tags {
+							names = append(names, tag)
+						}
+						slices.Sort(names)
+						for _, tag := range names {
+							if tabButton(c, fmt.Sprintf("%s · %d", tag, tags[tag]), a.tagFilter == tag).Clicked() {
+								if a.tagFilter == tag {
+									a.tagFilter = ""
+								} else {
+									a.tagFilter = tag
+								}
+							}
+						}
+					})
+				})
+			})
 		}
+
+		ui.Row(c).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).FillWidth().MinHeight(32).AlignItems(ui.Center).Gap(4).Children(func() {
+			if len(a.workspaceOptions) > 1 {
+				selected := ""
+				if a.store != nil {
+					selected = a.store.Root
+				}
+				c.Key("recent-workspaces")
+				if ui.Select(c, &selected, a.workspaceOptions).Label(a.t("Recent workspaces")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked()).Changed() {
+					a.switchWorkspace(selected)
+				}
+			} else if a.store != nil {
+				ui.Text(c, filepath.Base(a.store.Root)).FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(a.store.Root).Grow(1).SingleLine()
+			} else {
+				ui.Spacer(c)
+			}
+			if iconButton(c, a.t("Refresh"), iconRefresh).Size(24, 24).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+				a.refresh()
+			}
+			if iconButton(c, a.t("Open workspace…"), iconWorkspace).Size(24, 24).Disabled(a.navigationBlocked()).Clicked() {
+				a.choose()
+			}
+			if iconButton(c, a.t("Import conversation"), iconImport).Size(24, 24).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+				a.importChat()
+			}
+		})
+
 	})
 }
 

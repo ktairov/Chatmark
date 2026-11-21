@@ -1,0 +1,41 @@
+package desktop
+
+import "github.com/egoist/mygo/ui"
+
+func (a *app) dialog(c *ui.Context, title string, width, height float32, disabled bool, dismiss func(), contents func()) {
+	open := true
+	windowWidth, windowHeight := c.Size()
+	c.Key("dialog:" + title)
+	ui.DialogBase(c, &open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.Hex("#1e2523aa"))
+		t := c.Theme()
+		border := t.Border.Mix(t.Background, .35)
+		panel.Label(title).Width(min(width, windowWidth-48)).MaxHeight(windowHeight-48).Radius(12).Border(1, border).
+			Background(t.Background).Shadow(0, 22, 80, 0, ui.RGBA(0, 0, 0, .4)).Clip()
+		if height > 0 {
+			panel.Height(min(height, windowHeight-48))
+		}
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(0, 20).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1).BorderColor(border).Children(func() {
+				ui.Text(c, title).FontSize(17).Bold().Grow(1)
+				if iconButton(c, a.t("Close"), iconClose).Disabled(disabled).Clicked() {
+					dismiss()
+				}
+			})
+			contents()
+		})
+	})
+	if !open && !disabled {
+		dismiss()
+	}
+}
+
+func dialogBody(c *ui.Context, contents func()) {
+	ui.Column(c).FillWidth().Padding(18, 20).Gap(10).Children(contents)
+}
+
+func dialogFooter(c *ui.Context, contents func()) {
+	ui.Row(c).FillWidth().MinHeight(64).Shrink(0).Padding(10, 20).AlignItems(ui.Center).
+		Justify(ui.End).Gap(7).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(contents)
+}

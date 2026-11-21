@@ -28,6 +28,9 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	if !a.settingsOpen {
 		t.Fatal("Settings did not open")
 	}
+	if err := tt.Click("Language"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("system"); err != nil {
 		t.Fatal(err)
 	}
@@ -196,5 +199,25 @@ func TestLegacyTypographyAndCodePaletteApplyToChat(t *testing.T) {
 	tt.Frame()
 	if a.markdownOptions.Theme.CodeColors != theme.CodeColors {
 		t.Fatal("An unchanged theme replaced the token styles during redraw")
+	}
+}
+
+func TestSettingsOverlayDismissesWithoutChangingTheConversation(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.draft = "Unsent text"
+	conversationID := a.file.Document.Meta.ID
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if err := tt.Click("Appearance"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settingsSection != "Appearance" {
+		t.Fatal("Settings section did not open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.settingsOpen || a.settingsDraft != nil || a.file.Document.Meta.ID != conversationID || a.draft != "Unsent text" {
+		t.Fatal("Dismissing the overlay changed the active conversation or its draft")
 	}
 }

@@ -367,6 +367,14 @@ a window:
 Use `--config /path/to/settings.json` for isolated runs. Background processing
 currently uses the Go preview's supported Ollama and OpenAI-compatible protocols.
 
+## Native interface
+
+The sidebar, conversation header and composer follow the Tauri layout.
+Settings, workspace forms, password prompts and task forms use the same
+modal structure and form controls as the Plainmark reference. The conversation
+header's actions menu contains archive, pin, move, export and protection.
+The composer opens the provider and model controls from the current model label.
+
 ## Markdown and long conversations
 
 Message Markdown uses the baseline-aware TeX-to-SVG adapter from Plainmark.

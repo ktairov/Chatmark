@@ -941,5 +941,7 @@
   "Invalid task definition": "Некорректное определение задачи",
   "Sidebar text size": "Размер текста в боковой панели",
   "Reading text size": "Размер текста разговора",
-  "Reading width": "Ширина области чтения"
+  "Reading width": "Ширина области чтения",
+  "No system prompt": "Системная инструкция пуста",
+  "⌘ Enter to send": "⌘ Enter — отправить"
 }

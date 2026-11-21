@@ -100,6 +100,9 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	if len(ctx) != 1 || ctx[0].Content != last.Content {
 		t.Fatal("Excluded source was sent to provider")
 	}
+	if err := tt.Click("Conversation actions"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Undo change"); err != nil {
 		t.Fatal(err)
 	}

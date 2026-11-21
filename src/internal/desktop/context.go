@@ -267,7 +267,7 @@ func (a *app) contextToolbar(c *ui.Context) {
 func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 	active := m.State == "" || m.State == "active"
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || !active
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
+	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(3).Children(func() {
 		if quietButton(c, a.t("Branch")).Disabled(disabled).Clicked() {
 			a.branchAt(m.ID)
 		}

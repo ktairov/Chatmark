@@ -1,0 +1,37 @@
+package desktop
+
+import "github.com/egoist/mygo/ui"
+
+func chromeIcon(paths string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`))
+}
+
+var (
+	iconClose     = chromeIcon(`<path d="m6 6 12 12M18 6 6 18"/>`)
+	iconSettings  = chromeIcon(`<path d="m9 3-.7 2.3-2 .9L4 5.5l-2 3.4 1.8 1.7v2.8L2 15.1l2 3.4 2.3-.7 2 .9L9 21h4l.7-2.3 2-.9 2.3.7 2-3.4-1.8-1.7v-2.8L20 8.9l-2-3.4-2.3.7-2-.9L13 3z"/><circle cx="11" cy="12" r="3"/>`)
+	iconFolder    = chromeIcon(`<path d="M3 6h7l2 2h9v12H3zM12 11v6m-3-3h6"/>`)
+	iconNewChat   = chromeIcon(`<path d="M4 4h16v13H9l-5 4zM12 7v7m-3.5-3.5h7"/>`)
+	iconWorkspace = chromeIcon(`<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/>`)
+	iconSidebar   = chromeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>`)
+	iconEdit      = chromeIcon(`<path d="m4 16-1 5 5-1L20 8l-4-4L4 16zM14 6l4 4"/>`)
+	iconTag       = chromeIcon(`<path d="M3 4h8l9 9-7 7-9-9z"/><circle cx="8" cy="9" r="1"/>`)
+	iconMore      = chromeIcon(`<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`)
+	iconContext   = chromeIcon(`<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>`)
+	iconAttach    = chromeIcon(`<path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9"/>`)
+	iconSend      = chromeIcon(`<path d="M12 19V5m-6 6 6-6 6 6"/>`)
+	iconStop      = chromeIcon(`<rect x="6" y="6" width="12" height="12" rx="2"/>`)
+	iconImport    = chromeIcon(`<path d="M12 4v11m-4-4 4 4 4-4M4 16v4h16v-4"/>`)
+	iconLanguage  = chromeIcon(`<path d="M3 6h12M9 3v3M5 9c1 3 4 5 7 7m-6 0c4-2 7-5 7-10m1 15 4-9 4 9m-7-2h6"/>`)
+	iconType      = chromeIcon(`<path d="M4 6V4h16v2M12 4v16m-4 0h8"/>`)
+	iconPalette   = chromeIcon(`<path d="M20 11a8 8 0 1 0-8 9h1a2 2 0 0 0 2-2c0-1-1-1-1-2s1-2 2-2h2a2 2 0 0 0 2-3z"/><path d="M7 11h.01M10 7h.01M15 7h.01"/>`)
+	iconTools     = chromeIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 4 4 14 0 18m0-18c-4 4-4 14 0 18"/>`)
+	iconRefresh   = chromeIcon(`<path d="M20 7v5h-5M4 17v-5h5M5 10a7 7 0 0 1 12-4l3 3M4 15l3 3a7 7 0 0 0 12-4"/>`)
+)
+
+func iconButton(c *ui.Context, label string, glyph *ui.SVG) ui.Element {
+	button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(32, 32).Radius(8).AlignItems(ui.Center).Justify(ui.Center)
+	if button.Hovered() {
+		button.Background(c.Theme().SurfaceHover)
+	}
+	return button.Children(func() { ui.Icon(c, glyph).Size(17, 17).TextColor(c.Theme().Text) })
+}

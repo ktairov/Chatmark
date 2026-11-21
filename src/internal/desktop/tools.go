@@ -15,7 +15,12 @@ func (a *app) toolsEnabled() bool {
 
 func (a *app) toolsControls(c *ui.Context) {
 	enabled := a.toolsEnabled()
-	if ui.Checkbox(c, &enabled, a.t("Workspace tools")).Tooltip(a.t("Allow the model to read workspace files, skills and memory, fetch public web pages, and run sandboxed Python.")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Changed() {
+	tools := iconButton(c, a.t("Workspace tools"), iconTools).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
+	if enabled {
+		tools.Background(c.Theme().Selection)
+	}
+	if tools.Clicked() {
+		enabled = !enabled
 		if a.state.Tools == nil {
 			a.state.Tools = map[string]map[string]bool{}
 		}

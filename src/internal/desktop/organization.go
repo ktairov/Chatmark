@@ -14,6 +14,7 @@ import (
 
 type organizationForm struct {
 	operation, path, value string
+	errorText              string
 	file                   *workspace.File
 }
 type fileDrag struct {
@@ -95,6 +96,9 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 			if !slices.Contains(folders, a.activeFolder) {
 				a.activeFolder = ""
 			}
+			if err != nil && a.form != nil {
+				a.form.errorText = err.Error()
+			}
 			if err == nil {
 				a.form = nil
 				if done != nil {
@@ -108,6 +112,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 }
 
 func (a *app) changeMetadata(file workspace.File, p conversation.MetadataPatch) {
+	a.toolboxOpen = false
 	a.workspaceAction(func(s *workspace.Store) (string, error) { _, err := s.Organize(file, p); return "", err }, nil)
 }
 func (a *app) beginFolderForm(operation, path string) {
@@ -121,6 +126,7 @@ func (a *app) beginFolderForm(operation, path string) {
 	a.form = &organizationForm{operation: operation, path: path, value: value}
 }
 func (a *app) beginChatForm(operation, path string) {
+	a.toolboxOpen = false
 	if a.navigationBlocked() || a.store == nil {
 		return
 	}
@@ -187,39 +193,44 @@ func (a *app) applyOrganizationForm() {
 
 func (a *app) organizationFormView(c *ui.Context) {
 	f := a.form
-	ui.Column(c).FillWidth().Gap(6).Padding(10).Border(1, c.Theme().Border).Children(func() {
-		label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere"}[f.operation]
-		ui.Text(c, a.t(label)).Bold()
-		if strings.HasPrefix(f.operation, "trash") {
-			ui.Text(c, a.t("This moves the selected files to the system Trash."))
-		} else if f.operation == "move-chat" || f.operation == "move-folder" {
-			options := append([]string{a.t("Workspace root")}, a.folders...)
-			selected := f.value
-			if selected == "" {
-				selected = a.t("Workspace root")
+	label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere"}[f.operation]
+	cancel := func() { a.form = nil }
+	a.dialog(c, a.t(label), 460, 0, a.busy, cancel, func() {
+		dialogBody(c, func() {
+			if f.errorText != "" {
+				ui.Text(c, a.t(f.errorText)).TextColor(c.Theme().Danger)
 			}
-			c.Key("destination")
-			if ui.Select(c, &selected, options).Label(a.t("Destination folder")).FillWidth().Disabled(a.busy).Changed() {
-				if selected == a.t("Workspace root") {
-					f.value = ""
-				} else {
-					f.value = selected
-				}
-			}
-		} else {
-			c.Key("organization-input")
-			ui.TextInput(c, &f.value).Label(a.t("Folder name or tags")).FillWidth().Disabled(a.busy)
-		}
-		ui.Row(c).Gap(8).Children(func() {
-			apply := "Apply"
 			if strings.HasPrefix(f.operation, "trash") {
-				apply = "Move to Trash"
+				ui.Text(c, a.t("This moves the selected files to the system Trash."))
+			} else if f.operation == "move-chat" || f.operation == "move-folder" {
+				options := append([]string{a.t("Workspace root")}, a.folders...)
+				selected := f.value
+				if selected == "" {
+					selected = a.t("Workspace root")
+				}
+				c.Key("destination")
+				if ui.Select(c, &selected, options).Label(a.t("Destination folder")).FillWidth().Disabled(a.busy).Changed() {
+					if selected == a.t("Workspace root") {
+						f.value = ""
+					} else {
+						f.value = selected
+					}
+				}
+			} else {
+				c.Key("organization-input")
+				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.busy)
 			}
-			if ui.Button(c, a.t(apply)).Disabled(a.busy).Clicked() {
+		})
+		dialogFooter(c, func() {
+			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+				cancel()
+			}
+			apply, style := "Apply", "primary"
+			if strings.HasPrefix(f.operation, "trash") {
+				apply, style = "Move to Trash", "danger"
+			}
+			if a.actionButton(c, a.t(apply), style).Disabled(a.busy).Clicked() {
 				a.applyOrganizationForm()
-			}
-			if ui.Button(c, a.t("Cancel")).Disabled(a.busy).Clicked() {
-				a.form = nil
 			}
 		})
 	})
@@ -228,9 +239,6 @@ func (a *app) organizationFormView(c *ui.Context) {
 func (a *app) chatOrganization(c *ui.Context) {
 	f := *a.file
 	ui.Row(c).Wrap().Gap(3).Children(func() {
-		if quietButton(c, a.t("Tags")).Disabled(a.navigationBlocked()).Clicked() {
-			a.beginChatForm("tags", f.Path)
-		}
 		pin := "Pin"
 		if f.Document.Meta.Pinned {
 			pin = "Unpin"

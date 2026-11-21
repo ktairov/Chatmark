@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/mathrender"
@@ -23,67 +24,69 @@ import (
 )
 
 type app struct {
-	palette              map[string]string
-	tasksPage            *taskPage
-	skillDraft           *string
-	toolChangesRequest   string
-	articleRequest       string
-	win                  *mygo.Window
-	store                *workspace.Store
-	entries              []workspace.Entry
-	file                 *workspace.File
-	config               provider.Config
-	draft, query, status string
-	drafts               map[string]string
-	busy                 bool
-	cancel               context.CancelFunc
-	live                 *conversation.Message
-	pending              []conversation.Message
-	closePrompt          bool
-	markdownOptions      markdown.Options
-	mathRenderer         *mathrender.Renderer
-	mathInitialized      bool
-	dispatch             func(func())
-	histories            map[string]*ui.ListState
-	historyRows          []conversation.Message
-	editingID, editDraft string
-	renaming             bool
-	titleDraft           string
-	undo                 map[string]undoChange
-	thinking             map[string]bool
-	focusSearch          bool
-	preferences          settings.Settings
-	configPath           string
-	state                settings.State
-	stateWriter          *settings.StateWriter
-	settingsOpen         bool
-	settingsDraft        *settings.Settings
-	settingsProvider     int
-	settingsModels       string
-	settingsHeaders      string
-	settingsError        string
-	catalogs             map[string][]provider.Model
-	catalogBusy          bool
-	resolvedLanguage     string
-	nativeLocale         string
-	nativeDark           *bool
-	workspaceOptions     []string
-	folders              []string
-	activeFolder         string
-	showArchive          bool
-	tagFilter            string
-	expanded             map[string]*bool
-	form                 *organizationForm
-	trash                func(string) error
-	revealMessage        string
-	selectedMessages     map[string]bool
-	showHidden           bool
-	pendingCompact       *compactSave
-	password             *passwordForm
-	attachmentPaths      []string
-	linkAttachments      bool
-	assetPreview         ui.ImageSource
-	previewID            string
+	settingsSection                                                string
+	sidebarHidden, contextOpen, toolboxOpen, systemOpen, modelOpen bool
+	palette                                                        map[string]string
+	tasksPage                                                      *taskPage
+	skillDraft                                                     *string
+	toolChangesRequest                                             string
+	articleRequest                                                 string
+	win                                                            *mygo.Window
+	store                                                          *workspace.Store
+	entries                                                        []workspace.Entry
+	file                                                           *workspace.File
+	config                                                         provider.Config
+	draft, query, status                                           string
+	drafts                                                         map[string]string
+	busy                                                           bool
+	cancel                                                         context.CancelFunc
+	live                                                           *conversation.Message
+	pending                                                        []conversation.Message
+	closePrompt                                                    bool
+	markdownOptions                                                markdown.Options
+	mathRenderer                                                   *mathrender.Renderer
+	mathInitialized                                                bool
+	dispatch                                                       func(func())
+	histories                                                      map[string]*ui.ListState
+	historyRows                                                    []conversation.Message
+	editingID, editDraft                                           string
+	renaming                                                       bool
+	titleDraft                                                     string
+	undo                                                           map[string]undoChange
+	thinking                                                       map[string]bool
+	focusSearch                                                    bool
+	preferences                                                    settings.Settings
+	configPath                                                     string
+	state                                                          settings.State
+	stateWriter                                                    *settings.StateWriter
+	settingsOpen                                                   bool
+	settingsDraft                                                  *settings.Settings
+	settingsProvider                                               int
+	settingsModels                                                 string
+	settingsHeaders                                                string
+	settingsError                                                  string
+	catalogs                                                       map[string][]provider.Model
+	catalogBusy                                                    bool
+	resolvedLanguage                                               string
+	nativeLocale                                                   string
+	nativeDark                                                     *bool
+	workspaceOptions                                               []string
+	folders                                                        []string
+	activeFolder                                                   string
+	showArchive                                                    bool
+	tagFilter                                                      string
+	expanded                                                       map[string]*bool
+	form                                                           *organizationForm
+	trash                                                          func(string) error
+	revealMessage                                                  string
+	selectedMessages                                               map[string]bool
+	showHidden                                                     bool
+	pendingCompact                                                 *compactSave
+	password                                                       *passwordForm
+	attachmentPaths                                                []string
+	linkAttachments                                                bool
+	assetPreview                                                   ui.ImageSource
+	previewID                                                      string
 }
 
 func Run(root string) error {
@@ -407,7 +410,9 @@ func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
 	ui.Row(c).Fill().Background(t.Background).Children(func() {
-		a.sidebar(c)
+		if !a.sidebarHidden {
+			a.sidebar(c)
+		}
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 16, 8).Gap(7).Children(func() {
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
@@ -427,84 +432,83 @@ func (a *app) view(c *ui.Context) {
 					}
 				})
 			}
-			if a.settingsOpen {
-				ui.Column(c).Grow(1).FillWidth().MaxWidth(840).AlignSelf(ui.Center).Padding(16).Gap(12).Children(func() {
-					a.settingsView(c)
-				})
-				return
-			}
 			if a.tasksPage != nil {
 				a.taskPageView(c)
 				return
 			}
-			if a.form != nil {
-				a.organizationFormView(c)
-			}
 			if a.file == nil {
 				ui.Row(c).Height(54).AlignItems(ui.Center).FillWidth().Children(func() {
+					a.sidebarToggle(c)
 					ui.Spacer(c)
-					a.settingsButton(c)
+					if a.sidebarHidden {
+						a.settingsButton(c)
+					}
 				})
 				ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, assistantAvatar).Size(38, 38).TextColor(t.Accent)
 					ui.Text(c, a.t("Open a chat or create a new conversation.")).TextColor(t.TextMuted).Margin(12, 0)
 				})
 			} else {
-				ui.Row(c).FillWidth().MinHeight(54).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(8).Children(func() {
-					if a.renaming {
-						ui.Row(c).Gap(8).Grow(1).Children(func() {
-							c.Key("rename")
-							input := ui.TextInput(c, &a.titleDraft).Label(a.t("Conversation title")).Grow(1).Disabled(a.blocked())
-							if ui.Button(c, a.t("Save title")).Disabled(a.blocked()).Clicked() || input.Submitted() {
-								a.saveTitle()
+				a.chatHeader(c)
+				windowWidth, _ := c.Size()
+				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(10).Children(func() {
+					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Gap(7).Children(func() {
+						a.articleSourceView(c)
+						a.systemDisclosure(c)
+						ui.Box(c).Height(13).Shrink(0)
+						if !a.contextOpen && (len(a.compactIDs()) > 0 || a.pendingCompact != nil || a.file.Document.Meta.ParentID != nil) {
+							a.contextToolbar(c)
+						}
+
+						if reason := a.file.Document.ReadOnly; reason != "" {
+							ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
+						}
+						documentKey := filepath.Join(a.store.Root, a.file.Path)
+						c.Key(documentKey)
+						a.historyView(c)
+						if len(a.pending) > 0 {
+							ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
+							if ui.Button(c, a.t("Retry saving reply")).Disabled(a.busy).Clicked() {
+								a.retry()
 							}
-							if ui.Button(c, a.t("Cancel rename")).Disabled(a.blocked()).Clicked() {
-								a.renaming = false
+							if ui.Button(c, a.t("Reload disk version (keep reply)")).Disabled(a.busy).Clicked() {
+								a.reloadPending()
 							}
-						})
-					} else {
-						ui.Row(c).Gap(8).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, a.file.Document.Meta.Title).FontWeight(650).FontSize(15).Grow(1).MinWidth(0)
-							if quietButton(c, a.t("Rename")).Disabled(a.navigationBlocked() || a.file.Document.Meta.Archived).Clicked() {
-								a.startRename()
-							}
-							_, canUndo := a.undo[a.key()]
-							if quietButton(c, a.t("Undo change")).Disabled(!canUndo || a.navigationBlocked()).Clicked() {
-								a.undoLast()
-							}
-						})
+						}
+						a.composer(c, documentKey)
+
+					})
+					if a.contextOpen && windowWidth >= 1020 {
+						a.contextPanel(c)
 					}
-					a.settingsButton(c)
 				})
-				ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-					a.chatOrganization(c)
-					a.protectView(c)
-				})
-				a.articleSourceView(c)
-				a.passwordView(c)
-				a.contextToolbar(c)
-				if reason := a.file.Document.ReadOnly; reason != "" {
-					ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
-				}
-				documentKey := filepath.Join(a.store.Root, a.file.Path)
-				c.Key(documentKey)
-				a.historyView(c)
-				if len(a.pending) > 0 {
-					ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
-					if ui.Button(c, a.t("Retry saving reply")).Disabled(a.busy).Clicked() {
-						a.retry()
-					}
-					if ui.Button(c, a.t("Reload disk version (keep reply)")).Disabled(a.busy).Clicked() {
-						a.reloadPending()
-					}
-				}
-				a.composer(c, documentKey)
 
 			}
-			ui.Text(c, a.translatedStatus()).Key("status").FontSize(12).TextColor(t.TextMuted)
+			if a.busy || len(a.pending) > 0 || a.status != "" && a.status != "Conversation opened" && a.status != "Workspace opened" {
+				ui.Text(c, a.translatedStatus()).Key("status").FontSize(11).TextColor(t.TextMuted)
+			}
 		})
 	})
-	if !a.settingsOpen && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+	if a.settingsOpen {
+		a.settingsView(c)
+	}
+	if a.renaming {
+		a.renameDialog(c)
+	}
+	if a.form != nil {
+		a.organizationFormView(c)
+	}
+	if a.password != nil {
+		a.passwordView(c)
+	}
+	if a.tasksPage != nil && a.tasksPage.draft != nil {
+		a.taskDialog(c)
+	}
+	if a.tasksPage != nil && a.tasksPage.remove != nil {
+		a.taskRemoveDialog(c)
+	}
+	dialogOpen := a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
+	if (!dialogOpen || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
 		} else if a.renaming {
@@ -513,16 +517,16 @@ func (a *app) view(c *ui.Context) {
 			a.send()
 		}
 	}
-	if !a.settingsOpen && c.Shortcut(ui.Cmd, ui.KeyF) {
+	if !dialogOpen && c.Shortcut(ui.Cmd, ui.KeyF) {
 		a.focusSearch = true
 	}
-	if c.Shortcut(0, ui.KeyF2) {
+	if !dialogOpen && c.Shortcut(0, ui.KeyF2) {
 		a.startRename()
 	}
-	if c.Shortcut(ui.Cmd|ui.Alt, ui.KeyZ) {
+	if !dialogOpen && c.Shortcut(ui.Cmd|ui.Alt, ui.KeyZ) {
 		a.undoLast()
 	}
-	if c.Shortcut(0, ui.KeyEscape) {
+	if !dialogOpen && c.Shortcut(0, ui.KeyEscape) {
 		if a.cancel != nil {
 			a.cancel()
 		} else if !a.busy {
@@ -598,16 +602,20 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 	card := ui.Column(c).Key(m.ID).Grow(1).MinWidth(0).Gap(6).Padding(5, 0, 0)
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, a.t(strings.ToUpper(m.Role))).FontWeight(650).FontSize(13)
+			ink := c.Theme().Text
+			if m.Role == "user" {
+				ink = readableColor(c.Theme().Accent, c.Theme().Background, ink)
+			}
+			role := m.Role
+			if role != "" {
+				role = strings.ToUpper(role[:1]) + role[1:]
+			}
+			ui.Text(c, a.t(role)).FontWeight(650).FontSize(14).TextColor(ink)
+			if stamp, err := time.Parse(time.RFC3339Nano, m.CreatedAt); err == nil {
+				ui.Text(c, stamp.Local().Format("Jan 2, 3:04 PM")).TextColor(c.Theme().TextMuted).FontSize(11)
+			}
 			if m.Model != "" {
 				ui.Text(c, m.Model).FontSize(11).TextColor(c.Theme().TextMuted)
-			}
-			ui.Spacer(c)
-			if quietButton(c, a.t("Copy link")).Clicked() {
-				mygo.Clipboard.WriteText("chatmark://conversation/" + a.file.Document.Meta.ID + "#" + m.ID)
-			}
-			if quietButton(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
-				mygo.Clipboard.WriteText(m.Content)
 			}
 		})
 		if m.Inconsistent {
@@ -643,8 +651,12 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			})
 		} else {
 			a.messageMarkdown(c, card, m)
-			ui.Row(c).Gap(8).Children(func() {
-				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || (m.State != "" && m.State != "active")
+			actions := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(3).MinHeight(23)
+			if !card.Hovered() && !card.FocusWithin() && !a.selectedMessages[m.ID] {
+				actions.Opacity(0)
+			}
+			actions.Children(func() {
+				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || hiddenMessage(m)
 				if quietButton(c, a.t("Edit")).Disabled(disabled).Clicked() {
 					a.startEdit(m)
 				}
@@ -656,10 +668,15 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 						a.generate("continue", m.ID)
 					}
 				}
+
+				if quietButton(c, a.t("Copy link")).Clicked() {
+					mygo.Clipboard.WriteText("chatmark://conversation/" + a.file.Document.Meta.ID + "#" + m.ID)
+				}
+				if quietButton(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
+					mygo.Clipboard.WriteText(m.Content)
+				}
+				a.messageContextActions(c, m)
 			})
-		}
-		if a.editingID != m.ID {
-			a.messageContextActions(c, m)
 		}
 		a.messageAttachments(c, m)
 		a.articleCards(c, m.ID)
