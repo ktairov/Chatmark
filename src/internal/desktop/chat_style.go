@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"chatmark/internal/conversation"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -100,15 +101,58 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 	})
 }
 
-func messageAction(c *ui.Context, label string, glyph *ui.SVG) ui.Element {
+func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Message) {
+	actions := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(3)
+	if !card.Hovered() && !card.FocusWithin() && !a.selectedMessages[m.ID] {
+		actions.Opacity(0)
+	}
+	actions.Children(func() {
+		if a.messageAction(c, a.t("Copy"), iconCopy).Key("copy:" + m.ID).Clicked() {
+			mygo.Clipboard.WriteText(m.Content)
+		}
+		if a.busy || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived || hiddenMessage(m) {
+			return
+		}
+		disabled := a.navigationBlocked()
+		a.messageCompactAction(c, m, disabled)
+		if m.Role == "summary" && len(m.SourceIDs) > 0 {
+			if a.messageAction(c, a.t("Restore range"), iconRotateCCW).Disabled(disabled).Clicked() {
+				a.restoreSummary(m.ID)
+			}
+		}
+		if m.Role == "assistant" {
+			if m.Interrupted && a.messageAction(c, a.t("Continue"), iconSendOnly).Disabled(disabled).Clicked() {
+				a.generate("continue", m.ID)
+			}
+			if a.messageAction(c, a.t("Regenerate"), iconRotateCCW).Disabled(disabled).Clicked() {
+				a.generate("regenerate", m.ID)
+			}
+		}
+		if a.messageAction(c, a.t("Edit"), iconEdit).Disabled(disabled).Clicked() {
+			a.startEdit(m)
+		}
+		if a.messageAction(c, a.t("Branch"), iconBranch).Disabled(disabled).Clicked() {
+			a.branchAt(m.ID)
+		}
+		if a.messageAction(c, a.t("Delete"), iconTrash).Disabled(disabled).Clicked() {
+			a.mutate(func(d conversation.Document) (conversation.Document, error) {
+				return d.DeleteMessage(m.ID)
+			}, func() { a.selectedMessages = nil })
+		}
+	})
+}
+
+func (a *app) messageAction(c *ui.Context, label string, glyph *ui.SVG) ui.Element {
 	t := c.Theme()
-	button := ui.ButtonBase(c).Label(label).Height(22).Padding(2, 6).Gap(4).Radius(5).AlignItems(ui.Center)
+	ink := a.chromeMuted(c)
+	button := ui.ButtonBase(c).Label(label).Height(25).Padding(4, 6).Gap(4).Radius(5).AlignItems(ui.Center)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover)
+		ink = t.Text
 	}
 	return button.Children(func() {
-		ui.Icon(c, glyph).Size(12, 12).TextColor(t.TextMuted)
-		ui.Text(c, label).FontSize(10).TextColor(t.TextMuted)
+		ui.Icon(c, glyph).Size(12, 17).Shrink(0).TextColor(ink)
+		ui.Text(c, label).FontSize(10).SingleLine().TextColor(ink)
 	})
 }
 

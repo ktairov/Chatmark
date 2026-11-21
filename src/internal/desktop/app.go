@@ -728,42 +728,12 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			a.messageMarkdown(c, card, m)
 		}
 		a.articleCards(c, m.ID)
-		if a.editingID != m.ID {
-			actions := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(3).MinHeight(23)
-			if !card.Hovered() && !card.FocusWithin() && !a.selectedMessages[m.ID] {
-				actions.Opacity(0)
-			}
-			actions.Children(func() {
-				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || hiddenMessage(m)
-				if messageAction(c, a.t("Copy"), iconCopy).Key("copy:" + m.ID).Clicked() {
-					mygo.Clipboard.WriteText(m.Content)
-				}
-				a.messageCompactAction(c, m, disabled)
-				if messageAction(c, a.t("Edit"), iconEdit).Disabled(disabled).Clicked() {
-					a.startEdit(m)
-				}
-				if m.Role == "assistant" {
-					if messageAction(c, a.t("Regenerate"), iconRotateCCW).Disabled(disabled).Clicked() {
-						a.generate("regenerate", m.ID)
-					}
-					if messageAction(c, a.t("Continue"), iconSendOnly).Disabled(disabled).Clicked() {
-						a.generate("continue", m.ID)
-					}
-				}
-
-				if messageAction(c, a.t("Branch"), iconBranch).Disabled(disabled).Clicked() {
-					a.branchAt(m.ID)
-				}
-				if m.Role == "summary" && len(m.SourceIDs) > 0 {
-					if messageAction(c, a.t("Restore range"), iconRotateCCW).Disabled(disabled).Clicked() {
-						a.restoreSummary(m.ID)
-					}
-				}
-			})
-		}
-		a.messageAttachments(c, m)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
+		}
+		a.messageAttachments(c, m)
+		if a.editingID != m.ID && (a.live == nil || a.live.ID != m.ID) {
+			a.messageActions(c, card, m)
 		}
 	})
 }

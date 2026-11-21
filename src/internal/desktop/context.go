@@ -276,19 +276,8 @@ func (a *app) messageCompactAction(c *ui.Context, m conversation.Message, disabl
 		if selected {
 			label = "Selected"
 		}
-		button := ui.ButtonBase(c).Label(a.t("Select for Compact")).Tooltip(a.t(label)).Height(22).
-			Padding(2, 6).Gap(4).Radius(5).AlignItems(ui.Center).Disabled(disabled || excluded)
-		ink := c.Theme().TextMuted
-		if selected {
-			ink = c.Theme().Accent
-		}
-		if button.Hovered() {
-			button.Background(c.Theme().SurfaceHover)
-		}
-		button.Children(func() {
-			ui.Icon(c, iconCompact).Size(12, 12).TextColor(ink)
-			ui.Text(c, a.t(label)).FontSize(10).TextColor(ink)
-		})
+		button := a.messageAction(c, a.t(label), iconCompact).Label(a.t("Select for Compact")).
+			Tooltip(a.t(label)).Disabled(disabled || excluded)
 		if button.Clicked() {
 			a.selectCompactRange(m.ID)
 		}

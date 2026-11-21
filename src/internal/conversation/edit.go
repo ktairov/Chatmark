@@ -186,6 +186,27 @@ func (d Document) Edit(id, content string) (Document, error) {
 	return d.Update(nil, changes)
 }
 
+// DeleteMessage hides the message without removing its frame or stable ID.
+func (d Document) DeleteMessage(id string) (Document, error) {
+	index := slices.IndexFunc(d.Messages, func(m Message) bool { return m.ID == id })
+	if index < 0 {
+		return d, errors.New("Message no longer exists")
+	}
+	message := d.Messages[index]
+	if message.State != "" && message.State != "active" {
+		return d, errors.New("Only active messages can be deleted")
+	}
+	message.State = "deleted"
+	changes := map[string]Message{id: message}
+	for _, later := range d.Messages[index+1:] {
+		if !later.Inconsistent {
+			later.Inconsistent = true
+			changes[later.ID] = later
+		}
+	}
+	return d.Update(nil, changes)
+}
+
 // Undo restores only fields changed by this action, preserving later replies.
 // Any conflicting message change is rejected instead of overwriting new work.
 func (d Document) Undo(before, after Document) (Document, error) {

@@ -237,16 +237,24 @@ func TestRegenerateAndContinue(t *testing.T) {
 					t.Error(err)
 				}
 				requests <- payload.Messages
-				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"New answer λ\"}}]}\n\ndata: [DONE]\n\n")
+				content := "New answer λ"
+				if mode == "continue" {
+					content = " continued."
+				}
+				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", content)
 			}))
 			defer s.Close()
 			a, tt, queue := testApp(t)
 			a.config.BaseURL = s.URL
 			reply := conversation.NewMessage("assistant", "Old answer")
 			reply.Provider, reply.Model = "openai", "test-model"
+			reply.Interrupted = mode == "continue"
 			f, _ := a.store.Append(*a.file, conversation.NewMessage("user", "Question"), reply)
 			a.file = &f
 			tt.Frame()
+			if _, visible := tt.Find("Continue"); visible != reply.Interrupted {
+				t.Fatal("Continue must only appear on interrupted responses")
+			}
 			label := "Regenerate"
 			if mode == "continue" {
 				label = "Continue"
@@ -264,11 +272,52 @@ func TestRegenerateAndContinue(t *testing.T) {
 					t.Fatalf("Regenerate lost history or sent excluded response: %+v", messages)
 				}
 			} else {
-				if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].ID != reply.ID || a.file.Document.Messages[1].Content != "Old answer\n\nNew answer λ" || len(messages) != 3 {
+				if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].ID != reply.ID || a.file.Document.Messages[1].Content != "Old answer continued." || len(messages) != 3 {
 					t.Fatal("Continue did not extend the original reply")
 				}
 			}
 		})
+	}
+}
+
+func TestMessageDeleteHidesMessageAndCanBeUndone(t *testing.T) {
+	a, tt, queue := testApp(t)
+	user := conversation.NewMessage("user", "Question to remove")
+	reply := conversation.NewMessage("assistant", "Answer to keep")
+	file, err := a.store.Append(*a.file, user, reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	click("Delete")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	saved, err := a.store.Read(file.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := saved.Document.Messages
+	if len(messages) != 2 || messages[0].ID != user.ID || messages[0].State != "deleted" || !messages[1].Inconsistent {
+		t.Fatalf("Unexpected saved messages after deletion: %+v", messages)
+	}
+	ctx, err := provider.Context(saved.Document)
+	if err != nil || len(ctx) != 1 || ctx[0].Content != reply.Content {
+		t.Fatalf("Deleted message was included in context: %+v, %v", ctx, err)
+	}
+
+	click("Conversation actions")
+	click("Undo change")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	restored := a.file.Document.Messages
+	if restored[0].State != "active" || restored[1].Inconsistent {
+		t.Fatal("Undo did not restore the deleted message and the following reply")
 	}
 }
 
