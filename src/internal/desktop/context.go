@@ -240,7 +240,7 @@ func (a *app) restoreSummary(id string) {
 	}, func() { delete(a.undo, key); a.selectedMessages = nil })
 }
 
-func (a *app) contextToolbar(c *ui.Context) {
+func (a *app) contextRecovery(c *ui.Context) {
 	file := *a.file
 	if file.Document.Meta.ParentID != nil {
 		if a.actionButton(c, a.t("Open branch source"), "").Disabled(a.navigationBlocked()).Clicked() {
@@ -251,16 +251,6 @@ func (a *app) contextToolbar(c *ui.Context) {
 			a.followLink(href)
 		}
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-		ctx := file.Document.Context
-		if ui.Checkbox(c, &ctx.IncludeSystem, a.t("System prompt")).Disabled(a.navigationBlocked() || file.Document.ReadOnly != "").Changed() {
-			a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.WithContext(ctx) }, nil)
-		}
-		if ui.Checkbox(c, &ctx.IncludeSummaries, a.t("Include summaries")).Disabled(a.navigationBlocked() || file.Document.ReadOnly != "").Changed() {
-			a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.WithContext(ctx) }, nil)
-		}
-		ui.Checkbox(c, &a.showHidden, a.t("Show hidden"))
-	})
 
 	if a.pendingCompact != nil {
 		ui.Text(c, a.t("Summary is in memory; originals were not changed.")).TextColor(c.Theme().Warning)
@@ -291,7 +281,7 @@ func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 			label = "Include in context"
 		}
 		if messageAction(c, a.t(label), iconContext).Disabled(disabled).Clicked() {
-			a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.ToggleContext(m.ID) }, nil)
+			a.toggleContextMessage(m.ID)
 		}
 
 		if m.Role == "summary" && len(m.SourceIDs) > 0 {

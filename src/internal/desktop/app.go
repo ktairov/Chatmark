@@ -445,9 +445,11 @@ func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
 	main := func() {
-
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 0, 8).Gap(7).Children(func() {
-
+		column := ui.Column(c).Grow(1).FillHeight().MinWidth(0)
+		if a.tasksPage != nil || a.file == nil {
+			column.Padding(0, 0, 8).Gap(7)
+		}
+		column.Children(func() {
 			if a.tasksPage != nil {
 				a.taskPageView(c)
 				return
@@ -467,13 +469,13 @@ func (a *app) view(c *ui.Context) {
 			} else {
 				a.chatHeader(c)
 				windowWidth, _ := c.Size()
-				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(10).Padding(0, 16).Children(func() {
-					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Gap(7).Children(func() {
+				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, 16, 8).Gap(7).Children(func() {
 						a.articleSourceView(c)
 						a.systemDisclosure(c)
 						ui.Box(c).Height(13).Shrink(0)
 						if !a.contextOpen && (a.pendingCompact != nil || a.file.Document.Meta.ParentID != nil) {
-							a.contextToolbar(c)
+							a.contextRecovery(c)
 						}
 
 						if reason := a.file.Document.ReadOnly; reason != "" {

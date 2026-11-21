@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"slices"
 	"time"
 
 	"chatmark/internal/conversation"
@@ -71,6 +72,13 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 	})
 	if !file.IsProtected() && !meta.Archived && file.Document.ReadOnly == "" {
 		action("Schedule task…", iconClock, false, false, a.scheduleCurrentConversation)
+	}
+	if slices.ContainsFunc(file.Document.Messages, hiddenMessage) {
+		label := "Show hidden"
+		if a.showHidden {
+			label = "Hide hidden messages"
+		}
+		action(label, iconContext, false, false, func() { a.showHidden = !a.showHidden })
 	}
 	menuDivider(c)
 	action(archive, iconArchive, false, false, func() {

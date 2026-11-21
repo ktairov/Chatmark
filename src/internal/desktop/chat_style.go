@@ -2,8 +2,6 @@ package desktop
 
 import (
 	"fmt"
-	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"chatmark/internal/conversation"
@@ -236,11 +234,12 @@ func (a *app) chatHeader(c *ui.Context) {
 			a.toolboxOpen = !a.toolboxOpen
 		}
 		a.conversationMenu(c, more)
-		context := ui.ButtonBase(c).Label(a.t("Context")).Height(32).Padding(0, 8).Gap(5).Radius(8).
+		context := ui.ButtonBase(c).Label(a.t("Context")).Expanded(a.contextOpen).Height(32).Padding(0, 8).Gap(5).Radius(8).
 			AlignItems(ui.Center).Border(1, t.Border).Background(t.Surface)
 		context.Children(func() {
 			ui.Icon(c, iconContext).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, a.t("Context")).FontSize(12)
+			ui.Text(c, a.contextTokenLabel(a.contextEstimate())+" "+a.t("est.")).FontSize(11).TextColor(t.TextMuted)
 		})
 		if context.Clicked() {
 			a.contextOpen = !a.contextOpen
@@ -255,56 +254,6 @@ func (a *app) chatHeader(c *ui.Context) {
 func (a *app) canUndoCurrent() bool {
 	_, ok := a.undo[a.key()]
 	return ok
-}
-
-func (a *app) contextPanel(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Width(310).Shrink(0).FillHeight().BorderStartWidth(1).BorderColor(t.Border).
-		Background(t.Surface).Children(func() {
-		ui.Row(c).FillWidth().Height(62).Padding(0, 14).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, a.t("Model context")).FontSize(14).FontWeight(650)
-				ui.Text(c, a.t("Preview and exclusions")).FontSize(10).TextColor(t.TextMuted)
-			})
-			if iconButton(c, a.t("Close context"), iconClose).Clicked() {
-				a.contextOpen = false
-			}
-		})
-		ui.Column(c).FillWidth().Padding(10).Gap(7).Children(func() { a.contextToolbar(c) })
-		rows := make([]conversation.Message, 0, len(a.file.Document.Messages))
-		for _, m := range a.file.Document.Messages {
-			if !hiddenMessage(m) && m.Content != "" {
-				rows = append(rows, m)
-			}
-		}
-		excluded := a.file.Document.Context.Excluded
-		ui.List(c, nil, len(rows)).Grow(1).FillWidth().MinHeight(0).Padding(8).Gap(6).
-			ItemKey(func(i int) any { return rows[i].ID }).Rows(func(row ui.ListRow) {
-			c, m := row.Context, rows[row.Index]
-			snippet, count := m.Content, 0
-			for i := range m.Content {
-				if count == 140 {
-					snippet = m.Content[:i] + "…"
-					break
-				}
-				count++
-			}
-			item := ui.ButtonBase(c).Label(a.t("Go to message")).FillWidth().Padding(8).Radius(7).Border(1, t.Border).
-				Background(t.Background).Justify(ui.Start)
-			if slices.Contains(excluded, m.ID) {
-				item.Opacity(.6)
-			}
-			item.Children(func() {
-				ui.Column(c).MinWidth(0).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, a.t(strings.ToUpper(m.Role))).FontSize(10).TextColor(t.TextMuted)
-					ui.Text(c, snippet).FontSize(12)
-				})
-			})
-			if item.Clicked() {
-				a.revealMessage = m.ID
-			}
-		})
-	})
 }
 
 func (a *app) systemDisclosure(c *ui.Context) {

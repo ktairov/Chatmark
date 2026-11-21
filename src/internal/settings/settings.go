@@ -28,6 +28,7 @@ type Provider struct {
 	Models         []string          `json:"models"`
 	DefaultModel   *string           `json:"default_model"`
 	Headers        map[string]string `json:"headers"`
+	ContextWindows map[string]uint64 `json:"context_windows,omitempty"`
 	TimeoutSeconds uint64            `json:"timeout_seconds"`
 	Local          bool              `json:"local"`
 	extra          map[string]json.RawMessage
