@@ -3,11 +3,24 @@ package main
 import (
 	"flag"
 	"log"
+	"os"
 
 	"chatmark/internal/desktop"
+	"chatmark/internal/localtools"
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--extract-pdf-worker" {
+		if err := localtools.PDFWorker(os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	localtools.PDFExecutable = executable
 	flag.Parse()
 	if err := desktop.Run(flag.Arg(0)); err != nil {
 		log.Fatal(err)
