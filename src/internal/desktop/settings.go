@@ -208,7 +208,9 @@ func (a *app) settingsView(c *ui.Context) {
 					}
 					switch a.settingsSection {
 					case "Language":
-						choice(c, a.t("Interface language"), &draft.Language, []string{"system", "en", "ru"}, disabled)
+						choice(c, a.t("Interface language"), &draft.Language, []string{"system", "en", "ru"}, disabled, func(value string) string {
+							return a.t(map[string]string{"system": "System", "en": "English", "ru": "Русский"}[value])
+						})
 					case "Appearance":
 						formLabel(c, a.t("Appearance"))
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -220,8 +222,15 @@ func (a *app) settingsView(c *ui.Context) {
 						})
 						ui.Row(c).Gap(8).Children(func() {
 							fonts := []string{"system", "humanist", "serif", "mono"}
-							choice(c, a.t("Interface font"), &draft.UIFont, fonts, disabled)
-							choice(c, a.t("Reading font"), &draft.ReadingFont, fonts, disabled)
+							fontName := func(value string) string {
+								names := map[string]string{"system": "System", "humanist": "Humanist", "serif": "Serif", "mono": "Monospace"}
+								if name, ok := names[value]; ok {
+									return a.t(name)
+								}
+								return value
+							}
+							choice(c, a.t("Interface font"), &draft.UIFont, fonts, disabled, fontName)
+							choice(c, a.t("Reading font"), &draft.ReadingFont, fonts, disabled, fontName)
 						})
 						ui.Row(c).Gap(12).Wrap().Children(func() {
 							sizeControl(c, a.t("Sidebar text size"), &draft.SidebarFontSize, 11, 21, 1, disabled)
@@ -320,7 +329,7 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 		ui.Column(c).Key("provider-fields:" + p.ID).FillWidth().Gap(8).Children(func() {
 			field(c, a.t("Provider name"), &p.Name, disabled, false)
 			previousKind := p.Kind
-			choice(c, a.t("Protocol"), &p.Kind, []string{"ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt"}, disabled)
+			choice(c, a.t("Protocol"), &p.Kind, []string{"ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt"}, disabled, nil)
 			if p.Kind != previousKind {
 				bases := map[string]string{"ollama": "http://localhost:11434", "openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1", "anthropic": "https://api.anthropic.com/v1", "gemini": "https://generativelanguage.googleapis.com/v1beta", "chatgpt": "https://api.openai.com/v1"}
 				if p.BaseURL == bases[previousKind] || p.BaseURL == "" {

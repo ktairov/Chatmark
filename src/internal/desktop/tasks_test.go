@@ -40,10 +40,19 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	click("Schedule current conversation")
 	click("Task instruction")
 	tt.Type("Give a report")
+	click("Frequency")
+	click("Every N minutes")
+	if !tt.HasText("Interval (minutes)") {
+		t.Fatal("The interval field did not replace the calendar time")
+	}
 	click("Save schedule")
 	settle()
 	if a.tasksPage.draft != nil || len(a.tasksPage.entries) != 1 {
 		t.Fatalf("Task was not saved: %s", a.status)
+	}
+	schedule := a.tasksPage.selectedTask().Task.Schedule
+	if schedule.Frequency != "interval" || schedule.IntervalMinutes == nil || *schedule.IntervalMinutes != 60 {
+		t.Fatalf("Unexpected interval schedule: %+v", schedule)
 	}
 	click("Run now")
 	settle()

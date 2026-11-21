@@ -53,6 +53,13 @@ func chromePopover(c *ui.Context, anchor ui.Element, open *bool, contents func()
 }
 
 func formSelect(c *ui.Context, label string, value *string, options []string, disabled bool) ui.Element {
+	return namedSelect(c, label, value, options, disabled, nil)
+}
+
+func namedSelect(c *ui.Context, label string, value *string, options []string, disabled bool, display func(string) string) ui.Element {
+	if display == nil {
+		display = func(value string) string { return value }
+	}
 	t := c.Theme()
 	selectParts := ui.SelectBase(c, value)
 	button := selectParts.Trigger.Label(label).Height(38).MinWidth(0).Padding(0, 9).Gap(8).
@@ -62,7 +69,7 @@ func formSelect(c *ui.Context, label string, value *string, options []string, di
 		button.Background(t.SurfaceHover)
 	}
 	button.Children(func() {
-		ui.Text(c, *value).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+		ui.Text(c, display(*value)).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
 		ui.Icon(c, iconChevronDown).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 	})
 	selectParts.Popup(func(panel ui.Element) {
@@ -76,7 +83,7 @@ func formSelect(c *ui.Context, label string, value *string, options []string, di
 						row.Background(t.Background)
 					}
 					row.Children(func() {
-						ui.Text(c, option).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+						ui.Text(c, display(option)).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
 						if option == *value {
 							ui.Icon(c, iconCheck).Size(14, 14).Shrink(0).TextColor(t.Accent)
 						}
@@ -125,10 +132,10 @@ func field(c *ui.Context, label string, value *string, disabled, password bool) 
 		input.Password()
 	}
 }
-func choice(c *ui.Context, label string, value *string, options []string, disabled bool) {
+func choice(c *ui.Context, label string, value *string, options []string, disabled bool, display func(string) string) {
 	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
 		formLabel(c, label)
 		c.Key(label)
-		formSelect(c, label, value, options, disabled).FillWidth()
+		namedSelect(c, label, value, options, disabled, display).FillWidth()
 	})
 }

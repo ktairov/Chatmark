@@ -18,20 +18,15 @@ type sidebarTree struct {
 func (a *app) sidebarTree(c *ui.Context) {
 	t := c.Theme()
 	if a.tasksPage != nil {
+		selected := a.tasksPage.selectedTask()
 		for _, entry := range a.tasksPage.entries {
-			ink := t.TextMuted
-			if entry.Err != nil {
-				ink = t.Danger
-			} else if entry.Task.Enabled {
-				ink = t.Accent
-			}
-			row := a.sidebarTreeRow(c, "sidebar-task:"+entry.Path+":"+entry.Task.ID, entry.Task.Name, false, false, a.busy)
+			row := a.sidebarTreeRow(c, "sidebar-task:"+entry.Path+":"+entry.Task.ID, entry.Task.Name, entry.Path == selected.Path && entry.Task.ID == selected.Task.ID, false, a.busy)
 			row.Children(func() {
-				ui.Box(c).Size(7, 7).Radius(4).Background(ink)
-				ui.Text(c, entry.Task.Name).SingleLine().Grow(1).MinWidth(0)
+				a.taskStatusIcon(c, entry)
+				ui.Text(c, entry.Task.Name).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 			})
 			if row.Clicked() {
-				a.tasksPage.focusTask = entry.Task.ID
+				a.tasksPage.selectedKey = taskKey(entry.Path, entry.Task.ID)
 			}
 		}
 		if !a.busy && len(a.tasksPage.entries) == 0 {

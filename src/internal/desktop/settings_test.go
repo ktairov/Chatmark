@@ -31,10 +31,10 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	if err := tt.Click("Language"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("system"); err != nil {
+	if err := tt.Click("Interface language"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("ru"); err != nil {
+	if err := tt.Click("Русский"); err != nil {
 		t.Fatal(err)
 	}
 	if a.settingsDraft.Language != "ru" {
@@ -241,7 +241,7 @@ func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
 	}
 	click("Interface language")
 	tt.Key(0, ui.KeyEscape)
-	if !a.settingsOpen || tt.HasText("system") {
+	if !a.settingsOpen || tt.HasText("English") {
 		t.Fatal("Escape should close only the dropdown")
 	}
 	tt.Key(0, ui.KeyEscape)

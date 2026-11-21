@@ -18,12 +18,12 @@ import (
 )
 
 type taskPage struct {
-	focusTask  string
-	entries    []tasks.Entry
-	registered bool
-	draft      *taskDraft
-	remove     *tasks.Entry
-	running    bool
+	selectedKey string
+	entries     []tasks.Entry
+	registered  bool
+	draft       *taskDraft
+	remove      *tasks.Entry
+	running     bool
 }
 type taskDraft struct {
 	file      workspace.File
@@ -131,6 +131,9 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 func (a *app) saveTaskDraft() {
 	draft, store, page := a.tasksPage.draft, a.store, a.tasksPage
 	task := draft.task
+	if task.ID == "" {
+		task.ID, task.CreatedAt = conversation.ID(), conversation.Now()
+	}
 	task.SkillIDs = nil
 	for raw := range strings.SplitSeq(draft.skills, ",") {
 		if id := strings.TrimSpace(raw); id != "" && !slices.Contains(task.SkillIDs, id) {
@@ -150,7 +153,10 @@ func (a *app) saveTaskDraft() {
 	a.taskOperation(func() error {
 		_, err := tasks.Save(store, draft.file, task)
 		return err
-	}, func() { page.draft = nil })
+	}, func() {
+		page.draft = nil
+		page.selectedKey = taskKey(draft.file.Path, task.ID)
+	})
 }
 
 func (a *app) updateTask(entry tasks.Entry, remove bool) {
@@ -198,102 +204,177 @@ func (a *app) runTask(entry tasks.Entry) {
 	}, nil)
 }
 
+func taskKey(path, id string) string { return path + ":" + id }
+
+func (page *taskPage) selectedTask() *tasks.Entry {
+	if len(page.entries) == 0 {
+		return nil
+	}
+	index := slices.IndexFunc(page.entries, func(entry tasks.Entry) bool { return taskKey(entry.Path, entry.Task.ID) == page.selectedKey })
+	return &page.entries[max(index, 0)]
+}
+
 func (a *app) taskPageView(c *ui.Context) {
-	page := a.tasksPage
-	ui.Row(c).Gap(8).Wrap().FillWidth().Children(func() {
-		ui.Text(c, a.t("Scheduled tasks")).FontSize(20).Bold().Grow(1)
-		if page.running && ui.Button(c, a.t("Stop")).Clicked() && a.cancel != nil {
-			a.cancel()
+	page, t := a.tasksPage, c.Theme()
+	entry := page.selectedTask()
+	ui.Row(c).Height(54).FillWidth().AlignItems(ui.Center).Gap(6).Shrink(0).
+		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+		a.sidebarToggle(c)
+		title := a.t("Scheduled tasks")
+		if entry != nil {
+			title = entry.Task.Name
+			a.taskStatusIcon(c, *entry)
 		}
-		if ui.Button(c, a.t("Refresh")).Disabled(a.busy).Clicked() {
+		ui.Text(c, title).FontSize(16).FontWeight(650).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+		if page.running {
+			if iconButton(c, a.t("Stop"), iconStop).Clicked() && a.cancel != nil {
+				a.cancel()
+			}
+		} else if entry != nil {
+			a.taskActions(c, *entry)
+		}
+		if iconButton(c, a.t("Refresh"), iconRefresh).Disabled(a.busy).Clicked() {
 			a.refreshTasks()
 		}
-		if ui.Button(c, a.t("Close")).Disabled(a.busy).Clicked() {
+		if iconButton(c, a.t("Close"), iconClose).Disabled(a.busy).Clicked() {
 			a.tasksPage = nil
+		}
+		if a.sidebarHidden {
+			a.settingsButton(c)
 		}
 	})
 	if a.tasksPage == nil {
 		return
 	}
+	if entry != nil {
+		c.Key("task-page:" + taskKey(entry.Path, entry.Task.ID))
+	}
 	ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(2).Gap(10).Children(func() {
-			if runtime.GOOS == "darwin" {
-				label := "Enable background scheduling"
-				if page.registered {
-					label = "Disable background scheduling"
+		ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(16, 4).Gap(18).Children(func() {
+			if entry != nil {
+				ui.Column(c).Key("task-details:" + entry.Task.ID).FillWidth().Gap(16).Children(func() {
+					a.taskDetails(c, *entry)
+				})
+				ui.Divider(c)
+			} else if !a.busy {
+				ui.Text(c, a.t("No scheduled tasks")).TextColor(t.TextMuted)
+			}
+			ui.Row(c).FillWidth().Gap(7).Wrap().Children(func() {
+				if a.actionButton(c, a.t("Schedule current conversation"), "").Disabled(a.busy || a.file == nil || a.file.Document.ReadOnly != "" || a.file.IsProtected()).Clicked() {
+					a.taskDraftFor(nil)
 				}
-				if ui.Button(c, a.t(label)).Disabled(a.busy).Clicked() {
-					enable, path := !page.registered, a.configPath
-					a.taskOperation(func() error { return tasks.SetRegistration(path, enable) }, nil)
+				if runtime.GOOS == "darwin" {
+					label := "Enable background scheduling"
+					if page.registered {
+						label = "Disable background scheduling"
+					}
+					if a.actionButton(c, a.t(label), "").Disabled(a.busy).Clicked() {
+						enable, path := !page.registered, a.configPath
+						a.taskOperation(func() error { return tasks.SetRegistration(path, enable) }, nil)
+					}
 				}
-			}
-			if ui.Button(c, a.t("Schedule current conversation")).Disabled(a.busy || a.file == nil || a.file.Document.ReadOnly != "" || a.file.IsProtected()).Clicked() {
-				a.taskDraftFor(nil)
-			}
-			if len(page.entries) == 0 && !a.busy {
-				ui.Text(c, a.t("No scheduled tasks"))
-			}
-			for _, entry := range page.entries {
-				a.taskRow(c, entry)
-			}
+			})
 		})
 	})
 }
 
-func (a *app) taskRow(c *ui.Context, entry tasks.Entry) {
-	task := entry.Task
-	c.Key("task:" + entry.Path + ":" + task.ID)
-	card := ui.Column(c).FillWidth().Padding(8).Gap(4).Background(c.Theme().Surface)
-	if a.tasksPage.focusTask == task.ID {
-		card.ScrollIntoView()
-		a.tasksPage.focusTask = ""
+func (a *app) taskStatusIcon(c *ui.Context, entry tasks.Entry) {
+	t := c.Theme()
+	glyph, color := iconClock, t.Accent
+	switch {
+	case entry.Err != nil || entry.Last != nil && entry.Last.Status == "failed":
+		glyph, color = iconWarning, t.Danger
+	case entry.Last != nil && entry.Last.FinishedAt == nil:
+		glyph = iconPlay
+	case !entry.Task.Enabled:
+		glyph, color = iconPause, t.TextMuted
 	}
-	card.Children(func() {
-		ui.Text(c, task.Name).Bold()
-		ui.Text(c, entry.Path).TextColor(c.Theme().TextMuted)
-		if entry.Err != nil {
-			ui.Text(c, entry.Err.Error()).TextColor(c.Theme().Warning)
-		} else if task.Enabled {
-			if next := tasks.Slot(task.Schedule, time.Now(), true); !next.IsZero() {
-				ui.Text(c, a.t("Next run")+" · "+next.Format("2006-01-02 15:04 MST")).TextColor(c.Theme().TextMuted)
-			}
-		} else {
-			ui.Text(c, a.t("Paused")).TextColor(c.Theme().TextMuted)
+	ui.Icon(c, glyph).Size(16, 16).Shrink(0).TextColor(color)
+}
+
+func (a *app) taskActions(c *ui.Context, entry tasks.Entry) {
+	task := entry.Task
+	running := entry.Last != nil && entry.Last.FinishedAt == nil
+	disabled := a.busy || entry.Err != nil || running
+	if iconButton(c, a.t("Edit schedule"), iconEdit).Disabled(disabled).Clicked() {
+		a.taskDraftFor(&entry)
+	}
+	if running {
+		if iconButton(c, a.t("Stop task run"), iconStop).Disabled(a.busy).Clicked() {
+			store, runID := a.store, entry.Last.ID
+			a.taskOperation(func() error { return tasks.Stop(store, task.ID, runID) }, nil)
 		}
+	} else if iconButton(c, a.t("Run now"), iconPlay).Disabled(disabled).Clicked() {
+		a.runTask(entry)
+	}
+	action, glyph := "Resume schedule", iconClock
+	if task.Enabled {
+		action, glyph = "Pause schedule", iconPause
+	}
+	if iconButton(c, a.t(action), glyph).Disabled(disabled).Clicked() {
+		a.updateTask(entry, false)
+	}
+}
+
+func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
+	task, t := entry.Task, c.Theme()
+	schedule := a.t(task.Schedule.Frequency)
+	switch {
+	case task.Schedule.IntervalMinutes != nil && task.Schedule.Frequency == "interval":
+		schedule = fmt.Sprintf("%s · %d", a.t("Interval (minutes)"), *task.Schedule.IntervalMinutes)
+	case task.Schedule.Time != "":
+		schedule += " · " + task.Schedule.Time
+	}
+	if task.Schedule.Frequency == "weekly" {
+		for _, day := range task.Schedule.Days {
+			schedule += " · " + a.t(time.Weekday(day).String())
+		}
+	}
+	nextRun := a.t("Not scheduled")
+	if !task.Enabled {
+		nextRun = a.t("Paused")
+	} else if runtime.GOOS == "darwin" && !a.tasksPage.registered {
+		nextRun = a.t("Schedule not installed")
+	} else if next := tasks.Slot(task.Schedule, time.Now(), true); !next.IsZero() {
+		nextRun = next.Format("2006-01-02 15:04 MST")
+	}
+	ui.Column(c).FillWidth().Gap(9).Children(func() {
+		a.taskFact(c, "Schedule", schedule)
+		a.taskFact(c, "Next run", nextRun)
+		a.taskFact(c, "Destination", entry.Path)
+	})
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, a.t("Instruction")).FontSize(14).FontWeight(650)
+		ui.Text(c, task.Prompt).FillWidth()
+		if entry.Err != nil {
+			ui.Text(c, entry.Err.Error()).FillWidth().TextColor(t.Danger)
+		}
+	})
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		ui.Text(c, a.t("Last run")).FontSize(14).FontWeight(650)
 		if last := entry.Last; last != nil {
 			when := last.StartedAt
 			if date, err := time.Parse(time.RFC3339Nano, when); err == nil {
 				when = date.Local().Format("2006-01-02 15:04 MST")
 			}
-			ui.Text(c, a.t("Last run")+" · "+when+" · "+a.t(last.Status))
+			ui.Text(c, when+" · "+a.t(last.Status)).TextColor(t.TextMuted)
 			if last.Error != nil {
-				ui.Text(c, *last.Error).TextColor(c.Theme().Warning)
+				ui.Text(c, *last.Error).FillWidth().TextColor(t.Danger)
 			}
+		} else if entry.Err == nil {
+			ui.Text(c, a.t("No runs yet.")).TextColor(t.TextMuted)
 		}
+	})
+	if a.actionButton(c, a.t("Remove schedule"), "").AlignSelf(ui.Start).
+		Disabled(a.busy || entry.Err != nil || entry.Last != nil && entry.Last.FinishedAt == nil).Clicked() {
+		a.tasksPage.remove = &entry
+	}
+}
 
-		ui.Row(c).Gap(6).Wrap().Children(func() {
-			running := entry.Last != nil && entry.Last.FinishedAt == nil
-			if running && ui.Button(c, a.t("Stop task run")).Disabled(a.busy).Clicked() {
-				store, runID := a.store, entry.Last.ID
-				a.taskOperation(func() error { return tasks.Stop(store, task.ID, runID) }, nil)
-			}
-			if ui.Button(c, a.t("Run now")).Disabled(a.busy || entry.Err != nil || running).Clicked() {
-				a.runTask(entry)
-			}
-			if ui.Button(c, a.t("Edit schedule")).Disabled(a.busy || entry.Err != nil || running).Clicked() {
-				a.taskDraftFor(&entry)
-			}
-			action := "Resume schedule"
-			if task.Enabled {
-				action = "Pause schedule"
-			}
-			if ui.Button(c, a.t(action)).Disabled(a.busy || entry.Err != nil || running).Clicked() {
-				a.updateTask(entry, false)
-			}
-			if ui.Button(c, a.t("Remove schedule")).Disabled(a.busy || entry.Err != nil || running).Clicked() {
-				a.tasksPage.remove = &entry
-			}
-		})
+func (a *app) taskFact(c *ui.Context, label, value string) {
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, a.t(label)).Width(100).Shrink(0).FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, value).Grow(1).MinWidth(0)
 	})
 }
 
@@ -324,7 +405,7 @@ func (a *app) taskDialog(c *ui.Context) {
 		title = "Edit schedule"
 	}
 	cancel := func() { page.draft = nil }
-	a.dialog(c, a.t(title), 680, 680, a.busy, cancel, func() {
+	a.dialog(c, a.t(title), 620, 680, a.busy, cancel, func() {
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			dialogBody(c, func() {
 				if page.draft.errorText != "" {
@@ -347,8 +428,58 @@ func (a *app) taskDialog(c *ui.Context) {
 func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 	task, disabled := &draft.task, a.busy
 	field(c, a.t("Task name"), &task.Name, disabled, false)
-	c.Key("task-instruction")
-	ui.TextArea(c, &task.Prompt).Label(a.t("Task instruction")).Placeholder(a.t("Task instruction")).Height(120).FillWidth().Disabled(disabled)
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		formLabel(c, a.t("Task instruction"))
+		c.Key("task-instruction")
+		textAreaControl(c, a.t("Task instruction"), &task.Prompt, 110).Disabled(disabled)
+	})
+	choice(c, a.t("Result mode"), &task.ResultMode, []string{"report", "monitor"}, disabled, func(value string) string {
+		return a.t(map[string]string{"report": "Report — save every result", "monitor": "Monitoring — save significant changes only"}[value])
+	})
+	if task.ResultMode == "monitor" {
+		ui.Text(c, a.t("The first run establishes a baseline. Later runs compare findings with the last successful report; unchanged runs are recorded in history without adding messages.")).FontSize(12).TextColor(c.Theme().TextMuted)
+	}
+	ui.Row(c).FillWidth().Gap(12).Children(func() {
+		choice(c, a.t("Frequency"), &task.Schedule.Frequency, []string{"daily", "weekly", "interval"}, disabled, func(value string) string {
+			return a.t(map[string]string{"daily": "Daily", "weekly": "Weekly", "interval": "Every N minutes"}[value])
+		})
+		if task.Schedule.Frequency == "interval" {
+			field(c, a.t("Interval (minutes)"), &draft.interval, disabled, false)
+		} else {
+			field(c, a.t("Time (HH:MM)"), &task.Schedule.Time, disabled, false)
+		}
+	})
+	if task.Schedule.Frequency == "weekly" {
+		ui.Row(c).FillWidth().Gap(8).Wrap().Padding(8).Radius(6).Border(1, c.Theme().Border).Children(func() {
+			for day := 0; day <= 6; day++ {
+				set := slices.Contains(task.Schedule.Days, day)
+				if ui.Checkbox(c, &set, a.t(time.Weekday(day).String())).Disabled(disabled).Changed() {
+					if set {
+						task.Schedule.Days = append(slices.Clone(task.Schedule.Days), day)
+						slices.Sort(task.Schedule.Days)
+					} else {
+						task.Schedule.Days = slices.DeleteFunc(slices.Clone(task.Schedule.Days), func(n int) bool { return n == day })
+					}
+				}
+			}
+		})
+	}
+	ui.Checkbox(c, &task.Enabled, a.t("Enable schedule")).Disabled(disabled)
+	ui.Column(c).FillWidth().Padding(12).Gap(10).Radius(8).Border(1, c.Theme().Border).Children(func() {
+		ui.Text(c, a.t("Execution")).FontWeight(650)
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			a.taskProvider(c, task, disabled)
+			field(c, a.t("Model ID"), &task.Model, disabled, false)
+		})
+		ui.Row(c).Gap(12).Wrap().Children(func() {
+			ui.Checkbox(c, &task.FilesEnabled, a.t("Workspace tools")).Disabled(disabled)
+			ui.Checkbox(c, &task.WebEnabled, a.t("Web tools")).Disabled(disabled)
+		})
+		field(c, a.t("Installed skill IDs"), &draft.skills, disabled, false)
+	})
+}
+
+func (a *app) taskProvider(c *ui.Context, task *conversation.Task, disabled bool) {
 	var labels, ids []string
 	selected := ""
 	for _, p := range a.preferences.Providers {
@@ -365,46 +496,19 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 		selected = task.ProviderID
 		ids, labels = append(ids, task.ProviderID), append(labels, selected)
 	}
-	c.Key("task-provider")
-	if ui.Select(c, &selected, labels).Label(a.t("Provider connection")).FillWidth().Disabled(disabled).Changed() {
-		if i := slices.Index(labels, selected); i != -1 {
-			task.ProviderID = ids[i]
-			for _, p := range a.preferences.Providers {
-				if p.ID == task.ProviderID {
-					task.Model = settings.Value(p.DefaultModel)
+	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+		label := a.t("Provider connection")
+		formLabel(c, label)
+		c.Key("task-provider")
+		if formSelect(c, label, &selected, labels, disabled).FillWidth().Changed() {
+			if i := slices.Index(labels, selected); i != -1 {
+				task.ProviderID = ids[i]
+				for _, p := range a.preferences.Providers {
+					if p.ID == task.ProviderID {
+						task.Model = settings.Value(p.DefaultModel)
+					}
 				}
 			}
 		}
-	}
-	field(c, a.t("Model ID"), &task.Model, disabled, false)
-	choice(c, a.t("Frequency"), &task.Schedule.Frequency, []string{"daily", "weekly", "interval"}, disabled)
-	if task.Schedule.Frequency == "interval" {
-		field(c, a.t("Interval (minutes)"), &draft.interval, disabled, false)
-	} else {
-		field(c, a.t("Time (HH:MM)"), &task.Schedule.Time, disabled, false)
-		if task.Schedule.Frequency == "weekly" {
-			ui.Row(c).Gap(6).Wrap().Children(func() {
-				for day := 0; day <= 6; day++ {
-					set := slices.Contains(task.Schedule.Days, day)
-					if ui.Checkbox(c, &set, a.t(time.Weekday(day).String())).Disabled(disabled).Changed() {
-						if set {
-							task.Schedule.Days = append(slices.Clone(task.Schedule.Days), day)
-							slices.Sort(task.Schedule.Days)
-						} else {
-							task.Schedule.Days = slices.DeleteFunc(slices.Clone(task.Schedule.Days), func(n int) bool { return n == day })
-						}
-					}
-				}
-			})
-		}
-	}
-	choice(c, a.t("Result mode"), &task.ResultMode, []string{"report", "monitor"}, disabled)
-	ui.Checkbox(c, &task.Enabled, a.t("Enable schedule")).Disabled(disabled)
-	ui.Checkbox(c, &task.FilesEnabled, a.t("Workspace tools")).Disabled(disabled)
-	ui.Checkbox(c, &task.WebEnabled, a.t("Web tools")).Disabled(disabled)
-	field(c, a.t("Installed skill IDs"), &draft.skills, disabled, false)
-	previous := task.IncludeLastResult == nil || *task.IncludeLastResult
-	if ui.Checkbox(c, &previous, a.t("Include last successful result")).Disabled(disabled).Changed() {
-		task.IncludeLastResult = conversation.Bool(previous)
-	}
+	})
 }
