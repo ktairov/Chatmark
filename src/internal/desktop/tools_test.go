@@ -57,6 +57,9 @@ func TestFileChangePermissionExpiresAfterOneReply(t *testing.T) {
 		}
 	}
 	send("Hello")
+	if err := tt.RightClick("Workspace tools"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Allow file and memory changes for next reply"); err != nil {
 		t.Fatal(err)
 	}

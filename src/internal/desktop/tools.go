@@ -1,101 +1,69 @@
 package desktop
 
-import (
-	"chatmark/internal/conversation"
-	"chatmark/internal/localtools"
-	"slices"
-	"strings"
-
-	"github.com/egoist/mygo/ui"
-)
+import "github.com/egoist/mygo/ui"
 
 func (a *app) toolsEnabled() bool {
 	return a.store != nil && a.file != nil && a.state.Tools[a.store.Root][a.file.Document.Meta.ID]
 }
 
-func (a *app) toolsControls(c *ui.Context) {
+func (a *app) toolsControls(c *ui.Context, disabled bool) {
 	enabled := a.toolsEnabled()
-	tools := iconButton(c, a.t("Workspace tools"), iconTools).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
+	tip := "Enable all tools"
 	if enabled {
-		tools.Background(c.Theme().Selection)
+		tip = "Disable all tools"
 	}
+	tools := a.composerIcon(c, a.t("Workspace tools"), iconTools, 17, enabled, disabled).
+		Role(ui.RoleSwitch).Checked(enabled)
+	canSetPermissions := enabled && !disabled && !a.file.IsProtected()
+	tip = a.t(tip)
+	if canSetPermissions {
+		tip += " · " + a.t("Right-click for tool permissions")
+	}
+	tools.Tooltip(tip)
 	if tools.Clicked() {
-		enabled = !enabled
-		if a.state.Tools == nil {
-			a.state.Tools = map[string]map[string]bool{}
-		}
-		root, id := a.store.Root, a.file.Document.Meta.ID
-		if a.state.Tools[root] == nil {
-			a.state.Tools[root] = map[string]bool{}
-		}
-		if enabled {
-			a.state.Tools[root][id] = true
-		} else {
-			delete(a.state.Tools[root], id)
-			a.articleRequest = ""
-			a.toolChangesRequest = ""
-		}
-		a.persistSession()
+		a.setToolsEnabled(!enabled)
 	}
-	if quietButton(c, a.t("Select skills")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
-		value := strings.Join(a.file.Document.Context.Skills, ", ")
-		a.skillDraft = &value
+	if canSetPermissions && (tools.RightClicked() || tools.Shortcut(ui.Shift, ui.KeyF10)) {
+		a.toolPermissionsOpen = !a.toolPermissionsOpen
 	}
-	if enabled && !a.file.IsProtected() && a.file.Document.ReadOnly == "" {
-		change := a.toolChangesRequest == a.toolPermissionKey()
-		if ui.Checkbox(c, &change, a.t("Allow file and memory changes for next reply")).Tooltip(a.t("The model can write or delete generated files and saved memory.")).Disabled(a.navigationBlocked()).Changed() {
-			a.toolChangesRequest = ""
-			if change {
-				a.toolChangesRequest = a.toolPermissionKey()
-			}
-		}
-		create := a.articleRequest == a.toolPermissionKey()
-		if ui.Checkbox(c, &create, a.t("Allow article creation for next reply")).Tooltip(a.t("The model can save new Markdown articles in this workspace.")).Disabled(a.navigationBlocked()).Changed() {
-			a.articleRequest = ""
-			if create {
-				a.articleRequest = a.toolPermissionKey()
-			}
-		}
-	}
-	if len(a.file.Document.Context.Skills) > 0 {
-		ui.Text(c, a.t("Selected skills")+" · "+strings.Join(a.file.Document.Context.Skills, ", ")).TextColor(c.Theme().TextMuted)
+	if canSetPermissions {
+		ui.PopoverBase(c, tools, &a.toolPermissionsOpen, func(panel ui.Element) {
+			popupSurface(c, panel)
+			panel.AttachTo(tools, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-7).Width(340).Padding(10)
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, a.t("Tool permissions")).FontSize(12).FontWeight(650)
+				a.toolPermission(c, &a.toolChangesRequest, "Allow file and memory changes for next reply")
+				a.toolPermission(c, &a.articleRequest, "Allow article creation for next reply")
+			})
+		})
 	}
 }
 
-func (a *app) skillEditor(c *ui.Context) {
-	if a.skillDraft == nil {
-		return
+func (a *app) setToolsEnabled(enabled bool) {
+	if a.state.Tools == nil {
+		a.state.Tools = map[string]map[string]bool{}
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-		c.Key("skill-ids")
-		textControl(c, a.t("Installed skill IDs"), a.skillDraft).Placeholder(a.t("Installed skill IDs, separated by commas")).Grow(1).Disabled(a.blocked())
-		if a.actionButton(c, a.t("Apply skills"), "primary").Disabled(a.blocked()).Clicked() {
-			var ids []string
-			for _, id := range strings.Split(*a.skillDraft, ",") {
-				id = strings.TrimSpace(id)
-				if id != "" && !slices.Contains(ids, id) {
-					ids = append(ids, id)
-				}
-			}
-			root := a.store.Root
-			a.mutate(func(d conversation.Document) (conversation.Document, error) {
-				session, err := localtools.Open(root, d.Meta.ID)
-				if err != nil {
-					return d, err
-				}
-				defer session.Close()
-				if _, err = session.Guidance(ids); err != nil {
-					return d, err
-				}
-				next := d.Context
-				next.Skills = ids
-				return d.WithContext(next)
-			}, func() { a.skillDraft = nil })
+	root, id := a.store.Root, a.file.Document.Meta.ID
+	if a.state.Tools[root] == nil {
+		a.state.Tools[root] = map[string]bool{}
+	}
+	if enabled {
+		a.state.Tools[root][id] = true
+	} else {
+		delete(a.state.Tools[root], id)
+		a.articleRequest, a.toolChangesRequest, a.toolPermissionsOpen = "", "", false
+	}
+	a.persistSession()
+}
+
+func (a *app) toolPermission(c *ui.Context, permission *string, label string) {
+	value, key := *permission == a.toolPermissionKey(), a.toolPermissionKey()
+	if ui.Checkbox(c, &value, a.t(label)).FontSize(12).Changed() {
+		*permission = ""
+		if value {
+			*permission = key
 		}
-		if a.actionButton(c, a.t("Cancel"), "").Disabled(a.blocked()).Clicked() {
-			a.skillDraft = nil
-		}
-	})
+	}
 }
 
 func (a *app) toolPermissionKey() string {

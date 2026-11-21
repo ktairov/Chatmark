@@ -1,4 +1,13 @@
 {
+  "Link a file": "Добавить ссылку на файл",
+  "Right-click for attachment options": "Правый клик для настроек вложений",
+  "Enable all tools": "Включить все инструменты",
+  "Disable all tools": "Выключить все инструменты",
+  "Tool permissions": "Разрешения инструментов",
+  "Right-click for tool permissions": "Правый клик для настройки разрешений",
+  "Remove skill": "Убрать навык",
+  "Remove attachment": "Убрать вложение",
+  "⌘ Enter to run the selected action": "⌘ Enter для выбранного действия",
   "Edit shortcut": "Изменить сочетание клавиш",
   "Clear shortcut": "Удалить сочетание клавиш",
   "Reset shortcut": "Сбросить сочетание клавиш",

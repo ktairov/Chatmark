@@ -304,7 +304,7 @@ func (a *app) taskNextRun(entry tasks.Entry) string {
 func (a *app) taskPageView(c *ui.Context) {
 	page, t := a.tasksPage, c.Theme()
 	entry := page.selectedTask()
-	ui.Row(c).Height(54).FillWidth().AlignItems(ui.Center).Gap(6).Shrink(0).
+	ui.Row(c).Height(54).FillWidth().Padding(0, 14).AlignItems(ui.Center).Gap(6).Shrink(0).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		a.sidebarToggle(c)
 		title := a.t("Scheduled tasks")
@@ -337,7 +337,7 @@ func (a *app) taskPageView(c *ui.Context) {
 		c.Key("task-page:" + taskKey(entry.Path, entry.Task.ID))
 	}
 	ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(16, 4).Gap(18).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(16, 20).Gap(18).Children(func() {
 			if entry != nil {
 				ui.Column(c).Key("task-details:" + entry.Task.ID).FillWidth().Gap(16).Children(func() {
 					a.taskDetails(c, *entry)

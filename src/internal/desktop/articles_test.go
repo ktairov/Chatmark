@@ -48,6 +48,9 @@ func TestArticlePermissionProducesLinkedArticleInOneResponse(t *testing.T) {
 	if err := tt.Click("Workspace tools"); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt.RightClick("Workspace tools"); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Allow article creation for next reply"); err != nil {
 		t.Fatal(err)
 	}

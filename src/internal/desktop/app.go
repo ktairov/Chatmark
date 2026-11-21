@@ -24,6 +24,8 @@ import (
 )
 
 type app struct {
+	attachmentOptionsOpen                bool
+	sendAction                           string
 	settingsBraveInput                   string
 	settingsBraveRemove                  bool
 	settingsNotice, settingsThemePreview string
@@ -47,7 +49,8 @@ type app struct {
 	sidebarHidden, contextOpen, toolboxOpen, systemOpen, modelConnectionOpen bool
 	palette                                                                  map[string]string
 	tasksPage                                                                *taskPage
-	skillDraft                                                               *string
+	composerSkills                                                           *composerSkills
+	toolPermissionsOpen                                                      bool
 	toolChangesRequest                                                       string
 	articleRequest                                                           string
 	win                                                                      *mygo.Window
@@ -167,7 +170,7 @@ func (a *app) update(fn func()) {
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
 func (a *app) navigationBlocked() bool {
-	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.skillDraft != nil
+	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
 func (a *app) canClose() bool {
 	if a.navigationBlocked() || a.hasDraft() {
@@ -231,6 +234,7 @@ func (a *app) switchWorkspace(root string) {
 				a.keepDraft()
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
 				a.attachmentPaths = nil
+				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
 				a.assetPreview = nil
 				if file != nil {
 					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
@@ -295,6 +299,7 @@ func (a *app) open(path string) {
 			if err == nil {
 				a.file = &f
 				a.attachmentPaths = nil
+				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
 				a.assetPreview = nil
 				a.selectChatModel()
 				a.showArchive = f.Document.Meta.Archived
@@ -360,6 +365,7 @@ func (a *app) create() {
 			if err == nil {
 				a.file = &f
 				a.attachmentPaths = nil
+				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
 				a.assetPreview = nil
 				a.config = cfg
 				a.selectedMessages, a.showHidden = nil, false
@@ -432,7 +438,8 @@ func (a *app) view(c *ui.Context) {
 	t := c.Theme()
 	main := func() {
 
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 16, 8).Gap(7).Children(func() {
+		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 0, 8).Gap(7).Children(func() {
+
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
 				ui.Row(c).Gap(8).Children(func() {
@@ -444,7 +451,7 @@ func (a *app) view(c *ui.Context) {
 						a.editingID, a.editDraft, a.renaming = "", "", false
 						a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 						a.password = nil
-						a.skillDraft = nil
+						a.composerSkills = nil
 						a.attachmentPaths = nil
 						clear(a.drafts)
 						mygo.App.Quit()
@@ -456,7 +463,7 @@ func (a *app) view(c *ui.Context) {
 				return
 			}
 			if a.file == nil {
-				ui.Row(c).Height(54).AlignItems(ui.Center).FillWidth().Children(func() {
+				ui.Row(c).Height(54).Padding(0, 14).AlignItems(ui.Center).FillWidth().Children(func() {
 					a.sidebarToggle(c)
 					ui.Spacer(c)
 					if a.sidebarHidden {
@@ -470,12 +477,12 @@ func (a *app) view(c *ui.Context) {
 			} else {
 				a.chatHeader(c)
 				windowWidth, _ := c.Size()
-				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(10).Children(func() {
+				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Gap(10).Padding(0, 16).Children(func() {
 					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Gap(7).Children(func() {
 						a.articleSourceView(c)
 						a.systemDisclosure(c)
 						ui.Box(c).Height(13).Shrink(0)
-						if !a.contextOpen && (len(a.compactIDs()) > 0 || a.pendingCompact != nil || a.file.Document.Meta.ParentID != nil) {
+						if !a.contextOpen && (a.pendingCompact != nil || a.file.Document.Meta.ParentID != nil) {
 							a.contextToolbar(c)
 						}
 
@@ -576,8 +583,10 @@ func (a *app) view(c *ui.Context) {
 			a.saveEdit()
 		} else if a.renaming {
 			a.saveTitle()
-		} else {
-			a.send()
+		} else if len(a.compactIDs()) >= 2 {
+			a.compactSelected()
+		} else if len(a.compactIDs()) == 0 {
+			a.activateSendAction()
 		}
 	}
 	if !dialogOpen && (a.win == nil && c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {
@@ -602,7 +611,6 @@ func (a *app) view(c *ui.Context) {
 			a.editingID, a.editDraft, a.renaming = "", "", false
 			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 			a.password = nil
-			a.skillDraft = nil
 		}
 	}
 	if a.win != nil {
@@ -726,7 +734,11 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			}
 			actions.Children(func() {
 				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || hiddenMessage(m)
-				if quietButton(c, a.t("Edit")).Disabled(disabled).Clicked() {
+				if messageAction(c, a.t("Copy"), iconCopy).Key("copy:" + m.ID).Clicked() {
+					mygo.Clipboard.WriteText(m.Content)
+				}
+				a.messageCompactAction(c, m, disabled)
+				if messageAction(c, a.t("Edit"), iconEdit).Disabled(disabled).Clicked() {
 					a.startEdit(m)
 				}
 				if m.Role == "assistant" {
@@ -738,13 +750,10 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 					}
 				}
 
-				if quietButton(c, a.t("Copy link")).Clicked() {
+				a.messageContextActions(c, m)
+				if messageAction(c, a.t("Copy link"), iconLink).Clicked() {
 					mygo.Clipboard.WriteText("chatmark://conversation/" + a.file.Document.Meta.ID + "#" + m.ID)
 				}
-				if quietButton(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
-					mygo.Clipboard.WriteText(m.Content)
-				}
-				a.messageContextActions(c, m)
 			})
 		}
 		a.messageAttachments(c, m)

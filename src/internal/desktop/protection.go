@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"chatmark/internal/conversation"
@@ -191,25 +192,44 @@ func (a *app) chooseAttachments() {
 	a.attachmentPaths = append(a.attachmentPaths, paths...)
 }
 
-func (a *app) attachmentComposer(c *ui.Context) {
-	if a.file.Document.ReadOnly != "" {
+func (a *app) attachmentComposer(c *ui.Context, disabled bool) {
+	label := "Attach a copy"
+	if a.linkAttachments {
+		label = "Link a file"
+	}
+	button := a.composerIcon(c, a.t(label), iconAttach, 16, false, disabled)
+	button.Tooltip(a.t(label) + " · " + a.t("Right-click for attachment options"))
+	if button.Clicked() {
+		a.chooseAttachments()
+	}
+	if !disabled && (button.RightClicked() || button.Shortcut(ui.Shift, ui.KeyF10)) {
+		a.attachmentOptionsOpen = !a.attachmentOptionsOpen
+	}
+	if !disabled {
+		ui.PopoverBase(c, button, &a.attachmentOptionsOpen, func(panel ui.Element) {
+			popupSurface(c, panel)
+			panel.AttachTo(button, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-7).Width(232).Padding(10)
+			ui.Checkbox(c, &a.linkAttachments, a.t("Link files without copying")).FontSize(12)
+		})
+	}
+}
+
+func (a *app) pendingAttachmentChips(c *ui.Context, disabled bool) {
+	if len(a.attachmentPaths) == 0 {
 		return
 	}
-	ui.Row(c).Wrap().Gap(5).Children(func() {
-		if iconButton(c, a.t("Attach files"), iconAttach).Disabled(a.navigationBlocked()).Clicked() {
-			a.chooseAttachments()
-		}
-		if len(a.attachmentPaths) == 0 {
-			return
-		}
-		ui.Checkbox(c, &a.linkAttachments, a.t("Link files without copying")).Disabled(a.navigationBlocked())
-		names := make([]string, 0, len(a.attachmentPaths))
-		for _, path := range a.attachmentPaths {
-			names = append(names, filepath.Base(path))
-		}
-		ui.Text(c, strings.Join(names, ", ")).TextColor(c.Theme().TextMuted)
-		if quietButton(c, a.t("Clear attachments")).Disabled(a.navigationBlocked()).Clicked() {
-			a.attachmentPaths = nil
+	t := c.Theme()
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Padding(5, 4, 0).Children(func() {
+		for index, path := range a.attachmentPaths {
+			c.Key(index)
+			ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(1, 5).Radius(10).
+				Border(1, t.Border).Background(t.Surface).Children(func() {
+				name := filepath.Base(path)
+				ui.Text(c, name).FontSize(11).MaxWidth(160).SingleLine().Ellipsis("…").Tooltip(path)
+				if iconButton(c, a.t("Remove attachment")+" · "+name, iconClose).Size(16, 16).Disabled(disabled).Clicked() {
+					a.attachmentPaths = slices.Delete(slices.Clone(a.attachmentPaths), index, index+1)
+				}
+			})
 		}
 	})
 }

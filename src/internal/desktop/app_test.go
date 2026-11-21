@@ -283,3 +283,41 @@ func TestContinueRejectsDifferentModel(t *testing.T) {
 		t.Fatal("Mixed models in one response")
 	}
 }
+
+func TestSendMenuAddsToChatWithoutGeneratingAndContinues(t *testing.T) {
+	requests := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- struct{}{}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Reply from the model\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.config.Kind, a.config.BaseURL = "", server.URL
+	a.draft = "Saved without a model"
+	tt.Frame()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("Send options")
+	click("Add to chat")
+	click("Add to chat")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	messages := a.file.Document.Messages
+	if len(requests) != 0 || len(messages) != 1 || messages[0].Content != "Saved without a model" || a.draft != "" {
+		t.Fatalf("Add to chat did not save just the draft: %+v", messages)
+	}
+
+	a.config.Kind = "openai"
+	tt.Frame()
+	click("Send options")
+	click("Continue reply")
+	click("Continue reply")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	messages = a.file.Document.Messages
+	if len(requests) != 1 || len(messages) != 2 || messages[1].Content != "Reply from the model" {
+		t.Fatalf("Continue reply did not answer the last user message: %+v", messages)
+	}
+}

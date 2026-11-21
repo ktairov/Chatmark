@@ -148,11 +148,13 @@ func (a *app) generate(mode, id string) {
 	if a.navigationBlocked() || a.file == nil {
 		return
 	}
-	if strings.TrimSpace(a.config.Model) == "" {
+	saveOnly := mode == "send-only"
+	sending := mode == "send" || saveOnly
+	if !saveOnly && strings.TrimSpace(a.config.Model) == "" {
 		a.reportProblem("Enter a model ID first")
 		return
 	}
-	if !provider.Supported(a.config.Kind) {
+	if !saveOnly && !provider.Supported(a.config.Kind) {
 		a.reportProblem("This provider's inference protocol is not yet ported")
 		return
 	}
@@ -167,19 +169,29 @@ func (a *app) generate(mode, id string) {
 		return
 	}
 	request := d
+	skillSelection := a.chatSkills()
+	var extraSkills []string
+	if !saveOnly && skillSelection != nil {
+		extraSkills = slices.Clone(skillSelection.next)
+	}
 	paths := slices.Clone(a.attachmentPaths)
 	copyAttachments := !a.linkAttachments
 	var user *conversation.Message
 	var initial func(conversation.Document) (conversation.Document, error)
 	reply := conversation.NewMessage("assistant", "")
 	reply.Provider, reply.Model = responseIdentity(cfg), cfg.Model
-	if mode == "send" {
+	if sending {
 		if strings.TrimSpace(a.draft) == "" && len(paths) == 0 {
 			return
 		}
 		m := conversation.NewMessage("user", strings.TrimSpace(a.draft))
 		user = &m
 		initial = func(d conversation.Document) (conversation.Document, error) { return d.Append(m) }
+	} else if mode == "reply" {
+		target := a.latestReplyTarget()
+		if target == nil || target.ID != id || target.Role != "user" {
+			return
+		}
 	} else {
 		index := slices.IndexFunc(d.Messages, func(m conversation.Message) bool { return m.ID == id })
 		if index < 0 {
@@ -227,17 +239,22 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 	}
-	a.articleRequest = ""
-	a.toolChangesRequest = ""
+	if !saveOnly {
+		a.articleRequest, a.toolChangesRequest = "", ""
+	}
+	a.toolPermissionsOpen = false
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	a.persistSession()
-	a.cancel, a.busy = cancel, true
+	a.busy = true
+	if !saveOnly {
+		a.cancel = cancel
+	}
 	a.status = "Saving message…"
 	go func() {
 		defer cancel()
 		saved := file
 		var err error
-		if mode == "send" && len(paths) > 0 {
+		if sending && len(paths) > 0 {
 			saved, err = store.AppendWithAttachments(file, *user, paths, copyAttachments, responseIdentity(cfg), cfg.Model)
 		} else if initial != nil {
 			saved, err = store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
@@ -257,13 +274,29 @@ func (a *app) generate(mode, id string) {
 			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
 			return
 		}
+		var addedEntries []workspace.Entry
+		var addedListErr error
+		if saveOnly {
+			addedEntries, addedListErr = store.ListAll()
+		}
 		initialReply := reply
 		a.update(func() {
 			a.file = &saved
-			if mode == "send" {
+			if sending {
 				a.draft = ""
 				a.attachmentPaths = nil
 				delete(a.drafts, key)
+			}
+			if saveOnly {
+				a.busy = false
+				if addedListErr == nil {
+					a.entries = addedEntries
+				}
+				a.result("Message saved", addedListErr)
+				return
+			}
+			if skillSelection != nil {
+				skillSelection.next = nil
 			}
 			if mode == "regenerate" {
 				if a.undo == nil {
@@ -273,9 +306,20 @@ func (a *app) generate(mode, id string) {
 			}
 			a.live, a.status = &initialReply, "Receiving response…"
 		})
+		if saveOnly {
+			return
+		}
 		lastUpdate := time.Time{}
 		if mode != "continue" {
 			request = saved.Document
+		}
+		if len(extraSkills) > 0 {
+			request.Context.Skills = slices.Clone(request.Context.Skills)
+			for _, id := range extraSkills {
+				if !slices.Contains(request.Context.Skills, id) {
+					request.Context.Skills = append(request.Context.Skills, id)
+				}
+			}
 		}
 		messages, err := provider.ContextWithAttachments(store, saved, request)
 		if mode == "continue" {

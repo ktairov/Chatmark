@@ -21,7 +21,8 @@ func TestNativeCompactControlsRestoreSources(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.config.BaseURL = server.URL
 	m := conversation.NewMessage("user", "Original source λ")
-	f, err := a.store.Append(*a.file, m)
+	other := conversation.NewMessage("assistant", "Reply λ")
+	f, err := a.store.Append(*a.file, m, other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,13 +32,15 @@ func TestNativeCompactControlsRestoreSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !a.selectedMessages[m.ID] {
-		t.Fatal("Selection checkbox did not select source")
+		t.Fatal("Compact action did not select the first endpoint")
 	}
+	a.selectCompactRange(other.ID)
+	tt.Frame()
 	if err := tt.Click("Compact selected"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if a.pendingCompact != nil || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[0].Role != "summary" || a.file.Document.Messages[1].State != "compacted" {
+	if a.pendingCompact != nil || len(a.file.Document.Messages) != 3 || a.file.Document.Messages[0].Role != "summary" || a.file.Document.Messages[1].State != "compacted" {
 		t.Fatalf("Compact failed: %s", a.status)
 	}
 	context, err := provider.Context(a.file.Document)
@@ -48,7 +51,7 @@ func TestNativeCompactControlsRestoreSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if len(a.file.Document.Messages) != 1 || a.file.Document.Messages[0].Content != m.Content || a.file.Document.Messages[0].State != "active" {
+	if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[0].Content != m.Content || a.file.Document.Messages[0].State != "active" {
 		t.Fatal("Restore range did not restore the original")
 	}
 }

@@ -16,7 +16,7 @@ func (a *app) sidebar(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Padding(8, 10).Gap(7).FontSize(float32(min(21, max(11, size)))).
 		Background(c.Theme().Surface).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).MinHeight(52).Children(func() {
+		ui.Row(c).FillWidth().Padding(0, 4).AlignItems(ui.Center).Gap(6).MinHeight(53).Children(func() {
 			if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {
 				a.openSettings()
 			}
@@ -24,10 +24,10 @@ func (a *app) sidebar(c *ui.Context) {
 				ui.Text(c, "Chatmark").FontWeight(700).FontSize(15)
 				ui.Text(c, a.t("Local conversations")).TextColor(c.Theme().TextMuted).FontSize(11).SingleLine()
 			})
-			if iconButton(c, a.t("New folder"), iconFolder).Border(1, c.Theme().Border).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
 				a.beginFolderForm("new-folder", a.activeFolder)
 			}
-			if iconButton(c, a.t("New chat"), iconNewChat).Border(1, c.Theme().Border).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			if a.headerControl(c, a.t("New chat"), iconNewChat, a.store == nil || a.navigationBlocked()).Clicked() {
 				a.create()
 			}
 		})

@@ -9,16 +9,23 @@ func chromeIcon(paths string) *ui.SVG {
 var (
 	iconClose        = chromeIcon(`<path d="m6 6 12 12M18 6 6 18"/>`)
 	iconSettings     = chromeIcon(`<path d="m9 3-.7 2.3-2 .9L4 5.5l-2 3.4 1.8 1.7v2.8L2 15.1l2 3.4 2.3-.7 2 .9L9 21h4l.7-2.3 2-.9 2.3.7 2-3.4-1.8-1.7v-2.8L20 8.9l-2-3.4-2.3.7-2-.9L13 3z"/><circle cx="11" cy="12" r="3"/>`)
-	iconFolder       = chromeIcon(`<path d="M3 6h7l2 2h9v12H3zM12 11v6m-3-3h6"/>`)
+	iconFolder       = chromeIcon(`<path d="M12 10v6M9 13h6M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>`)
 	iconPlus         = chromeIcon(`<path d="M12 4v16M4 12h16"/>`)
-	iconNewChat      = chromeIcon(`<path d="M4 4h16v13H9l-5 4zM12 7v7m-3.5-3.5h7"/>`)
+	iconNewChat      = chromeIcon(`<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2zM12 8v6m-3-3h6"/>`)
 	iconWorkspace    = chromeIcon(`<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/>`)
-	iconSidebar      = chromeIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>`)
+	iconSidebarClose = chromeIcon(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18m7-6-3-3 3-3"/>`)
+	iconSidebarOpen  = chromeIcon(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18m5-12 3 3-3 3"/>`)
+	iconMoon         = chromeIcon(`<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>`)
+	iconSun          = chromeIcon(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m-14 0 1.5-1.5m11-11L19 5"/>`)
+	iconCopy         = chromeIcon(`<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 3H5a2 2 0 0 0-2 2v11"/>`)
 	iconEdit         = chromeIcon(`<path d="m4 16-1 5 5-1L20 8l-4-4L4 16zM14 6l4 4"/>`)
 	iconTag          = chromeIcon(`<path d="M3 4h8l9 9-7 7-9-9z"/><circle cx="8" cy="9" r="1"/>`)
 	iconMore         = chromeIcon(`<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`)
 	iconContext      = chromeIcon(`<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>`)
-	iconAttach       = chromeIcon(`<path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9"/>`)
+	iconAttach       = chromeIcon(`<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`)
+	iconCompact      = chromeIcon(`<path d="M21 10.66V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12"/><path d="m9 11 3 3L22 4"/>`)
+	iconSparkles     = chromeIcon(`<path d="M9.94 14.34a1 1 0 0 0-.77-.77L4 12.5l5.17-1.07a1 1 0 0 0 .77-.77L11 5.5l1.07 5.16a1 1 0 0 0 .77.77L18 12.5l-5.16 1.07a1 1 0 0 0-.77.77L11 19.5zM19 3v4M17 5h4M5 3v2M4 4h2"/>`)
+	iconSendOnly     = chromeIcon(`<path d="M22 2 7 17m15-15-6.5 20-4-9-9-4L22 2z"/>`)
 	iconSend         = chromeIcon(`<path d="M12 19V5m-6 6 6-6 6 6"/>`)
 	iconClock        = chromeIcon(`<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>`)
 	iconPlay         = chromeIcon(`<path d="m8 5 12 7-12 7z"/>`)
@@ -31,7 +38,7 @@ var (
 	iconLanguage     = chromeIcon(`<path d="M3 6h12M9 3v3M5 9c1 3 4 5 7 7m-6 0c4-2 7-5 7-10m1 15 4-9 4 9m-7-2h6"/>`)
 	iconType         = chromeIcon(`<path d="M4 6V4h16v2M12 4v16m-4 0h8"/>`)
 	iconPalette      = chromeIcon(`<path d="M20 11a8 8 0 1 0-8 9h1a2 2 0 0 0 2-2c0-1-1-1-1-2s1-2 2-2h2a2 2 0 0 0 2-3z"/><path d="M7 11h.01M10 7h.01M15 7h.01"/>`)
-	iconTools        = chromeIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 4 4 14 0 18m0-18c-4 4-4 14 0 18"/>`)
+	iconTools        = chromeIcon(`<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>`)
 	iconFolderClosed = chromeIcon(`<path d="M3 6h7l2 2h9v11H3z"/>`)
 	iconFolderOpen   = chromeIcon(`<path d="M3 18V6h7l2 2h8v3M3 18l3-7h16l-3 7H3z"/>`)
 	iconChevronDown  = chromeIcon(`<path d="m7 10 5 5 5-5"/>`)
@@ -58,4 +65,28 @@ func iconButton(c *ui.Context, label string, glyph *ui.SVG) ui.Element {
 		button.Background(c.Theme().SurfaceHover)
 	}
 	return button.Children(func() { ui.Icon(c, glyph).Size(17, 17).TextColor(c.Theme().Text) })
+}
+
+func (a *app) composerIcon(c *ui.Context, label string, glyph *ui.SVG, size float32, active, disabled bool) ui.Element {
+	t := c.Theme()
+	button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Shrink(0).Radius(6).
+		AlignItems(ui.Center).Justify(ui.Center).Background(a.paletteColor("code", t.Surface)).Disabled(disabled)
+	ink := t.TextMuted
+	if active {
+		ink = t.Accent
+	}
+	if active || button.Hovered() {
+		button.Background(t.SurfaceHover)
+	}
+	return button.Children(func() { ui.Icon(c, glyph).Size(size, size).TextColor(ink) })
+}
+
+func (a *app) headerControl(c *ui.Context, label string, icon *ui.SVG, disabled bool) ui.Element {
+	t := c.Theme()
+	button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(32, 32).Shrink(0).Radius(8).
+		AlignItems(ui.Center).Justify(ui.Center).Border(1, t.Border).Background(t.Surface).Disabled(disabled)
+	if button.Hovered() {
+		button.Background(t.SurfaceHover)
+	}
+	return button.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(t.Text) })
 }

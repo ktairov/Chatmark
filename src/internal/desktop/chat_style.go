@@ -1,8 +1,10 @@
 package desktop
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"chatmark/internal/conversation"
 	"github.com/egoist/mygo/ui"
@@ -88,16 +90,35 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 		icon, background, ink = summaryAvatar, t.Selection, a.paletteColor("heading", t.Warning)
 	}
 	ui.Row(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Gap(11).Padding(6, 2).
-		Children(func() {
-			ui.Column(c).Width(32).AlignItems(ui.Center).Gap(5).AlignSelf(ui.Stretch).Children(func() {
-				ui.Row(c).Size(30, 30).Radius(9).Border(1, t.Border).Background(background).AlignItems(ui.Center).Justify(ui.Center).
-					Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) })
-				if !last {
-					ui.Column(c).Width(1).Grow(1).Background(t.Border)
-				}
-			})
-			a.message(c, m)
+		Radius(10).Background(compactBackground(t, a.selectedMessages[m.ID])).Children(func() {
+		ui.Column(c).Width(32).AlignItems(ui.Center).Gap(5).AlignSelf(ui.Stretch).Children(func() {
+			ui.Row(c).Size(30, 30).Radius(9).Border(1, t.Border).Background(background).AlignItems(ui.Center).Justify(ui.Center).
+				Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) })
+			if !last {
+				ui.Column(c).Width(1).Grow(1).Background(t.Border)
+			}
 		})
+		a.message(c, m)
+	})
+}
+
+func messageAction(c *ui.Context, label string, glyph *ui.SVG) ui.Element {
+	t := c.Theme()
+	button := ui.ButtonBase(c).Label(label).Height(22).Padding(2, 6).Gap(4).Radius(5).AlignItems(ui.Center)
+	if button.Hovered() {
+		button.Background(t.SurfaceHover)
+	}
+	return button.Children(func() {
+		ui.Icon(c, glyph).Size(12, 12).TextColor(t.TextMuted)
+		ui.Text(c, label).FontSize(10).TextColor(t.TextMuted)
+	})
+}
+
+func compactBackground(t *ui.Theme, selected bool) ui.Color {
+	if selected {
+		return t.Selection
+	}
+	return ui.Transparent
 }
 
 func (a *app) composer(c *ui.Context, key string) {
@@ -106,54 +127,82 @@ func (a *app) composer(c *ui.Context, key string) {
 		return
 	}
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
-	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 2, 0, 45).Gap(5).Children(func() {
+	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, 49).Gap(5).Children(func() {
 		panel := ui.Column(c).FillWidth().Gap(2).Padding(7, 8).Radius(13).Border(1, t.Border).
 			Background(t.Surface).Shadow(0, 8, 30, 0, ui.RGBA(3, 8, 20, .11))
 		if panel.FocusWithin() {
 			panel.BorderColor(t.Accent)
 		}
 		panel.Children(func() {
+			if ids := a.compactIDs(); len(ids) > 0 {
+				a.compactComposer(c, ids, disabled)
+				return
+			}
+			a.skillChips(c, disabled)
+			a.pendingAttachmentChips(c, disabled)
 			c.Key("composer:" + key)
 			ui.TextAreaBase(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Message the model…")).
 				Height(63).Padding(6, 6).FillWidth().Disabled(disabled)
-			a.skillEditor(c)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
-				a.attachmentComposer(c)
-				a.toolsControls(c)
+				a.attachmentComposer(c, disabled)
+				a.skillPicker(c, disabled)
+				a.toolsControls(c, disabled)
 				a.modelPicker(c, disabled)
 				ui.Spacer(c)
-				if a.cancel != nil {
-					if iconButton(c, a.t("Stop"), iconStop).Background(t.Accent).Clicked() {
-						a.cancel()
-					}
-				} else {
-					inactive := disabled || !a.hasDraft()
-					background, ink := t.Accent, t.AccentText
-					if inactive {
-						background, ink = a.paletteColor("code", t.Surface), t.TextMuted
-					}
-					button := ui.ButtonBase(c).Label(a.t("Send")).Height(32).Padding(0, 9).Gap(5).Radius(8).Border(1, t.Border).
-						Background(background).AlignItems(ui.Center).Disabled(inactive)
-					button.Children(func() {
-						ui.Icon(c, iconSend).Size(15, 15).TextColor(ink)
-						ui.Text(c, a.t("Send")).FontSize(12).FontWeight(650).TextColor(ink)
-					})
-					if button.Clicked() {
-						a.send()
-					}
-				}
+				a.sendControls(c, disabled)
 			})
 		})
-		ui.Text(c, a.t("⌘ Enter to send")).TextAlign(ui.Center).FillWidth().TextColor(t.TextMuted).FontSize(10)
+		hint := "⌘ Enter to run the selected action"
+		if len(a.compactIDs()) == 1 {
+			hint = "Select the last message to compact a range"
+		} else if a.toolsEnabled() && len(a.compactIDs()) == 0 {
+			hint = "Tools enabled · Results may be sent to the selected model"
+		}
+		ui.Text(c, a.t(hint)).TextAlign(ui.Center).FillWidth().TextColor(t.TextMuted).FontSize(10).Margin(0, 0, 7)
+	})
+}
+
+func (a *app) compactComposer(c *ui.Context, ids []string, disabled bool) {
+	t := c.Theme()
+	detail := a.t("Choose the other end of the range")
+	if len(ids) > 1 {
+		chars := 0
+		for _, m := range a.file.Document.Messages {
+			if a.selectedMessages[m.ID] {
+				chars += utf8.RuneCountInString(m.Content)
+			}
+		}
+		detail = fmt.Sprintf("%d %s · ~%d %s", len(ids), a.t("messages"), (chars+3)/4, a.t("tokens"))
+	}
+	ui.Column(c).FillWidth().Height(62).Padding(9, 6).Gap(4).Justify(ui.Center).Children(func() {
+		ui.Text(c, a.t("Compact")).FontSize(13).FontWeight(650)
+		ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted)
+	})
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		a.modelPicker(c, disabled)
+		ui.Spacer(c)
+		if a.cancel != nil {
+			if a.composerAction(c, a.t("Stop"), iconStop, true).Clicked() {
+				a.cancel()
+			}
+			return
+		}
+		if a.composerAction(c, a.t("Cancel"), nil, false).Disabled(disabled).Clicked() {
+			a.selectedMessages = nil
+		}
+		active := !disabled && len(ids) > 1
+		if a.composerAction(c, a.t("Compact"), iconSparkles, active).Label(a.t("Compact selected")).Disabled(!active).Clicked() {
+			a.compactSelected()
+		}
 	})
 }
 
 func (a *app) sidebarToggle(c *ui.Context) {
-	label := "Hide sidebar"
+	label, glyph := "Hide sidebar", iconSidebarClose
 	if a.sidebarHidden {
-		label = "Show sidebar"
+		label, glyph = "Show sidebar", iconSidebarOpen
 	}
-	if iconButton(c, a.t(label), iconSidebar).Border(1, c.Theme().Border).Clicked() {
+	if a.headerControl(c, a.t(label), glyph, false).Expanded(!a.sidebarHidden).Clicked() {
 		a.sidebarHidden = !a.sidebarHidden
 	}
 }
@@ -161,9 +210,9 @@ func (a *app) sidebarToggle(c *ui.Context) {
 func (a *app) chatHeader(c *ui.Context) {
 	t := c.Theme()
 	file := *a.file
-	ui.Row(c).FillWidth().Height(54).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(6).Children(func() {
+	ui.Row(c).FillWidth().Height(54).Padding(0, 14).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(5).Children(func() {
 		a.sidebarToggle(c)
-		ui.Text(c, file.Document.Meta.Title).FontWeight(650).FontSize(14).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, file.Document.Meta.Title).FontWeight(650).FontSize(14).Margin(0, 10).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		for _, tag := range file.Document.Meta.Tags {
 			ui.Text(c, tag).FontSize(11).Padding(2, 6).Radius(8).Background(t.Surface).TextColor(t.TextMuted).SingleLine()
 		}
@@ -260,23 +309,38 @@ func (a *app) contextPanel(c *ui.Context) {
 
 func (a *app) systemDisclosure(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(30).Children(func() {
-		label := "› "
+	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(4, 3, 0).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			arrow := iconChevronRight
+			if a.systemOpen {
+				arrow = iconChevronDown
+			}
+			button := ui.ButtonBase(c).Label(a.t("System prompt")).Expanded(a.systemOpen).Height(28).
+				AlignSelf(ui.Start).AlignItems(ui.Center).Gap(6).Padding(0, 0).Radius(6)
+			button.Children(func() {
+				ui.Icon(c, arrow).Size(16, 16).TextColor(t.TextMuted)
+				ui.Text(c, a.t("System prompt")).FontSize(12).TextColor(t.TextMuted)
+			})
+			if button.Clicked() {
+				a.systemOpen = !a.systemOpen
+			}
+			ui.Spacer(c)
+			glyph := iconMoon
+			if t.Dark {
+				glyph = iconSun
+			}
+			if a.composerIcon(c, a.t("Toggle Day/Night Mode"), glyph, 17, false, false).Background(ui.Transparent).Clicked() {
+				a.toggleMenuTheme()
+			}
+		})
 		if a.systemOpen {
-			label = "⌄ "
-		}
-		if quietButton(c, label+a.t("System prompt")).Label(a.t("System prompt")).TextColor(t.TextMuted).Clicked() {
-			a.systemOpen = !a.systemOpen
+			prompt := a.file.Document.System
+			c.Key("conversation-system-prompt")
+			textAreaControl(c, a.t("Instructions applied to this conversation"), &prompt, 76).
+				Placeholder(a.t("Instructions applied to this conversation")).ReadOnly(true).
+				BorderColor(t.Border).FontSize(13).Radius(9)
 		}
 	})
-	if a.systemOpen {
-		text := a.file.Document.System
-		if text == "" {
-			text = a.t("No system prompt")
-		}
-		ui.Text(c, text).Selectable().FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(10).
-			Radius(8).Border(1, t.Border).Background(t.Surface).FontSize(13)
-	}
 }
 
 func (a *app) renameDialog(c *ui.Context) {

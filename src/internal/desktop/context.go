@@ -65,6 +65,29 @@ func (a *app) compactIDs() []string {
 	return ids
 }
 
+func (a *app) selectCompactRange(id string) {
+	current := a.compactIDs()
+	a.selectedMessages = map[string]bool{id: true}
+	if len(current) != 1 {
+		return
+	}
+	if current[0] == id {
+		a.selectedMessages = nil
+		return
+	}
+	doc := a.file.Document
+	from := slices.IndexFunc(doc.Messages, func(m conversation.Message) bool { return m.ID == current[0] })
+	to := slices.IndexFunc(doc.Messages, func(m conversation.Message) bool { return m.ID == id })
+	if from < 0 || to < 0 {
+		return
+	}
+	for _, m := range doc.Messages[min(from, to) : max(from, to)+1] {
+		if !hiddenMessage(m) && !slices.Contains(doc.Context.Excluded, m.ID) {
+			a.selectedMessages[m.ID] = true
+		}
+	}
+}
+
 func (a *app) compactSelected() {
 	if a.navigationBlocked() || a.file == nil {
 		return
@@ -238,16 +261,7 @@ func (a *app) contextToolbar(c *ui.Context) {
 		}
 		ui.Checkbox(c, &a.showHidden, a.t("Show hidden"))
 	})
-	if len(a.compactIDs()) > 0 {
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			if a.actionButton(c, a.t("Compact selected"), "primary").Disabled(a.navigationBlocked() || file.Document.ReadOnly != "").Clicked() {
-				a.compactSelected()
-			}
-			if a.actionButton(c, a.t("Clear selection"), "").Disabled(a.busy).Clicked() {
-				a.selectedMessages = nil
-			}
-		})
-	}
+
 	if a.pendingCompact != nil {
 		ui.Text(c, a.t("Summary is in memory; originals were not changed.")).TextColor(c.Theme().Warning)
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
@@ -268,7 +282,7 @@ func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 	active := m.State == "" || m.State == "active"
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || !active
 	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(3).Children(func() {
-		if quietButton(c, a.t("Branch")).Disabled(disabled).Clicked() {
+		if messageAction(c, a.t("Branch"), iconBranch).Disabled(disabled).Clicked() {
 			a.branchAt(m.ID)
 		}
 		excluded := slices.Contains(a.file.Document.Context.Excluded, m.ID)
@@ -276,20 +290,41 @@ func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 		if excluded {
 			label = "Include in context"
 		}
-		if quietButton(c, a.t(label)).Disabled(disabled).Clicked() {
+		if messageAction(c, a.t(label), iconContext).Disabled(disabled).Clicked() {
 			a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.ToggleContext(m.ID) }, nil)
 		}
-		selected := a.selectedMessages[m.ID]
-		if ui.Checkbox(c, &selected, a.t("Select for Compact")).Disabled(disabled || excluded).Changed() {
-			if a.selectedMessages == nil {
-				a.selectedMessages = map[string]bool{}
-			}
-			a.selectedMessages[m.ID] = selected
-		}
+
 		if m.Role == "summary" && len(m.SourceIDs) > 0 {
 			if quietButton(c, a.t("Restore range")).Disabled(disabled).Clicked() {
 				a.restoreSummary(m.ID)
 			}
 		}
 	})
+}
+
+func (a *app) messageCompactAction(c *ui.Context, m conversation.Message, disabled bool) {
+	excluded := slices.Contains(a.file.Document.Context.Excluded, m.ID)
+	if m.Role != "summary" {
+		selected := a.selectedMessages[m.ID]
+		label := "Compact"
+		if selected {
+			label = "Selected"
+		}
+		button := ui.ButtonBase(c).Label(a.t("Select for Compact")).Tooltip(a.t(label)).Height(22).
+			Padding(2, 6).Gap(4).Radius(5).AlignItems(ui.Center).Disabled(disabled || excluded)
+		ink := c.Theme().TextMuted
+		if selected {
+			ink = c.Theme().Accent
+		}
+		if button.Hovered() {
+			button.Background(c.Theme().SurfaceHover)
+		}
+		button.Children(func() {
+			ui.Icon(c, iconCompact).Size(12, 12).TextColor(ink)
+			ui.Text(c, a.t(label)).FontSize(10).TextColor(ink)
+		})
+		if button.Clicked() {
+			a.selectCompactRange(m.ID)
+		}
+	}
 }
