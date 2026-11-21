@@ -151,9 +151,9 @@ func (a *app) generationActivity(c *ui.Context, message conversation.Message) {
 			break
 		}
 	}
-	ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Spinner(c).Size(13, 13).Shrink(0).Label(a.t("Response in progress"))
-		ui.Text(c, a.t(label)).FontSize(11).SingleLine().TextColor(a.chromeMuted(c))
+	ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		generationIndicator(c, a.t("Response in progress"), 16, 2)
+		ui.Text(c, a.t(label)).FontSize(12).SingleLine().TextColor(a.chromeMuted(c))
 	})
 }
 
@@ -179,7 +179,7 @@ func (a *app) toolActivityItem(c *ui.Context, row toolActivityRow) {
 		button.Expanded(*open).Children(func() {
 			ui.Icon(c, row.icon).Size(13, 13).Shrink(0).TextColor(muted)
 			if row.status == provider.ToolStarted {
-				ui.Spinner(c).Size(13, 13).Shrink(0).Label(a.t(status))
+				generationIndicator(c, a.t(status), 13, 1.5)
 			} else {
 				ui.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(muted).Label(a.t(status))
 			}

@@ -318,11 +318,13 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 			ui.Icon(c, iconLock).Size(13, 13).TextColor(c.Theme().TextMuted)
 		}
 		if generation := a.generations[generationKey(a.store, e.Path)]; generation != nil {
-			glyph, label := iconClock, "Receiving response…"
 			if generation.pending != nil {
-				glyph, label = iconWarning, "Reply is in memory; disk save failed. Copy it before resolving an external edit."
+				ui.Icon(c, iconWarning).Size(13, 13).Shrink(0).TextColor(c.Theme().Accent).
+					Tooltip(a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit."))
+			} else {
+				label := a.t("Receiving response…")
+				generationIndicator(c, label, 16, 2).Tooltip(label)
 			}
-			ui.Icon(c, glyph).Size(13, 13).Shrink(0).TextColor(c.Theme().Accent).Tooltip(a.t(label))
 		}
 		if e.Pinned {
 			ui.Icon(c, iconPin).Size(13, 13).TextColor(c.Theme().TextMuted)
