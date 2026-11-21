@@ -91,7 +91,12 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 			}
 			menuHeight += 22 + 29*float32(len(group.models))
 		}
-		ui.Scroll(c).FillWidth().Height(min(420, h/2, menuHeight)).Children(func() {
+		viewportHeight := min(420, h/2, menuHeight)
+		scroll := ui.Scroll(c).FillWidth().Height(viewportHeight)
+		if menuHeight > viewportHeight {
+			scroll.PaddingEnd(scrollbarGutter(c))
+		}
+		scroll.Children(func() {
 			ui.Column(c).FillWidth().Children(func() {
 				for index, group := range groups {
 					if index > 0 {

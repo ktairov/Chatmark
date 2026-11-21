@@ -95,7 +95,7 @@ func (a *app) sidebarChip(c *ui.Context, tag, count string, active bool) ui.Elem
 		chip.Background(t.SurfaceHover)
 	}
 	return chip.Children(func() {
-		ui.Text(c, tag).FontSize(11).SingleLine()
+		ui.Text(c, tag).FontSize(11).SingleLine().MinWidth(0).MaxWidth(110).Ellipsis("…")
 		ui.Text(c, count).FontSize(10).TextColor(t.TextMuted)
 	})
 }
@@ -179,8 +179,13 @@ func (a *app) workspaceDialog(c *ui.Context) {
 	roots := a.workspaceRoots()
 	a.dialog(c, a.t("Manage workspaces"), 520, 0, a.busy, close, func() {
 		dialogBody(c, func() {
-			ui.Scroll(c).MaxHeight(270).FillWidth().Children(func() {
-				ui.Column(c).FillWidth().Gap(4).Children(func() {
+			const listHeight, rowHeight, rowGap = 270, 36, 4
+			scroll := ui.Scroll(c).MaxHeight(listHeight).FillWidth()
+			if len(roots)*(rowHeight+rowGap)-rowGap > listHeight {
+				scroll.PaddingEnd(scrollbarGutter(c))
+			}
+			scroll.Children(func() {
+				ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
 					for _, root := range roots {
 						current := a.store != nil && root == a.store.Root
 						if a.workspaceOption(c, "manage:"+root, workspaceName(root, roots), current, a.busy).Tooltip(root).Clicked() {

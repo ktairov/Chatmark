@@ -63,6 +63,7 @@ func (a *app) drawTreeMenu(c *ui.Context) {
 		}
 	}
 	w, h := c.Size()
+	scrollable := height > h-16
 	width, height = min(width, w-16), min(height, h-16)
 	x, y := min(menu.x, w-width-8), min(menu.y, h-height-8)
 	close := func() {
@@ -79,7 +80,11 @@ func (a *app) drawTreeMenu(c *ui.Context) {
 			panel := ui.Column(c).Absolute().Left(max(8, x)).Top(max(8, y)).Size(width, height).Role(ui.RoleMenu)
 			popupSurface(c, panel)
 			panel.Margin(0).Children(func() {
-				ui.Scroll(c).Fill().Children(func() {
+				scroll := ui.Scroll(c).Fill()
+				if scrollable {
+					scroll.PaddingEnd(scrollbarGutter(c))
+				}
+				scroll.Children(func() {
 					ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {
 						for _, item := range menu.items {
 							if item.run == nil {

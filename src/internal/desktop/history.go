@@ -44,7 +44,7 @@ func (a *app) historyView(c *ui.Context) {
 		}
 	}
 	ui.List(c, list, len(messages)).
-		Grow(1).FillWidth().MinHeight(0).Gap(8).
+		Grow(1).FillWidth().MinHeight(0).Padding(0, scrollbarGutter(c)).Gap(8).
 		Rows(func(row ui.ListRow) { a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1) })
 }
 

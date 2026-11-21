@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -294,6 +295,9 @@ func TestModelMenuSetsDefaultWithoutChangingActiveModel(t *testing.T) {
 	a.configPath = filepath.Join(t.TempDir(), "settings.json")
 	prefs := settings.Defaults()
 	prefs.Providers[0].Models = []string{"active-model", "next-model"}
+	for i := range 40 {
+		prefs.Providers[0].Models = append(prefs.Providers[0].Models, fmt.Sprintf("other-model-%02d", i))
+	}
 	var err error
 	a.preferences, err = settings.Save(a.configPath, prefs)
 	if err != nil {
@@ -305,9 +309,14 @@ func TestModelMenuSetsDefaultWithoutChangingActiveModel(t *testing.T) {
 	if err := tt.Click("Model"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Make default for new conversations · next-model"); err != nil {
-		t.Fatal(err)
+	star, ok := tt.Find("Make default for new conversations · next-model")
+	if !ok {
+		t.Fatal("Default model button was not visible")
 	}
+	// Hover before clicking so the model list's scrollbar is visible and can take pointer input.
+	x, y := star.X+star.W-2, star.Y+star.H/2
+	tt.Move(x, y)
+	tt.ClickAt(x, y)
 	pump(t, tt, queue, func() bool { return !a.busy })
 	saved, err := settings.Load(a.configPath)
 	if err != nil || settings.Value(saved.DefaultModel) != "next-model" || a.config.Model != "active-model" {

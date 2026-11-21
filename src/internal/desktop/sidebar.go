@@ -49,7 +49,7 @@ func (a *app) sidebar(c *ui.Context) {
 			a.tagFilter = ""
 		}
 
-		ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).PaddingEnd(scrollbarGutter(c)).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() { a.sidebarTree(c) })
 		})
 		if a.tasksPage == nil {
@@ -66,8 +66,8 @@ func (a *app) sidebar(c *ui.Context) {
 					ui.Text(c, a.t("No tags yet")).FontSize(11).TextColor(c.Theme().TextMuted)
 					return
 				}
-				ui.ScrollHorizontal(c).FillWidth().Children(func() {
-					ui.Row(c).Gap(5).Shrink(0).Children(func() {
+				ui.Scroll(c).FillWidth().MaxHeight(110).PaddingEnd(scrollbarGutter(c)).Children(func() {
+					ui.Row(c).FillWidth().Wrap().Gap(5).Children(func() {
 						names := make([]string, 0, len(tags))
 						for tag := range tags {
 							names = append(names, tag)

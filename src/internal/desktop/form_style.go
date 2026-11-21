@@ -69,13 +69,23 @@ func namedSelect(c *ui.Context, label string, value *string, options []string, d
 	return button
 }
 
+// MyGo overlays the thumb and its wider pointer target on the scroll viewport.
+func scrollbarGutter(c *ui.Context) float32 {
+	return max(6, c.Theme().ScrollbarWidth) + 8
+}
+
 // SelectBase supplies keyboard selection and puts the popup inside the active dialog.
 func selectList(c *ui.Context, parts ui.SelectParts[string], value string, options []string, display func(string) string, icon *ui.SVG, width float32) {
 	t := c.Theme()
 	parts.Popup(func(panel ui.Element) {
 		popupSurface(c, panel)
 		panel.MinWidth(max(width, parts.Trigger.Bounds().W)).Radius(8).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, .14))
-		ui.Scroll(c).FillWidth().Height(float32(min(len(options), 7) * 32)).Children(func() {
+		const visibleOptions = 7
+		scroll := ui.Scroll(c).FillWidth().Height(float32(min(len(options), visibleOptions) * 32))
+		if len(options) > visibleOptions {
+			scroll.PaddingEnd(scrollbarGutter(c))
+		}
+		scroll.Children(func() {
 			ui.Column(c).FillWidth().Children(func() {
 				for _, option := range options {
 					label := display(option)

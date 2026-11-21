@@ -105,7 +105,12 @@ func (a *app) skillPicker(c *ui.Context, disabled bool) {
 				button.Focus()
 			}
 			focusFirst := search.Shortcut(0, ui.KeyDown)
-			ui.Scroll(c).FillWidth().Height(float32(min(len(matches), 5) * 44)).Children(func() {
+			const visibleSkills = 5
+			scroll := ui.Scroll(c).FillWidth().Height(float32(min(len(matches), visibleSkills) * 44))
+			if len(matches) > visibleSkills {
+				scroll.PaddingEnd(scrollbarGutter(c))
+			}
+			scroll.Children(func() {
 				ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {
 					for i, skill := range matches {
 						if a.skillOption(c, skill, i == 0 && focusFirst, i == 0 && search.Focused()).Clicked() {

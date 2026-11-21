@@ -139,18 +139,25 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			a.fetchCatalog(true)
 		}
 	})
+	const rowHeight, rowGap, listPadding = 32, 3, 4
+	query := strings.ToLower(a.providerQuery)
+	hasModels := len(models) > 0
+	matches := slices.DeleteFunc(models, func(model provider.Model) bool {
+		return !strings.Contains(strings.ToLower(model.Name+" "+model.ID), query)
+	})
 	_, height := c.Size()
-	ui.Scroll(c).FillWidth().Height(min(218, max(140, height*.24))).BorderWidth(1, 0, 1).BorderColor(t.Border).Children(func() {
-		ui.Column(c).FillWidth().Padding(4, 0).Gap(3).Children(func() {
-			shown := 0
-			for _, model := range models {
-				if !strings.Contains(strings.ToLower(model.Name+" "+model.ID), strings.ToLower(a.providerQuery)) {
-					continue
-				}
-				shown++
+	viewportHeight := min(218, max(140, height*.24))
+	catalog := ui.Scroll(c).FillWidth().Height(viewportHeight).BorderWidth(1, 0, 1).BorderColor(t.Border)
+	totalHeight := len(matches)*(rowHeight+rowGap) - rowGap + 2*listPadding + 2
+	if float32(totalHeight) > viewportHeight {
+		catalog.PaddingEnd(scrollbarGutter(c))
+	}
+	catalog.Children(func() {
+		ui.Column(c).FillWidth().Padding(listPadding, 0).Gap(rowGap).Children(func() {
+			for _, model := range matches {
 				selected := slices.Contains(p.Models, model.ID)
 				c.Key(model.ID)
-				ui.Row(c).Height(32).FillWidth().AlignItems(ui.Center).Padding(0, 5).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+				ui.Row(c).Height(rowHeight).FillWidth().AlignItems(ui.Center).Padding(0, 5).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 					if ui.Checkbox(c, &selected, model.Name).Grow(1).FontSize(12).Disabled(disabled).Changed() {
 						a.toggleProviderModel(draft, p, model.ID, selected)
 					}
@@ -159,9 +166,9 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 					}
 				})
 			}
-			if shown == 0 {
+			if len(matches) == 0 {
 				message := "No models match this search."
-				if len(models) == 0 {
+				if !hasModels {
 					message = "Load the catalog to choose models from this provider."
 				}
 				a.settingsHint(c, message)
