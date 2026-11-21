@@ -6,6 +6,10 @@ import (
 )
 
 func (a *app) dialog(c *ui.Context, title string, width, height float32, disabled bool, dismiss func(), contents func()) {
+	a.dialogWithAppearance(c, title, width, height, disabled, dismiss, contents, nil)
+}
+
+func (a *app) dialogWithAppearance(c *ui.Context, title string, width, height float32, disabled bool, dismiss func(), contents func(), style func(backdrop, panel ui.Element)) {
 	open := true
 	windowWidth, windowHeight := c.Size()
 	c.Key("dialog:" + title)
@@ -15,6 +19,9 @@ func (a *app) dialog(c *ui.Context, title string, width, height float32, disable
 		border := t.Border.Mix(t.Background, .35)
 		panel.Label(title).Width(min(width, windowWidth-48)).MaxHeight(windowHeight-48).Radius(12).Border(1, border).
 			Background(t.Background).Shadow(0, 22, 80, 0, ui.RGBA(0, 0, 0, .4)).Clip()
+		if style != nil {
+			style(backdrop, panel)
+		}
 		if height > 0 {
 			panel.Height(min(height, windowHeight-48))
 		}

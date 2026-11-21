@@ -469,6 +469,8 @@ func Matches(e Entry, query string) bool {
 }
 
 func (s *Store) RemoveTag(tag string) error {
+	key := strings.TrimSpace(tag)
+	matches := func(value string) bool { return strings.EqualFold(strings.TrimSpace(value), key) }
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := s.ListAll()
@@ -492,14 +494,14 @@ func (s *Store) RemoveTag(tag string) error {
 	}
 	var saved []savedFile
 	for _, e := range entries {
-		if !slices.ContainsFunc(e.Tags, func(t string) bool { return strings.EqualFold(t, tag) }) {
+		if !slices.ContainsFunc(e.Tags, matches) {
 			continue
 		}
 		file, err := s.Read(e.Path)
 		if err != nil {
 			return err
 		}
-		tags := slices.DeleteFunc(slices.Clone(file.Document.Meta.Tags), func(t string) bool { return strings.EqualFold(t, tag) })
+		tags := slices.DeleteFunc(slices.Clone(file.Document.Meta.Tags), matches)
 		d, err := file.Document.Metadata(conversation.MetadataPatch{Tags: &tags})
 		if err != nil {
 			return err

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -215,49 +216,86 @@ func (a *app) workspaceDialog(c *ui.Context) {
 }
 
 func (a *app) tagManagerDialog(c *ui.Context) {
+	t := c.Theme()
+	muted := a.chromeMuted(c)
 	close := func() { a.tagManager = false }
-	tags := map[string]int{}
+	counts := map[string]int{}
+	names := map[string]string{}
 	for _, entry := range a.entries {
+		seen := map[string]bool{}
 		for _, tag := range entry.Tags {
-			tags[tag]++
+			name := strings.TrimSpace(tag)
+			key := strings.ToLower(name)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			if counts[key] == 0 {
+				names[key] = name
+			}
+			counts[key]++
 		}
 	}
-	if len(tags) == 0 {
-		a.dialog(c, a.t("Manage tags"), 440, 0, a.busy, close, func() {
-			dialogBody(c, func() { ui.Text(c, a.t("No tags yet")).TextColor(c.Theme().TextMuted) })
-			dialogFooter(c, func() {
-				if a.actionButton(c, a.t("Close"), "").Clicked() {
-					close()
-				}
-			})
-		})
-		return
+	keys := make([]string, 0, len(names))
+	for key := range names {
+		keys = append(keys, key)
 	}
-	a.dialog(c, a.t("Manage tags"), 460, 480, a.busy, close, func() {
-		ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			dialogBody(c, func() {
-				names := make([]string, 0, len(tags))
-				for tag := range tags {
-					names = append(names, tag)
+	slices.Sort(keys)
+
+	_, height := c.Size()
+	a.dialogWithAppearance(c, a.t("Manage tags"), 720, 0, a.busy, close, func() {
+		scroll := ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(min(394, max(60, height-160)))
+		scroll.Children(func() {
+			ui.Column(c).FillWidth().Padding(17, 20, 21).Gap(12).Children(func() {
+				message := "Tags are stored with conversations in this workspace. Deleting a tag removes it from every conversation, including archived and encrypted ones."
+				ui.Text(c, a.t(message)).FillWidth().FontSize(11).TextColor(muted)
+				if len(keys) == 0 {
+					ui.Text(c, a.t("No tags yet. Open a conversation to add one.")).
+						FillWidth().FontSize(11).TextColor(muted).Margin(6, 0, 10)
+					return
 				}
-				slices.Sort(names)
-				for _, tag := range names {
-					ui.Row(c).Key("manage-tag:" + tag).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Icon(c, iconTag).Size(13, 13).TextColor(c.Theme().TextMuted)
-						ui.Text(c, tag).Grow(1)
-						ui.Text(c, strconv.Itoa(tags[tag])).TextColor(c.Theme().TextMuted).FontSize(11)
-						if quietButton(c, a.t("Delete")).TextColor(c.Theme().Danger).Clicked() {
-							close()
-							a.form = &organizationForm{operation: "delete-tag", value: tag}
-						}
-					})
-				}
+				ui.Column(c).FillWidth().Children(func() {
+					for _, key := range keys {
+						tag, count := names[key], counts[key]
+						ui.Row(c).Key("manage-tag:"+key).FillWidth().Height(38).AlignItems(ui.Center).
+							Gap(8).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+							ui.Icon(c, iconTag).Size(14, 14).Shrink(0).TextColor(muted)
+							ui.Text(c, tag).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(tag)
+							label := "conversations"
+							if count == 1 {
+								label = "conversation"
+							}
+							ui.Text(c, strconv.Itoa(count)+" "+a.t(label)).FontSize(11).TextColor(muted).SingleLine()
+							remove := ui.ButtonBase(c).Label(a.t("Delete")+" · "+tag).Disabled(a.busy).
+								Height(24).Padding(3, 5).Radius(5).AlignItems(ui.Center).Gap(4)
+							if remove.Hovered() {
+								remove.Background(t.SurfaceHover)
+							}
+							remove.Children(func() {
+								ui.Icon(c, iconTrash).Size(13, 13).TextColor(t.Danger)
+								ui.Text(c, a.t("Delete")).FontSize(11).TextColor(t.Danger)
+							})
+							if remove.Clicked() {
+								a.form = &organizationForm{operation: "delete-tag", value: tag}
+							}
+						})
+					}
+				})
 			})
 		})
-		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Close"), "").Clicked() {
+		ui.Row(c).FillWidth().Height(58).Shrink(0).Padding(0, 16).AlignItems(ui.Center).
+			Justify(ui.End).Gap(7).BorderWidth(1, 0, 0).BorderColor(t.Border).Children(func() {
+			addDisabled := a.navigationBlocked() || a.file == nil || a.file.Document.Meta.Archived
+			if a.actionButton(c, a.t("Add to current conversation"), "").Height(35).Radius(8).FontSize(14).Disabled(addDisabled).Clicked() {
+				close()
+				a.beginChatForm("tags", a.file.Path)
+			}
+			if a.actionButton(c, a.t("Done"), "").Height(35).Radius(8).FontSize(14).Disabled(a.busy).Clicked() {
 				close()
 			}
 		})
+	}, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(2, 6, 16, .55))
+		panel.Background(t.Surface).Radius(14).BorderColor(t.Border)
 	})
 }
