@@ -70,21 +70,16 @@ func (a *app) sidebarTabs(c *ui.Context) {
 			if mode == "" {
 				mode = "Updated"
 			}
-			button := ui.ButtonBase(c).Label(a.t("Sort conversations")).Gap(2).AlignItems(ui.Center)
-			button.Children(func() {
+			c.Key("sidebar-sort")
+			picker := ui.SelectBase(c, &mode)
+			picker.Trigger.Label(a.t("Sort conversations")).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.t(mode)).FontSize(10).TextColor(t.TextMuted)
 				ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(t.TextMuted)
 			})
-			if button.Clicked() {
-				a.sidebarSortOpen = !a.sidebarSortOpen
+			selectList(c, picker, mode, []string{"Updated", "Created", "Title"}, a.t, nil, 122)
+			if picker.Trigger.Changed() {
+				a.sidebarSort = mode
 			}
-			chromePopover(c, button, &a.sidebarSortOpen, func() {
-				for _, option := range []string{"Updated", "Created", "Title"} {
-					if a.sidebarItem(c, "sort:"+option, a.t(option), mode == option, false).Clicked() {
-						a.sidebarSort, a.sidebarSortOpen = option, false
-					}
-				}
-			})
 		})
 	}
 }
@@ -130,46 +125,33 @@ func (a *app) workspaceFooter(c *ui.Context) {
 		current = a.store.Root
 	}
 	ui.Row(c).BorderWidth(1, 0, 0).BorderColor(t.Border).FillWidth().Height(34).AlignItems(ui.Center).Gap(3).Children(func() {
-		button := ui.ButtonBase(c).Key("workspace-picker").Label(a.t("Workspace")).Grow(1).MinWidth(0).
-			Height(27).Padding(0, 4).Gap(6).Radius(6).AlignItems(ui.Center).Disabled(a.navigationBlocked())
-		if button.Hovered() || a.workspacePicker {
-			button.Background(t.SurfaceHover)
-		}
-		button.Children(func() {
-			ui.Icon(c, iconWorkspace).Size(13, 13).TextColor(t.TextMuted)
-			label := a.t("Open workspace…")
-			if current != "" {
-				label = filepath.Base(current)
-			}
-			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0).Grow(1)
-			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(t.TextMuted)
-		})
-		button.Tooltip(current)
-		if button.Clicked() {
-			if len(roots) == 0 {
+		if len(roots) == 0 {
+			if quietButton(c, a.t("Open workspace…")).Grow(1).Disabled(a.navigationBlocked()).Clicked() {
 				a.choose()
-			} else {
-				a.workspacePicker = !a.workspacePicker
+			}
+		} else {
+			c.Key("workspace-picker")
+			picker := ui.SelectBase(c, &current)
+			button := picker.Trigger.Label(a.t("Workspace")).Grow(1).MinWidth(0).
+				Height(27).Padding(0, 4).Gap(6).Radius(6).AlignItems(ui.Center).Disabled(a.navigationBlocked())
+			if button.Hovered() || picker.Open() {
+				button.Background(t.SurfaceHover)
+			}
+			button.Children(func() {
+				ui.Icon(c, iconWorkspace).Size(13, 13).TextColor(t.TextMuted)
+				label := a.t("Workspace")
+				if current != "" {
+					label = filepath.Base(current)
+				}
+				ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0).Grow(1)
+				ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(t.TextMuted)
+			})
+			button.Tooltip(current)
+			selectList(c, picker, current, roots, func(root string) string { return workspaceName(root, roots) }, iconFolderClosed, 170)
+			if button.Changed() {
+				a.switchWorkspace(current)
 			}
 		}
-		chromePopover(c, button, &a.workspacePicker, func() {
-			ui.Column(c).Width(250).Gap(3).Children(func() {
-				ui.Scroll(c).Height(float32(min(len(roots), 7) * 36)).FillWidth().Children(func() {
-					ui.Column(c).FillWidth().Gap(2).Children(func() {
-						for _, root := range roots {
-							label := workspaceName(root, roots)
-							row := a.workspaceOption(c, "workspace:"+root, label, root == current, a.navigationBlocked()).Tooltip(root)
-							if row.Clicked() {
-								a.workspacePicker = false
-								if root != current {
-									a.switchWorkspace(root)
-								}
-							}
-						}
-					})
-				})
-			})
-		})
 		if iconButton(c, a.t("Manage workspaces"), iconFolder).Size(24, 26).Disabled(a.navigationBlocked()).Clicked() {
 			a.workspaceManager = true
 		}

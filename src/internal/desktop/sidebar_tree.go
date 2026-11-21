@@ -18,16 +18,8 @@ type sidebarTree struct {
 func (a *app) sidebarTree(c *ui.Context) {
 	t := c.Theme()
 	if a.tasksPage != nil {
-		selected := a.tasksPage.selectedTask()
 		for _, entry := range a.tasksPage.entries {
-			row := a.sidebarTreeRow(c, "sidebar-task:"+entry.Path+":"+entry.Task.ID, entry.Task.Name, entry.Path == selected.Path && entry.Task.ID == selected.Task.ID, false, a.busy)
-			row.Children(func() {
-				a.taskStatusIcon(c, entry)
-				ui.Text(c, entry.Task.Name).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
-			})
-			if row.Clicked() {
-				a.tasksPage.selectedKey = taskKey(entry.Path, entry.Task.ID)
-			}
+			a.sidebarTaskRow(c, entry)
 		}
 		if !a.busy && len(a.tasksPage.entries) == 0 {
 			a.sidebarEmpty(c, "No scheduled tasks")
@@ -276,26 +268,6 @@ func (a *app) sidebarDisclosure(c *ui.Context, label string, open bool) ui.Eleme
 	return iconButton(c, a.t(action)+" "+label, chevron).Size(20, 26).Expanded(open)
 }
 
-func (a *app) folderMenu(row ui.Element, path string) {
-	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item(a.t("New folder")).Disabled(a.navigationBlocked()).Chosen() {
-			a.beginFolderForm("new-folder", path)
-		}
-		if path == "" {
-			return
-		}
-		if m.Item(a.t("Rename folder")).Disabled(a.navigationBlocked()).Chosen() {
-			a.beginFolderForm("rename-folder", path)
-		}
-		if m.Item(a.t("Move folder")).Disabled(a.navigationBlocked()).Chosen() {
-			a.beginFolderForm("move-folder", path)
-		}
-		if m.Item(a.t("Move folder to Trash")).Disabled(a.navigationBlocked()).Chosen() {
-			a.beginFolderForm("trash-folder", path)
-		}
-	})
-}
-
 func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]workspace.Entry, parent *workspace.Entry) {
 	label := e.Title
 	if e.Encrypted {
@@ -347,17 +319,7 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 	if row.Clicked() {
 		a.open(e.Path)
 	}
-	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item(a.t("Tags")).Disabled(a.navigationBlocked()).Chosen() {
-			a.beginChatForm("tags", e.Path)
-		}
-		if m.Item(a.t("Move conversation")).Disabled(a.navigationBlocked() || e.Archived).Chosen() {
-			a.beginChatForm("move-chat", e.Path)
-		}
-		if m.Item(a.t("Move conversation to Trash")).Disabled(a.navigationBlocked()).Chosen() {
-			a.beginChatForm("trash-chat", e.Path)
-		}
-	})
+	a.chatTreeMenu(row, e)
 	if len(children) > 0 && open {
 		sidebarIndent(c, func() {
 			for _, child := range children {

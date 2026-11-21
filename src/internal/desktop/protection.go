@@ -21,40 +21,6 @@ import (
 
 type passwordForm struct{ operation, current, next, confirm, messageID string }
 
-func (a *app) protectView(c *ui.Context) {
-	f := *a.file
-	ui.Row(c).Wrap().Gap(3).Children(func() {
-		button := func(label, operation string, disabled bool) {
-			if quietButton(c, a.t(label)).Disabled(disabled || a.navigationBlocked()).Clicked() {
-				a.toolboxOpen = false
-				a.password = &passwordForm{operation: operation}
-			}
-		}
-		switch {
-		case f.IsUnlocked():
-			if quietButton(c, a.t("Lock")).Disabled(a.navigationBlocked() || a.hasDraft()).Clicked() {
-				a.toolboxOpen = false
-				a.lockChat()
-			}
-			button("Change password", "change", f.Document.Meta.Archived || a.hasDraft())
-			button("Remove password", "remove", f.Document.Meta.Archived || a.hasDraft())
-		case f.IsProtected():
-			button("Unlock", "unlock", false)
-			button("Change password", "change", f.Document.Meta.Archived || a.hasDraft())
-		default:
-			button("Set password", "protect", f.Document.Meta.Archived || len(f.Document.Meta.Tasks) > 0 || a.hasDraft())
-		}
-		if quietButton(c, a.t("Export conversation")).Disabled(a.navigationBlocked()).Clicked() {
-			a.toolboxOpen = false
-			a.exportChat(false)
-		}
-		if f.IsUnlocked() && quietButton(c, a.t("Export decrypted copy")).Disabled(a.navigationBlocked()).Clicked() {
-			a.toolboxOpen = false
-			a.password = &passwordForm{operation: "export"}
-		}
-	})
-}
-
 func (a *app) hasDraft() bool { return strings.TrimSpace(a.draft) != "" || len(a.attachmentPaths) > 0 }
 
 func (a *app) lockChat() {

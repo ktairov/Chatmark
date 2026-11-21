@@ -258,7 +258,7 @@ func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
 	}
 }
 
-func TestComposerProviderDropdownInsideModelMenu(t *testing.T) {
+func TestComposerModelMenuSelectsModelAndOpensConnectionSettings(t *testing.T) {
 	a, tt, _ := testApp(t)
 	a.preferences = settings.Defaults()
 	a.preferences.Providers = append(a.preferences.Providers, settings.Provider{
@@ -266,13 +266,18 @@ func TestComposerProviderDropdownInsideModelMenu(t *testing.T) {
 	})
 	a.selectProvider(a.preferences.Providers[0].ID)
 	tt.Frame()
-	for _, label := range []string{"Model", "Provider", "2 · Review provider"} {
+	for _, label := range []string{"Model", "review-model"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !a.modelOpen || a.config.ID != "review" || a.config.Model != "review-model" {
-		t.Fatal("The nested selector should update the connection and keep the model menu open")
+	if a.config.ID != "review" || a.config.Model != "review-model" {
+		t.Fatal("Selecting a grouped model did not update the provider and model")
+	}
+	for _, label := range []string{"Model", "Connection settings"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tt.Click("Model ID"); err != nil {
 		t.Fatal(err)
@@ -281,5 +286,31 @@ func TestComposerProviderDropdownInsideModelMenu(t *testing.T) {
 	tt.Type("custom-model")
 	if a.config.Model != "custom-model" {
 		t.Fatal("The model ID field did not accept input")
+	}
+}
+
+func TestModelMenuSetsDefaultWithoutChangingActiveModel(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs := settings.Defaults()
+	prefs.Providers[0].Models = []string{"active-model", "next-model"}
+	var err error
+	a.preferences, err = settings.Save(a.configPath, prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.selectProvider("ollama")
+	a.config.Model = "active-model"
+	tt.Frame()
+	if err := tt.Click("Model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Make default for new conversations · next-model"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	saved, err := settings.Load(a.configPath)
+	if err != nil || settings.Value(saved.DefaultModel) != "next-model" || a.config.Model != "active-model" {
+		t.Fatalf("Default model was not saved independently of the active model: %v", err)
 	}
 }

@@ -54,6 +54,10 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	if schedule.Frequency != "interval" || schedule.IntervalMinutes == nil || *schedule.IntervalMinutes != 60 {
 		t.Fatalf("Unexpected interval schedule: %+v", schedule)
 	}
+	click("Task actions · " + a.tasksPage.selectedTask().Task.Name)
+	if !tt.HasText("Delete task…") {
+		t.Fatal("Task actions menu did not open")
+	}
 	click("Run now")
 	settle()
 	entry := a.tasksPage.entries[0]

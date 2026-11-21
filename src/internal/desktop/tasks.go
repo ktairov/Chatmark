@@ -19,6 +19,7 @@ import (
 
 type taskPage struct {
 	selectedKey string
+	menuKey     string
 	entries     []tasks.Entry
 	registered  bool
 	draft       *taskDraft
@@ -214,6 +215,92 @@ func (page *taskPage) selectedTask() *tasks.Entry {
 	return &page.entries[max(index, 0)]
 }
 
+func (a *app) sidebarTaskRow(c *ui.Context, entry tasks.Entry) {
+	page, t := a.tasksPage, c.Theme()
+	key := taskKey(entry.Path, entry.Task.ID)
+	selected := page.selectedTask()
+	active := selected != nil && selected.Path == entry.Path && selected.Task.ID == entry.Task.ID
+	c.Key("sidebar-task:" + key)
+	container := ui.Row(c).FillWidth().Gap(3).Padding(0, 4, 0, 0).Radius(6).AlignItems(ui.Center)
+	if active {
+		container.Background(a.paletteColor("selected", t.Selection))
+	} else if container.Hovered() {
+		container.Background(t.SurfaceHover)
+	}
+	container.Children(func() {
+		row := a.sidebarTreeRow(c, "task-select", entry.Task.Name, false, false, a.busy).Height(46).Grow(1).MinWidth(0)
+		row.Children(func() {
+			a.taskStatusIcon(c, entry)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, entry.Task.Name).SingleLine().MinWidth(0).Ellipsis("…")
+				ui.Text(c, a.taskNextRun(entry)).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0).Ellipsis("…")
+			})
+		})
+		if row.Clicked() {
+			page.selectedKey = key
+		}
+		more := iconButton(c, a.t("Task actions")+" · "+entry.Task.Name, iconMore).Size(28, 28).Disabled(a.busy)
+		if more.Clicked() || more.Shortcut(0, ui.KeyDown) {
+			if page.menuKey == key {
+				page.menuKey = ""
+			} else {
+				page.menuKey = key
+			}
+		}
+		if page.menuKey == key {
+			a.taskSidebarMenu(c, more, entry)
+		}
+	})
+}
+
+func (a *app) taskSidebarMenu(c *ui.Context, anchor ui.Element, entry tasks.Entry) {
+	page := a.tasksPage
+	open := true
+	ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
+		popupSurface(c, panel)
+		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).Width(150).Radius(8).Role(ui.RoleMenu).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .2))
+		ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {
+			disabled := a.busy || entry.Err != nil || entry.Last != nil && entry.Last.FinishedAt == nil
+			action := func(label string, danger bool, run func()) {
+				if menuButton(c, a.t(label), nil, danger).Height(20).FontSize(14).Disabled(disabled).Clicked() {
+					open = false
+					page.selectedKey = taskKey(entry.Path, entry.Task.ID)
+					run()
+				}
+			}
+			action("Run now", false, func() { a.runTask(entry) })
+			action("Schedule…", false, func() { a.taskDraftFor(&entry) })
+			pause := "Resume"
+			if entry.Task.Enabled {
+				pause = "Pause"
+			}
+			action(pause, false, func() { a.updateTask(entry, false) })
+			action("Delete task…", true, func() { page.remove = &entry })
+		})
+	})
+	if !open {
+		page.menuKey = ""
+	}
+}
+
+func (a *app) taskNextRun(entry tasks.Entry) string {
+	switch {
+	case entry.Err != nil:
+		return a.t("Failed")
+	case entry.Last != nil && entry.Last.FinishedAt == nil:
+		return a.t("Running")
+	case !entry.Task.Enabled:
+		return a.t("Paused")
+	case runtime.GOOS == "darwin" && !a.tasksPage.registered:
+		return a.t("Schedule not installed")
+	}
+	if next := tasks.Slot(entry.Task.Schedule, time.Now(), true); !next.IsZero() {
+		return next.Format("2006-01-02 15:04 MST")
+	}
+	return a.t("Not scheduled")
+}
+
 func (a *app) taskPageView(c *ui.Context) {
 	page, t := a.tasksPage, c.Theme()
 	entry := page.selectedTask()
@@ -330,17 +417,10 @@ func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
 			schedule += " · " + a.t(time.Weekday(day).String())
 		}
 	}
-	nextRun := a.t("Not scheduled")
-	if !task.Enabled {
-		nextRun = a.t("Paused")
-	} else if runtime.GOOS == "darwin" && !a.tasksPage.registered {
-		nextRun = a.t("Schedule not installed")
-	} else if next := tasks.Slot(task.Schedule, time.Now(), true); !next.IsZero() {
-		nextRun = next.Format("2006-01-02 15:04 MST")
-	}
+
 	ui.Column(c).FillWidth().Gap(9).Children(func() {
 		a.taskFact(c, "Schedule", schedule)
-		a.taskFact(c, "Next run", nextRun)
+		a.taskFact(c, "Next run", a.taskNextRun(entry))
 		a.taskFact(c, "Destination", entry.Path)
 	})
 	ui.Column(c).FillWidth().Gap(6).Children(func() {

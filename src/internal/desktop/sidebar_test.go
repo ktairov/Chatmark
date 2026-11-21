@@ -6,6 +6,7 @@ import (
 
 	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
@@ -28,7 +29,7 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if a.store.Root != other.Root || a.file == nil || a.file.Document.Meta.Title != "Second workspace" || a.workspacePicker {
+	if a.store.Root != other.Root || a.file == nil || a.file.Document.Meta.Title != "Second workspace" {
 		t.Fatal("Workspace menu did not switch to the chosen workspace")
 	}
 
@@ -109,5 +110,36 @@ func TestSidebarFolderDisclosureKeepsConversationSelected(t *testing.T) {
 	}
 	if tt.HasText("Nested conversation") {
 		t.Fatal("The folder did not collapse")
+	}
+}
+
+func TestChatTreeMenuDismissesAndOpensRename(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.refresh()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	title := a.file.Document.Meta.Title
+	if err := tt.RightClick(title); err != nil {
+		t.Fatal(err)
+	}
+	if a.treeMenu == nil || !tt.HasText("Move to Folder") {
+		t.Fatal("The chat menu did not open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.treeMenu != nil {
+		t.Fatal("Escape did not dismiss the chat menu")
+	}
+	if err := tt.RightClick(title); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if a.form == nil && !a.busy {
+		t.Fatal("The menu did not accept Enter on its first action")
+	}
+	if a.treeMenu != nil {
+		t.Fatal("The menu stayed open after choosing Rename")
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.treeMenu != nil || a.form == nil || a.form.operation != "rename-chat" || a.form.value != title {
+		t.Fatal("Rename did not open the dialog for the selected chat")
 	}
 }

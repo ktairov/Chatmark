@@ -120,23 +120,7 @@ func (a *app) composer(c *ui.Context, key string) {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
 				a.attachmentComposer(c)
 				a.toolsControls(c)
-				label := a.config.Model
-				for _, p := range a.preferences.Providers {
-					if p.ID == a.config.ID {
-						label = p.Name + " · " + label
-						break
-					}
-				}
-				if label == "" {
-					label = a.t("Model")
-				}
-				model := quietButton(c, label+"  ⌄").Label(a.t("Model")).MaxWidth(250).Disabled(disabled)
-				if model.Clicked() {
-					a.modelOpen = !a.modelOpen
-				}
-				chromePopover(c, model, &a.modelOpen, func() {
-					ui.Column(c).Width(380).Padding(10).Children(func() { a.connection(c) })
-				})
+				a.modelPicker(c, disabled)
 				ui.Spacer(c)
 				if a.cancel != nil {
 					if iconButton(c, a.t("Stop"), iconStop).Background(t.Accent).Clicked() {
@@ -199,19 +183,10 @@ func (a *app) chatHeader(c *ui.Context) {
 			a.beginChatForm("tags", file.Path)
 		}
 		more := iconButton(c, a.t("Conversation actions"), iconMore)
-		if more.Clicked() {
+		if more.Clicked() || more.Shortcut(0, ui.KeyDown) {
 			a.toolboxOpen = !a.toolboxOpen
 		}
-		chromePopover(c, more, &a.toolboxOpen, func() {
-			ui.Column(c).Width(330).Gap(8).Padding(8).Children(func() {
-				a.chatOrganization(c)
-				a.protectView(c)
-				if quietButton(c, a.t("Undo change")).Disabled(!a.canUndoCurrent() || a.navigationBlocked()).Clicked() {
-					a.undoLast()
-					a.toolboxOpen = false
-				}
-			})
-		})
+		a.conversationMenu(c, more)
 		context := ui.ButtonBase(c).Label(a.t("Context")).Height(32).Padding(0, 8).Gap(5).Radius(8).
 			AlignItems(ui.Center).Border(1, t.Border).Background(t.Surface)
 		context.Children(func() {
@@ -221,12 +196,7 @@ func (a *app) chatHeader(c *ui.Context) {
 		if context.Clicked() {
 			a.contextOpen = !a.contextOpen
 		}
-		width, _ := c.Size()
-		if width < 1020 {
-			chromePopover(c, context, &a.contextOpen, func() {
-				ui.Column(c).Width(310).Padding(10).Gap(8).Children(func() { a.contextToolbar(c) })
-			})
-		}
+
 		if a.sidebarHidden {
 			a.settingsButton(c)
 		}
@@ -240,11 +210,14 @@ func (a *app) canUndoCurrent() bool {
 
 func (a *app) contextPanel(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).Width(280).Shrink(0).FillHeight().BorderStartWidth(1).BorderColor(t.Border).
+	ui.Column(c).Width(310).Shrink(0).FillHeight().BorderStartWidth(1).BorderColor(t.Border).
 		Background(t.Surface).Children(func() {
-		ui.Row(c).FillWidth().Height(52).Padding(0, 12).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
-			ui.Text(c, a.t("Context")).FontWeight(650).Grow(1)
-			if iconButton(c, a.t("Close"), iconClose).Clicked() {
+		ui.Row(c).FillWidth().Height(62).Padding(0, 14).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, a.t("Model context")).FontSize(14).FontWeight(650)
+				ui.Text(c, a.t("Preview and exclusions")).FontSize(10).TextColor(t.TextMuted)
+			})
+			if iconButton(c, a.t("Close context"), iconClose).Clicked() {
 				a.contextOpen = false
 			}
 		})

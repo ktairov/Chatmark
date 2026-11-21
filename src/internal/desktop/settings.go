@@ -214,7 +214,7 @@ func (a *app) settingsView(c *ui.Context) {
 							c.Key("interface-language")
 							namedSelect(c, a.t("Interface language"), &draft.Language, []string{"system", "en", "ru"}, disabled, func(value string) string {
 								return a.t(map[string]string{"system": "System", "en": "English", "ru": "Русский"}[value])
-							}).Width(150)
+							}).Width(170)
 						})
 					case "Appearance":
 						a.appearanceSettings(c, draft, disabled)

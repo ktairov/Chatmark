@@ -144,6 +144,9 @@ func (a *app) beginChatForm(operation, path string) {
 			if operation == "tags" {
 				value = strings.Join(f.Document.Meta.Tags, ", ")
 			}
+			if operation == "rename-chat" {
+				value = f.Document.Meta.Title
+			}
 			if operation == "move-chat" {
 				value = folderFor(path)
 			}
@@ -177,6 +180,8 @@ func (a *app) applyOrganizationForm() {
 			err = s.MoveFolder(f.path, filepath.ToSlash(filepath.Join(f.value, filepath.Base(f.path))))
 		case "trash-folder":
 			err = s.TrashFolder(f.path, trash)
+		case "rename-chat":
+			_, err = s.Organize(*f.file, conversation.MetadataPatch{Title: &f.value})
 		case "move-chat":
 			_, err = s.Move(*f.file, f.value)
 		case "tags":
@@ -193,7 +198,7 @@ func (a *app) applyOrganizationForm() {
 
 func (a *app) organizationFormView(c *ui.Context) {
 	f := a.form
-	label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere"}[f.operation]
+	label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere"}[f.operation]
 	cancel := func() { a.form = nil }
 	a.dialog(c, a.t(label), 460, 0, a.busy, cancel, func() {
 		dialogBody(c, func() {
@@ -221,6 +226,8 @@ func (a *app) organizationFormView(c *ui.Context) {
 						f.value = selected
 					}
 				}
+			} else if f.operation == "rename-chat" {
+				a.formInput(c, "rename-chat", a.t("Conversation title"), &f.value).Disabled(a.busy)
 			} else {
 				c.Key("organization-input")
 				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.busy)
@@ -241,38 +248,6 @@ func (a *app) organizationFormView(c *ui.Context) {
 			}
 		})
 	})
-}
-
-func (a *app) chatOrganization(c *ui.Context) {
-	f := *a.file
-	ui.Row(c).Wrap().Gap(3).Children(func() {
-		pin := "Pin"
-		if f.Document.Meta.Pinned {
-			pin = "Unpin"
-		}
-		if quietButton(c, a.t(pin)).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
-			a.changeMetadata(f, conversation.MetadataPatch{Pinned: conversation.Bool(!f.Document.Meta.Pinned)})
-		}
-		archive := "Archive"
-		if f.Document.Meta.Archived {
-			archive = "Restore"
-		}
-		if quietButton(c, a.t(archive)).Disabled(a.navigationBlocked()).Clicked() {
-			a.changeMetadata(f, conversation.MetadataPatch{Archived: conversation.Bool(!f.Document.Meta.Archived)})
-		}
-		if quietButton(c, a.t("Move")).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
-			a.beginChatForm("move-chat", f.Path)
-		}
-		if quietButton(c, a.t("Trash")).Disabled(a.navigationBlocked()).Clicked() {
-			a.beginChatForm("trash-chat", f.Path)
-		}
-		if quietButton(c, a.t("Copy link")).Disabled(a.navigationBlocked()).Clicked() {
-			mygo.Clipboard.WriteText("chatmark://conversation/" + f.Document.Meta.ID)
-		}
-	})
-	if len(f.Document.Meta.Tags) > 0 {
-		ui.Text(c, strings.Join(f.Document.Meta.Tags, " · ")).TextColor(c.Theme().TextMuted)
-	}
 }
 
 func (a *app) dropFolder(row ui.Element, folder string, accent ui.Color) {

@@ -40,16 +40,8 @@ func (a *app) formInput(c *ui.Context, key, label string, value *string) ui.Elem
 // popupSurface follows Plainmark's menu styling while MyGo handles placement.
 func popupSurface(c *ui.Context, panel ui.Element) {
 	t := c.Theme()
-	panel.Margin(5, 0, 0, 0).Padding(5).Radius(8).Background(t.Surface).
-		Border(1, t.Border).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, .2))
-}
-
-func chromePopover(c *ui.Context, anchor ui.Element, open *bool, contents func()) {
-	ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		panel.MinWidth(anchor.Bounds().W)
-		popupSurface(c, panel)
-		contents()
-	})
+	panel.Margin(5, 0, 0, 0).Padding(5).Radius(9).Background(t.Surface).
+		Border(1, t.Border).Shadow(0, 10, 32, 0, ui.RGBA(0, 0, 0, .24))
 }
 
 func formSelect(c *ui.Context, label string, value *string, options []string, disabled bool) ui.Element {
@@ -65,26 +57,39 @@ func namedSelect(c *ui.Context, label string, value *string, options []string, d
 	button := selectParts.Trigger.Label(label).Height(38).MinWidth(0).Padding(0, 9).Gap(8).
 		Radius(6).Border(1, formBorder(c)).Background(t.Surface).AlignItems(ui.Center).
 		Disabled(disabled || len(options) == 0)
-	if button.Hovered() || selectParts.Open() {
-		button.Background(t.SurfaceHover)
+	if button.Hovered() {
+		button.Background(t.Surface.Mix(t.Text, .05))
 	}
+
 	button.Children(func() {
 		ui.Text(c, display(*value)).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
 		ui.Icon(c, iconChevronDown).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 	})
-	selectParts.Popup(func(panel ui.Element) {
+	selectList(c, selectParts, *value, options, display, nil, 0)
+	return button
+}
+
+// SelectBase supplies keyboard selection and puts the popup inside the active dialog.
+func selectList(c *ui.Context, parts ui.SelectParts[string], value string, options []string, display func(string) string, icon *ui.SVG, width float32) {
+	t := c.Theme()
+	parts.Popup(func(panel ui.Element) {
 		popupSurface(c, panel)
+		panel.MinWidth(max(width, parts.Trigger.Bounds().W)).Radius(8).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, .14))
 		ui.Scroll(c).FillWidth().Height(float32(min(len(options), 7) * 32)).Children(func() {
 			ui.Column(c).FillWidth().Children(func() {
 				for _, option := range options {
-					row := selectParts.Item(option).Height(32).FillWidth().Padding(0, 9).Gap(8).
+					label := display(option)
+					row := parts.Item(option).Label(label).Height(32).FillWidth().Padding(0, 9).Gap(9).
 						Radius(5).AlignItems(ui.Center)
-					if row.Highlighted() {
+					if row.Hovered() || row.Highlighted() && (option != value || parts.Trigger.FocusVisible()) {
 						row.Background(t.Background)
 					}
 					row.Children(func() {
-						ui.Text(c, display(option)).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
-						if option == *value {
+						if icon != nil {
+							ui.Icon(c, icon).Size(15, 15).Shrink(0).TextColor(t.TextMuted)
+						}
+						ui.Text(c, label).FontSize(14).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+						if option == value {
 							ui.Icon(c, iconCheck).Size(14, 14).Shrink(0).TextColor(t.Accent)
 						}
 					})
@@ -92,7 +97,6 @@ func namedSelect(c *ui.Context, label string, value *string, options []string, d
 			})
 		})
 	})
-	return button
 }
 
 func formBorder(c *ui.Context) ui.Color {

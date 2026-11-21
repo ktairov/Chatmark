@@ -131,7 +131,7 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	if err := tt.Click("Conversation actions"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Trash"); err != nil {
+	if err := tt.Click("Move to Trash…"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
