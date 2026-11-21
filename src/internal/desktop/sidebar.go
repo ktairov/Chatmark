@@ -34,6 +34,9 @@ func (a *app) sidebar(c *ui.Context) {
 				a.refresh()
 			}
 		})
+		if ui.Button(c, a.t("Scheduled tasks")).FillWidth().Selected(a.tasksPage != nil).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			a.openTasks()
+		}
 		if len(a.workspaceOptions) > 1 {
 			selected := ""
 			if a.store != nil {

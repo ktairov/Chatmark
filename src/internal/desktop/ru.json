@@ -924,5 +924,19 @@
   "Allow article creation for next reply": "Разрешить создание статьи в следующем ответе",
   "The model can save new Markdown articles in this workspace.": "Модель сможет сохранять новые статьи Markdown в этом рабочем пространстве.",
   "Open article": "Открыть статью",
-  "Export article Markdown": "Экспортировать статью в Markdown"
+  "Export article Markdown": "Экспортировать статью в Markdown",
+  "Scheduled tasks": "Запланированные задачи",
+  "Task name": "Название задачи",
+  "Task instruction": "Инструкция для задачи",
+  "No scheduled tasks": "Запланированных задач нет",
+  "Enable background scheduling": "Включить фоновый запуск",
+  "Disable background scheduling": "Выключить фоновый запуск",
+  "Remove this schedule? Conversation history is kept.": "Удалить это расписание? История разговора сохранится.",
+  "Last run": "Последний запуск",
+  "Frequency": "Периодичность",
+  "Time (HH:MM)": "Время (ЧЧ:ММ)",
+  "Web tools": "Веб-инструменты",
+  "Include last successful result": "Включать последний успешный результат",
+  "Running scheduled task…": "Выполняется запланированная задача…",
+  "Invalid task definition": "Некорректное определение задачи"
 }

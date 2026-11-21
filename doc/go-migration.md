@@ -99,7 +99,8 @@ Messages written by Go include the original UTF-8 `content_bytes` framing hint.
 The reader also handles legacy frames and stale hints after external edits.
 
 Message-body workflows require unlocking encrypted chats. Archived chats and
-chats with scheduled tasks or legacy tool messages remain read-only.
+chats with legacy tool messages remain read-only. Active unencrypted chats
+with valid schedules support normal conversation actions.
 Public metadata can be organized and owned files moved to the system Trash
 without decrypting the body.
 New conversations use text inference without tools.
@@ -115,8 +116,7 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | --- | --- |
 | Conversation operations | Remaining message lifecycle actions such as soft deletion/restoration |
 | Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
-
-| Automation | Scheduled tasks and headless execution |
+| Automation | Background registration outside macOS and further task context/notification parity |
 | Attachments and content | Clipboard image input, other binary document formats, and attachment content in Compact |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
 | Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
@@ -320,3 +320,41 @@ article card on the response, and the article links back to the source message.
 **Export article Markdown** saves visible content as plain Markdown outside the
 workspace. The desktop integration test covers authorization, creation, source
 metadata, plain Markdown export and permission expiry using a local provider.
+
+## Scheduled tasks and headless execution
+
+Open **Scheduled tasks** in the sidebar, then choose **Schedule current
+conversation**. Select a saved provider and model, enter the instruction, and
+choose a local daily or weekly time or a whole-minute interval. **Run now**
+also works while a schedule is paused. The workspace task list shows the
+latest run and its outcome. Use **Refresh** to see runs started outside
+the window. Pausing or removing a schedule keeps existing reports.
+
+Definitions and completed runs use the existing Chatmark Markdown formats.
+Reports are saved to the source conversation. Monitor mode uses the latest
+successful report as a baseline when enabled and records unchanged runs
+without adding new messages. The original discussion is frozen to the message
+selection and filtered against the current conversation context. Task settings
+can enable workspace and web tools independently. Workspace changes require
+an explicit instruction in the saved task. Encrypted and archived conversations
+are excluded from scheduling.
+
+On macOS, **Enable background scheduling** installs a per-user LaunchAgent
+for the Go preview. Keep the built application in a stable location. It checks
+known workspaces every minute even with the window closed, defers during dark
+wake or when there is no usable default network route, and runs the most recent
+eligible schedule slot. Slot IDs and advisory lock files match the legacy app,
+so reopening a workspace or encountering the same slot after wake does not
+duplicate the provider request. Use **Disable background scheduling** to
+remove the preview's agent.
+
+The same executable can run a saved task or check for due slots without opening
+a window:
+
+```sh
+./chatmark-go-preview run-task --workspace /path/to/workspace --task UUID
+./chatmark-go-preview scheduler-tick --workspace /path/to/workspace
+```
+
+Use `--config /path/to/settings.json` for isolated runs. Background processing
+currently uses the Go preview's supported Ollama and OpenAI-compatible protocols.

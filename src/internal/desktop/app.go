@@ -23,6 +23,7 @@ import (
 )
 
 type app struct {
+	tasksPage            *taskPage
 	skillDraft           *string
 	toolChangesRequest   string
 	articleRequest       string
@@ -182,6 +183,7 @@ func (a *app) switchWorkspace(root string) {
 	if a.navigationBlocked() {
 		return
 	}
+	a.tasksPage = nil
 	a.busy = true
 	navigation := a.state.Workspaces
 	roots := append(slices.Clone(a.workspaceOptions), root)
@@ -389,7 +391,7 @@ func (a *app) menu() {
 	}
 	prefs := item("Settings", "CmdOrCtrl+,", a.openSettings)
 	edit := []*mygo.MenuItem{{Role: mygo.RoleUndo}, {Role: mygo.RoleRedo}, mygo.Separator(), {Role: mygo.RoleCut}, {Role: mygo.RoleCopy}, {Role: mygo.RolePaste}, {Role: mygo.RoleSelectAll}, mygo.Separator(), item("Undo change", "CmdOrCtrl+Alt+Z", a.undoLast)}
-	file := []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh), item("Import conversation", "CmdOrCtrl+Shift+O", a.importChat)}
+	file := []*mygo.MenuItem{item("Open workspace…", "CmdOrCtrl+O", a.choose), item("New conversation", "CmdOrCtrl+N", a.create), item("Refresh", "CmdOrCtrl+R", a.refresh), item("Scheduled tasks", "", a.openTasks), item("Import conversation", "CmdOrCtrl+Shift+O", a.importChat)}
 	menus := []*mygo.MenuItem{{Label: a.t("File"), Submenu: file}, {Label: a.t("Edit"), Submenu: edit}}
 	if runtime.GOOS == "darwin" {
 		menus = append([]*mygo.MenuItem{{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{{Role: mygo.RoleAbout}, prefs, mygo.Separator(), {Role: mygo.RoleQuit}}}}, menus...)
@@ -426,6 +428,10 @@ func (a *app) view(c *ui.Context) {
 			}
 			if a.settingsOpen {
 				a.settingsView(c)
+				return
+			}
+			if a.tasksPage != nil {
+				a.taskPageView(c)
 				return
 			}
 			if a.form != nil {
