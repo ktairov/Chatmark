@@ -24,6 +24,7 @@ import (
 
 type app struct {
 	skillDraft           *string
+	articleRequest       string
 	win                  *mygo.Window
 	store                *workspace.Store
 	entries              []workspace.Entry
@@ -458,6 +459,7 @@ func (a *app) view(c *ui.Context) {
 				}
 				a.chatOrganization(c)
 				a.protectView(c)
+				a.articleSourceView(c)
 				a.passwordView(c)
 				a.contextToolbar(c)
 				if reason := a.file.Document.ReadOnly; reason != "" {
@@ -685,6 +687,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			a.messageContextActions(c, m)
 		}
 		a.messageAttachments(c, m)
+		a.articleCards(c, m.ID)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}

@@ -20,10 +20,11 @@ import (
 )
 
 type Session struct {
-	root       *os.Root
-	chatID     string
-	loaded     map[string]string
-	skillBytes int
+	ArticleWriter func(context.Context, string, string, *string) (any, error)
+	root          *os.Root
+	chatID        string
+	loaded        map[string]string
+	skillBytes    int
 }
 
 func Open(root, chatID string) (*Session, error) {
@@ -36,7 +37,7 @@ func Open(root, chatID string) (*Session, error) {
 func (s *Session) Close() error { return s.root.Close() }
 
 func (s *Session) Definitions() []provider.Tool {
-	return []provider.Tool{
+	tools := []provider.Tool{
 		define("get_current_datetime", "Return the current local date, time, UTC offset and UTC datetime.", `{}`),
 		define("list_files", "List regular files and folders in the workspace (up to 50 entries per page). Hidden paths and symlinks are excluded.", `{"path":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`),
 		define("read_file", "Read a UTF-8 workspace file or a resource of an already loaded skill. Returns numbered lines and a continuation position.", `{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"start_column":{"type":"integer"}}`, "path"),
@@ -47,6 +48,11 @@ func (s *Session) Definitions() []provider.Tool {
 		define("search_memory", "Find saved workspace or current-chat memory by literal title, tag or text matches. Results contain entry IDs.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("read_memory", "Read a saved memory entry by ID if it belongs to the workspace or current chat.", `{"id":{"type":"string"}}`, "id"),
 	}
+	if s.ArticleWriter != nil {
+		tools = append(tools, define("create_article", "Save a new Markdown article only when the user asks for one. Preserve details and citations. Returns a link.", `{"title":{"type":"string"},"content":{"type":"string"},"folder":{"type":"string"}}`, "title", "content"))
+	}
+	return tools
+
 }
 func define(name, description, properties string, required ...string) provider.Tool {
 	keys, _ := json.Marshal(required)
@@ -58,14 +64,17 @@ func define(name, description, properties string, required ...string) provider.T
 }
 
 type args struct {
-	Path   string `json:"path"`
-	Query  string `json:"query"`
-	ID     string `json:"id"`
-	Limit  int    `json:"limit"`
-	Offset int    `json:"offset"`
-	Start  int    `json:"start_line"`
-	End    int    `json:"end_line"`
-	Column int    `json:"start_column"`
+	Title   string  `json:"title"`
+	Content string  `json:"content"`
+	Folder  *string `json:"folder"`
+	Path    string  `json:"path"`
+	Query   string  `json:"query"`
+	ID      string  `json:"id"`
+	Limit   int     `json:"limit"`
+	Offset  int     `json:"offset"`
+	Start   int     `json:"start_line"`
+	End     int     `json:"end_line"`
+	Column  int     `json:"start_column"`
 }
 
 func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
@@ -100,6 +109,11 @@ func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (s
 		value, err = s.listSkills(ctx, a)
 	case "load_skill":
 		value, err = s.loadSkill(ctx, a.ID)
+	case "create_article":
+		if s.ArticleWriter == nil {
+			return "", errors.New("Article creation is unavailable")
+		}
+		value, err = s.ArticleWriter(ctx, a.Title, a.Content, a.Folder)
 	case "search_memory":
 		value, err = s.searchMemory(ctx, a)
 	case "read_memory":

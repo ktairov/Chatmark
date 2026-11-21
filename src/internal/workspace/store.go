@@ -25,6 +25,7 @@ type Entry struct {
 	Folder                   string
 	Tags                     []string
 	Text                     string
+	ArticleSource            *conversation.ArticleSource
 }
 type File struct {
 	Path     string
@@ -99,7 +100,7 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 				folder = ""
 			}
 		}
-		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Encrypted: m.Encrypted, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned}
+		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Encrypted: m.Encrypted, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
 		if !m.Encrypted {
 			for _, message := range f.Document.Messages {
 				if message.State == "" || message.State == "active" {

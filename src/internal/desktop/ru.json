@@ -920,5 +920,9 @@
   "Selected skills": "Выбранные skills",
   "Installed skill IDs": "ID установленных skills",
   "Installed skill IDs, separated by commas": "ID установленных skills через запятую",
-  "Apply skills": "Применить skills"
+  "Apply skills": "Применить skills",
+  "Allow article creation for next reply": "Разрешить создание статьи в следующем ответе",
+  "The model can save new Markdown articles in this workspace.": "Модель сможет сохранять новые статьи Markdown в этом рабочем пространстве.",
+  "Open article": "Открыть статью",
+  "Export article Markdown": "Экспортировать статью в Markdown"
 }

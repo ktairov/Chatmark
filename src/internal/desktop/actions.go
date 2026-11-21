@@ -156,6 +156,7 @@ func (a *app) generate(mode, id string) {
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()
 	d := file.Document
 	toolsEnabled := a.toolsEnabled()
+	articleEnabled := toolsEnabled && a.articleRequest == a.articlePermissionKey() && !file.IsProtected()
 	if d.ReadOnly != "" {
 		a.status = d.ReadOnly
 		return
@@ -221,6 +222,7 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 	}
+	a.articleRequest = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	a.persistSession()
 	a.cancel, a.busy = cancel, true
@@ -288,6 +290,11 @@ func (a *app) generate(mode, id string) {
 			session, err = localtools.Open(store.Root, request.Meta.ID)
 			if err == nil {
 				defer session.Close()
+				if articleEnabled {
+					session.ArticleWriter = func(ctx context.Context, title, content string, folder *string) (any, error) {
+						return store.CreateArticle(ctx, saved, reply.ID, title, content, folder, responseIdentity(cfg), cfg.Model)
+					}
+				}
 				var guidance string
 				guidance, err = session.Guidance(request.Context.Skills)
 				if err == nil && guidance != "" {

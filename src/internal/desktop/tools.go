@@ -27,12 +27,22 @@ func (a *app) toolsControls(c *ui.Context) {
 			a.state.Tools[root][id] = true
 		} else {
 			delete(a.state.Tools[root], id)
+			a.articleRequest = ""
 		}
 		a.persistSession()
 	}
 	if ui.Button(c, a.t("Select skills")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
 		value := strings.Join(a.file.Document.Context.Skills, ", ")
 		a.skillDraft = &value
+	}
+	if enabled && !a.file.IsProtected() && a.file.Document.ReadOnly == "" {
+		create := a.articleRequest == a.articlePermissionKey()
+		if ui.Checkbox(c, &create, a.t("Allow article creation for next reply")).Tooltip(a.t("The model can save new Markdown articles in this workspace.")).Disabled(a.navigationBlocked()).Changed() {
+			a.articleRequest = ""
+			if create {
+				a.articleRequest = a.articlePermissionKey()
+			}
+		}
 	}
 	if len(a.file.Document.Context.Skills) > 0 {
 		ui.Text(c, a.t("Selected skills")+" · "+strings.Join(a.file.Document.Context.Skills, ", ")).TextColor(c.Theme().TextMuted)
@@ -73,4 +83,11 @@ func (a *app) skillEditor(c *ui.Context) {
 			a.skillDraft = nil
 		}
 	})
+}
+
+func (a *app) articlePermissionKey() string {
+	if a.store == nil || a.file == nil {
+		return ""
+	}
+	return a.store.Root + "\x00" + a.file.Document.Meta.ID
 }

@@ -79,7 +79,7 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 				next.Arguments += fragment
 			}
 		}
-		if len(next.Arguments) > 16<<10 || len(next.Name) > 128 || len(next.ID) > 256 {
+		if len(next.Arguments) > 128<<10 || len(next.Name) > 128 || len(next.ID) > 256 {
 			return errors.New("Tool call exceeds size limit")
 		}
 		r.calls[index] = next

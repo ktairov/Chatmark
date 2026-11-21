@@ -113,10 +113,10 @@ crash can lose them. Atomic saves preserve existing file permissions.
 
 | Area | Remaining work |
 | --- | --- |
-| Conversation operations | Article workflows and remaining message lifecycle actions such as soft deletion/restoration |
+| Conversation operations | Remaining message lifecycle actions such as soft deletion/restoration |
 | Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
 
-| Tools and automation | File writes/deletes, articles, memory writes/deletes, web, Python, scheduled tasks and headless execution |
+| Tools and automation | File writes/deletes, memory writes/deletes, web, Python, scheduled tasks and headless execution |
 | Attachments and content | Clipboard image input, PDF and other binary document extraction, and attachment content in Compact |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
 | Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
@@ -298,3 +298,13 @@ results stay in memory. Each response has limits of five tool rounds and
 sixteen calls, and cancellation stops dispatch. Tests exercise fragmented
 OpenAI tool calls, Ollama tool messages, cancellation, workspace boundaries,
 and memory and skill access scopes with local fixtures.
+
+With Workspace tools enabled, select **Allow article creation for next reply**
+and ask the model to save an article. The permission is consumed by the next
+generation. It is available for unprotected conversations and lets the model
+create new Chatmark Markdown documents inside the workspace. Identical calls
+from the same response reuse the same article. Source metadata reconstructs the
+article card on the response, and the article links back to the source message.
+**Export article Markdown** saves visible content as plain Markdown outside the
+workspace. The desktop integration test covers authorization, creation, source
+metadata, plain Markdown export and permission expiry using a local provider.

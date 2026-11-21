@@ -45,23 +45,24 @@ type Context struct {
 }
 
 type Meta struct {
-	AttachmentCount   int         `yaml:"attachment_count"`
-	ProtectionPending bool        `yaml:"native_protection_pending,omitempty"`
-	Crypto            *Crypto     `yaml:"crypto"`
-	Version           int         `yaml:"chatmark_version"`
-	ID                string      `yaml:"id"`
-	Title             string      `yaml:"title"`
-	UpdatedAt         string      `yaml:"updated_at"`
-	Encrypted         bool        `yaml:"encrypted"`
-	Archived          bool        `yaml:"archived"`
-	Tasks             []yaml.Node `yaml:"tasks"`
-	DefaultProvider   *string     `yaml:"default_provider"`
-	DefaultModel      *string     `yaml:"default_model"`
-	Folder            string      `yaml:"folder"`
-	Tags              []string    `yaml:"tags"`
-	Pinned            bool        `yaml:"pinned"`
-	ParentID          *string     `yaml:"parent_conversation_id"`
-	ForkID            *string     `yaml:"forked_from_message_id"`
+	ArticleSource     *ArticleSource `yaml:"article_source"`
+	AttachmentCount   int            `yaml:"attachment_count"`
+	ProtectionPending bool           `yaml:"native_protection_pending,omitempty"`
+	Crypto            *Crypto        `yaml:"crypto"`
+	Version           int            `yaml:"chatmark_version"`
+	ID                string         `yaml:"id"`
+	Title             string         `yaml:"title"`
+	UpdatedAt         string         `yaml:"updated_at"`
+	Encrypted         bool           `yaml:"encrypted"`
+	Archived          bool           `yaml:"archived"`
+	Tasks             []yaml.Node    `yaml:"tasks"`
+	DefaultProvider   *string        `yaml:"default_provider"`
+	DefaultModel      *string        `yaml:"default_model"`
+	Folder            string         `yaml:"folder"`
+	Tags              []string       `yaml:"tags"`
+	Pinned            bool           `yaml:"pinned"`
+	ParentID          *string        `yaml:"parent_conversation_id"`
+	ForkID            *string        `yaml:"forked_from_message_id"`
 }
 
 type Document struct {
