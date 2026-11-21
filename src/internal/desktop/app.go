@@ -37,7 +37,8 @@ type app struct {
 	providerQuery, providerManualModel       string
 	settingsResources                        *settingsResources
 	shortcutEditing, shortcutSearch          string
-	menuSignature, menuColorMode             string
+	nativeMenuItems                          []*mygo.MenuItem
+	menuColorMode                            string
 
 	treeMenu                                                                 *treeMenuState
 	treeMenuFocus                                                            string
@@ -61,6 +62,8 @@ type app struct {
 	store                                                                    *workspace.Store
 	entries                                                                  []workspace.Entry
 	file                                                                     *workspace.File
+	contextEstimateFile                                                      *workspace.File
+	contextEstimateTokens                                                    uint64
 	config                                                                   provider.Config
 	draft, query, status                                                     string
 	drafts                                                                   map[string]string

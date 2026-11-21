@@ -17,6 +17,10 @@ func (a *app) toggleContextMessage(id string) {
 }
 
 func (a *app) contextEstimate() uint64 {
+	// The active file is replaced when persisted messages or their context change.
+	if a.contextEstimateFile == a.file {
+		return a.contextEstimateTokens
+	}
 	doc := a.file.Document
 	count := 0
 	if doc.Context.IncludeSystem {
@@ -28,7 +32,9 @@ func (a *app) contextEstimate() uint64 {
 		}
 		count += utf16Length(m.Content)
 	}
-	return uint64((count + 3) / 4)
+	a.contextEstimateFile = a.file
+	a.contextEstimateTokens = uint64((count + 3) / 4)
+	return a.contextEstimateTokens
 }
 
 func utf16Length(value string) int {

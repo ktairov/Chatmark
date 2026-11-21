@@ -14,7 +14,8 @@ func TestSystemMenuMatchesChatmarkGroupsAndChangesWithState(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.preferences = settings.Defaults()
 	a.workspaceOptions = []string{a.store.Root, "/other/workspace"}
-	menu := mygo.NewMenu(a.menuItems())
+	a.menu()
+	menu := mygo.App.Menu()
 	var labels []string
 	for _, item := range menu.Items() {
 		labels = append(labels, item.Label)
@@ -29,13 +30,23 @@ func TestSystemMenuMatchesChatmarkGroupsAndChangesWithState(t *testing.T) {
 	}
 	menu.ItemByID("chatmark.toggle-sidebar").Click(nil, nil)
 	pump(t, tt, queue, func() bool { return a.sidebarHidden })
-	if got := mygo.NewMenu(a.menuItems()).ItemByID("chatmark.toggle-sidebar").Label; got != "Show Sidebar" {
+	a.menu()
+	if mygo.App.Menu() != menu {
+		t.Fatal("Sidebar visibility replaced the native menu")
+	}
+	if got := menu.ItemByID("chatmark.toggle-sidebar").Label; got != "Show Sidebar" {
 		t.Fatalf("Sidebar label is %q", got)
 	}
 	menu.ItemByID("chatmark.help.shortcuts").Click(nil, nil)
 	pump(t, tt, queue, func() bool { return a.settingsOpen })
-	if a.settingsSection != "Keybindings" || mygo.NewMenu(a.menuItems()).ItemByID("chatmark.conversation.rename").IsEnabled() {
+	a.menu()
+	if a.settingsSection != "Keybindings" || menu.ItemByID("chatmark.conversation.rename").IsEnabled() {
 		t.Fatal("Help did not open Keybindings or the dialog left navigation enabled")
+	}
+	a.workspaceOptions[1] = "/another/workspace"
+	a.menu()
+	if mygo.App.Menu() == menu || mygo.App.Menu().ItemByID("workspace:/another/workspace") == nil {
+		t.Fatal("Changing recent workspaces did not update the menu structure")
 	}
 }
 

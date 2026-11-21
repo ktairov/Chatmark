@@ -20,22 +20,46 @@ func (a *app) modalOpen() bool {
 
 func (a *app) menu() {
 	items := a.menuItems()
-	var signature strings.Builder
-	var visit func([]*mygo.MenuItem)
-	visit = func(items []*mygo.MenuItem) {
-		for _, item := range items {
-			signature.WriteString(item.Label + "\x00" + item.Accelerator)
-			if item.Disabled {
-				signature.WriteByte(1)
-			}
-			signature.WriteByte(0)
-			visit(item.Submenu)
+	if !sameMenuStructure(a.nativeMenuItems, items) {
+		a.nativeMenuItems = items
+		mygo.App.SetMenu(mygo.NewMenu(items))
+		return
+	}
+	updateMenuItems(a.nativeMenuItems, items)
+}
+
+func sameMenuStructure(current, next []*mygo.MenuItem) bool {
+	if len(current) != len(next) {
+		return false
+	}
+	for i, item := range next {
+		old := current[i]
+		if old.ID != item.ID || old.Role != item.Role || item.Type != "" && old.Type != item.Type {
+			return false
+		}
+		// MyGo supplies default submenu items for some roles when it installs them.
+		if item.Submenu != nil && !sameMenuStructure(old.Submenu, item.Submenu) {
+			return false
 		}
 	}
-	visit(items)
-	if next := signature.String(); next != a.menuSignature {
-		a.menuSignature = next
-		mygo.App.SetMenu(mygo.NewMenu(items))
+	return true
+}
+
+func updateMenuItems(current, next []*mygo.MenuItem) {
+	for i, item := range next {
+		old := current[i]
+		if item.Label != "" && old.Label != item.Label {
+			old.SetLabel(item.Label)
+		}
+		if item.Role == "" && old.Accelerator != item.Accelerator {
+			old.SetAccelerator(item.Accelerator)
+		}
+		if old.IsEnabled() == item.Disabled {
+			old.SetEnabled(!item.Disabled)
+		}
+		if item.Submenu != nil {
+			updateMenuItems(old.Submenu, item.Submenu)
+		}
 	}
 }
 
@@ -65,12 +89,15 @@ func (a *app) menuItems() []*mygo.MenuItem {
 		if a.settingsOpen && a.settingsSection == "Keybindings" && a.shortcutEditing != "" {
 			shortcut = ""
 		}
-		return &mygo.MenuItem{ID: id, Label: a.t(label), Accelerator: nativeAccelerator(shortcut), Disabled: !enabled,
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				if enabled {
-					a.update(run)
+		entry := &mygo.MenuItem{ID: id, Label: a.t(label), Accelerator: nativeAccelerator(shortcut), Disabled: !enabled}
+		entry.Click = func(*mygo.MenuItem, *mygo.Window) {
+			a.update(func() {
+				if entry.IsEnabled() {
+					run()
 				}
-			}}
+			})
+		}
+		return entry
 	}
 	role := func(role mygo.MenuRole) *mygo.MenuItem { return &mygo.MenuItem{Role: role} }
 	sep := mygo.Separator
@@ -82,7 +109,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 		if workspace && root == a.store.Root {
 			continue
 		}
-		recent.Submenu = append(recent.Submenu, &mygo.MenuItem{Label: root, Disabled: !ready,
+		recent.Submenu = append(recent.Submenu, &mygo.MenuItem{ID: "workspace:" + root, Label: root, Disabled: !ready,
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.update(func() { a.switchWorkspace(root) }) }})
 	}
 	if len(recent.Submenu) == 0 {
