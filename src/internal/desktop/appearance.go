@@ -80,20 +80,17 @@ func (a *app) applyAppearance(c *ui.Context) {
 		}
 	}
 	p := palettes[id][mode]
-	theme.Background, theme.Surface, theme.SurfaceHover = ui.Hex(p["page"]), ui.Hex(p["control"]), ui.Hex(p["selected"])
+	a.palette = p
+	theme.Font = displayFont(prefs.UIFont)
+	theme.FontSize = 14
+	theme.Radius = 8
+	theme.Background, theme.Surface, theme.SurfaceHover = ui.Hex(p["page"]), ui.Hex(p["control"]), ui.Hex(p["accentSoft"])
 	theme.SurfacePressed, theme.Text, theme.TextMuted = ui.Hex(p["accentSoft"]), ui.Hex(p["text"]), ui.Hex(p["textSecondary"])
 	theme.Border, theme.Accent, theme.Danger, theme.Warning = ui.Hex(p["border"]), ui.Hex(p["accent"]), ui.Hex(p["danger"]), ui.Hex(p["warning"])
 	theme.AccentHover, theme.AccentPressed = theme.Accent.Mix(theme.Text, .1), theme.Accent.Mix(theme.Text, .2)
-	linear := func(v uint8) float64 {
-		x := float64(v) / 255
-		if x <= .04045 {
-			return x / 12.92
-		}
-		return math.Pow((x+.055)/1.055, 2.4)
-	}
-	luminance := .2126*linear(theme.Accent.R) + .7152*linear(theme.Accent.G) + .0722*linear(theme.Accent.B)
+
 	theme.AccentText = ui.Hex("#ffffff")
-	if luminance > .179 {
+	if luminance(theme.Accent) > .179 {
 		theme.AccentText = ui.Hex("#000000")
 	}
 	theme.Selection, theme.Focus = ui.Hex(p["accentSoft"]), theme.Accent.Alpha(.6)
@@ -112,4 +109,42 @@ func (a *app) applyAppearance(c *ui.Context) {
 		a.nativeDark = &copy
 	}
 	a.syncLocale()
+}
+
+func luminance(color ui.Color) float64 {
+	linear := func(v uint8) float64 {
+		x := float64(v) / 255
+		if x <= .04045 {
+			return x / 12.92
+		}
+		return math.Pow((x+.055)/1.055, 2.4)
+	}
+	return .2126*linear(color.R) + .7152*linear(color.G) + .0722*linear(color.B)
+}
+
+func readableColor(color, background, text ui.Color) ui.Color {
+	level := luminance(background)
+	contrast := func(c ui.Color) float64 {
+		x := luminance(c)
+		return (max(x, level) + .05) / (min(x, level) + .05)
+	}
+	if contrast(color) >= 4.5 {
+		return color
+	}
+	if contrast(text) < 4.5 {
+		text = ui.Hex("#ffffff")
+		if level > .179 {
+			text = ui.Hex("#000000")
+		}
+	}
+	low, high := float32(0), float32(1)
+	for range 12 {
+		mid := (low + high) / 2
+		if contrast(color.Mix(text, mid)) >= 4.5 {
+			high = mid
+		} else {
+			low = mid
+		}
+	}
+	return color.Mix(text, high)
 }

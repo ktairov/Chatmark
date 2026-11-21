@@ -40,6 +40,11 @@ type Settings struct {
 	DefaultProvider *string    `json:"default_provider"`
 	DefaultModel    *string    `json:"default_model"`
 	Providers       []Provider `json:"providers"`
+	UIFont          string     `json:"ui_font"`
+	ReadingFont     string     `json:"reading_font"`
+	SidebarFontSize int        `json:"sidebar_font_size"`
+	ContentFontSize int        `json:"content_font_size"`
+	ContentWidth    int        `json:"content_width"`
 	ColorMode       string     `json:"color_mode"`
 	DayTheme        string     `json:"day_theme"`
 	NightTheme      string     `json:"night_theme"`
@@ -50,7 +55,7 @@ type Settings struct {
 }
 
 func defaults() Settings {
-	return Settings{CompactPrompt: DefaultCompactPrompt, Language: "system", ColorMode: "system", DayTheme: "ayu", NightTheme: "mariana", WorkspaceRoots: []string{}, Providers: []Provider{NewProvider()}}
+	return Settings{CompactPrompt: DefaultCompactPrompt, Language: "system", ColorMode: "system", UIFont: "system", ReadingFont: "system", SidebarFontSize: 13, ContentFontSize: 16, ContentWidth: 860, DayTheme: "ayu", NightTheme: "mariana", WorkspaceRoots: []string{}, Providers: []Provider{NewProvider()}}
 }
 func Defaults() Settings { return defaults() }
 func NewProvider() Provider {

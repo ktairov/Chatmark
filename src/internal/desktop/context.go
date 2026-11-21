@@ -267,8 +267,8 @@ func (a *app) contextToolbar(c *ui.Context) {
 func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 	active := m.State == "" || m.State == "active"
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || !active
-	ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-		if ui.Button(c, a.t("Branch")).Disabled(disabled).Clicked() {
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(5).Children(func() {
+		if quietButton(c, a.t("Branch")).Disabled(disabled).Clicked() {
 			a.branchAt(m.ID)
 		}
 		excluded := slices.Contains(a.file.Document.Context.Excluded, m.ID)
@@ -276,7 +276,7 @@ func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 		if excluded {
 			label = "Include in context"
 		}
-		if ui.Button(c, a.t(label)).Disabled(disabled).Clicked() {
+		if quietButton(c, a.t(label)).Disabled(disabled).Clicked() {
 			a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.ToggleContext(m.ID) }, nil)
 		}
 		selected := a.selectedMessages[m.ID]
@@ -287,7 +287,7 @@ func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
 			a.selectedMessages[m.ID] = selected
 		}
 		if m.Role == "summary" && len(m.SourceIDs) > 0 {
-			if ui.Button(c, a.t("Restore range")).Disabled(disabled).Clicked() {
+			if quietButton(c, a.t("Restore range")).Disabled(disabled).Clicked() {
 				a.restoreSummary(m.ID)
 			}
 		}

@@ -227,31 +227,31 @@ func (a *app) organizationFormView(c *ui.Context) {
 
 func (a *app) chatOrganization(c *ui.Context) {
 	f := *a.file
-	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-		if ui.Button(c, a.t("Tags")).Disabled(a.navigationBlocked()).Clicked() {
+	ui.Row(c).Wrap().Gap(3).Children(func() {
+		if quietButton(c, a.t("Tags")).Disabled(a.navigationBlocked()).Clicked() {
 			a.beginChatForm("tags", f.Path)
 		}
 		pin := "Pin"
 		if f.Document.Meta.Pinned {
 			pin = "Unpin"
 		}
-		if ui.Button(c, a.t(pin)).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
+		if quietButton(c, a.t(pin)).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
 			a.changeMetadata(f, conversation.MetadataPatch{Pinned: conversation.Bool(!f.Document.Meta.Pinned)})
 		}
 		archive := "Archive"
 		if f.Document.Meta.Archived {
 			archive = "Restore"
 		}
-		if ui.Button(c, a.t(archive)).Disabled(a.navigationBlocked()).Clicked() {
+		if quietButton(c, a.t(archive)).Disabled(a.navigationBlocked()).Clicked() {
 			a.changeMetadata(f, conversation.MetadataPatch{Archived: conversation.Bool(!f.Document.Meta.Archived)})
 		}
-		if ui.Button(c, a.t("Move")).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
+		if quietButton(c, a.t("Move")).Disabled(a.navigationBlocked() || f.Document.Meta.Archived).Clicked() {
 			a.beginChatForm("move-chat", f.Path)
 		}
-		if ui.Button(c, a.t("Trash")).Disabled(a.navigationBlocked()).Clicked() {
+		if quietButton(c, a.t("Trash")).Disabled(a.navigationBlocked()).Clicked() {
 			a.beginChatForm("trash-chat", f.Path)
 		}
-		if ui.Button(c, a.t("Copy link")).Disabled(a.navigationBlocked()).Clicked() {
+		if quietButton(c, a.t("Copy link")).Disabled(a.navigationBlocked()).Clicked() {
 			mygo.Clipboard.WriteText("chatmark://conversation/" + f.Document.Meta.ID)
 		}
 	})

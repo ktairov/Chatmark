@@ -168,7 +168,7 @@ func (a *app) settingsView(c *ui.Context) {
 	disabled := a.busy || a.catalogBusy
 	ui.Row(c).Gap(8).FillWidth().Children(func() {
 		ui.Text(c, a.t("Settings")).Bold().FontSize(22).Grow(1)
-		if ui.Button(c, a.t("Save settings")).Disabled(disabled).Clicked() {
+		if primaryButton(c, a.t("Save settings")).Disabled(disabled).Clicked() {
 			a.saveSettings()
 		}
 		if ui.Button(c, a.t("Cancel")).Disabled(disabled).Clicked() {
@@ -189,6 +189,16 @@ func (a *app) settingsView(c *ui.Context) {
 			ui.Row(c).Gap(8).Children(func() {
 				choice(c, a.t("Day theme"), &draft.DayTheme, settings.ThemeIDs, disabled)
 				choice(c, a.t("Night theme"), &draft.NightTheme, settings.ThemeIDs, disabled)
+			})
+			ui.Row(c).Gap(8).Children(func() {
+				fonts := []string{"system", "humanist", "serif", "mono"}
+				choice(c, a.t("Interface font"), &draft.UIFont, fonts, disabled)
+				choice(c, a.t("Reading font"), &draft.ReadingFont, fonts, disabled)
+			})
+			ui.Row(c).Gap(12).Wrap().Children(func() {
+				sizeControl(c, a.t("Sidebar text size"), &draft.SidebarFontSize, 11, 21, 1, disabled)
+				sizeControl(c, a.t("Reading text size"), &draft.ContentFontSize, 13, 26, 1, disabled)
+				sizeControl(c, a.t("Reading width"), &draft.ContentWidth, 560, 1400, 20, disabled)
 			})
 			ui.Text(c, a.t("Default model for new conversations")).Bold()
 			ui.Row(c).Gap(8).Children(func() {
@@ -296,6 +306,17 @@ func (a *app) settingsView(c *ui.Context) {
 				})
 			}
 		})
+	})
+}
+
+func sizeControl(c *ui.Context, label string, value *int, low, high, step int, disabled bool) {
+	ui.Column(c).Grow(1).Gap(4).Children(func() {
+		ui.Text(c, fmt.Sprintf("%s · %d", label, *value)).FontSize(12)
+		size := float64(min(high, max(low, *value)))
+		c.Key(label)
+		if ui.Stepper(c, &size, float64(low), float64(high), float64(step)).Label(label).Disabled(disabled).Changed() {
+			*value = int(size)
+		}
 	})
 }
 

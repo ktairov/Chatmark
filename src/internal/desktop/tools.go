@@ -32,7 +32,7 @@ func (a *app) toolsControls(c *ui.Context) {
 		}
 		a.persistSession()
 	}
-	if ui.Button(c, a.t("Select skills")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
+	if quietButton(c, a.t("Select skills")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "").Clicked() {
 		value := strings.Join(a.file.Document.Context.Skills, ", ")
 		a.skillDraft = &value
 	}

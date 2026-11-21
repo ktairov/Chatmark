@@ -938,5 +938,8 @@
   "Web tools": "Веб-инструменты",
   "Include last successful result": "Включать последний успешный результат",
   "Running scheduled task…": "Выполняется запланированная задача…",
-  "Invalid task definition": "Некорректное определение задачи"
+  "Invalid task definition": "Некорректное определение задачи",
+  "Sidebar text size": "Размер текста в боковой панели",
+  "Reading text size": "Размер текста разговора",
+  "Reading width": "Ширина области чтения"
 }

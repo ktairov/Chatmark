@@ -23,15 +23,15 @@ type passwordForm struct{ operation, current, next, confirm, messageID string }
 
 func (a *app) protectView(c *ui.Context) {
 	f := *a.file
-	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+	ui.Row(c).Wrap().Gap(3).Children(func() {
 		button := func(label, operation string, disabled bool) {
-			if ui.Button(c, a.t(label)).Disabled(disabled || a.navigationBlocked()).Clicked() {
+			if quietButton(c, a.t(label)).Disabled(disabled || a.navigationBlocked()).Clicked() {
 				a.password = &passwordForm{operation: operation}
 			}
 		}
 		switch {
 		case f.IsUnlocked():
-			if ui.Button(c, a.t("Lock")).Disabled(a.navigationBlocked() || a.hasDraft()).Clicked() {
+			if quietButton(c, a.t("Lock")).Disabled(a.navigationBlocked() || a.hasDraft()).Clicked() {
 				a.lockChat()
 			}
 			button("Change password", "change", f.Document.Meta.Archived || a.hasDraft())
@@ -42,10 +42,10 @@ func (a *app) protectView(c *ui.Context) {
 		default:
 			button("Set password", "protect", f.Document.Meta.Archived || len(f.Document.Meta.Tasks) > 0 || a.hasDraft())
 		}
-		if ui.Button(c, a.t("Export conversation")).Disabled(a.navigationBlocked()).Clicked() {
+		if quietButton(c, a.t("Export conversation")).Disabled(a.navigationBlocked()).Clicked() {
 			a.exportChat(false)
 		}
-		if f.IsUnlocked() && ui.Button(c, a.t("Export decrypted copy")).Disabled(a.navigationBlocked()).Clicked() {
+		if f.IsUnlocked() && quietButton(c, a.t("Export decrypted copy")).Disabled(a.navigationBlocked()).Clicked() {
 			a.password = &passwordForm{operation: "export"}
 		}
 	})
@@ -223,8 +223,8 @@ func (a *app) attachmentComposer(c *ui.Context) {
 	if a.file.Document.ReadOnly != "" {
 		return
 	}
-	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-		if ui.Button(c, a.t("Attach files")).Disabled(a.navigationBlocked()).Clicked() {
+	ui.Row(c).Wrap().Gap(5).Children(func() {
+		if quietButton(c, a.t("Attach files")).Disabled(a.navigationBlocked()).Clicked() {
 			a.chooseAttachments()
 		}
 		if len(a.attachmentPaths) == 0 {
@@ -236,7 +236,7 @@ func (a *app) attachmentComposer(c *ui.Context) {
 			names = append(names, filepath.Base(path))
 		}
 		ui.Text(c, strings.Join(names, ", ")).TextColor(c.Theme().TextMuted)
-		if ui.Button(c, a.t("Clear attachments")).Disabled(a.navigationBlocked()).Clicked() {
+		if quietButton(c, a.t("Clear attachments")).Disabled(a.navigationBlocked()).Clicked() {
 			a.attachmentPaths = nil
 		}
 	})

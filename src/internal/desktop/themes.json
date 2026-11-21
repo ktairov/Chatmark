@@ -13,7 +13,12 @@
       "selected": "#e5dfca",
       "heading": "#9a7400",
       "warning": "#b66b12",
-      "danger": "#c73b38"
+      "danger": "#c73b38",
+      "syntax-keyword": "#859900",
+      "syntax-string": "#2aa198",
+      "syntax-number": "#d33682",
+      "syntax-function": "#268bd2",
+      "syntax-comment": "#657b83"
     },
     "dark": {
       "page": "#002b36",
@@ -28,7 +33,12 @@
       "selected": "#0b414d",
       "heading": "#d4a900",
       "warning": "#e18a3a",
-      "danger": "#ee6b68"
+      "danger": "#ee6b68",
+      "syntax-keyword": "#859900",
+      "syntax-string": "#2aa198",
+      "syntax-number": "#d33682",
+      "syntax-function": "#268bd2",
+      "syntax-comment": "#839496"
     }
   },
   "gruvbox": {
@@ -45,7 +55,12 @@
       "selected": "#e4d5aa",
       "heading": "#a45a00",
       "warning": "#b57614",
-      "danger": "#af3a03"
+      "danger": "#af3a03",
+      "syntax-keyword": "#9d0006",
+      "syntax-string": "#79740e",
+      "syntax-number": "#8f3f71",
+      "syntax-function": "#076678",
+      "syntax-comment": "#665c54"
     },
     "dark": {
       "page": "#282828",
@@ -60,7 +75,12 @@
       "selected": "#45403c",
       "heading": "#fabd2f",
       "warning": "#fe8019",
-      "danger": "#fb4934"
+      "danger": "#fb4934",
+      "syntax-keyword": "#fb4934",
+      "syntax-string": "#b8bb26",
+      "syntax-number": "#d3869b",
+      "syntax-function": "#83a598",
+      "syntax-comment": "#a89984"
     }
   },
   "catppuccin": {
@@ -77,7 +97,12 @@
       "selected": "#dce1eb",
       "heading": "#8839ef",
       "warning": "#df8e1d",
-      "danger": "#d20f39"
+      "danger": "#d20f39",
+      "syntax-keyword": "#8839ef",
+      "syntax-string": "#40a02b",
+      "syntax-number": "#fe640b",
+      "syntax-function": "#1e66f5",
+      "syntax-comment": "#6c6f85"
     },
     "dark": {
       "page": "#1e1e2e",
@@ -92,7 +117,12 @@
       "selected": "#383a50",
       "heading": "#cba6f7",
       "warning": "#f9e2af",
-      "danger": "#f38ba8"
+      "danger": "#f38ba8",
+      "syntax-keyword": "#cba6f7",
+      "syntax-string": "#a6e3a1",
+      "syntax-number": "#fab387",
+      "syntax-function": "#89b4fa",
+      "syntax-comment": "#7f849c"
     }
   },
   "ayu": {
@@ -109,7 +139,12 @@
       "selected": "#e7ebee",
       "heading": "#d04f58",
       "warning": "#d97817",
-      "danger": "#d95757"
+      "danger": "#d95757",
+      "syntax-keyword": "#a37acc",
+      "syntax-string": "#86b300",
+      "syntax-number": "#ff6f00",
+      "syntax-function": "#005f99",
+      "syntax-comment": "#6a737d"
     },
     "dark": {
       "page": "#212733",
@@ -124,7 +159,12 @@
       "selected": "#3a4654",
       "heading": "#ffcc66",
       "warning": "#ffae57",
-      "danger": "#f07178"
+      "danger": "#f07178",
+      "syntax-keyword": "#ffa759",
+      "syntax-string": "#bae67e",
+      "syntax-number": "#d4bfff",
+      "syntax-function": "#73d0ff",
+      "syntax-comment": "#8595a8"
     }
   },
   "nord": {
@@ -141,7 +181,12 @@
       "selected": "#d8dee9",
       "heading": "#5e81ac",
       "warning": "#b7833d",
-      "danger": "#b84f5f"
+      "danger": "#b84f5f",
+      "syntax-keyword": "#5e81ac",
+      "syntax-string": "#416d3b",
+      "syntax-number": "#82537b",
+      "syntax-function": "#397a91",
+      "syntax-comment": "#5f6b7b"
     },
     "dark": {
       "page": "#2e3440",
@@ -156,7 +201,12 @@
       "selected": "#424b5c",
       "heading": "#88c0d0",
       "warning": "#ebcb8b",
-      "danger": "#bf616a"
+      "danger": "#bf616a",
+      "syntax-keyword": "#81a1c1",
+      "syntax-string": "#a3be8c",
+      "syntax-number": "#b48ead",
+      "syntax-function": "#88c0d0",
+      "syntax-comment": "#8f9aaf"
     }
   },
   "mariana": {
@@ -173,7 +223,12 @@
       "selected": "#dfe5eb",
       "heading": "#a45534",
       "warning": "#b8782e",
-      "danger": "#b84e57"
+      "danger": "#b84e57",
+      "syntax-keyword": "#8c4a94",
+      "syntax-string": "#397245",
+      "syntax-number": "#99540e",
+      "syntax-function": "#326f90",
+      "syntax-comment": "#65717c"
     },
     "dark": {
       "page": "#303841",
@@ -188,7 +243,12 @@
       "selected": "#424d59",
       "heading": "#f9ae58",
       "warning": "#fac863",
-      "danger": "#ec5f67"
+      "danger": "#ec5f67",
+      "syntax-keyword": "#c695c6",
+      "syntax-string": "#99c794",
+      "syntax-number": "#f9ae58",
+      "syntax-function": "#66ccff",
+      "syntax-comment": "#8995a3"
     }
   }
 }

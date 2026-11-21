@@ -7,6 +7,7 @@ import (
 	"chatmark/internal/conversation"
 	"chatmark/internal/mathrender"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
@@ -43,8 +44,8 @@ func (a *app) historyView(c *ui.Context) {
 		}
 	}
 	ui.List(c, list, len(messages)).
-		Grow(1).FillWidth().MinHeight(0).Gap(18).
-		Rows(func(row ui.ListRow) { a.message(row.Context, messages[row.Index]) })
+		Grow(1).FillWidth().MinHeight(0).Gap(8).
+		Rows(func(row ui.ListRow) { a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1) })
 	if _, last := list.Visible(); last >= 0 && !list.AtEnd() {
 		if ui.Button(c, a.t("Jump to latest")).Clicked() {
 			list.ScrollToEnd()
@@ -62,13 +63,47 @@ func (a *app) configureMarkdown(c *ui.Context) {
 	options := &a.markdownOptions
 	options.OnLink = a.followLink
 	options.Reveal = &immediateMarkdown
-	options.Theme = &markdown.Theme{TableStripe: c.Theme().Text.Alpha(0.035)}
+	t := c.Theme()
+	size := a.preferences.ContentFontSize
+	if size == 0 {
+		size = 16
+	}
+	readingSize := float32(min(26, max(13, size)))
+	code := a.paletteColor("code", t.Surface)
+	codeColors := editor.DefaultTheme(t)
+	codeColors.Text = t.Text
+	for _, group := range []struct {
+		name  string
+		kinds []editor.TokenKind
+	}{
+		{"keyword", []editor.TokenKind{editor.TokenKeyword, editor.TokenOperator}},
+		{"string", []editor.TokenKind{editor.TokenString, editor.TokenRegexp}},
+		{"number", []editor.TokenKind{editor.TokenNumber, editor.TokenConstant, editor.TokenEscape}},
+		{"function", []editor.TokenKind{editor.TokenFunction, editor.TokenType, editor.TokenProperty, editor.TokenAttribute}},
+		{"comment", []editor.TokenKind{editor.TokenComment}},
+	} {
+		color := readableColor(a.paletteColor("syntax-"+group.name, t.Text), code, t.Text)
+		for _, kind := range group.kinds {
+			codeColors.Tokens[kind].Color = color
+		}
+	}
+	if old := options.Theme; old != nil && old.CodeColors != nil && *old.CodeColors == *codeColors {
+		codeColors = old.CodeColors
+	}
+	options.Theme = &markdown.Theme{
+		Font: displayFont(a.preferences.ReadingFont), FontSize: readingSize, LineHeight: 1.65,
+		Text: a.paletteColor("textSecondary", t.Text), CodeBackground: code, CodeBlockBackground: code,
+		CodeColors: codeColors, QuoteBar: t.Accent, TableHeader: t.Surface, TableStripe: t.Text.Alpha(.025),
+	}
+	for i := range options.Theme.Headings {
+		options.Theme.Headings[i].Color = a.paletteColor("heading", t.Text)
+	}
 	if !a.mathInitialized {
 		a.mathInitialized = true
 		a.mathRenderer, _ = mathrender.New()
 	}
 	if a.mathRenderer != nil {
-		a.mathRenderer.Configure(options, c.Theme().Text, max(14, c.Theme().FontSize)*1.16)
+		a.mathRenderer.Configure(options, c.Theme().Text, readingSize*1.16)
 	}
 }
 

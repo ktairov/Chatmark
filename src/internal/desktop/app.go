@@ -23,6 +23,7 @@ import (
 )
 
 type app struct {
+	palette              map[string]string
 	tasksPage            *taskPage
 	skillDraft           *string
 	toolChangesRequest   string
@@ -407,7 +408,7 @@ func (a *app) view(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Fill().Background(t.Background).Children(func() {
 		a.sidebar(c)
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(16).Gap(10).Children(func() {
+		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 16, 8).Gap(7).Children(func() {
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
 				ui.Row(c).Gap(8).Children(func() {
@@ -427,7 +428,9 @@ func (a *app) view(c *ui.Context) {
 				})
 			}
 			if a.settingsOpen {
-				a.settingsView(c)
+				ui.Column(c).Grow(1).FillWidth().MaxWidth(840).AlignSelf(ui.Center).Padding(16).Gap(12).Children(func() {
+					a.settingsView(c)
+				})
 				return
 			}
 			if a.tasksPage != nil {
@@ -437,35 +440,46 @@ func (a *app) view(c *ui.Context) {
 			if a.form != nil {
 				a.organizationFormView(c)
 			}
-			a.connection(c)
 			if a.file == nil {
-				ui.Text(c, a.t("Open a chat or create a new conversation.")).Grow(1)
+				ui.Row(c).Height(54).AlignItems(ui.Center).FillWidth().Children(func() {
+					ui.Spacer(c)
+					a.settingsButton(c)
+				})
+				ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, assistantAvatar).Size(38, 38).TextColor(t.Accent)
+					ui.Text(c, a.t("Open a chat or create a new conversation.")).TextColor(t.TextMuted).Margin(12, 0)
+				})
 			} else {
-				if a.renaming {
-					ui.Row(c).Gap(8).Children(func() {
-						c.Key("rename")
-						input := ui.TextInput(c, &a.titleDraft).Label(a.t("Conversation title")).Grow(1).Disabled(a.blocked())
-						if ui.Button(c, a.t("Save title")).Disabled(a.blocked()).Clicked() || input.Submitted() {
-							a.saveTitle()
-						}
-						if ui.Button(c, a.t("Cancel rename")).Disabled(a.blocked()).Clicked() {
-							a.renaming = false
-						}
-					})
-				} else {
-					ui.Row(c).Gap(8).FillWidth().Children(func() {
-						ui.Text(c, a.file.Document.Meta.Title).Bold().FontSize(20).Grow(1)
-						if ui.Button(c, a.t("Rename")).Disabled(a.navigationBlocked() || a.file.Document.Meta.Archived).Clicked() {
-							a.startRename()
-						}
-						_, canUndo := a.undo[a.key()]
-						if ui.Button(c, a.t("Undo change")).Disabled(!canUndo || a.navigationBlocked()).Clicked() {
-							a.undoLast()
-						}
-					})
-				}
-				a.chatOrganization(c)
-				a.protectView(c)
+				ui.Row(c).FillWidth().MinHeight(54).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(8).Children(func() {
+					if a.renaming {
+						ui.Row(c).Gap(8).Grow(1).Children(func() {
+							c.Key("rename")
+							input := ui.TextInput(c, &a.titleDraft).Label(a.t("Conversation title")).Grow(1).Disabled(a.blocked())
+							if ui.Button(c, a.t("Save title")).Disabled(a.blocked()).Clicked() || input.Submitted() {
+								a.saveTitle()
+							}
+							if ui.Button(c, a.t("Cancel rename")).Disabled(a.blocked()).Clicked() {
+								a.renaming = false
+							}
+						})
+					} else {
+						ui.Row(c).Gap(8).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, a.file.Document.Meta.Title).FontWeight(650).FontSize(15).Grow(1).MinWidth(0)
+							if quietButton(c, a.t("Rename")).Disabled(a.navigationBlocked() || a.file.Document.Meta.Archived).Clicked() {
+								a.startRename()
+							}
+							_, canUndo := a.undo[a.key()]
+							if quietButton(c, a.t("Undo change")).Disabled(!canUndo || a.navigationBlocked()).Clicked() {
+								a.undoLast()
+							}
+						})
+					}
+					a.settingsButton(c)
+				})
+				ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
+					a.chatOrganization(c)
+					a.protectView(c)
+				})
 				a.articleSourceView(c)
 				a.passwordView(c)
 				a.contextToolbar(c)
@@ -484,21 +498,8 @@ func (a *app) view(c *ui.Context) {
 						a.reloadPending()
 					}
 				}
-				a.attachmentComposer(c)
-				a.skillEditor(c)
-				c.Key("composer:" + documentKey)
-				ui.TextArea(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Write a message… (Cmd/Ctrl+Enter to send)")).Height(110).FillWidth().Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
-				ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-					a.toolsControls(c)
-					if ui.Button(c, a.t("Send")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || !a.hasDraft()).Clicked() {
-						a.send()
-					}
-					if ui.Button(c, a.t("Stop")).Disabled(a.cancel == nil).Clicked() {
-						if a.cancel != nil {
-							a.cancel()
-						}
-					}
-				})
+				a.composer(c, documentKey)
+
 			}
 			ui.Text(c, a.translatedStatus()).Key("status").FontSize(12).TextColor(t.TextMuted)
 		})
@@ -546,7 +547,7 @@ func (a *app) connection(c *ui.Context) {
 		}
 	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 			labels := []string{}
 			selected := ""
 			for i, p := range a.preferences.Providers {
@@ -558,7 +559,7 @@ func (a *app) connection(c *ui.Context) {
 			}
 			if len(labels) > 0 {
 				c.Key("provider-picker")
-				if ui.Select(c, &selected, labels).Label(a.t("Provider")).Width(200).Disabled(a.navigationBlocked()).Changed() {
+				if ui.Select(c, &selected, labels).Label(a.t("Provider")).Width(154).Disabled(a.navigationBlocked()).Changed() {
 					for i, label := range labels {
 						if label == selected {
 							a.selectProvider(a.preferences.Providers[i].ID)
@@ -572,20 +573,15 @@ func (a *app) connection(c *ui.Context) {
 			}
 			c.Key("model")
 			ui.TextInput(c, &a.config.Model).Placeholder(a.t("Model ID")).Label(a.t("Model ID")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked())
-			if ui.Button(c, a.t("Settings")).Disabled(a.navigationBlocked()).Clicked() {
-				a.openSettings()
-			}
-		})
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			if len(options) > 0 {
 				selectedModel := a.config.Model
 				c.Key("model-picker")
-				if ui.Select(c, &selectedModel, options).Label(a.t("Model")).Grow(1).MinWidth(0).Disabled(a.navigationBlocked()).Changed() {
+				if ui.Select(c, &selectedModel, options).Label(a.t("Model")).Width(150).MinWidth(0).Disabled(a.navigationBlocked()).Changed() {
 					a.config.Model = selectedModel
 					a.persistSession()
 				}
 			}
-			if ui.Button(c, a.t("Refresh model catalog")).Disabled(a.navigationBlocked() || a.catalogBusy).Clicked() {
+			if quietButton(c, a.t("Refresh model catalog")).Disabled(a.navigationBlocked() || a.catalogBusy).Clicked() {
 				a.fetchCatalog(false)
 			}
 		})
@@ -599,14 +595,18 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 	if m.State != "" && m.State != "active" && !a.showHidden {
 		return
 	}
-	card := ui.Column(c).Key(m.ID).FillWidth().Gap(5).Padding(10).Radius(8).Background(c.Theme().Surface)
+	card := ui.Column(c).Key(m.ID).Grow(1).MinWidth(0).Gap(6).Padding(5, 0, 0)
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, a.t(strings.ToUpper(m.Role))).Bold().Grow(1)
-			if ui.Button(c, a.t("Copy link")).Clicked() {
+			ui.Text(c, a.t(strings.ToUpper(m.Role))).FontWeight(650).FontSize(13)
+			if m.Model != "" {
+				ui.Text(c, m.Model).FontSize(11).TextColor(c.Theme().TextMuted)
+			}
+			ui.Spacer(c)
+			if quietButton(c, a.t("Copy link")).Clicked() {
 				mygo.Clipboard.WriteText("chatmark://conversation/" + a.file.Document.Meta.ID + "#" + m.ID)
 			}
-			if ui.Button(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
+			if quietButton(c, a.t("Copy")).Key("copy:" + m.ID).Clicked() {
 				mygo.Clipboard.WriteText(m.Content)
 			}
 		})
@@ -623,7 +623,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			if a.thinking == nil {
 				a.thinking = map[string]bool{}
 			}
-			if ui.Button(c, a.t("Thinking")).Selected(a.thinking[m.ID]).Clicked() {
+			if tabButton(c, a.t("Thinking"), a.thinking[m.ID]).Clicked() {
 				a.thinking[m.ID] = !a.thinking[m.ID]
 			}
 			if a.thinking[m.ID] {
@@ -645,14 +645,14 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			a.messageMarkdown(c, card, m)
 			ui.Row(c).Gap(8).Children(func() {
 				disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || (m.State != "" && m.State != "active")
-				if ui.Button(c, a.t("Edit")).Disabled(disabled).Clicked() {
+				if quietButton(c, a.t("Edit")).Disabled(disabled).Clicked() {
 					a.startEdit(m)
 				}
 				if m.Role == "assistant" {
-					if ui.Button(c, a.t("Regenerate")).Disabled(disabled).Clicked() {
+					if quietButton(c, a.t("Regenerate")).Disabled(disabled).Clicked() {
 						a.generate("regenerate", m.ID)
 					}
-					if ui.Button(c, a.t("Continue")).Disabled(disabled).Clicked() {
+					if quietButton(c, a.t("Continue")).Disabled(disabled).Clicked() {
 						a.generate("continue", m.ID)
 					}
 				}

@@ -65,7 +65,8 @@ CHATMARK_MODEL=model-id go run ./cmd/chatmark /path/to/test-workspace
 The preview reads the original `settings.json` schema from the original app's
 configuration directory (`~/Library/Application Support/com.chatmark.desktop/`
 on macOS). The Settings window edits providers, API keys, custom HTTP headers,
-enabled/default models, language, appearance and six original day/night palettes.
+enabled/default models, language, six original day/night palettes, interface and
+reading fonts, sidebar and reading text sizes, and reading width.
 Save writes atomically with `0700` directory / `0600` file permissions on Unix;
 Cancel leaves the file unchanged. Unknown settings/provider fields, including
 model names, context windows, thinking options and unrelated service keys, survive
@@ -126,7 +127,7 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
 | Automation | Background registration outside macOS and further task context/notification parity |
 | Attachments and content | Clipboard image input, other binary document formats, and attachment content in Compact |
-| Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
+| Presentation | Custom shortcut overrides, remaining layout preferences, and window geometry restoration |
 | Packaging | Developer ID signing and notarization acceptance, Linux and Windows distribution |
 
 Do not remove legacy sources until these workflows have acceptance coverage.

@@ -179,3 +179,22 @@ func TestAppearanceKeepsFollowingSystemChanges(t *testing.T) {
 	tt.SetDark(false)
 	check("#fdf6e3")
 }
+
+func TestLegacyTypographyAndCodePaletteApplyToChat(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.preferences.ColorMode, a.preferences.NightTheme = "dark", "nord"
+	a.preferences.ReadingFont = "serif"
+	a.preferences.ContentFontSize, a.preferences.ContentWidth = 23, 680
+	tt.Frame()
+	theme := a.markdownOptions.Theme
+	if theme.Font != "Georgia" || theme.FontSize != 23 || a.readingWidth() != 680 {
+		t.Fatalf("Unexpected reading layout: %+v, width %v", theme, a.readingWidth())
+	}
+	if a.palette["syntax-keyword"] != "#81a1c1" || theme.CodeColors == nil {
+		t.Fatal("The selected theme did not reach the code renderer")
+	}
+	tt.Frame()
+	if a.markdownOptions.Theme.CodeColors != theme.CodeColors {
+		t.Fatal("An unchanged theme replaced the token styles during redraw")
+	}
+}

@@ -10,31 +10,44 @@ import (
 )
 
 func (a *app) sidebar(c *ui.Context) {
-	ui.Column(c).Width(250).FillHeight().Padding(12).Gap(8).Background(c.Theme().Surface).Children(func() {
-		ui.Text(c, "Chatmark").Bold().FontSize(22)
-		if ui.Button(c, a.t("Open workspace…")).FillWidth().Disabled(a.navigationBlocked()).Clicked() {
-			a.choose()
-		}
+	size := a.preferences.SidebarFontSize
+	if size == 0 {
+		size = 13
+	}
+	ui.Column(c).Width(290).FillHeight().Padding(12).Gap(8).FontSize(float32(min(21, max(11, size)))).
+		BorderEndWidth(1).BorderColor(c.Theme().Border).Background(c.Theme().Surface).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).MinHeight(42).Children(func() {
+			ui.Text(c, "Chatmark").FontWeight(700).FontSize(16).Grow(1)
+			if quietButton(c, a.t("Open workspace…")).Disabled(a.navigationBlocked()).Clicked() {
+				a.choose()
+			}
+		})
 		ui.Row(c).Gap(6).Children(func() {
-			if ui.Button(c, a.t("New chat")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			if ui.Button(c, a.t("New chat")).Grow(1).Height(34).Background(c.Theme().Selection).TextColor(c.Theme().Accent).FontWeight(650).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 				a.create()
 			}
-			if ui.Button(c, a.t("New folder")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			if quietButton(c, a.t("New folder")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 				a.beginFolderForm("new-folder", a.activeFolder)
 			}
 		})
-		ui.Row(c).Gap(6).Children(func() {
-			if ui.Button(c, a.t("Chats")).Selected(!a.showArchive).Disabled(a.navigationBlocked()).Clicked() {
+		c.Key("search")
+		search := ui.TextInput(c, &a.query).Placeholder(a.t("Search conversations or tag:name")).Label(a.t("Search conversations")).FillWidth()
+		if a.focusSearch {
+			search.Focus()
+			a.focusSearch = false
+		}
+		ui.Row(c).Gap(6).FillWidth().BorderWidth(0, 0, 1).BorderColor(c.Theme().Border).Children(func() {
+			if tabButton(c, a.t("Chats"), !a.showArchive).Disabled(a.navigationBlocked()).Clicked() {
 				a.showArchive = false
 			}
-			if ui.Button(c, a.t("Archive")).Selected(a.showArchive).Disabled(a.navigationBlocked()).Clicked() {
+			if tabButton(c, a.t("Archive"), a.showArchive).Disabled(a.navigationBlocked()).Clicked() {
 				a.showArchive = true
 			}
-			if ui.Button(c, a.t("Refresh")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+			if quietButton(c, a.t("Refresh")).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 				a.refresh()
 			}
 		})
-		if ui.Button(c, a.t("Scheduled tasks")).FillWidth().Selected(a.tasksPage != nil).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+		if tabButton(c, a.t("Scheduled tasks"), a.tasksPage != nil).FillWidth().Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 			a.openTasks()
 		}
 		if len(a.workspaceOptions) > 1 {
@@ -47,12 +60,7 @@ func (a *app) sidebar(c *ui.Context) {
 				a.switchWorkspace(selected)
 			}
 		}
-		c.Key("search")
-		search := ui.TextInput(c, &a.query).Placeholder(a.t("Search conversations or tag:name")).Label(a.t("Search conversations")).FillWidth()
-		if a.focusSearch {
-			search.Focus()
-			a.focusSearch = false
-		}
+
 		tags := []string{a.t("All tags")}
 		for _, entry := range a.entries {
 			for _, tag := range entry.Tags {
@@ -94,7 +102,7 @@ func (a *app) sidebar(c *ui.Context) {
 							a.chatRow(c, entry)
 						}
 					}
-					root := ui.Button(c, a.t("Workspace root")).Key("root-folder").FillWidth().Selected(a.activeFolder == "").Disabled(a.navigationBlocked())
+					root := a.sidebarItem(c, "root-folder", a.t("Workspace root"), a.activeFolder == "", a.navigationBlocked())
 					if root.Clicked() {
 						a.activeFolder = ""
 					}
@@ -104,7 +112,10 @@ func (a *app) sidebar(c *ui.Context) {
 			})
 		})
 		if a.store != nil {
-			ui.Text(c, a.store.Root).FontSize(11).TextColor(c.Theme().TextMuted)
+			ui.Row(c).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).FillWidth().Padding(8, 4, 0).
+				Children(func() {
+					ui.Text(c, filepath.Base(a.store.Root)).FontSize(11).TextColor(c.Theme().TextMuted).NoWrap().Tooltip(a.store.Root)
+				})
 		}
 	})
 }
@@ -165,7 +176,7 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry) {
 		label = "★ " + label
 	}
 	active := a.file != nil && a.file.Document.Meta.ID == e.ID
-	row := ui.Button(c, label).Key("chat:" + e.Path).FillWidth().Selected(active).Disabled(a.navigationBlocked()).Tooltip(e.Path)
+	row := a.sidebarItem(c, "chat:"+e.Path, label, active, a.navigationBlocked()).Tooltip(e.Path)
 	if !e.Archived {
 		row.Drag(fileDrag{Path: e.Path})
 	}
