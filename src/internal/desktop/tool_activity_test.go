@@ -58,8 +58,11 @@ func TestOpenRouterShowsToolActivityInTheReply(t *testing.T) {
 	}
 	close(finish)
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if !tt.HasText("Tool round finished") || !tt.HasText("Current date and time") {
-		t.Fatal("Tool activity disappeared after generation")
+	if !tt.HasText("Tool round finished") || tt.HasText("Current date and time") {
+		t.Fatal("Tool activity did not collapse after generation")
+	}
+	if err := tt.Click("Tool activity"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tt.Click("Read file"); err != nil {
 		t.Fatal(err)

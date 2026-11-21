@@ -736,7 +736,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions)
 		}
 		a.articleCards(c, m.ID)
-		a.messageToolActivity(c, m.ID)
+		a.messageToolActivity(c, m.ID, streaming)
 		if m.Error != "" {
 			ui.Text(c, a.t("Interrupted")+": "+a.t(m.Error)).TextColor(c.Theme().Danger)
 		}

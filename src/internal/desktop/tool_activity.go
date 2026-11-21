@@ -106,16 +106,20 @@ func (a *app) recordToolActivity(chatID, messageID string, index int, status pro
 	}
 }
 
-func (a *app) messageToolActivity(c *ui.Context, messageID string) {
+func (a *app) messageToolActivity(c *ui.Context, messageID string, streaming bool) {
 	rows := a.toolActivities[a.file.Document.Meta.ID][messageID]
 	if len(rows) == 0 {
 		return
 	}
 	muted := a.chromeMuted(c)
 	panel := ui.Column(c).Key("tool-activity").FillWidth().MinWidth(0).Margin(4, 0).Gap(5)
-	expanded := ui.Local(panel, "expanded", func() bool { return true })
+	type disclosure struct{ expanded, streaming bool }
+	state := ui.Local(panel, "disclosure", func() disclosure { return disclosure{streaming, streaming} })
+	if state.streaming != streaming {
+		state.streaming, state.expanded = streaming, streaming
+	}
 	panel.Children(func() {
-		button := ui.ButtonBase(c).Label(a.t("Tool activity")).Expanded(*expanded).
+		button := ui.ButtonBase(c).Label(a.t("Tool activity")).Expanded(state.expanded).
 			AlignSelf(ui.Start).AlignItems(ui.Center).Height(20).Gap(6)
 		button.Children(func() {
 			ui.Icon(c, iconWrench).Size(13, 13).TextColor(muted)
@@ -123,9 +127,9 @@ func (a *app) messageToolActivity(c *ui.Context, messageID string) {
 			ui.Text(c, strconv.Itoa(len(rows))).FontSize(11).TextColor(muted)
 		})
 		if button.Clicked() {
-			*expanded = !*expanded
+			state.expanded = !state.expanded
 		}
-		if *expanded {
+		if state.expanded {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Margin(0, 0, 0, 6).Padding(0, 0, 0, 11).
 				BorderStartWidth(1).BorderColor(c.Theme().Border).Children(func() {
 				for i, row := range rows {
