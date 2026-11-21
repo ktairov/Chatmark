@@ -77,8 +77,9 @@ func (a *app) messageThinking(c *ui.Context, m conversation.Message, streaming b
 	}
 	t := c.Theme()
 	ink := a.chromeMuted(c)
+	const railBorder, railPadding = 2, 10
 	block := ui.Column(c).Key("reasoning").FillWidth().MinWidth(0).
-		Margin(4, 0, 0).Padding(0, 0, 0, 10).BorderStartWidth(2).
+		Margin(4, 0, 0).Padding(0, 0, 0, railPadding).BorderStartWidth(railBorder).
 		BorderColor(a.paletteColor("border", t.Border))
 	block.Children(func() {
 		label, arrow := a.t("Thinking"), iconChevronRight
@@ -109,8 +110,10 @@ func (a *app) messageThinking(c *ui.Context, m conversation.Message, streaming b
 			if a.mathRenderer != nil {
 				a.mathRenderer.Configure(options, ink, theme.FontSize*1.16)
 			}
-			ui.Column(c).FillWidth().MinWidth(0).Padding(8, 8, 7, 18).Opacity(.78).Children(func() {
-				messageMarkdown(c, block, m.Reasoning, streaming, options)
+			const contentStart, contentEnd = 18, 8
+			ui.Column(c).FillWidth().MinWidth(0).Padding(8, contentEnd, 7, contentStart).Opacity(.78).Children(func() {
+				width := a.chatMessageWidth(c) - (railBorder + railPadding + contentStart + contentEnd)
+				messageMarkdown(c, block, m.Reasoning, streaming, options, width)
 			})
 		}
 	})

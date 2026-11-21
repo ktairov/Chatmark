@@ -498,7 +498,7 @@ func (a *app) view(c *ui.Context) {
 				a.chatHeader(c)
 				windowWidth, _ := c.Size()
 				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, 16, 8).Gap(7).Children(func() {
+					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
 						a.articleSourceView(c)
 						a.systemDisclosure(c)
 						ui.Box(c).Height(13).Shrink(0)
@@ -524,7 +524,7 @@ func (a *app) view(c *ui.Context) {
 						a.composer(c, documentKey)
 
 					})
-					if a.contextOpen && windowWidth > 850 {
+					if a.contextOpen && windowWidth > contextPanelBreakpoint {
 						a.contextPanel(c)
 					}
 				})
@@ -552,10 +552,10 @@ func (a *app) view(c *ui.Context) {
 			a.persistSession()
 		}
 	}
-	if width, _ := c.Size(); a.contextOpen && a.file != nil && a.tasksPage == nil && width <= 850 {
+	if width, _ := c.Size(); a.contextOpen && a.file != nil && a.tasksPage == nil && width <= contextPanelBreakpoint {
 		c.Key("context-drawer")
 		ui.Overlay(c, func() {
-			drawer := ui.Column(c).Absolute().Right(0).Top(54).Bottom(0).Width(310).
+			drawer := ui.Column(c).Absolute().Right(0).Top(54).Bottom(0).Width(contextPanelWidth).
 				Shadow(-15, 0, 35, 0, ui.RGBA(0, 0, 0, .18))
 			if drawer.OverlayShortcut(0, ui.KeyEscape) {
 				a.contextOpen = false
@@ -734,7 +734,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		if a.editingID == m.ID {
 			a.inlineMessageEditor(c)
 		} else {
-			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions)
+			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions, a.chatMessageWidth(c))
 		}
 		a.articleCards(c, m.ID)
 		a.messageToolActivity(c, m.ID, streaming)

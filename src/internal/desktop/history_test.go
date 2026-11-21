@@ -6,7 +6,61 @@ import (
 	"testing"
 
 	"chatmark/internal/conversation"
+	"github.com/egoist/mygo/ui"
 )
+
+func TestMarkdownTablesUseAvailableMessageWidth(t *testing.T) {
+	a, _, _ := testApp(t)
+	a.sidebarHidden = true
+	a.preferences.ContentWidth = 1200
+	long := strings.Repeat("Independent management preserves time for long-term decisions. ", 4)
+	content := "| Company | Governance |\n| --- | --- |\n| **Example** | " + long + " |\n\n"
+	content += "| Error | Example | Recovery |\n| --- | --- | --- |\n| Missing context | " + long + " | " + long + " |"
+	file, err := a.store.Append(*a.file, conversation.NewMessage("assistant", content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt := ui.NewTester(a.view, 1280, 960)
+	tt.Frame()
+	check := func(label string) ui.Rect {
+		t.Helper()
+		bounds, ok := tt.Find(label)
+		if !ok || bounds.W <= 0 || bounds.X+bounds.W > 1280 {
+			t.Fatalf("Column %q is clipped: %+v", label, bounds)
+		}
+		return bounds
+	}
+	if width := check("Governance").W; width < 700 {
+		t.Fatalf("The description column used only %.0f pixels", width)
+	}
+	check("Recovery")
+	a.preferences.ContentWidth = 620
+	tt.Frame()
+	if right := check("Recovery"); right.X+right.W > 960 || right.W < 150 {
+		t.Fatalf("The table did not refit the narrower reading width: %+v", right)
+	}
+}
+
+func TestStreamingTableKeepsColumnsVisibleAsRowsArrive(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.sidebarHidden = true
+	a.preferences.ContentWidth = 900
+	long := strings.Repeat("The portfolio remains diversified across several industries. ", 3)
+	reply := conversation.NewMessage("assistant", "| Error | Example | Recovery |\n| --- | --- | --- |\n| A | Brief | "+long+" |\n")
+	a.live = &reply
+	tt.Frame()
+	wide, ok := tt.Find("Recovery")
+	if !ok || wide.W < 600 {
+		t.Fatalf("The long column did not expand while streaming: %+v", wide)
+	}
+	reply.Content += "| B | " + long + " | " + long + " |\n"
+	tt.Frame()
+	narrow, ok := tt.Find("Recovery")
+	if !ok || narrow.W <= 0 || narrow.W >= wide.W || narrow.X+narrow.W > 1010 {
+		t.Fatalf("The last column did not refit as a new row arrived: %+v -> %+v", wide, narrow)
+	}
+}
 
 func TestLongHistoryRevealsDistantLinkAndScrollsToLatest(t *testing.T) {
 	a, tt, queue := testApp(t)

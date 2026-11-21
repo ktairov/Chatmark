@@ -80,6 +80,27 @@ func (a *app) readingWidth() float32 {
 	return float32(min(1400, max(560, a.preferences.ContentWidth)))
 }
 
+const (
+	chatColumnPadding      = 16
+	historyRowPadding      = 2
+	historyAvatarWidth     = 32
+	historyAvatarGap       = 11
+	contextPanelWidth      = 310
+	contextPanelBreakpoint = 850
+)
+
+func (a *app) chatMessageWidth(c *ui.Context) float32 {
+	window, _ := c.Size()
+	width := window - 2*(chatColumnPadding+scrollbarGutter(c))
+	if !a.sidebarHidden {
+		width -= a.sidebarWidth + 1 // Split divider.
+	}
+	if a.contextOpen && window > contextPanelBreakpoint {
+		width -= contextPanelWidth
+	}
+	return min(width, a.readingWidth()) - (2*historyRowPadding + historyAvatarWidth + historyAvatarGap)
+}
+
 func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 	t := c.Theme()
 	icon, background, ink := assistantAvatar, a.paletteColor("selected", t.Surface), t.Text
@@ -89,9 +110,9 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 	case "summary":
 		icon, background, ink = summaryAvatar, t.Selection, a.paletteColor("heading", t.Warning)
 	}
-	ui.Row(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Gap(11).Padding(6, 2).
+	ui.Row(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Gap(historyAvatarGap).Padding(6, historyRowPadding).
 		Radius(10).Background(compactBackground(t, a.selectedMessages[m.ID])).Children(func() {
-		ui.Column(c).Width(32).AlignItems(ui.Center).Gap(5).AlignSelf(ui.Stretch).Children(func() {
+		ui.Column(c).Width(historyAvatarWidth).AlignItems(ui.Center).Gap(5).AlignSelf(ui.Stretch).Children(func() {
 			ui.Row(c).Size(30, 30).Radius(9).Border(1, t.Border).Background(background).AlignItems(ui.Center).Justify(ui.Center).
 				Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) })
 			if !last {

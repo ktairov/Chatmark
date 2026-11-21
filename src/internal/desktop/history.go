@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"slices"
+	"strings"
 
 	"chatmark/internal/chatmarkdown"
 	"chatmark/internal/conversation"
@@ -104,15 +105,23 @@ func (a *app) configureMarkdown(c *ui.Context) {
 
 type previewText struct{ original, rendered string }
 
-func messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options) {
+func messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options, tableWidth float32) {
 	cached := ui.Local(card, previewText{}, func() previewText { return previewText{} })
 	if cached.original != source {
 		cached.original = source
 		cached.rendered = linkifyConversations(chatmarkdown.Prepare(source))
 	}
+	if tableWidth > 0 && strings.Contains(cached.rendered, "|") {
+		tableAwareMarkdown(c, cached.rendered, streaming, options, tableWidth)
+		return
+	}
+	renderMarkdown(c, cached.rendered, streaming, options)
+}
+
+func renderMarkdown(c *ui.Context, source string, streaming bool, options *markdown.Options) {
 	if streaming {
-		markdown.Stream(c, cached.rendered, options).FillWidth()
+		markdown.Stream(c, source, options).FillWidth()
 	} else {
-		markdown.View(c, cached.rendered, options).FillWidth()
+		markdown.View(c, source, options).FillWidth()
 	}
 }

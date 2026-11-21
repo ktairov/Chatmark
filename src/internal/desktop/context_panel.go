@@ -68,7 +68,7 @@ func (a *app) contextPanel(c *ui.Context) {
 	t := c.Theme()
 	doc := a.file.Document
 	disabled := a.navigationBlocked() || doc.ReadOnly != ""
-	ui.Column(c).Width(310).Shrink(0).FillHeight().BorderStartWidth(1).BorderColor(t.Border).
+	ui.Column(c).Width(contextPanelWidth).Shrink(0).FillHeight().BorderStartWidth(1).BorderColor(t.Border).
 		Background(t.Surface).Children(func() {
 		ui.Row(c).FillWidth().Height(62).Shrink(0).Padding(0, 14).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
