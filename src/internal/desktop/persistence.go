@@ -23,6 +23,7 @@ func loadApp(root string) (*app, error) {
 		a.preferences = prefs
 	}
 	a.state, err = settings.LoadState(filepath.Join(filepath.Dir(path), "native-state.json"))
+	a.sidebarWidth, a.sidebarHidden = a.state.SidebarWidth, a.state.SidebarHidden
 	if err != nil {
 		a.state.Workspaces = nil
 	}
@@ -179,6 +180,7 @@ func (a *app) persistSession() {
 		return
 	}
 	a.state.Workspace = a.store.Root
+	a.state.SidebarWidth, a.state.SidebarHidden = a.sidebarWidth, a.sidebarHidden
 	if a.state.Workspaces == nil {
 		a.state.Workspaces = map[string]settings.Navigation{}
 	}

@@ -24,6 +24,8 @@ import (
 )
 
 type app struct {
+	sidebarWidth                                                   float32
+	sidebarWidthChanged                                            time.Time
 	settingsSection                                                string
 	sidebarHidden, contextOpen, toolboxOpen, systemOpen, modelOpen bool
 	palette                                                        map[string]string
@@ -409,10 +411,7 @@ func (a *app) menu() {
 func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
-	ui.Row(c).Fill().Background(t.Background).Children(func() {
-		if !a.sidebarHidden {
-			a.sidebar(c)
-		}
+	main := func() {
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 16, 8).Gap(7).Children(func() {
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
@@ -488,7 +487,27 @@ func (a *app) view(c *ui.Context) {
 				ui.Text(c, a.translatedStatus()).Key("status").FontSize(11).TextColor(t.TextMuted)
 			}
 		})
-	})
+	}
+	if a.sidebarHidden {
+		main()
+	} else {
+		width, _ := c.Size()
+		if a.sidebarWidth == 0 {
+			a.sidebarWidth = 290
+		}
+		a.sidebarWidth = min(max(240, a.sidebarWidth), max(240, min(520, width-420)))
+		if ui.Split(c, &a.sidebarWidth, func() { a.sidebar(c) }, main).Fill().Changed() {
+			a.sidebarWidthChanged = c.Now()
+		}
+	}
+	if !a.sidebarWidthChanged.IsZero() {
+		if remaining := 250*time.Millisecond - c.Now().Sub(a.sidebarWidthChanged); remaining > 0 {
+			c.After(remaining)
+		} else {
+			a.sidebarWidthChanged = time.Time{}
+			a.persistSession()
+		}
+	}
 	if a.settingsOpen {
 		a.settingsView(c)
 	}

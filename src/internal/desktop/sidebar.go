@@ -15,8 +15,8 @@ func (a *app) sidebar(c *ui.Context) {
 	if size == 0 {
 		size = 13
 	}
-	ui.Column(c).Width(290).FillHeight().Padding(8, 12).Gap(8).FontSize(float32(min(21, max(11, size)))).
-		BorderEndWidth(1).BorderColor(c.Theme().Border).Background(c.Theme().Surface).Children(func() {
+	ui.Column(c).Fill().Padding(8, 12).Gap(8).FontSize(float32(min(21, max(11, size)))).
+		Background(c.Theme().Surface).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).MinHeight(52).Children(func() {
 			if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {
 				a.openSettings()
