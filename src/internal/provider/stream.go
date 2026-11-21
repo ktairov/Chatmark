@@ -30,9 +30,11 @@ func Supported(kind string) bool {
 }
 
 type Message struct {
-	Role    string       `json:"role"`
-	Content string       `json:"content"`
-	Images  []ImageInput `json:"-"`
+	Role             string       `json:"role"`
+	Content          string       `json:"content"`
+	Images           []ImageInput `json:"-"`
+	calls            []call
+	toolID, toolName string
 }
 type Delta struct{ Content, Reasoning string }
 
@@ -65,6 +67,10 @@ func Context(d conversation.Document) ([]Message, error) {
 }
 
 func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta)) error {
+	return streamRound(ctx, cfg, messages, nil, emit)
+}
+
+func streamRound(ctx context.Context, cfg Config, messages []Message, round *toolRound, emit func(Delta)) error {
 	if !Supported(cfg.Kind) {
 		return errors.New("This provider's inference protocol is not yet ported")
 	}
@@ -80,7 +86,15 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 	} else {
 		u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	}
-	payload, err := json.Marshal(map[string]any{"model": cfg.Model, "messages": wireMessages(cfg.Kind, messages), "stream": true})
+	request := map[string]any{"model": cfg.Model, "messages": wireMessages(cfg.Kind, messages), "stream": true}
+	if round != nil && len(round.definitions) > 0 {
+		definitions := make([]any, 0, len(round.definitions))
+		for _, tool := range round.definitions {
+			definitions = append(definitions, map[string]any{"type": "function", "function": map[string]any{"name": tool.Name, "description": tool.Description, "parameters": tool.Parameters}})
+		}
+		request["tools"] = definitions
+	}
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -124,14 +138,16 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 			Done       bool            `json:"done"`
 			DoneReason string          `json:"done_reason"`
 			Message    struct {
-				Content  string `json:"content"`
-				Thinking string `json:"thinking"`
+				Content  string     `json:"content"`
+				Thinking string     `json:"thinking"`
+				Calls    []wireCall `json:"tool_calls"`
 			} `json:"message"`
 			Choices []struct {
 				Delta struct {
-					Content        string `json:"content"`
-					Reasoning      string `json:"reasoning_content"`
-					OtherReasoning string `json:"reasoning"`
+					Content        string     `json:"content"`
+					Reasoning      string     `json:"reasoning_content"`
+					OtherReasoning string     `json:"reasoning"`
+					Calls          []wireCall `json:"tool_calls"`
 				} `json:"delta"`
 				Finish *string `json:"finish_reason"`
 			} `json:"choices"`
@@ -144,6 +160,17 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 		}
 		if cfg.Kind == "ollama" {
 			emit(Delta{event.Message.Content, event.Message.Thinking})
+			if len(event.Message.Calls) > 0 {
+				if round == nil || len(round.definitions) == 0 {
+					return errors.New("Provider requested unavailable tools")
+				}
+				if err := round.accept(event.Message.Calls, true); err != nil {
+					return err
+				}
+			}
+			if event.Done && round != nil {
+				round.terminal = true
+			}
 			if event.Done && event.DoneReason == "length" {
 				return errors.New("Provider stopped at the output limit")
 			}
@@ -156,8 +183,19 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 				d.Reasoning = d.OtherReasoning
 			}
 			emit(Delta{d.Content, d.Reasoning})
+			if len(d.Calls) > 0 {
+				if round == nil || len(round.definitions) == 0 {
+					return errors.New("Provider requested unavailable tools")
+				}
+				if err := round.accept(d.Calls, false); err != nil {
+					return err
+				}
+			}
 			if reason := event.Choices[0].Finish; reason != nil && *reason == "tool_calls" {
-				return errors.New("Provider requested tools; native tools are not yet ported")
+				if round == nil || len(round.calls) == 0 {
+					return errors.New("Provider ended without complete tool calls")
+				}
+				round.terminal = true
 			}
 			if reason := event.Choices[0].Finish; reason != nil && (*reason == "length" || *reason == "content_filter") {
 				return errors.New("Provider response was truncated or filtered")

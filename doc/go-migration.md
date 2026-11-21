@@ -99,7 +99,7 @@ Messages written by Go include the original UTF-8 `content_bytes` framing hint.
 The reader also handles legacy frames and stale hints after external edits.
 
 Message-body workflows require unlocking encrypted chats. Archived chats and
-chats with scheduled tasks, context skills or tool messages remain read-only.
+chats with scheduled tasks or legacy tool messages remain read-only.
 Public metadata can be organized and owned files moved to the system Trash
 without decrypting the body.
 New conversations use text inference without tools.
@@ -116,7 +116,7 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | Conversation operations | Article workflows and remaining message lifecycle actions such as soft deletion/restoration |
 | Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
 
-| Tools and automation | All built-in tools, skills/resources, memory, scheduled tasks and headless execution |
+| Tools and automation | File writes/deletes, articles, memory writes/deletes, web, Python, scheduled tasks and headless execution |
 | Attachments and content | Clipboard image input, PDF and other binary document extraction, and attachment content in Compact |
 | Presentation | Further sidebar polish, custom shortcut overrides, mapping all font/size/layout preferences, and window geometry restoration |
 | Markdown | Plainmark's TeX-to-SVG adapter, advanced code rendering and feature/geometry parity; current preview uses MyGo's standard Markdown renderer |
@@ -273,3 +273,28 @@ Rust-encrypted chat and asset in Go. Workspace tests cover password changes,
 protected writes, branches, asset conversion recovery, and encrypted and
 decrypted export/import round trips. Desktop tests exercise the native password
 controls with test data. Model attachment encoding is verified locally.
+
+## Workspace tools and skill guidance
+
+Enable **Workspace tools** on a conversation to let the selected model read
+public workspace files, inspect installed skills, and retrieve saved workspace
+or current-conversation memory. The opt-in persists per workspace and chat.
+The runner offers the clock, file listing and UTF-8 range reads, literal file
+and conversation search, skill discovery/loading, and memory search/reads.
+Hidden paths, symlinks, encrypted bodies and other conversations' private
+memory are excluded. File reads of Chatmark documents expose visible message
+text with line numbers in the rendered text. Reads and searches have size
+limits. File results are sent to the selected provider only within that
+response's tool loop.
+
+**Select skills** accepts installed skill folder IDs. The saved selection uses
+Chatmark's existing context metadata. Selected skills can supply guidance even
+with tools disabled. Dynamic skills grant read access to their own package
+resources during that response. Scripts are never executed. Compact keeps its
+separate summarization request.
+
+Tool calls run only after the provider completes the call round. Calls and
+results stay in memory. Each response has limits of five tool rounds and
+sixteen calls, and cancellation stops dispatch. Tests exercise fragmented
+OpenAI tool calls, Ollama tool messages, cancellation, workspace boundaries,
+and memory and skill access scopes with local fixtures.

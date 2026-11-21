@@ -14,8 +14,9 @@ type Navigation struct {
 	Model    string `json:"model"`
 }
 type State struct {
-	Workspace  string                `json:"workspace"`
-	Workspaces map[string]Navigation `json:"workspaces"`
+	Tools      map[string]map[string]bool `json:"tools,omitempty"`
+	Workspace  string                     `json:"workspace"`
+	Workspaces map[string]Navigation      `json:"workspaces"`
 }
 
 func LoadState(path string) (State, error) {

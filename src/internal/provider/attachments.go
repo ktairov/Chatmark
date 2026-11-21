@@ -62,6 +62,10 @@ type ImageInput struct{ MIME, Base64 string }
 func wireMessages(kind string, messages []Message) []any {
 	result := make([]any, 0, len(messages))
 	for _, m := range messages {
+		if m.Role == "tool" || len(m.calls) > 0 {
+			result = append(result, wireToolMessage(kind, m))
+			continue
+		}
 		if len(m.Images) == 0 {
 			result = append(result, m)
 			continue

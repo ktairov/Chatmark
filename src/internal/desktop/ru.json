@@ -913,5 +913,12 @@
   "Close preview": "Закрыть просмотр",
   "Attachment ready": "Вложение готово",
   "Send or clear the protected draft first": "Сначала отправьте или очистите защищённый черновик",
-  "Unlock the conversation to finish protecting its attachments": "Разблокируйте разговор, чтобы завершить шифрование вложений"
+  "Unlock the conversation to finish protecting its attachments": "Разблокируйте разговор, чтобы завершить шифрование вложений",
+  "Workspace tools": "Инструменты рабочего пространства",
+  "Allow the model to read workspace files, installed skills and saved memory.": "Разрешить модели чтение файлов рабочего пространства, установленных skills и сохранённой памяти.",
+  "Select skills": "Выбрать skills",
+  "Selected skills": "Выбранные skills",
+  "Installed skill IDs": "ID установленных skills",
+  "Installed skill IDs, separated by commas": "ID установленных skills через запятую",
+  "Apply skills": "Применить skills"
 }

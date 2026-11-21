@@ -156,9 +156,6 @@ func Parse(raw string) (Document, error) {
 			return d, fmt.Errorf("Context: %w", err)
 		}
 	}
-	if len(d.Context.Skills) > 0 {
-		d.ReadOnly = "Skills are not yet ported"
-	}
 	for {
 		line, atStart, after := marker(body, start)
 		if line == "" {

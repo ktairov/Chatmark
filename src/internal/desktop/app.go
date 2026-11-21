@@ -23,6 +23,7 @@ import (
 )
 
 type app struct {
+	skillDraft           *string
 	win                  *mygo.Window
 	store                *workspace.Store
 	entries              []workspace.Entry
@@ -137,7 +138,7 @@ func (a *app) update(fn func()) {
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
 func (a *app) navigationBlocked() bool {
-	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
+	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.skillDraft != nil
 }
 func (a *app) canClose() bool {
 	if a.navigationBlocked() || a.hasDraft() {
@@ -414,6 +415,7 @@ func (a *app) view(c *ui.Context) {
 						a.editingID, a.editDraft, a.renaming = "", "", false
 						a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 						a.password = nil
+						a.skillDraft = nil
 						a.attachmentPaths = nil
 						clear(a.drafts)
 						mygo.App.Quit()
@@ -496,9 +498,11 @@ func (a *app) view(c *ui.Context) {
 					}
 				}
 				a.attachmentComposer(c)
+				a.skillEditor(c)
 				c.Key("composer:" + documentKey)
 				ui.TextArea(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Write a message… (Cmd/Ctrl+Enter to send)")).Height(110).FillWidth().Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "")
-				ui.Row(c).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+					a.toolsControls(c)
 					if ui.Button(c, a.t("Send")).Disabled(a.navigationBlocked() || a.file.Document.ReadOnly != "" || !a.hasDraft()).Clicked() {
 						a.send()
 					}
@@ -537,6 +541,7 @@ func (a *app) view(c *ui.Context) {
 			a.editingID, a.editDraft, a.renaming = "", "", false
 			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 			a.password = nil
+			a.skillDraft = nil
 		}
 	}
 }
