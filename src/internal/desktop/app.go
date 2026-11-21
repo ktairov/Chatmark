@@ -571,6 +571,9 @@ func (a *app) view(c *ui.Context) {
 	}
 
 	dialogOpen := a.modalOpen()
+	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {
+		a.win.Close()
+	}
 	if (!dialogOpen || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
