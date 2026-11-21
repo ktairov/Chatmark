@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,36 @@ import (
 
 	"chatmark/internal/provider"
 )
+
+func TestChatSelectionKeepsCurrentFrameUntilLatestReadCompletes(t *testing.T) {
+	a, tt, queue := testApp(t)
+	first, err := a.store.Create("First destination")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := a.store.Create("Latest destination")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.entries, err = a.store.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := a.file
+	a.draft = "Unsent text"
+	tt.Frame()
+	previous := bytes.Clone(tt.Image().Pix)
+	a.open(first.Path)
+	a.open(latest.Path)
+	tt.Frame()
+	if a.file != current || a.busy || !bytes.Equal(previous, tt.Image().Pix) {
+		t.Fatal("Reading a chat changed the current frame")
+	}
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
+	if a.file.Path != latest.Path || a.drafts[generationKey(a.store, current.Path)] != "Unsent text" {
+		t.Fatal("Selection did not open the latest destination and keep the previous draft")
+	}
+}
 
 func TestTwoConversationsCanStreamIndependently(t *testing.T) {
 	first, second := make(chan struct{}, 1), make(chan struct{}, 1)
@@ -52,7 +83,7 @@ func TestTwoConversationsCanStreamIndependently(t *testing.T) {
 	if err := tt.Click("Second conversation"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Path != other.Path || len(a.generations) != 1 {
 		t.Fatal("Opening a second chat stopped or replaced the running response")
 	}

@@ -30,6 +30,17 @@ func (a *app) chatNavigationBlocked() bool {
 func (a *app) detachGeneration() {
 	if a.activeGeneration != nil {
 		a.activeGeneration, a.live, a.cancel = nil, nil, nil
+		a.busy = false
+	}
+}
+
+func (a *app) clearOpeningChat() {
+	if a.openingChat != nil {
+		key := a.openingChat.key
+		if gen := a.generations[key]; gen != nil && gen.cancel == nil && gen.pending == nil {
+			delete(a.generations, key)
+		}
+		a.openingChat = nil
 	}
 }
 
@@ -101,7 +112,7 @@ func (a *app) completeGeneration(store *workspace.Store, key string, gen *chatGe
 			a.pending = []conversation.Message{*gen.pending}
 		}
 	}
-	if active || gen.pending == nil && (a.store != store || a.openingChat != key) {
+	if active || gen.pending == nil && (a.store != store || a.openingChat == nil || a.openingChat.key != key) {
 		delete(a.generations, key)
 	}
 	return active

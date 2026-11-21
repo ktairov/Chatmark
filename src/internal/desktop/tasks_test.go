@@ -76,7 +76,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	}
 	pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })
 	click("Open conversation")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.tasksPage != nil || a.file.Document.Meta.ID != entry.Task.ConversationID {
 		t.Fatal("Task destination did not open the source conversation")
 	}

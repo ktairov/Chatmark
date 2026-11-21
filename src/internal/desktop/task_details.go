@@ -103,7 +103,6 @@ func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
 			}
 			if a.actionButton(c, label, "").Height(32).Padding(0, 10).Radius(7).FontSize(14).MinWidth(0).
 				Label(a.t("Open conversation")).Tooltip(entry.Path).Disabled(a.navigationBlocked() || entry.Path == "").Clicked() && !a.protectedDraftBlocksNavigation() {
-				a.tasksPage = nil
 				a.open(entry.Path)
 			}
 		})

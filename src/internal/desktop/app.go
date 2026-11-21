@@ -33,7 +33,7 @@ type app struct {
 	chatGPTAccounts                          map[string]*chatGPTAccountView
 	generations                              map[string]*chatGeneration
 	activeGeneration                         *chatGeneration
-	openingChat                              string
+	openingChat                              *chatOpen
 	providerQuery, providerManualModel       string
 	settingsResources                        *settingsResources
 	shortcutEditing, shortcutSearch          string
@@ -297,40 +297,58 @@ func (a *app) refresh() {
 		})
 	}()
 }
+
+type chatOpen struct {
+	key, origin string
+	tasksPage   *taskPage
+}
+
 func (a *app) open(path string) {
-	if a.protectedDraftBlocksNavigation() {
+	if a.store == nil || a.protectedDraftBlocksNavigation() || a.chatNavigationBlocked() {
 		return
 	}
-	if a.chatNavigationBlocked() {
-		return
-	}
-	a.keepDraft()
-	a.detachGeneration()
-	a.busy = true
 	s := a.store
-	a.openingChat = generationKey(s, path)
+	key, origin := generationKey(s, path), a.key()
+	if a.openingChat != nil && a.openingChat.key == key {
+		return
+	}
+	a.clearOpeningChat()
+	if key == origin && a.tasksPage == nil && a.file.Document.Meta.Archived == a.showArchive {
+		return
+	}
+	request := &chatOpen{key: key, origin: origin, tasksPage: a.tasksPage}
+	a.openingChat = request
 	go func() {
 		f, err := s.Read(path)
 		a.update(func() {
-			a.busy = false
-			a.openingChat = ""
-			if err == nil {
-				a.file = &f
-				a.attachmentPaths = nil
-				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
-				a.assetPreview = nil
-				a.selectChatModel()
-				a.showArchive = f.Document.Meta.Archived
-				a.selectedMessages, a.showHidden = nil, false
-				if !a.showArchive {
-					a.activeFolder = folderFor(f.Path)
-				}
-				a.draft = a.drafts[filepath.Join(s.Root, path)]
+			if a.openingChat != request {
+				return
 			}
-			if err == nil {
-				a.rememberWorkspace()
+			defer a.clearOpeningChat()
+			if a.store != s || a.key() != request.origin || a.tasksPage != request.tasksPage ||
+				a.chatNavigationBlocked() || a.protectedDraftBlocksNavigation() {
+				return
 			}
-			a.result("Opened "+path, err)
+			if err != nil {
+				a.result("", err)
+				return
+			}
+			a.keepDraft()
+			a.detachGeneration()
+			a.tasksPage = nil
+			a.file = &f
+			a.attachmentPaths = nil
+			a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
+			a.assetPreview = nil
+			a.selectChatModel()
+			a.showArchive = f.Document.Meta.Archived
+			a.selectedMessages, a.showHidden = nil, false
+			if !a.showArchive {
+				a.activeFolder = folderFor(f.Path)
+			}
+			a.draft = a.drafts[key]
+			a.rememberWorkspace()
+			a.result("Opened "+path, nil)
 			a.attachGeneration()
 		})
 	}()
