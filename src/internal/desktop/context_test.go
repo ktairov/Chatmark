@@ -95,13 +95,24 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	a.file = &f
 	parentID := f.Document.Meta.ID
 	tt.Frame()
-	if err := tt.Click("Exclude from context"); err != nil {
+	for _, label := range []string{"Copy link", "Exclude from context", "Include in context"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("Unexpected action %q below the message", label)
+		}
+	}
+	if err := tt.Click("Context"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("User · Included — " + u.Content); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	ctx, _ := provider.Context(a.file.Document)
 	if len(ctx) != 1 || ctx[0].Content != last.Content {
 		t.Fatal("Excluded source was sent to provider")
+	}
+	if err := tt.Click("Close context"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tt.Click("Conversation actions"); err != nil {
 		t.Fatal(err)

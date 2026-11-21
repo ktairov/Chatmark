@@ -751,9 +751,13 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 					}
 				}
 
-				a.messageContextActions(c, m)
-				if messageAction(c, a.t("Copy link"), iconLink).Clicked() {
-					mygo.Clipboard.WriteText("chatmark://conversation/" + a.file.Document.Meta.ID + "#" + m.ID)
+				if messageAction(c, a.t("Branch"), iconBranch).Disabled(disabled).Clicked() {
+					a.branchAt(m.ID)
+				}
+				if m.Role == "summary" && len(m.SourceIDs) > 0 {
+					if messageAction(c, a.t("Restore range"), iconRotateCCW).Disabled(disabled).Clicked() {
+						a.restoreSummary(m.ID)
+					}
 				}
 			})
 		}

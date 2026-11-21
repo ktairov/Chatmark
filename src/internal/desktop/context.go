@@ -268,30 +268,6 @@ func (a *app) contextRecovery(c *ui.Context) {
 	}
 }
 
-func (a *app) messageContextActions(c *ui.Context, m conversation.Message) {
-	active := m.State == "" || m.State == "active"
-	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != "" || !active
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(3).Children(func() {
-		if messageAction(c, a.t("Branch"), iconBranch).Disabled(disabled).Clicked() {
-			a.branchAt(m.ID)
-		}
-		excluded := slices.Contains(a.file.Document.Context.Excluded, m.ID)
-		label := "Exclude from context"
-		if excluded {
-			label = "Include in context"
-		}
-		if messageAction(c, a.t(label), iconContext).Disabled(disabled).Clicked() {
-			a.toggleContextMessage(m.ID)
-		}
-
-		if m.Role == "summary" && len(m.SourceIDs) > 0 {
-			if messageAction(c, a.t("Restore range"), iconRotateCCW).Disabled(disabled).Clicked() {
-				a.restoreSummary(m.ID)
-			}
-		}
-	})
-}
-
 func (a *app) messageCompactAction(c *ui.Context, m conversation.Message, disabled bool) {
 	excluded := slices.Contains(a.file.Document.Context.Excluded, m.ID)
 	if m.Role != "summary" {
