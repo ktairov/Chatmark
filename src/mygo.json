@@ -2,7 +2,7 @@
   "name": "Chatmark Go Preview",
   "slug": "chatmark-go-preview",
   "identifier": "com.chatmark.go-preview",
-  "version": "0.1.10",
+  "version": "0.1.13",
   "main": "./cmd/chatmark",
   "icon": "src-tauri/icons/icon.png",
   "out": "build/native",
