@@ -44,14 +44,6 @@ func (a *app) t(text string) string {
 	}
 	return text
 }
-func (a *app) translatedStatus() string {
-	if strings.HasPrefix(a.status, "Opened ") {
-		if a.t("Settings") != "Settings" {
-			return "Открыт " + strings.TrimPrefix(a.status, "Opened ")
-		}
-	}
-	return a.t(a.status)
-}
 func (a *app) applyAppearance(c *ui.Context) {
 	previousLanguage := a.resolvedLanguage
 	a.resolvedLanguage = c.Locale()

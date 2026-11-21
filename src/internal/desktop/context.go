@@ -72,11 +72,11 @@ func (a *app) compactSelected() {
 	ids := a.compactIDs()
 	file, store, cfg, key := *a.file, a.store, a.config, a.key()
 	if _, err := file.Document.CompactPositions(ids); err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	if !provider.Supported(cfg.Kind) || strings.TrimSpace(cfg.Model) == "" {
-		a.status = "Choose a supported provider and model first"
+		a.reportProblem("Choose a supported provider and model first")
 		return
 	}
 	prompt := a.preferences.CompactPrompt
@@ -111,12 +111,12 @@ func (a *app) compactSelected() {
 			})
 		})
 		if err != nil {
-			a.update(func() { a.busy, a.cancel, a.live = false, nil, nil; a.status = err.Error() })
+			a.update(func() { a.busy, a.cancel, a.live = false, nil, nil; a.reportProblem(err.Error()) })
 			return
 		}
 		// Stop wins over a late completion before anything is committed.
 		if err := ctx.Err(); err != nil {
-			a.update(func() { a.busy, a.cancel, a.live = false, nil, nil; a.status = err.Error() })
+			a.update(func() { a.busy, a.cancel, a.live = false, nil, nil; a.reportProblem(err.Error()) })
 			return
 		}
 		saved, saveErr := store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {

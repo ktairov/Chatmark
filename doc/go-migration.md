@@ -12,7 +12,7 @@ bridge is used.
 
 The daily-chat slice now includes title changes, message editing and guarded
 Undo, Regenerate (the old response stays excluded in the file), Continue with
-provider/model identity checks, collapsible thinking and jump-to-latest scrolling.
+provider/model identity checks, collapsible thinking and automatic following while at the end of the chat.
 Cmd/Ctrl+Enter sends or saves an edit, Escape cancels an edit or stops generation,
 Cmd/Ctrl+F focuses title search, F2 renames, and Cmd/Ctrl+Alt+Z undoes a saved change.
 Editing marks subsequent messages as inconsistent, matching the original UI.
@@ -392,4 +392,4 @@ A virtual list lays out only the messages near the viewport. It follows the
 latest reply while the end is visible, keeps the current position while
 reading older messages, and can reveal an arbitrary linked message. A native
 control test covers a 1,200-message conversation, an internal link to an
-older hidden message, an incoming reply and **Jump to latest**.
+older hidden message, an incoming reply and scrolling back to the latest message.

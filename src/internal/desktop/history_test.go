@@ -8,7 +8,7 @@ import (
 	"chatmark/internal/conversation"
 )
 
-func TestLongHistoryRevealsDistantLinkAndReturnsToLatest(t *testing.T) {
+func TestLongHistoryRevealsDistantLinkAndScrollsToLatest(t *testing.T) {
 	a, tt, queue := testApp(t)
 	messages := make([]conversation.Message, 1200)
 	for i := range messages {
@@ -42,11 +42,12 @@ func TestLongHistoryRevealsDistantLinkAndReturnsToLatest(t *testing.T) {
 	if _, ok := tt.Find("History row 0005"); !ok {
 		t.Fatal("A streaming reply pulled the history away from an older message")
 	}
-	if err := tt.Click("Jump to latest"); err != nil {
-		t.Fatal(err)
+	if tt.HasText("Jump to latest") {
+		t.Fatal("The history shows a jump button")
 	}
+	tt.Scroll(620, 300, 0, 1e6)
 	if _, ok := tt.Find("Live streamed reply"); !ok {
-		t.Fatal("Jump to latest did not restore the end of the history")
+		t.Fatal("Scrolling did not reach the last message")
 	}
 }
 
@@ -79,5 +80,19 @@ func TestNativeMarkdownCopiesCodeAndDisplaysTablesAndFormulas(t *testing.T) {
 	}
 	if tt.Clipboard() != code {
 		t.Fatalf("Clipboard changed the example: %q", tt.Clipboard())
+	}
+}
+
+func TestChatShowsErrorsWithoutAStatusBar(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.status = "Receiving response…"
+	tt.Frame()
+	if tt.HasText(a.status) {
+		t.Fatal("Routine status appeared in the conversation")
+	}
+	a.reportProblem("Workspace is unavailable")
+	tt.Frame()
+	if !tt.HasText("Workspace is unavailable") {
+		t.Fatal("An operation error was not shown")
 	}
 }

@@ -24,6 +24,7 @@ import (
 )
 
 type app struct {
+	problem                                                                             string
 	sidebarWidthChanged                                                                 time.Time
 	sidebarWidth                                                                        float32
 	workspacePicker, workspaceManager, sidebarSortOpen, chatsCollapsed, pinnedCollapsed bool
@@ -181,7 +182,7 @@ func (a *app) choose() {
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: true})
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	if len(paths) == 0 {
@@ -241,9 +242,12 @@ func (a *app) keepDraft() {
 		a.drafts[filepath.Join(a.store.Root, a.file.Path)] = a.draft
 	}
 }
+func (a *app) reportProblem(message string) {
+	a.status, a.problem = message, message
+}
 func (a *app) result(success string, err error) {
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 	} else {
 		a.status = success
 	}
@@ -492,9 +496,6 @@ func (a *app) view(c *ui.Context) {
 				})
 
 			}
-			if a.busy || len(a.pending) > 0 || a.status != "" && a.status != "Conversation opened" && a.status != "Workspace opened" {
-				ui.Text(c, a.translatedStatus()).Key("status").FontSize(11).TextColor(t.TextMuted)
-			}
 		})
 	}
 	if a.sidebarHidden {
@@ -541,6 +542,11 @@ func (a *app) view(c *ui.Context) {
 	if a.tasksPage != nil && a.tasksPage.remove != nil {
 		a.taskRemoveDialog(c)
 	}
+	if a.problem != "" {
+		c.AddToast(ui.Toast{ID: "chatmark-error", Title: a.t(a.problem), Type: "error"})
+		a.problem = ""
+	}
+
 	dialogOpen := a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
 	if (!dialogOpen || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {

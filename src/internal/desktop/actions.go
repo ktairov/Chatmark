@@ -149,11 +149,11 @@ func (a *app) generate(mode, id string) {
 		return
 	}
 	if strings.TrimSpace(a.config.Model) == "" {
-		a.status = "Enter a model ID first"
+		a.reportProblem("Enter a model ID first")
 		return
 	}
 	if !provider.Supported(a.config.Kind) {
-		a.status = "This provider's inference protocol is not yet ported"
+		a.reportProblem("This provider's inference protocol is not yet ported")
 		return
 	}
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()
@@ -163,7 +163,7 @@ func (a *app) generate(mode, id string) {
 	changesEnabled := toolsEnabled && a.toolChangesRequest == a.toolPermissionKey() && !file.IsProtected()
 	articleEnabled := toolsEnabled && a.articleRequest == a.toolPermissionKey() && !file.IsProtected()
 	if d.ReadOnly != "" {
-		a.status = d.ReadOnly
+		a.reportProblem(d.ReadOnly)
 		return
 	}
 	request := d
@@ -183,12 +183,12 @@ func (a *app) generate(mode, id string) {
 	} else {
 		index := slices.IndexFunc(d.Messages, func(m conversation.Message) bool { return m.ID == id })
 		if index < 0 {
-			a.status = "Assistant response not found"
+			a.reportProblem("Assistant response not found")
 			return
 		}
 		m := d.Messages[index]
 		if m.Role != "assistant" || m.State != "active" || slices.Contains(d.Context.Excluded, id) {
-			a.status = "This response is not in the active conversation"
+			a.reportProblem("This response is not in the active conversation")
 			return
 		}
 		if mode == "continue" {
@@ -199,11 +199,11 @@ func (a *app) generate(mode, id string) {
 				}
 			}
 			if !m.Interrupted && latest != index {
-				a.status = "Only the latest assistant response can be continued"
+				a.reportProblem("Only the latest assistant response can be continued")
 				return
 			}
 			if m.Provider != "" && m.Provider != responseIdentity(cfg) || m.Model != "" && m.Model != cfg.Model {
-				a.status = "Select the original provider and model to continue this response"
+				a.reportProblem("Select the original provider and model to continue this response")
 				return
 			}
 			reply = m
@@ -220,7 +220,7 @@ func (a *app) generate(mode, id string) {
 			var err error
 			request, err = initial(d)
 			if err != nil {
-				a.status = err.Error()
+				a.reportProblem(err.Error())
 				return
 			}
 		} else {
@@ -254,7 +254,7 @@ func (a *app) generate(mode, id string) {
 			}
 		}
 		if err != nil {
-			a.update(func() { a.busy = false; a.cancel = nil; a.status = err.Error() })
+			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
 			return
 		}
 		initialReply := reply

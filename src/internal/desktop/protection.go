@@ -180,14 +180,14 @@ func (a *app) importChat() {
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Filters: []mygo.FileFilter{{Name: "Chatmark Markdown", Extensions: []string{"md"}}}})
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	if len(paths) == 0 {
 		return
 	}
 	if a.file != nil && a.file.IsUnlocked() && a.hasDraft() {
-		a.status = "Send or clear the protected draft first"
+		a.reportProblem("Send or clear the protected draft first")
 		return
 	}
 	a.workspaceAction(func(s *workspace.Store) (string, error) {
@@ -202,7 +202,7 @@ func (a *app) exportChat(decrypted bool) {
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: true, CreateDirectories: true, Title: a.t("Export conversation")})
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	if len(paths) == 0 {
@@ -219,7 +219,7 @@ func (a *app) exportChat(decrypted bool) {
 func (a *app) chooseAttachments() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Multiple: true, Title: a.t("Attach files")})
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	a.attachmentPaths = append(a.attachmentPaths, paths...)
@@ -278,7 +278,7 @@ func (a *app) readAttachment(attachment workspace.Attachment, preview bool) {
 	if !preview {
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: a.win, DefaultPath: filepath.Base(attachment.Name)})
 		if err != nil {
-			a.status = err.Error()
+			a.reportProblem(err.Error())
 			return
 		}
 		if path == "" {
@@ -324,7 +324,7 @@ func (a *app) readAttachment(attachment workspace.Attachment, preview bool) {
 
 func (a *app) protectedDraftBlocksNavigation() bool {
 	if a.file != nil && a.file.IsUnlocked() && a.hasDraft() {
-		a.status = "Send or clear the protected draft first"
+		a.reportProblem("Send or clear the protected draft first")
 		return true
 	}
 	return false

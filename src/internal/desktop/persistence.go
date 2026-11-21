@@ -63,7 +63,7 @@ func loadApp(root string) (*app, error) {
 		a.config.APIKey = value
 	}
 	if failure := errors.Join(configErr, stateErr, err); failure != nil {
-		a.status = failure.Error()
+		a.reportProblem(failure.Error())
 	}
 	roots := slices.Clone(a.preferences.WorkspaceRoots)
 	for path := range a.state.Workspaces {
@@ -192,7 +192,7 @@ func (a *app) persistSession() {
 	result := a.stateWriter.Write(a.state)
 	go func() {
 		if err := <-result; err != nil {
-			a.update(func() { a.status = err.Error() })
+			a.update(func() { a.reportProblem(err.Error()) })
 		}
 	}()
 }

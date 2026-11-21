@@ -49,7 +49,7 @@ func (a *app) exportArticle(path string) {
 	}
 	folders, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: a.t("Export article Markdown"), Directory: true, CreateDirectories: true})
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	if len(folders) == 0 {

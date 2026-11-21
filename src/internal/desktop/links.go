@@ -129,11 +129,11 @@ func (a *app) followLink(href string) {
 		if parseErr == nil && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto") {
 			a.status = ""
 			if err := mygo.Shell.OpenExternal(href); err != nil {
-				a.status = err.Error()
+				a.reportProblem(err.Error())
 			}
 			return
 		}
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	a.keepDraft()
@@ -161,7 +161,7 @@ func (a *app) followLink(href string) {
 		a.update(func() {
 			a.busy = false
 			if err != nil {
-				a.status = err.Error()
+				a.reportProblem(err.Error())
 				return
 			}
 			a.file = &f

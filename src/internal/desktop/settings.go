@@ -29,7 +29,7 @@ func (a *app) openSettings() {
 		a.update(func() {
 			a.busy = false
 			if err != nil {
-				a.status = err.Error()
+				a.reportProblem(err.Error())
 				return
 			}
 			if a.store != nil {
@@ -133,7 +133,7 @@ func (a *app) fetchCatalog(draft bool) {
 		cfg = connection(a.settingsDraft.Providers[a.settingsProvider])
 	}
 	if !provider.Supported(cfg.Kind) {
-		a.status = "Model discovery for this provider is not yet ported"
+		a.reportProblem("Model discovery for this provider is not yet ported")
 		a.settingsError = a.status
 		return
 	}
@@ -148,7 +148,7 @@ func (a *app) fetchCatalog(draft bool) {
 				if draft {
 					a.settingsError = err.Error()
 				} else {
-					a.status = err.Error()
+					a.reportProblem(err.Error())
 				}
 				return
 			}

@@ -46,11 +46,6 @@ func (a *app) historyView(c *ui.Context) {
 	ui.List(c, list, len(messages)).
 		Grow(1).FillWidth().MinHeight(0).Gap(8).
 		Rows(func(row ui.ListRow) { a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1) })
-	if _, last := list.Visible(); last >= 0 && !list.AtEnd() {
-		if ui.Button(c, a.t("Jump to latest")).Clicked() {
-			list.ScrollToEnd()
-		}
-	}
 }
 
 func hiddenMessage(m conversation.Message) bool {

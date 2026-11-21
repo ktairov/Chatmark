@@ -137,7 +137,7 @@ func (a *app) beginChatForm(operation, path string) {
 		a.update(func() {
 			a.busy = false
 			if err != nil {
-				a.status = err.Error()
+				a.reportProblem(err.Error())
 				return
 			}
 			value := ""

@@ -80,12 +80,12 @@ func (a *app) taskOperation(work func() error, done func()) {
 			}
 			switch {
 			case failure != nil:
-				a.status = failure.Error()
+				a.reportProblem(failure.Error())
 				if page.draft != nil {
 					page.draft.errorText = a.status
 				}
 			case err != nil:
-				a.status = err.Error()
+				a.reportProblem(err.Error())
 			default:
 				a.status = "Scheduled tasks"
 			}
@@ -109,7 +109,7 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 	}
 	file, err := a.store.Read(entry.Path)
 	if err != nil {
-		a.status = err.Error()
+		a.reportProblem(err.Error())
 		return
 	}
 	for _, current := range tasks.ForDocument(file.Document) {
@@ -125,7 +125,7 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 			return
 		}
 	}
-	a.status = "Task not found"
+	a.reportProblem("Task not found")
 }
 
 func (a *app) saveTaskDraft() {
@@ -238,7 +238,6 @@ func (a *app) taskPageView(c *ui.Context) {
 			}
 		})
 	})
-	ui.Text(c, a.translatedStatus()).TextColor(c.Theme().TextMuted).FillWidth()
 }
 
 func (a *app) taskRow(c *ui.Context, entry tasks.Entry) {
