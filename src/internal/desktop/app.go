@@ -31,6 +31,9 @@ type app struct {
 	settingsNotice, settingsThemePreview     string
 	providerEditorOpen, providerAdvanced     bool
 	chatGPTAccounts                          map[string]*chatGPTAccountView
+	generations                              map[string]*chatGeneration
+	activeGeneration                         *chatGeneration
+	openingChat                              string
 	providerQuery, providerManualModel       string
 	settingsResources                        *settingsResources
 	shortcutEditing, shortcutSearch          string
@@ -132,9 +135,7 @@ func Run(root string) error {
 				return
 			}
 			e.PreventDefault()
-			if a.cancel != nil {
-				a.cancel()
-			}
+			a.cancelGenerations()
 			a.win.Hide()
 		})
 		mygo.App.OnActivate(func(hasVisibleWindows bool) {
@@ -148,9 +149,7 @@ func Run(root string) error {
 				return
 			}
 			e.PreventDefault()
-			if a.cancel != nil {
-				a.cancel()
-			}
+			a.cancelGenerations()
 			a.win.Show()
 			if len(a.pending) == 0 && a.pendingCompact == nil {
 				a.quitPrompt = true
@@ -182,7 +181,7 @@ func (a *app) navigationBlocked() bool {
 	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
 func (a *app) canClose() bool {
-	if a.navigationBlocked() || a.hasDraft() {
+	if a.navigationBlocked() || len(a.generations) > 0 || a.hasDraft() {
 		return false
 	}
 	active := ""
@@ -215,6 +214,10 @@ func (a *app) choose() {
 }
 
 func (a *app) switchWorkspace(root string) {
+	if len(a.generations) > 0 {
+		a.reportProblem("Finish or stop active replies before switching workspaces.")
+		return
+	}
 	if a.protectedDraftBlocksNavigation() {
 		return
 	}
@@ -295,16 +298,19 @@ func (a *app) open(path string) {
 	if a.protectedDraftBlocksNavigation() {
 		return
 	}
-	if a.navigationBlocked() {
+	if a.chatNavigationBlocked() {
 		return
 	}
 	a.keepDraft()
+	a.detachGeneration()
 	a.busy = true
 	s := a.store
+	a.openingChat = generationKey(s, path)
 	go func() {
 		f, err := s.Read(path)
 		a.update(func() {
 			a.busy = false
+			a.openingChat = ""
 			if err == nil {
 				a.file = &f
 				a.attachmentPaths = nil
@@ -322,6 +328,7 @@ func (a *app) open(path string) {
 				a.rememberWorkspace()
 			}
 			a.result("Opened "+path, err)
+			a.attachGeneration()
 		})
 	}()
 }
@@ -329,10 +336,11 @@ func (a *app) create() {
 	if a.protectedDraftBlocksNavigation() {
 		return
 	}
-	if a.navigationBlocked() || a.store == nil {
+	if a.chatNavigationBlocked() || a.store == nil {
 		return
 	}
 	a.keepDraft()
+	a.detachGeneration()
 	a.busy = true
 	s := a.store
 	cfg := a.config
@@ -380,6 +388,9 @@ func (a *app) create() {
 				a.rememberWorkspace()
 			}
 			a.result("Conversation draft", err)
+			if err != nil {
+				a.attachGeneration()
+			}
 		})
 	}()
 }

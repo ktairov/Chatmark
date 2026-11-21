@@ -31,7 +31,7 @@ func (a *app) sidebar(c *ui.Context) {
 			if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
 				a.beginFolderForm("new-folder", a.activeFolder)
 			}
-			if a.headerControl(c, a.t("New chat"), iconNewChat, a.store == nil || a.navigationBlocked()).Clicked() {
+			if a.headerControl(c, a.t("New chat"), iconNewChat, a.store == nil || a.chatNavigationBlocked()).Clicked() {
 				a.create()
 			}
 		})

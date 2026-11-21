@@ -31,6 +31,10 @@ func folderFor(path string) string {
 }
 
 func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {
+	if len(a.generations) > 0 {
+		a.reportProblem("Finish or stop active replies before organizing the workspace.")
+		return
+	}
 	if a.protectedDraftBlocksNavigation() || a.blocked() || a.store == nil {
 		return
 	}

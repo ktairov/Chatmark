@@ -287,7 +287,7 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 	active := a.file != nil && a.file.Document.Meta.ID == e.ID
 	children := branches[e.ID]
 	open := a.branchExpanded[e.ID]
-	row := a.sidebarTreeRow(c, "chat:"+e.Path, label, active, false, a.navigationBlocked()).Tooltip(e.Path)
+	row := a.sidebarTreeRow(c, "chat:"+e.Path, label, active, false, a.chatNavigationBlocked()).Tooltip(e.Path)
 	if parent != nil {
 		row.Height(49)
 	}
@@ -316,6 +316,13 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 		})
 		if e.Encrypted {
 			ui.Icon(c, iconLock).Size(13, 13).TextColor(c.Theme().TextMuted)
+		}
+		if generation := a.generations[generationKey(a.store, e.Path)]; generation != nil {
+			glyph, label := iconClock, "Receiving response…"
+			if generation.pending != nil {
+				glyph, label = iconWarning, "Reply is in memory; disk save failed. Copy it before resolving an external edit."
+			}
+			ui.Icon(c, glyph).Size(13, 13).Shrink(0).TextColor(c.Theme().Accent).Tooltip(a.t(label))
 		}
 		if e.Pinned {
 			ui.Icon(c, iconPin).Size(13, 13).TextColor(c.Theme().TextMuted)

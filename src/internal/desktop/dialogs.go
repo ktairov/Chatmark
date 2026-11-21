@@ -54,7 +54,7 @@ func (a *app) quitDialog(c *ui.Context) {
 	stay := func() { a.quitPrompt = false }
 	a.dialog(c, a.t("Quit Chatmark"), 440, 0, false, stay, func() {
 		dialogBody(c, func() {
-			if a.busy {
+			if a.busy || len(a.generations) > 0 {
 				ui.Text(c, a.t("Waiting for the current operation to finish…"))
 			} else {
 				ui.Text(c, a.t("Discard unsaved changes before quitting?"))
@@ -64,7 +64,7 @@ func (a *app) quitDialog(c *ui.Context) {
 			if a.actionButton(c, a.t("Cancel"), "").Clicked() {
 				stay()
 			}
-			if a.actionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked()).Clicked() {
+			if a.actionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked() || len(a.generations) > 0).Clicked() {
 				a.draft = ""
 				a.editingID, a.editDraft, a.renaming = "", "", false
 				a.settingsOpen, a.settingsDraft, a.form = false, nil, nil

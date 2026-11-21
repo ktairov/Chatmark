@@ -95,7 +95,7 @@ Start with a disposable copy of a workspace when evaluating the preview.
 | Receive response | Stream Ollama, OpenAI-compatible, Anthropic, Gemini or ChatGPT Plan. Save text, reasoning and reported token counts on completion or error | `internal/provider` | Both protocol tests, malformed/truncated/error streams, native mock response |
 | Stop | Cancel request, persist partial text and interruption/error metadata | `internal/desktop` | Stop button against a streaming HTTP test server; cancellation test |
 | Save conflict | Reject stale content hashes, retain reply in memory; allow copying, loading disk version for review, then retrying | `internal/workspace`, `internal/desktop` | External edit and retry integration tests |
-| Switch chat/workspace | Keep drafts in memory, restore workspace/chat/model on restart, block navigation while saving or editing | `internal/desktop`, `internal/settings` | Restart, moved-chat and explicit-workspace override tests; packaged macOS restart |
+| Switch chat/workspace | Keep drafts in memory and restore workspace, chat and model on restart. After the outgoing message is saved, unencrypted chats in the same workspace can generate independently | `internal/desktop`, `internal/settings` | Restart, moved-chat and explicit-workspace override tests; packaged macOS restart |
 | Close/quit | Guard unsent drafts and pending writes; cancel active response and keep window open until it is saved | `internal/desktop` | Guard exercised by integration tests; OS shutdown behavior still pending |
 
 Existing message body bytes and unknown message/header metadata are preserved
@@ -138,10 +138,14 @@ Anthropic uses the Messages API, Gemini uses streaming GenerateContent, and
 ChatGPT Plan uses the public Responses API with Sign in with ChatGPT. Manage the
 ChatGPT account in Settings → Providers after saving the connection. The Go
 client uses the original owner-only auth.json format and renews eligible expired
-sessions. A stream can retry an HTTP rate-limit or temporary server response
-before accepting output. It does not replay a partial response or a completed
-tool call. Thinking mode is saved in the conversation and can be selected in a
-scheduled task when the model offers modes.
+sessions. The client retries eligible rate-limit and temporary server
+responses before streaming begins. Thinking mode is saved in the conversation
+and can be selected in a scheduled task when the model offers modes.
+
+An active reply can continue when the user opens another unencrypted chat in
+the current workspace. Each reply saves to its own conversation. Select its
+chat to stop the reply or recover a save conflict. Workspace switching and
+organization operations wait until the replies and pending saves are resolved.
 
 ## Verification performed
 

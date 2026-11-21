@@ -1,0 +1,79 @@
+package desktop
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"chatmark/internal/provider"
+)
+
+func TestTwoConversationsCanStreamIndependently(t *testing.T) {
+	first, second := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Messages []provider.Message }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) == 0 {
+			t.Error("Missing request context", err)
+			return
+		}
+		content := body.Messages[len(body.Messages)-1].Content
+		hold := first
+		if content == "Question B" {
+			hold = second
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", "Answer to "+content)
+		w.(http.Flusher).Flush()
+		select {
+		case <-hold:
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer server.CloseClientConnections()
+
+	a, tt, queue := testApp(t)
+	a.config.BaseURL = server.URL
+	a.preferences.Providers = nil
+	other, err := a.store.Create("Second conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.entries, err = a.store.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := a.file.Path
+	a.draft = "Question A"
+	a.send()
+	pump(t, tt, queue, func() bool { return a.activeGeneration != nil })
+	if err := tt.Click("Second conversation"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Path != other.Path || len(a.generations) != 1 {
+		t.Fatal("Opening a second chat stopped or replaced the running response")
+	}
+
+	// Set up the local test provider for the newly opened conversation.
+	a.config = provider.Config{Kind: "openai", BaseURL: server.URL, Model: "test-model"}
+	a.draft = "Question B"
+	a.send()
+	pump(t, tt, queue, func() bool { return len(a.generations) == 2 })
+	first <- struct{}{}
+	pump(t, tt, queue, func() bool { return len(a.generations) == 1 })
+	if !a.busy || a.file.Path != other.Path {
+		t.Fatal("Background completion changed the foreground chat or its busy state")
+	}
+	stored, err := a.store.Read(initial)
+	if err != nil || len(stored.Document.Messages) != 2 || stored.Document.Messages[1].Content != "Answer to Question A" {
+		t.Fatal("Background response was not saved in the original chat", err)
+	}
+	second <- struct{}{}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.generations) != 0 || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "Answer to Question B" {
+		t.Fatal("Foreground response was not saved independently")
+	}
+}

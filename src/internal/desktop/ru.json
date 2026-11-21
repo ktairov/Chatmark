@@ -980,5 +980,7 @@
   "Save the ChatGPT connection before signing in": "Сохраните подключение ChatGPT перед входом",
   "Signed in to ChatGPT": "Вход в ChatGPT выполнен",
   "ChatGPT session expired": "Сессия ChatGPT истекла",
-  "ChatGPT plan usage was not authorized": "Использование подписки ChatGPT не авторизовано"
+  "ChatGPT plan usage was not authorized": "Использование подписки ChatGPT не авторизовано",
+  "Finish or stop active replies before switching workspaces.": "Дождитесь завершения ответов или остановите их перед переключением рабочего пространства.",
+  "Finish or stop active replies before organizing the workspace.": "Дождитесь завершения ответов или остановите их перед изменением рабочего пространства."
 }
