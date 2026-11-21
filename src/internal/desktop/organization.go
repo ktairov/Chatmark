@@ -258,7 +258,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 			}
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
 			apply, style := "Apply", "primary"
@@ -269,7 +269,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 			} else if f.operation == "delete-tag" {
 				apply, style = "Delete", "danger"
 			}
-			if a.actionButton(c, a.t(apply), style).Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t(apply), style).Disabled(a.busy).Clicked() {
 				a.applyOrganizationForm()
 			}
 		})

@@ -46,7 +46,7 @@ func dialogBody(c *ui.Context, contents func()) {
 }
 
 func dialogFooter(c *ui.Context, contents func()) {
-	ui.Row(c).FillWidth().MinHeight(64).Shrink(0).Padding(10, 20).AlignItems(ui.Center).
+	ui.Row(c).FillWidth().Height(58).Shrink(0).Padding(0, 16).AlignItems(ui.Center).
 		Justify(ui.End).Gap(7).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(contents)
 }
 
@@ -61,10 +61,10 @@ func (a *app) quitDialog(c *ui.Context) {
 			}
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel"), "").Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Clicked() {
 				stay()
 			}
-			if a.actionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked() || len(a.generations) > 0).Clicked() {
+			if a.dialogActionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked() || len(a.generations) > 0).Clicked() {
 				a.draft = ""
 				a.editingID, a.editDraft, a.renaming = "", "", false
 				a.settingsOpen, a.settingsDraft, a.form = false, nil, nil

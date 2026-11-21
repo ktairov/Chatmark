@@ -5,7 +5,7 @@ import "github.com/egoist/mygo/ui"
 // Form dimensions and surface colors follow Plainmark's native controls.
 func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 	t := c.Theme()
-	button := ui.ButtonBase(c).Label(label).Height(36).Padding(7, 12).Radius(6).
+	button := ui.ButtonBase(c).Label(label).Height(36).Padding(0, 12).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
 		Border(1, t.Border).Background(t.Background).TextColor(t.Text).FontSize(16)
 	switch kind {
 	case "primary":
@@ -22,6 +22,24 @@ func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 			button.Background(t.Danger.Mix(t.Text, .08))
 		default:
 			button.Background(t.Accent.Mix(t.Surface, .86))
+		}
+	}
+	return button.Children(func() { ui.Text(c, label).SingleLine() })
+}
+
+func (a *app) dialogActionButton(c *ui.Context, label, kind string) ui.Element {
+	t := c.Theme()
+	button := ui.ButtonBase(c).Label(label).Height(35).Padding(0, 12).Radius(8).
+		AlignItems(ui.Center).Justify(ui.Center).FontSize(14).FontWeight(400).TextColor(t.Text)
+	switch kind {
+	case "primary":
+		button.Padding(0, 14).Background(sendAccent(t.Accent)).TextColor(ui.Hex("#ffffff"))
+	case "danger":
+		button.Background(t.Danger).TextColor(readableColor(ui.Hex("#ffffff"), t.Danger, ui.Hex("#000000")))
+	default:
+		button.Border(1, t.Border).Background(a.paletteColor("code", t.Surface))
+		if button.Hovered() {
+			button.Background(t.SurfaceHover)
 		}
 	}
 	return button.Children(func() { ui.Text(c, label).SingleLine() })

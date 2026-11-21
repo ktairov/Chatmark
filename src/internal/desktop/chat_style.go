@@ -370,10 +370,10 @@ func (a *app) renameDialog(c *ui.Context) {
 			}
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel rename"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel rename"), "").Disabled(a.busy).Clicked() {
 				dismiss()
 			}
-			if a.actionButton(c, a.t("Save title"), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Save title"), "primary").Disabled(a.busy).Clicked() {
 				a.saveTitle()
 			}
 		})

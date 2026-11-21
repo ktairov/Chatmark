@@ -457,10 +457,10 @@ func (a *app) taskRemoveDialog(c *ui.Context) {
 			ui.Text(c, a.t("Remove this schedule? Conversation history is kept."))
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			if a.actionButton(c, a.t("Remove schedule"), "danger").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Remove schedule"), "danger").Disabled(a.busy).Clicked() {
 				a.updateTask(entry, true)
 			}
 		})
@@ -484,10 +484,10 @@ func (a *app) taskDialog(c *ui.Context) {
 			})
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			if a.actionButton(c, a.t("Save schedule"), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Save schedule"), "primary").Disabled(a.busy).Clicked() {
 				a.saveTaskDraft()
 			}
 		})

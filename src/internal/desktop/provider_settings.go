@@ -293,7 +293,13 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 			})
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Remove provider"), "danger").Disabled(disabled).Clicked() {
+			remove := ui.ButtonBase(c).Label(a.t("Remove provider")).Padding(5).Gap(5).
+				AlignItems(ui.Center).Justify(ui.Center).FontSize(11).TextColor(c.Theme().Danger).Disabled(disabled)
+			remove.Children(func() {
+				ui.Icon(c, iconTrash).Size(14, 14)
+				ui.Text(c, a.t("Remove provider")).SingleLine()
+			})
+			if remove.Clicked() {
 				if settings.Value(draft.DefaultProvider) == p.ID {
 					draft.DefaultProvider, draft.DefaultModel = nil, nil
 				}
@@ -303,7 +309,7 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 				a.editProviderFields()
 			}
 			ui.Spacer(c)
-			if a.actionButton(c, a.t("Done"), "primary").Disabled(disabled).Clicked() {
+			if a.dialogActionButton(c, a.t("Done"), "primary").Disabled(disabled).Clicked() {
 				close()
 			}
 		})

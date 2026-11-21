@@ -200,14 +200,14 @@ func (a *app) workspaceDialog(c *ui.Context) {
 			})
 		})
 		dialogFooter(c, func() {
-			if a.store != nil && a.actionButton(c, a.t("Refresh"), "").Clicked() {
+			if a.store != nil && a.dialogActionButton(c, a.t("Refresh"), "").Clicked() {
 				close()
 				a.refresh()
 			}
-			if a.actionButton(c, a.t("Close"), "").Clicked() {
+			if a.dialogActionButton(c, a.t("Close"), "").Clicked() {
 				close()
 			}
-			if a.actionButton(c, a.t("Open workspace…"), "primary").Clicked() {
+			if a.dialogActionButton(c, a.t("Open workspace…"), "primary").Clicked() {
 				close()
 				a.choose()
 			}
@@ -283,14 +283,13 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 				})
 			})
 		})
-		ui.Row(c).FillWidth().Height(58).Shrink(0).Padding(0, 16).AlignItems(ui.Center).
-			Justify(ui.End).Gap(7).BorderWidth(1, 0, 0).BorderColor(t.Border).Children(func() {
+		dialogFooter(c, func() {
 			addDisabled := a.navigationBlocked() || a.file == nil || a.file.Document.Meta.Archived
-			if a.actionButton(c, a.t("Add to current conversation"), "").Height(35).Radius(8).FontSize(14).Disabled(addDisabled).Clicked() {
+			if a.dialogActionButton(c, a.t("Add to current conversation"), "").Disabled(addDisabled).Clicked() {
 				close()
 				a.beginChatForm("tags", a.file.Path)
 			}
-			if a.actionButton(c, a.t("Done"), "").Height(35).Radius(8).FontSize(14).Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Done"), "").Disabled(a.busy).Clicked() {
 				close()
 			}
 		})

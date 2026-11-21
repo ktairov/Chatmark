@@ -82,10 +82,10 @@ func (a *app) passwordView(c *ui.Context) {
 			}
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			if a.actionButton(c, a.t("Apply"), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Apply"), "primary").Disabled(a.busy).Clicked() {
 				a.applyPassword()
 			}
 		})

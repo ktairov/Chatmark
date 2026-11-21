@@ -214,7 +214,7 @@ func (a *app) modelConnectionDialog(c *ui.Context) {
 	a.dialog(c, a.t("Connection settings"), 460, 0, a.catalogBusy, close, func() {
 		dialogBody(c, func() { a.connection(c) })
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Done"), "primary").Disabled(a.catalogBusy).Clicked() {
+			if a.dialogActionButton(c, a.t("Done"), "primary").Disabled(a.catalogBusy).Clicked() {
 				a.persistSession()
 				close()
 			}

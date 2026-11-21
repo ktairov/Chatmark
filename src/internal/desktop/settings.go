@@ -303,10 +303,10 @@ func (a *app) settingsView(c *ui.Context) {
 			})
 		})
 		dialogFooter(c, func() {
-			if a.actionButton(c, a.t("Cancel"), "").Disabled(disabled).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(disabled).Clicked() {
 				close()
 			}
-			if a.actionButton(c, a.t("Save settings"), "primary").Disabled(disabled).Clicked() {
+			if a.dialogActionButton(c, a.t("Save settings"), "primary").Disabled(disabled).Clicked() {
 				a.saveSettings()
 			}
 		})
