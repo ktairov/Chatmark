@@ -19,14 +19,15 @@ type Store struct {
 	mu   sync.Mutex
 }
 type Entry struct {
-	Path, Title, ID, Updated string
-	Encrypted                bool
-	HasTasks                 bool
-	Archived, Pinned         bool
-	Folder                   string
-	Tags                     []string
-	Text                     string
-	ArticleSource            *conversation.ArticleSource
+	Path, Title, ID, Updated, Created string
+	ParentID                          *string
+	Encrypted                         bool
+	HasTasks                          bool
+	Archived, Pinned                  bool
+	Folder                            string
+	Tags                              []string
+	Text                              string
+	ArticleSource                     *conversation.ArticleSource
 }
 type File struct {
 	Path     string
@@ -101,7 +102,7 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 				folder = ""
 			}
 		}
-		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
+		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
 		if !m.Encrypted {
 			for _, message := range f.Document.Messages {
 				if message.State == "" || message.State == "active" {

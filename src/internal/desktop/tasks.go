@@ -18,6 +18,7 @@ import (
 )
 
 type taskPage struct {
+	focusTask  string
 	entries    []tasks.Entry
 	registered bool
 	draft      *taskDraft
@@ -243,7 +244,12 @@ func (a *app) taskPageView(c *ui.Context) {
 func (a *app) taskRow(c *ui.Context, entry tasks.Entry) {
 	task := entry.Task
 	c.Key("task:" + entry.Path + ":" + task.ID)
-	ui.Column(c).FillWidth().Padding(8).Gap(4).Background(c.Theme().Surface).Children(func() {
+	card := ui.Column(c).FillWidth().Padding(8).Gap(4).Background(c.Theme().Surface)
+	if a.tasksPage.focusTask == task.ID {
+		card.ScrollIntoView()
+		a.tasksPage.focusTask = ""
+	}
+	card.Children(func() {
 		ui.Text(c, task.Name).Bold()
 		ui.Text(c, entry.Path).TextColor(c.Theme().TextMuted)
 		if entry.Err != nil {

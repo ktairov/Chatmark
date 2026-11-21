@@ -243,9 +243,9 @@ func (a *app) settingsView(c *ui.Context) {
 					default:
 						ui.Text(c, a.t("Workspace")).FontWeight(650)
 						ui.Text(c, draft.WorkspaceRoot).TextColor(c.Theme().TextMuted)
-						if a.actionButton(c, a.t("Open workspace…"), "").AlignSelf(ui.Start).Disabled(disabled).Clicked() {
+						if a.actionButton(c, a.t("Manage workspaces"), "").AlignSelf(ui.Start).Disabled(disabled).Clicked() {
 							close()
-							a.choose()
+							a.workspaceManager = true
 						}
 					}
 				})

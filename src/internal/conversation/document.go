@@ -48,6 +48,7 @@ type Context struct {
 }
 
 type Meta struct {
+	CreatedAt         string         `yaml:"created_at"`
 	ArticleSource     *ArticleSource `yaml:"article_source"`
 	AttachmentCount   int            `yaml:"attachment_count"`
 	ProtectionPending bool           `yaml:"native_protection_pending,omitempty"`

@@ -943,5 +943,7 @@
   "Reading text size": "Размер текста разговора",
   "Reading width": "Ширина области чтения",
   "No system prompt": "Системная инструкция пуста",
-  "⌘ Enter to send": "⌘ Enter — отправить"
+  "⌘ Enter to send": "⌘ Enter — отправить",
+  "Expand": "Развернуть",
+  "Collapse": "Свернуть"
 }

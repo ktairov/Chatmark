@@ -202,6 +202,9 @@ func (a *app) organizationFormView(c *ui.Context) {
 			}
 			if strings.HasPrefix(f.operation, "trash") {
 				ui.Text(c, a.t("This moves the selected files to the system Trash."))
+			} else if f.operation == "delete-tag" {
+				ui.Text(c, f.value).FontWeight(650)
+				ui.Text(c, a.t("Deleting a tag removes it from every conversation in this workspace."))
 			} else if f.operation == "move-chat" || f.operation == "move-folder" {
 				options := append([]string{a.t("Workspace root")}, a.folders...)
 				selected := f.value
@@ -228,6 +231,8 @@ func (a *app) organizationFormView(c *ui.Context) {
 			apply, style := "Apply", "primary"
 			if strings.HasPrefix(f.operation, "trash") {
 				apply, style = "Move to Trash", "danger"
+			} else if f.operation == "delete-tag" {
+				apply, style = "Delete", "danger"
 			}
 			if a.actionButton(c, a.t(apply), style).Disabled(a.busy).Clicked() {
 				a.applyOrganizationForm()

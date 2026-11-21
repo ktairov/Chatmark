@@ -1,0 +1,113 @@
+package desktop
+
+import (
+	"path/filepath"
+	"testing"
+
+	"chatmark/internal/settings"
+	"chatmark/internal/workspace"
+)
+
+func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
+	a, tt, queue := testApp(t)
+	other, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := other.Create("Second workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.state.Workspaces = map[string]settings.Navigation{other.Root: {ChatID: file.Document.Meta.ID}}
+	a.workspaceOptions = []string{a.store.Root, other.Root}
+	tt.Frame()
+	if err := tt.Click("Workspace"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(workspaceName(other.Root, a.workspaceOptions)); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.store.Root != other.Root || a.file == nil || a.file.Document.Meta.Title != "Second workspace" || a.workspacePicker {
+		t.Fatal("Workspace menu did not switch to the chosen workspace")
+	}
+
+	if err := tt.Click("Archive"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.showArchive || !tt.HasText("Archive is empty") {
+		t.Fatal("Archive tab did not switch the sidebar")
+	}
+	if err := tt.Click("Conversations"); err != nil {
+		t.Fatal(err)
+	}
+	if a.showArchive || !tt.HasText("Second workspace") {
+		t.Fatal("Conversations tab did not restore the workspace tree")
+	}
+
+	start := a.sidebarWidth
+	tt.Press(start, 350)
+	tt.Move(start+30, 350)
+	tt.Move(start+70, 350)
+	tt.Release(start+70, 350)
+	if a.sidebarWidth < start+50 {
+		t.Fatalf("Dragging the divider did not resize the sidebar: %.0f → %.0f", start, a.sidebarWidth)
+	}
+	path := filepath.Join(t.TempDir(), "native-state.json")
+	a.stateWriter = settings.NewStateWriter(path)
+	a.persistSession()
+	if err := a.stateWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := settings.LoadState(path)
+	if err != nil || state.SidebarWidth != a.sidebarWidth {
+		t.Fatalf("Sidebar width was not saved: %+v, %v", state, err)
+	}
+}
+
+func TestSidebarBranchTreeRecoversCyclesAndCrossFolderReferences(t *testing.T) {
+	root, child, cycleA, cycleB := "root", "child", "a", "b"
+	entries := []workspace.Entry{
+		{ID: root, Folder: "Notes"},
+		{ID: child, ParentID: &root, Folder: "Notes"},
+		{ID: "elsewhere", ParentID: &root},
+		{ID: cycleA, ParentID: &cycleB, Folder: "Notes"},
+		{ID: cycleB, ParentID: &cycleA, Folder: "Notes"},
+	}
+	tree := makeSidebarTree(entries, []string{"Notes"}, false)
+	if len(tree.chats["Notes"]) != 3 || len(tree.chats[""]) != 1 || len(tree.branches[root]) != 1 || tree.branches[root][0].ID != child {
+		t.Fatalf("Unexpected tree: %+v", tree)
+	}
+}
+
+func TestSidebarFolderDisclosureKeepsConversationSelected(t *testing.T) {
+	a, tt, queue := testApp(t)
+	if err := a.store.CreateFolder("Notes"); err != nil {
+		t.Fatal(err)
+	}
+	child, err := a.store.Create("Nested conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.Move(child, "Notes"); err != nil {
+		t.Fatal(err)
+	}
+	a.refresh()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	active := a.file.Document.Meta.ID
+	if tt.HasText("Nested conversation") {
+		t.Fatal("A collapsed folder showed its child")
+	}
+	if err := tt.Click("Expand Folder Notes"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Nested conversation") || active != a.file.Document.Meta.ID {
+		t.Fatal("Expanding the folder changed the selected conversation or hid its child")
+	}
+	if err := tt.Click("Collapse Folder Notes"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("Nested conversation") {
+		t.Fatal("The folder did not collapse")
+	}
+}

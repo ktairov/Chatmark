@@ -374,6 +374,8 @@ Settings, workspace forms, password prompts and task forms use the same
 modal structure and form controls as the Plainmark reference. The conversation
 header's actions menu contains archive, pin, move, export and protection.
 The composer opens the provider and model controls from the current model label.
+The workspace picker sits in the sidebar footer. The sidebar divider is
+resizable and its width and visibility are restored with the session.
 
 ## Markdown and long conversations
 

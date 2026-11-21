@@ -24,71 +24,76 @@ import (
 )
 
 type app struct {
-	sidebarWidth                                                   float32
-	sidebarWidthChanged                                            time.Time
-	settingsSection                                                string
-	sidebarHidden, contextOpen, toolboxOpen, systemOpen, modelOpen bool
-	palette                                                        map[string]string
-	tasksPage                                                      *taskPage
-	skillDraft                                                     *string
-	toolChangesRequest                                             string
-	articleRequest                                                 string
-	win                                                            *mygo.Window
-	store                                                          *workspace.Store
-	entries                                                        []workspace.Entry
-	file                                                           *workspace.File
-	config                                                         provider.Config
-	draft, query, status                                           string
-	drafts                                                         map[string]string
-	busy                                                           bool
-	cancel                                                         context.CancelFunc
-	live                                                           *conversation.Message
-	pending                                                        []conversation.Message
-	closePrompt                                                    bool
-	markdownOptions                                                markdown.Options
-	mathRenderer                                                   *mathrender.Renderer
-	mathInitialized                                                bool
-	dispatch                                                       func(func())
-	histories                                                      map[string]*ui.ListState
-	historyRows                                                    []conversation.Message
-	editingID, editDraft                                           string
-	renaming                                                       bool
-	titleDraft                                                     string
-	undo                                                           map[string]undoChange
-	thinking                                                       map[string]bool
-	focusSearch                                                    bool
-	preferences                                                    settings.Settings
-	configPath                                                     string
-	state                                                          settings.State
-	stateWriter                                                    *settings.StateWriter
-	settingsOpen                                                   bool
-	settingsDraft                                                  *settings.Settings
-	settingsProvider                                               int
-	settingsModels                                                 string
-	settingsHeaders                                                string
-	settingsError                                                  string
-	catalogs                                                       map[string][]provider.Model
-	catalogBusy                                                    bool
-	resolvedLanguage                                               string
-	nativeLocale                                                   string
-	nativeDark                                                     *bool
-	workspaceOptions                                               []string
-	folders                                                        []string
-	activeFolder                                                   string
-	showArchive                                                    bool
-	tagFilter                                                      string
-	expanded                                                       map[string]*bool
-	form                                                           *organizationForm
-	trash                                                          func(string) error
-	revealMessage                                                  string
-	selectedMessages                                               map[string]bool
-	showHidden                                                     bool
-	pendingCompact                                                 *compactSave
-	password                                                       *passwordForm
-	attachmentPaths                                                []string
-	linkAttachments                                                bool
-	assetPreview                                                   ui.ImageSource
-	previewID                                                      string
+	sidebarWidthChanged                                                                 time.Time
+	sidebarWidth                                                                        float32
+	workspacePicker, workspaceManager, sidebarSortOpen, chatsCollapsed, pinnedCollapsed bool
+	tagManager                                                                          bool
+	sidebarSelectionKey                                                                 string
+	sidebarSort                                                                         string
+	branchExpanded                                                                      map[string]bool
+	settingsSection                                                                     string
+	sidebarHidden, contextOpen, toolboxOpen, systemOpen, modelOpen                      bool
+	palette                                                                             map[string]string
+	tasksPage                                                                           *taskPage
+	skillDraft                                                                          *string
+	toolChangesRequest                                                                  string
+	articleRequest                                                                      string
+	win                                                                                 *mygo.Window
+	store                                                                               *workspace.Store
+	entries                                                                             []workspace.Entry
+	file                                                                                *workspace.File
+	config                                                                              provider.Config
+	draft, query, status                                                                string
+	drafts                                                                              map[string]string
+	busy                                                                                bool
+	cancel                                                                              context.CancelFunc
+	live                                                                                *conversation.Message
+	pending                                                                             []conversation.Message
+	closePrompt                                                                         bool
+	markdownOptions                                                                     markdown.Options
+	mathRenderer                                                                        *mathrender.Renderer
+	mathInitialized                                                                     bool
+	dispatch                                                                            func(func())
+	histories                                                                           map[string]*ui.ListState
+	historyRows                                                                         []conversation.Message
+	editingID, editDraft                                                                string
+	renaming                                                                            bool
+	titleDraft                                                                          string
+	undo                                                                                map[string]undoChange
+	thinking                                                                            map[string]bool
+	focusSearch                                                                         bool
+	preferences                                                                         settings.Settings
+	configPath                                                                          string
+	state                                                                               settings.State
+	stateWriter                                                                         *settings.StateWriter
+	settingsOpen                                                                        bool
+	settingsDraft                                                                       *settings.Settings
+	settingsProvider                                                                    int
+	settingsModels                                                                      string
+	settingsHeaders                                                                     string
+	settingsError                                                                       string
+	catalogs                                                                            map[string][]provider.Model
+	catalogBusy                                                                         bool
+	resolvedLanguage                                                                    string
+	nativeLocale                                                                        string
+	nativeDark                                                                          *bool
+	workspaceOptions                                                                    []string
+	folders                                                                             []string
+	activeFolder                                                                        string
+	showArchive                                                                         bool
+	tagFilter                                                                           string
+	expanded                                                                            map[string]*bool
+	form                                                                                *organizationForm
+	trash                                                                               func(string) error
+	revealMessage                                                                       string
+	selectedMessages                                                                    map[string]bool
+	showHidden                                                                          bool
+	pendingCompact                                                                      *compactSave
+	password                                                                            *passwordForm
+	attachmentPaths                                                                     []string
+	linkAttachments                                                                     bool
+	assetPreview                                                                        ui.ImageSource
+	previewID                                                                           string
 }
 
 func Run(root string) error {
@@ -193,6 +198,7 @@ func (a *app) switchWorkspace(root string) {
 		return
 	}
 	a.tasksPage = nil
+	a.workspacePicker = false
 	a.busy = true
 	navigation := a.state.Workspaces
 	roots := append(slices.Clone(a.workspaceOptions), root)
@@ -207,6 +213,8 @@ func (a *app) switchWorkspace(root string) {
 			a.busy = false
 			if s != nil {
 				a.workspaceOptions = options
+				a.expanded, a.branchExpanded = nil, nil
+				a.chatsCollapsed, a.pinnedCollapsed = false, false
 				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
 				a.selectedMessages, a.showHidden = nil, false
 				a.keepDraft()
@@ -412,6 +420,7 @@ func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
 	main := func() {
+
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, 16, 8).Gap(7).Children(func() {
 			if a.closePrompt {
 				ui.Text(c, a.t("There is unsaved work. A running response is being stopped and saved.")).TextColor(t.Danger)
@@ -508,6 +517,12 @@ func (a *app) view(c *ui.Context) {
 			a.persistSession()
 		}
 	}
+	if a.workspaceManager {
+		a.workspaceDialog(c)
+	}
+	if a.tagManager {
+		a.tagManagerDialog(c)
+	}
 	if a.settingsOpen {
 		a.settingsView(c)
 	}
@@ -526,7 +541,7 @@ func (a *app) view(c *ui.Context) {
 	if a.tasksPage != nil && a.tasksPage.remove != nil {
 		a.taskRemoveDialog(c)
 	}
-	dialogOpen := a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
+	dialogOpen := a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen || a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
 	if (!dialogOpen || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
@@ -536,7 +551,7 @@ func (a *app) view(c *ui.Context) {
 			a.send()
 		}
 	}
-	if !dialogOpen && c.Shortcut(ui.Cmd, ui.KeyF) {
+	if !dialogOpen && (c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {
 		a.focusSearch = true
 	}
 	if !dialogOpen && c.Shortcut(0, ui.KeyF2) {
