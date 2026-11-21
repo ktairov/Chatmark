@@ -109,6 +109,9 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			a.providerEditorOpen, a.providerAdvanced = true, false
 		}
 	})
+	if p.Kind == "chatgpt" {
+		a.chatGPTAccount(c, p.ID, disabled)
+	}
 	if !provider.Supported(p.Kind) {
 		ui.Text(c, a.t("This provider's inference protocol is not yet ported")).FontSize(12).TextColor(t.Warning)
 	}
@@ -240,8 +243,8 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 					delete(a.catalogs, p.ID)
 				}
 				field(c, a.t("Connection name"), &p.Name, disabled, false)
-				field(c, a.t("Base URL"), &p.BaseURL, disabled, false)
-				if p.Kind != "ollama" {
+				field(c, a.t("Base URL"), &p.BaseURL, disabled || p.Kind == "chatgpt", false)
+				if p.Kind != "ollama" && p.Kind != "chatgpt" {
 					field(c, a.t("API key"), &p.APIKey, disabled, true)
 				}
 				ui.Divider(c)
@@ -256,10 +259,16 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 					if p.Kind == "ollama" {
 						field(c, a.t("API key"), &p.APIKey, disabled, true)
 					}
-					formLabel(c, a.t("HTTP headers (JSON)"))
-					c.Key("provider-headers")
-					textAreaControl(c, a.t("HTTP headers"), &a.settingsHeaders, 85).Disabled(disabled)
-					ui.Checkbox(c, &p.Local, a.t("Local connection")).Disabled(disabled)
+					if p.Kind != "chatgpt" {
+						label := a.t("Maximum output tokens")
+						formLabel(c, label)
+						c.Key("provider-output-limit")
+						textControl(c, label, &a.settingsOutputTokens).Placeholder(a.t("Provider default")).FillWidth().Disabled(disabled)
+						formLabel(c, a.t("HTTP headers (JSON)"))
+						c.Key("provider-headers")
+						textAreaControl(c, a.t("HTTP headers"), &a.settingsHeaders, 85).Disabled(disabled)
+						ui.Checkbox(c, &p.Local, a.t("Local connection")).Disabled(disabled)
+					}
 				}
 				if a.settingsError != "" {
 					ui.Text(c, a.t(a.settingsError)).TextColor(c.Theme().Danger)

@@ -120,7 +120,7 @@ func connection(p settings.Provider) provider.Config {
 	for key, value := range p.Headers {
 		headers[key] = value
 	}
-	return provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: settings.Value(p.DefaultModel), Headers: headers, TimeoutSeconds: p.TimeoutSeconds}
+	return provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: settings.Value(p.DefaultModel), Headers: headers, TimeoutSeconds: p.TimeoutSeconds, MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: slices.Clone(p.ThinkingModes)}
 }
 
 func (a *app) selectProvider(id string) {

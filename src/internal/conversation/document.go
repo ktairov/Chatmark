@@ -62,6 +62,7 @@ type Meta struct {
 	Tasks             []yaml.Node    `yaml:"tasks"`
 	DefaultProvider   *string        `yaml:"default_provider"`
 	DefaultModel      *string        `yaml:"default_model"`
+	ThinkingMode      string         `yaml:"thinking_mode"`
 	Folder            string         `yaml:"folder"`
 	Tags              []string       `yaml:"tags"`
 	Pinned            bool           `yaml:"pinned"`

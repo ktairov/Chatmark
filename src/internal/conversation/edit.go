@@ -58,6 +58,16 @@ func (d Document) WithModel(provider, model string) (Document, error) {
 	return Parse("---\n" + string(encoded) + "---\n" + body)
 }
 
+func (d Document) WithThinkingMode(mode string) (Document, error) {
+	if d.ReadOnly != "" {
+		return d, errors.New(d.ReadOnly)
+	}
+	if d.Meta.ThinkingMode == mode {
+		return d, nil
+	}
+	return d.withHeader(map[string]any{"thinking_mode": mode})
+}
+
 // Update replaces only selected frames. Unknown JSON metadata and all untouched
 // body bytes survive edits, including data added by newer application versions.
 func (d Document) Update(title *string, replacements map[string]Message) (Document, error) {

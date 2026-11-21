@@ -90,9 +90,9 @@ Start with a disposable copy of a workspace when evaluating the preview.
 | --- | --- | --- | --- |
 | Open workspace | Scan active `.md` files recursively, skip hidden directories/symlinks, report malformed files; no import or conversion | `internal/workspace` | Path, symlink and hidden-directory tests; packaged macOS launch |
 | Find/open chat | Search titles/tags and visible message text, display native Markdown and collapsible reasoning; encrypted chats expose metadata only | `internal/desktop`, `internal/conversation` | Native control tests and macOS pointer input |
-| Create chat | Create an exclusive UUID-named v1 Markdown file and original `.chatmark/archive` / `.chatmark/assets` layout | `internal/workspace` | Reopen tests and native macOS creation |
+| Create chat | Start with an in-memory draft. The first send or explicit saved edit atomically publishes the UUID-named v1 Markdown file | `internal/workspace` | Reopen tests and native macOS creation |
 | Send text | Confirm user message is saved before HTTP; select active context, respect system/summary/exclusion flags | `internal/provider`, `internal/desktop` | Request inspection with local HTTP fixtures; native Send button |
-| Receive response | Stream Ollama NDJSON or OpenAI SSE, show text/reasoning, save on completion or error | `internal/provider` | Both protocol tests, malformed/truncated/error streams, native mock response |
+| Receive response | Stream Ollama, OpenAI-compatible, Anthropic, Gemini or ChatGPT Plan. Save text, reasoning and reported token counts on completion or error | `internal/provider` | Both protocol tests, malformed/truncated/error streams, native mock response |
 | Stop | Cancel request, persist partial text and interruption/error metadata | `internal/desktop` | Stop button against a streaming HTTP test server; cancellation test |
 | Save conflict | Reject stale content hashes, retain reply in memory; allow copying, loading disk version for review, then retrying | `internal/workspace`, `internal/desktop` | External edit and retry integration tests |
 | Switch chat/workspace | Keep drafts in memory, restore workspace/chat/model on restart, block navigation while saving or editing | `internal/desktop`, `internal/settings` | Restart, moved-chat and explicit-workspace override tests; packaged macOS restart |
@@ -124,13 +124,24 @@ crash can lose them. Atomic saves preserve existing file permissions.
 | Area | Remaining work |
 | --- | --- |
 | Conversation operations | Remaining message lifecycle actions such as soft deletion/restoration |
-| Providers | Anthropic, Gemini, ChatGPT OAuth/Responses, provider-specific options/thinking/usage, catalogs for unported protocols, retries and parallel generations |
+| Providers | Live-account verification, model-specific thinking capability discovery, cost reporting and advanced provider-specific recovery |
 | Automation | Background registration outside macOS and further task context/notification parity |
 | Attachments and content | Clipboard image input, other binary document formats, and attachment content in Compact |
 | Presentation | Custom shortcut overrides, remaining layout preferences, and window geometry restoration |
 | Packaging | Developer ID signing and notarization acceptance, Linux and Windows distribution |
 
 Do not remove legacy sources until these workflows have acceptance coverage.
+
+### Native provider connections
+
+Anthropic uses the Messages API, Gemini uses streaming GenerateContent, and
+ChatGPT Plan uses the public Responses API with Sign in with ChatGPT. Manage the
+ChatGPT account in Settings → Providers after saving the connection. The Go
+client uses the original owner-only auth.json format and renews eligible expired
+sessions. A stream can retry an HTTP rate-limit or temporary server response
+before accepting output. It does not replay a partial response or a completed
+tool call. Thinking mode is saved in the conversation and can be selected in a
+scheduled task when the model offers modes.
 
 ## Verification performed
 

@@ -104,7 +104,7 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 			return
 		}
 		task := conversation.Task{Name: a.file.Document.Meta.Title, ProviderID: a.config.ID, Model: a.config.Model,
-			Enabled: true, ResultMode: "report", SkillIDs: slices.Clone(a.file.Document.Context.Skills), Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"}}
+			Enabled: true, ResultMode: "report", ThinkingMode: settings.Ptr(a.file.Document.Meta.ThinkingMode), SkillIDs: slices.Clone(a.file.Document.Context.Skills), Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"}}
 		if len(a.preferences.Providers) > 0 && !slices.ContainsFunc(a.preferences.Providers, func(p settings.Provider) bool { return p.ID == task.ProviderID }) {
 			p := a.preferences.Providers[0]
 			task.ProviderID, task.Model = p.ID, settings.Value(p.DefaultModel)
@@ -540,6 +540,23 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 			a.taskProvider(c, task, disabled)
 			field(c, a.t("Model ID"), &task.Model, disabled, false)
 		})
+		for _, p := range a.preferences.Providers {
+			if p.ID != task.ProviderID {
+				continue
+			}
+			cfg := connection(p)
+			cfg.Model = task.Model
+			modes := provider.ThinkingChoices(cfg)
+			if len(modes) > 1 {
+				mode := provider.ThinkingMode(cfg, settings.Value(task.ThinkingMode))
+				formLabel(c, a.t("Task thinking mode"))
+				c.Key("task-thinking")
+				if namedSelect(c, a.t("Task thinking mode"), &mode, modes, disabled, a.thinkingLabel).FillWidth().Changed() {
+					task.ThinkingMode = settings.Ptr(mode)
+				}
+			}
+			break
+		}
 		ui.Row(c).Gap(12).Wrap().Children(func() {
 			ui.Checkbox(c, &task.FilesEnabled, a.t("Workspace tools")).Disabled(disabled)
 			ui.Checkbox(c, &task.WebEnabled, a.t("Web tools")).Disabled(disabled)

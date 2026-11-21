@@ -32,9 +32,10 @@ type call struct {
 }
 
 type toolRound struct {
-	definitions []Tool
-	calls       map[int]call
-	terminal    bool
+	definitions   []Tool
+	calls         map[int]call
+	terminal      bool
+	providerParts []json.RawMessage
 }
 
 type wireCall struct {
@@ -116,6 +117,7 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 		allowed[tool.Name] = true
 	}
 	callsUsed, resultBytes := 0, 0
+	var totalUsage Usage
 	for step := 0; step <= maxToolCalls; step++ {
 		round := &toolRound{definitions: definitions, calls: map[int]call{}}
 		if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
@@ -123,10 +125,24 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			messages = append(messages, Message{Role: "system", Content: "The tool budget has been reached. Answer the user from the information already gathered and mention any relevant gaps."})
 		}
 		var content strings.Builder
+		var roundUsage Usage
 		err := streamRound(ctx, cfg, messages, round, func(d Delta) {
 			content.WriteString(d.Content)
-			emit(d)
+			if d.Usage.Input != nil {
+				roundUsage.Input = d.Usage.Input
+			}
+			if d.Usage.Output != nil {
+				roundUsage.Output = d.Usage.Output
+			}
+			if d.Content != "" || d.Reasoning != "" {
+				d.Usage = Usage{}
+				emit(d)
+			}
 		})
+		totalUsage = mergeUsage(totalUsage, roundUsage)
+		if totalUsage.Input != nil || totalUsage.Output != nil {
+			emit(Delta{Usage: totalUsage})
+		}
 		if err != nil {
 			return err
 		}
@@ -164,7 +180,7 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			}
 			ordered = append(ordered, c)
 		}
-		messages = append(messages, Message{Role: "assistant", Content: content.String(), calls: ordered})
+		messages = append(messages, Message{Role: "assistant", Content: content.String(), calls: ordered, providerParts: round.providerParts})
 		for _, c := range ordered {
 			if err := ctx.Err(); err != nil {
 				return err

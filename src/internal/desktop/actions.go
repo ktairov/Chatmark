@@ -160,6 +160,10 @@ func (a *app) generate(mode, id string) {
 	}
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()
 	d := file.Document
+	cfg.Thinking = provider.ThinkingMode(cfg, d.Meta.ThinkingMode)
+	if a.configPath != "" {
+		cfg.AuthDirectory = filepath.Dir(a.configPath)
+	}
 	toolsEnabled := a.toolsEnabled()
 	braveKey := a.preferences.BraveSearchKey
 	changesEnabled := toolsEnabled && a.toolChangesRequest == a.toolPermissionKey() && !file.IsProtected()
@@ -344,6 +348,12 @@ func (a *app) generate(mode, id string) {
 		emit := func(delta provider.Delta) {
 			reply.Content += delta.Content
 			reply.Reasoning += delta.Reasoning
+			if delta.Usage.Input != nil {
+				reply.InputTokens = delta.Usage.Input
+			}
+			if delta.Usage.Output != nil {
+				reply.OutputTokens = delta.Usage.Output
+			}
 			if time.Since(lastUpdate) < 30*time.Millisecond {
 				return
 			}

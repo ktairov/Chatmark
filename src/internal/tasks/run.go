@@ -145,7 +145,8 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	if err != nil {
 		return conversation.Message{}, conversation.Message{}, false, err
 	}
-	cfg := provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: task.Model, Headers: p.Headers, TimeoutSeconds: p.TimeoutSeconds}
+	cfg := provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: task.Model, Headers: p.Headers, TimeoutSeconds: p.TimeoutSeconds, MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: p.ThinkingModes}
+	cfg.Thinking = provider.ThinkingMode(cfg, settings.Value(task.ThinkingMode))
 	if !provider.Supported(cfg.Kind) {
 		return conversation.Message{}, conversation.Message{}, false, errors.New("The task's provider protocol is unavailable in Go")
 	}
@@ -215,6 +216,12 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		}
 		reply.Content += d.Content
 		reply.Reasoning += d.Reasoning
+		if d.Usage.Input != nil {
+			reply.InputTokens = d.Usage.Input
+		}
+		if d.Usage.Output != nil {
+			reply.OutputTokens = d.Usage.Output
+		}
 	}
 	if task.FilesEnabled || task.WebEnabled || len(task.SkillIDs) != 0 {
 		err = streamTools(streamContext, store, file, prefs, task, cfg, reply.ID, messages, emit)

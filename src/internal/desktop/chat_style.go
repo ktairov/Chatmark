@@ -190,6 +190,7 @@ func (a *app) composer(c *ui.Context, key string) {
 				a.skillPicker(c, disabled)
 				a.toolsControls(c, disabled)
 				a.modelPicker(c, disabled)
+				a.thinkingPicker(c, disabled)
 				ui.Spacer(c)
 				a.sendControls(c, disabled)
 			})

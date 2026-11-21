@@ -1,0 +1,173 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+
+	"chatmark/internal/chatgptauth"
+	"chatmark/internal/settings"
+)
+
+const chatGPTBase = "https://api.openai.com/v1"
+
+func authorizeChatGPT(ctx context.Context, cfg *Config) error {
+	root := cfg.AuthDirectory
+	if root == "" {
+		path, err := settings.ConfigPath()
+		if err != nil {
+			return err
+		}
+		root = filepath.Dir(path)
+	}
+	token, err := chatgptauth.AccessToken(ctx, root, cfg.ID)
+	if err != nil {
+		return err
+	}
+	cfg.APIKey, cfg.BaseURL = token, chatGPTBase
+	return nil
+}
+
+func chatGPTRequest(ctx context.Context, cfg *Config, messages []Message, tools []Tool, stream *nativeStream) (string, any, func(string) error, error) {
+	if err := authorizeChatGPT(ctx, cfg); err != nil {
+		return "", nil, nil, err
+	}
+	return cfg.BaseURL + "/responses", chatGPTBody(*cfg, messages, tools), chatGPTEvents(stream), nil
+}
+
+func chatGPTBody(cfg Config, messages []Message, tools []Tool) map[string]any {
+	var input []any
+	var instructions []string
+	for _, m := range messages {
+		switch m.Role {
+		case "system":
+			instructions = append(instructions, m.Content)
+		case "tool":
+			input = append(input, map[string]string{"type": "function_call_output", "call_id": m.toolID, "output": m.Content})
+		default:
+			if len(m.providerParts) > 0 {
+				for _, part := range m.providerParts {
+					input = append(input, part)
+				}
+			} else if m.Role == "user" && len(m.Images) > 0 {
+				parts := []any{}
+				if m.Content != "" {
+					parts = append(parts, map[string]string{"type": "input_text", "text": m.Content})
+				}
+				for _, image := range m.Images {
+					parts = append(parts, map[string]string{"type": "input_image", "image_url": "data:" + image.MIME + ";base64," + image.Base64, "detail": "auto"})
+				}
+				input = append(input, map[string]any{"role": m.Role, "content": parts})
+			} else if m.Content != "" {
+				input = append(input, map[string]string{"role": m.Role, "content": m.Content})
+			}
+		}
+	}
+	body := map[string]any{"model": cfg.Model, "input": input, "store": false, "stream": true}
+	if len(instructions) > 0 {
+		body["instructions"] = strings.Join(instructions, "\n\n")
+	}
+	effort := cfg.Thinking
+	if effort == "off" {
+		effort = "none"
+	}
+	switch effort {
+	case "none", "minimal", "low", "medium", "high", "xhigh":
+		body["reasoning"] = map[string]string{"effort": effort}
+	}
+	if len(tools) > 0 {
+		definitions := make([]any, 0, len(tools))
+		for _, tool := range tools {
+			definitions = append(definitions, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "parameters": tool.Parameters, "strict": false})
+		}
+		body["tools"] = []any{map[string]any{"type": "namespace", "name": "chatmark", "description": "Local Chatmark tools", "tools": definitions}}
+	}
+	return body
+}
+
+func chatGPTEvents(s *nativeStream) func(string) error {
+	var completed []json.RawMessage
+	var emitted bool
+	return func(raw string) error {
+		var event struct {
+			Type, Delta string
+			Item        json.RawMessage
+			Response    struct {
+				Output []json.RawMessage
+				Usage  struct {
+					Input  *uint64 `json:"input_tokens"`
+					Output *uint64 `json:"output_tokens"`
+				}
+				Error struct{ Code string }
+			}
+			Code string
+		}
+		if err := json.Unmarshal([]byte(raw), &event); err != nil {
+			return err
+		}
+		switch event.Type {
+		case "response.output_text.delta", "response.refusal.delta":
+			emitted = emitted || event.Delta != ""
+			s.emit(Delta{Content: event.Delta})
+		case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+			s.emit(Delta{Reasoning: event.Delta})
+		case "response.output_item.done":
+			if len(event.Item) > 0 {
+				completed = append(completed, event.Item)
+			}
+		case "error", "response.failed", "response.incomplete":
+			usage := Usage{event.Response.Usage.Input, event.Response.Usage.Output}
+			if usage.Input != nil || usage.Output != nil {
+				s.emit(Delta{Usage: usage})
+			}
+			switch event.Code + event.Response.Error.Code {
+			case "subscription_sharing_usage_limit_exceeded":
+				return errors.New("ChatGPT plan usage limit reached")
+			case "subscription_sharing_usage_unavailable":
+				return errors.New("ChatGPT plan usage is unavailable for this connection")
+			}
+			return errors.New("ChatGPT did not complete the response")
+		case "response.completed":
+			if event.Response.Output != nil {
+				completed = event.Response.Output
+			}
+			for _, output := range completed {
+				var item struct {
+					Type, Name, Namespace, Arguments string
+					ID                               string `json:"call_id"`
+					Content                          []struct{ Text, Refusal string }
+				}
+				if err := json.Unmarshal(output, &item); err != nil {
+					return err
+				}
+				switch item.Type {
+				case "message":
+					if !emitted {
+						for _, part := range item.Content {
+							s.emit(Delta{Content: part.Text + part.Refusal})
+						}
+					}
+				case "function_call":
+					name := strings.TrimPrefix(item.Name, "chatmark.")
+					if item.ID == "" || name == "" || strings.Contains(name, ".") || item.Namespace != "" && item.Namespace != "chatmark" || !json.Valid([]byte(item.Arguments)) {
+						return errors.New("Invalid ChatGPT tool call")
+					}
+					if err := s.addCall(item.ID, name, json.RawMessage(item.Arguments)); err != nil {
+						return err
+					}
+				case "reasoning":
+				default:
+					return errors.New("ChatGPT returned an unsupported output item")
+				}
+				if s.round != nil && len(s.round.definitions) > 0 {
+					s.preserve(output)
+				}
+			}
+			s.usage = Usage{event.Response.Usage.Input, event.Response.Usage.Output}
+			s.finish()
+		}
+		return nil
+	}
+}

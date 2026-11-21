@@ -24,16 +24,17 @@ import (
 )
 
 type app struct {
-	attachmentOptionsOpen                bool
-	sendAction                           string
-	settingsBraveInput                   string
-	settingsBraveRemove                  bool
-	settingsNotice, settingsThemePreview string
-	providerEditorOpen, providerAdvanced bool
-	providerQuery, providerManualModel   string
-	settingsResources                    *settingsResources
-	shortcutEditing, shortcutSearch      string
-	menuSignature, menuColorMode         string
+	attachmentOptionsOpen                    bool
+	sendAction                               string
+	settingsBraveInput, settingsOutputTokens string
+	settingsBraveRemove                      bool
+	settingsNotice, settingsThemePreview     string
+	providerEditorOpen, providerAdvanced     bool
+	chatGPTAccounts                          map[string]*chatGPTAccountView
+	providerQuery, providerManualModel       string
+	settingsResources                        *settingsResources
+	shortcutEditing, shortcutSearch          string
+	menuSignature, menuColorMode             string
 
 	treeMenu                                                                 *treeMenuState
 	treeMenuFocus                                                            string

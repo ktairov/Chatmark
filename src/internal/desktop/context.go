@@ -94,6 +94,7 @@ func (a *app) compactSelected() {
 	}
 	ids := a.compactIDs()
 	file, store, cfg, key := *a.file, a.store, a.config, a.key()
+	cfg.Thinking = provider.ThinkingMode(cfg, file.Document.Meta.ThinkingMode)
 	if _, err := file.Document.CompactPositions(ids); err != nil {
 		a.reportProblem(err.Error())
 		return

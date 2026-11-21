@@ -29,9 +29,12 @@ type Provider struct {
 	DefaultModel   *string           `json:"default_model"`
 	Headers        map[string]string `json:"headers"`
 	ContextWindows map[string]uint64 `json:"context_windows,omitempty"`
+	ThinkingModes  []string          `json:"thinking_modes,omitempty"`
 	TimeoutSeconds uint64            `json:"timeout_seconds"`
 	Local          bool              `json:"local"`
 	extra          map[string]json.RawMessage
+
+	MaxOutputTokens uint64 `json:"max_output_tokens,omitempty"`
 }
 
 type Settings struct {

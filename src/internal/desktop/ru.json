@@ -970,5 +970,15 @@
   "No system prompt": "Системная инструкция пуста",
   "⌘ Enter to send": "⌘ Enter — отправить",
   "Expand": "Развернуть",
-  "Collapse": "Свернуть"
+  "Collapse": "Свернуть",
+  "Adaptive": "Адаптивный",
+  "Extra high": "Очень высокий",
+  "Maximum output tokens": "Максимум выходных токенов",
+  "Provider default": "По умолчанию у провайдера",
+  "Enter a positive whole number for maximum output tokens": "Введите целое положительное число для ограничения выходных токенов",
+  "Waiting for browser sign-in…": "Ожидание входа в браузере…",
+  "Save the ChatGPT connection before signing in": "Сохраните подключение ChatGPT перед входом",
+  "Signed in to ChatGPT": "Вход в ChatGPT выполнен",
+  "ChatGPT session expired": "Сессия ChatGPT истекла",
+  "ChatGPT plan usage was not authorized": "Использование подписки ChatGPT не авторизовано"
 }

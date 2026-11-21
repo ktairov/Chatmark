@@ -1,20 +1,15 @@
-// Package provider implements the first native migration slice: text streaming
-// through Ollama and OpenAI-compatible chat completions, without tools.
+// Package provider adapts model APIs to Chatmark's streaming conversation and tool protocol.
 package provider
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"chatmark/internal/conversation"
 )
@@ -23,10 +18,19 @@ type Config struct {
 	ID, Kind, BaseURL, Model, APIKey string
 	Headers                          map[string]string
 	TimeoutSeconds                   uint64
+	Thinking                         string
+	ThinkingModes                    []string
+	MaxOutputTokens                  uint64
+	AuthDirectory                    string
 }
 
 func Supported(kind string) bool {
-	return kind == "ollama" || kind == "openai" || kind == "openrouter" || kind == "openai_compatible"
+	switch kind {
+	case "ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt":
+		return true
+	default:
+		return false
+	}
 }
 
 type Message struct {
@@ -35,8 +39,18 @@ type Message struct {
 	Images           []ImageInput `json:"-"`
 	calls            []call
 	toolID, toolName string
+	providerParts    []json.RawMessage
 }
-type Delta struct{ Content, Reasoning string }
+
+type Usage struct {
+	Input  *uint64
+	Output *uint64
+}
+
+type Delta struct {
+	Content, Reasoning string
+	Usage              Usage
+}
 
 func included(d conversation.Document, m conversation.Message) bool {
 	return (m.State == "" || m.State == "active") && !slices.Contains(d.Context.Excluded, m.ID) && m.Role != "note" && (d.Context.IncludeSummaries || m.Role != "summary")
@@ -77,9 +91,13 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 	if strings.TrimSpace(cfg.Model) == "" {
 		return errors.New("Model is required")
 	}
-	u, err := url.Parse(strings.TrimRight(cfg.BaseURL, "/"))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return errors.New("Base URL must be an HTTP(S) endpoint without credentials, query or fragment")
+	switch cfg.Kind {
+	case "anthropic", "gemini", "chatgpt":
+		return streamNative(ctx, cfg, messages, round, emit)
+	}
+	u, err := providerURL(cfg.BaseURL)
+	if err != nil {
+		return err
 	}
 	if cfg.Kind == "ollama" {
 		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1") + "/api/chat"
@@ -87,6 +105,30 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	}
 	request := map[string]any{"model": cfg.Model, "messages": wireMessages(cfg.Kind, messages), "stream": true}
+	if cfg.Kind == "ollama" {
+		switch cfg.Thinking {
+		case "on", "off":
+			request["think"] = cfg.Thinking == "on"
+		case "low", "medium", "high":
+			request["think"] = cfg.Thinking
+		}
+		if cfg.MaxOutputTokens > 0 {
+			request["options"] = map[string]uint64{"num_predict": cfg.MaxOutputTokens}
+		}
+	} else if cfg.Kind == "openai" || cfg.Kind == "openrouter" {
+		request["stream_options"] = map[string]bool{"include_usage": true}
+		switch cfg.Thinking {
+		case "low", "medium", "high", "xhigh":
+			request["reasoning_effort"] = cfg.Thinking
+		}
+	}
+	if cfg.MaxOutputTokens > 0 && cfg.Kind != "ollama" {
+		key := "max_tokens"
+		if cfg.Kind == "openai" {
+			key = "max_completion_tokens"
+		}
+		request[key] = cfg.MaxOutputTokens
+	}
 	if round != nil && len(round.definitions) > 0 {
 		definitions := make([]any, 0, len(round.definitions))
 		for _, tool := range round.definitions {
@@ -94,37 +136,12 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		}
 		request["tools"] = definitions
 	}
-	payload, err := json.Marshal(request)
+	resp, err := streamRequest(ctx, cfg, u.String(), request)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	for key, value := range cfg.Headers {
-		req.Header.Set(key, value)
-	}
-	if cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
-	// Redirects must not replay prompts or credentials to a different endpoint.
-	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 45 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if cfg.TimeoutSeconds > 0 && cfg.TimeoutSeconds <= 86400 {
-		client.Timeout = time.Duration(cfg.TimeoutSeconds) * time.Second
-	}
-	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		// Do not echo provider bodies: they may contain credentials or prompts.
-		return fmt.Errorf("Provider returned HTTP %d", resp.StatusCode)
-	}
-	scanner := bufio.NewScanner(resp.Body)
+	defer resp.Close()
+	scanner := bufio.NewScanner(resp)
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	var data []string
 	finished := false
@@ -134,10 +151,16 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 			return nil
 		}
 		var event struct {
-			Error      json.RawMessage `json:"error"`
-			Done       bool            `json:"done"`
-			DoneReason string          `json:"done_reason"`
-			Message    struct {
+			Error       json.RawMessage `json:"error"`
+			Done        bool            `json:"done"`
+			DoneReason  string          `json:"done_reason"`
+			PromptCount *uint64         `json:"prompt_eval_count"`
+			OutputCount *uint64         `json:"eval_count"`
+			Usage       struct {
+				Input  *uint64 `json:"prompt_tokens"`
+				Output *uint64 `json:"completion_tokens"`
+			} `json:"usage"`
+			Message struct {
 				Content  string     `json:"content"`
 				Thinking string     `json:"thinking"`
 				Calls    []wireCall `json:"tool_calls"`
@@ -159,7 +182,7 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 			return errors.New("Provider reported a stream error")
 		}
 		if cfg.Kind == "ollama" {
-			emit(Delta{event.Message.Content, event.Message.Thinking})
+			emit(Delta{Content: event.Message.Content, Reasoning: event.Message.Thinking, Usage: Usage{event.PromptCount, event.OutputCount}})
 			if len(event.Message.Calls) > 0 {
 				if round == nil || len(round.definitions) == 0 {
 					return errors.New("Provider requested unavailable tools")
@@ -177,12 +200,15 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 			finished = event.Done
 			return nil
 		}
+		if event.Usage.Input != nil || event.Usage.Output != nil {
+			emit(Delta{Usage: Usage{event.Usage.Input, event.Usage.Output}})
+		}
 		if len(event.Choices) > 0 {
 			d := event.Choices[0].Delta
 			if d.Reasoning == "" {
 				d.Reasoning = d.OtherReasoning
 			}
-			emit(Delta{d.Content, d.Reasoning})
+			emit(Delta{Content: d.Content, Reasoning: d.Reasoning})
 			if len(d.Calls) > 0 {
 				if round == nil || len(round.definitions) == 0 {
 					return errors.New("Provider requested unavailable tools")

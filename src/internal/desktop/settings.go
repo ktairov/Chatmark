@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func (a *app) openSettingsSection(section string) {
 
 func (a *app) editProviderFields() {
 	if a.settingsDraft == nil || a.settingsProvider < 0 || a.settingsProvider >= len(a.settingsDraft.Providers) {
-		a.settingsHeaders = "{}"
+		a.settingsHeaders, a.settingsOutputTokens = "{}", ""
 		return
 	}
 	p := a.settingsDraft.Providers[a.settingsProvider]
@@ -61,7 +62,10 @@ func (a *app) editProviderFields() {
 	if string(data) == "null" {
 		data = []byte("{}")
 	}
-	a.settingsHeaders = string(data)
+	a.settingsHeaders, a.settingsOutputTokens = string(data), ""
+	if p.MaxOutputTokens != 0 {
+		a.settingsOutputTokens = strconv.FormatUint(p.MaxOutputTokens, 10)
+	}
 }
 
 func (a *app) flushProviderFields() bool {
@@ -74,7 +78,16 @@ func (a *app) flushProviderFields() bool {
 		a.settingsError = "HTTP headers must be a JSON object of strings"
 		return false
 	}
-	p.Headers = headers
+	var maxTokens uint64
+	if raw := strings.TrimSpace(a.settingsOutputTokens); raw != "" && p.Kind != "chatgpt" {
+		value, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || value == 0 {
+			a.settingsError = "Enter a positive whole number for maximum output tokens"
+			return false
+		}
+		maxTokens = value
+	}
+	p.Headers, p.MaxOutputTokens = headers, maxTokens
 	a.settingsError = ""
 	return true
 }
@@ -139,6 +152,9 @@ func (a *app) fetchCatalog(draft bool) {
 		a.reportProblem("Model discovery for this provider is not yet ported")
 		a.settingsError = a.status
 		return
+	}
+	if a.configPath != "" {
+		cfg.AuthDirectory = filepath.Dir(a.configPath)
 	}
 	a.catalogBusy = true
 	go func() {

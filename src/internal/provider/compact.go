@@ -100,6 +100,12 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 		err := Stream(ctx, cfg, messages, func(delta Delta) {
 			summary.Content += delta.Content
 			summary.Reasoning += delta.Reasoning
+			if delta.Usage.Input != nil {
+				summary.InputTokens = delta.Usage.Input
+			}
+			if delta.Usage.Output != nil {
+				summary.OutputTokens = delta.Usage.Output
+			}
 			if emit != nil {
 				emit(CompactEvent{Delta: delta})
 			}
