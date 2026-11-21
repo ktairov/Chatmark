@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"chatmark/internal/conversation"
@@ -165,7 +166,9 @@ func (a *app) menuItems() []*mygo.MenuItem {
 			item("chatmark.task.run", "Run Now", "", canTask, withTask(a.runTask)),
 			item("chatmark.task.stop", "Stop Run", "", !a.modalOpen() && (running || a.tasksPage != nil && a.tasksPage.running), withTask(a.stopTaskFromMenu)), sep(),
 			item("chatmark.task.toggle", verb(selected != nil && !selected.Task.Enabled, "Resume Schedule", "Pause Schedule"), "", canTask, withTask(func(entry tasks.Entry) { a.updateTask(entry, false) })),
-			item("chatmark.task.remove", "Remove Schedule…", "", canTask, withTask(func(entry tasks.Entry) { a.tasksPage.remove = &entry }))),
+			item("chatmark.task.remove", "Remove Schedule…", "", canTask, withTask(func(entry tasks.Entry) { a.tasksPage.remove = &entry })), sep(),
+			item("chatmark.task.refresh", "Refresh", "", ready && a.tasksPage != nil, a.refreshTasks),
+			item("chatmark.task.background", a.backgroundScheduleLabel(), "", ready && a.tasksPage != nil && runtime.GOOS == "darwin", a.toggleBackgroundSchedule)),
 		group("View",
 			item("chatmark.view.conversations", "Conversations", "", ready, view(false)),
 			item("chatmark.view.archive", "Archive", "", ready, view(true)),

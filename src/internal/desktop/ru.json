@@ -384,6 +384,7 @@
   "Retry session check": "Повторить проверку сессии",
   "Run": "Запуск",
   "Run context": "Контекст запуска",
+  "Select run": "Выбрать запуск",
   "Run history": "История запусков",
   "Run isolated Python for calculations and text processing.": "Выполнять изолированный Python для расчётов и обработки текста.",
   "Run now": "Запустить сейчас",

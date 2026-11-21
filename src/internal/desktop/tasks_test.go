@@ -64,9 +64,20 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	if entry.Last == nil || entry.Last.Status != "completed" || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "Scheduled report" {
 		t.Fatalf("Unexpected report: %+v, %s", entry.Last, a.status)
 	}
+	pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })
+	history := a.tasksPage.history
+	if !tt.HasText("Run history") || !tt.HasText("Result") || history.results[entry.Last.ID].Content != "Scheduled report" {
+		t.Fatal("The selected task did not show its saved result")
+	}
 	click("Pause schedule")
 	settle()
 	if a.tasksPage.entries[0].Task.Enabled {
 		t.Fatal("Task was not paused")
+	}
+	pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })
+	click("Open conversation")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.tasksPage != nil || a.file.Document.Meta.ID != entry.Task.ConversationID {
+		t.Fatal("Task destination did not open the source conversation")
 	}
 }
