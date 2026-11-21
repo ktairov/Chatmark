@@ -740,10 +740,10 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 					a.startEdit(m)
 				}
 				if m.Role == "assistant" {
-					if quietButton(c, a.t("Regenerate")).Disabled(disabled).Clicked() {
+					if messageAction(c, a.t("Regenerate"), iconRotateCCW).Disabled(disabled).Clicked() {
 						a.generate("regenerate", m.ID)
 					}
-					if quietButton(c, a.t("Continue")).Disabled(disabled).Clicked() {
+					if messageAction(c, a.t("Continue"), iconSendOnly).Disabled(disabled).Clicked() {
 						a.generate("continue", m.ID)
 					}
 				}
