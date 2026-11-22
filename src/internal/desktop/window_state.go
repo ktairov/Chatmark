@@ -1,0 +1,117 @@
+package desktop
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"chatmark/internal/settings"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+const mainWindowKey = "main"
+
+type windowStateStore struct {
+	path string
+	last mygo.WindowState
+}
+
+func (s *windowStateStore) LoadWindowStates() (map[string]mygo.WindowState, error) {
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var states map[string]mygo.WindowState
+	if err := json.Unmarshal(data, &states); err != nil {
+		return nil, err
+	}
+	s.last = states[mainWindowKey]
+	return states, nil
+}
+
+func (s *windowStateStore) SaveWindowStates(states map[string]mygo.WindowState) error {
+	data, err := json.MarshalIndent(states, "", "  ")
+	if err != nil {
+		return err
+	}
+	return settings.AtomicWrite(s.path, append(data, '\n'))
+}
+
+func (s *windowStateStore) record(w *mygo.Window) {
+	s.last.Maximized, s.last.FullScreen = w.IsMaximized(), w.IsFullScreen()
+	if s.last.Maximized || s.last.FullScreen || w.IsMinimized() {
+		return
+	}
+	if bounds := w.Bounds(); bounds.Width > 0 && bounds.Height > 0 {
+		s.last.X, s.last.Y, s.last.Width, s.last.Height = bounds.X, bounds.Y, bounds.Width, bounds.Height
+	}
+}
+
+func (s *windowStateStore) saveBeforeHiding(w *mygo.Window) error {
+	s.record(w)
+	if s.last.Width <= 0 || s.last.Height <= 0 {
+		return nil
+	}
+	return s.SaveWindowStates(map[string]mygo.WindowState{mainWindowKey: s.last})
+}
+
+func (a *app) setupWindow() {
+	state := &windowStateStore{path: filepath.Join(filepath.Dir(a.configPath), "native-window-state.json")}
+	mygo.App.SetWindowStateStore(state)
+	a.win = mygo.NewWindow(mygo.WindowOptions{
+		Title: "Chatmark — Go Preview", Width: 1120, Height: 800,
+		MinWidth: 800, MinHeight: 600, StateKey: mainWindowKey, Content: ui.View(a.view),
+	})
+	record := func() { state.record(a.win) }
+	record()
+	a.win.OnMove(record)
+	a.win.OnResize(record)
+	a.win.OnLeaveFullScreen(record)
+	a.win.OnRestore(record)
+
+	quitting := false
+	a.win.OnClose(func(e *mygo.CloseEvent) {
+		if quitting {
+			return
+		}
+		e.PreventDefault()
+		a.persistSession()
+		if err := state.saveBeforeHiding(a.win); err != nil {
+			a.reportProblem(err.Error())
+		}
+		if a.canClose() {
+			if a.file != nil && a.file.IsUnlocked() {
+				a.lockChat()
+			}
+		} else {
+			a.cancelGenerations()
+		}
+		a.win.Hide()
+	})
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if a.win.IsMinimized() {
+			a.win.Restore()
+		}
+		if !hasVisibleWindows {
+			a.win.Show()
+		}
+	})
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if a.canClose() {
+			quitting = true
+			a.persistSession()
+			return
+		}
+		e.PreventDefault()
+		a.cancelGenerations()
+		a.win.Show()
+		if len(a.pending) == 0 && a.pendingCompact == nil {
+			a.quitPrompt = true
+		}
+	})
+}

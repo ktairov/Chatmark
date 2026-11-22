@@ -127,37 +127,11 @@ func Run(root string) error {
 		return err
 	}
 	mygo.App.WhenReady(func() {
-		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Chatmark — Go Preview", Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600, Content: ui.View(a.view)})
-		a.menu()
 		if a.configPath != "" && a.state.Workspaces != nil {
 			a.stateWriter = settings.NewStateWriter(filepath.Join(filepath.Dir(a.configPath), "native-state.json"))
 		}
-		a.win.OnClose(func(e *mygo.CloseEvent) {
-			if a.canClose() {
-				a.persistSession()
-				return
-			}
-			e.PreventDefault()
-			a.cancelGenerations()
-			a.win.Hide()
-		})
-		mygo.App.OnActivate(func(hasVisibleWindows bool) {
-			if !hasVisibleWindows {
-				a.win.Show()
-			}
-		})
-		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-			if a.canClose() {
-				a.persistSession()
-				return
-			}
-			e.PreventDefault()
-			a.cancelGenerations()
-			a.win.Show()
-			if len(a.pending) == 0 && a.pendingCompact == nil {
-				a.quitPrompt = true
-			}
-		})
+		a.setupWindow()
+		a.menu()
 		if a.store != nil {
 			a.persistSession()
 		}
