@@ -146,7 +146,13 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		return conversation.Message{}, conversation.Message{}, false, err
 	}
 	cfg := provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: task.Model, Headers: p.Headers, TimeoutSeconds: p.TimeoutSeconds, MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: p.ThinkingModes}
-	cfg.Thinking = provider.ThinkingMode(cfg, settings.Value(task.ThinkingMode))
+	mode := settings.Value(task.ThinkingMode)
+	if mode != "" && mode != "auto" && provider.CanInspectModel(cfg) {
+		if profile, err := provider.InspectModel(ctx, cfg); err == nil && profile.ThinkingModes != nil {
+			cfg.ThinkingModes = profile.ThinkingModes
+		}
+	}
+	cfg.Thinking = provider.ThinkingMode(cfg, mode)
 	if !provider.Supported(cfg.Kind) {
 		return conversation.Message{}, conversation.Message{}, false, errors.New("The task's provider protocol is unavailable in Go")
 	}

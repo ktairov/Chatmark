@@ -556,6 +556,10 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 			}
 			cfg := connection(p)
 			cfg.Model = task.Model
+			if slices.Contains(p.Models, task.Model) || task.Model == settings.Value(p.DefaultModel) {
+				a.inspectModel(cfg, false, false)
+			}
+			cfg = a.discoveredThinking(cfg)
 			modes := provider.ThinkingChoices(cfg)
 			if len(modes) > 1 {
 				mode := provider.ThinkingMode(cfg, settings.Value(task.ThinkingMode))

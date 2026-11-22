@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"chatmark/internal/conversation"
@@ -201,6 +202,39 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 		}).FillWidth().Changed() {
 			p.DefaultModel = settings.Ptr(current)
 		}
+		a.contextOverrides(c, p, disabled)
+	}
+}
+
+func (a *app) contextOverrides(c *ui.Context, p *settings.Provider, disabled bool) {
+	button := quietButton(c, a.t("Context window overrides")).Expanded(a.contextOverridesOpen).Disabled(disabled)
+	if button.Clicked() {
+		a.contextOverridesOpen = !a.contextOverridesOpen
+	}
+	if !a.contextOverridesOpen {
+		return
+	}
+	a.settingsHint(c, "Optional fallback when the provider does not report its allocated context. Tokens, not characters.")
+	for _, model := range p.Models {
+		c.Key("context:" + model)
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, model).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(model)
+			value := ""
+			if limit := p.ContextWindows[model]; limit > 0 {
+				value = strconv.FormatUint(limit, 10)
+			}
+			label := strings.ReplaceAll(a.t("Context window for {value0}"), "{value0}", model)
+			if textControl(c, label, &value).Width(105).Placeholder(a.t("Unknown")).Disabled(disabled).Changed() {
+				if limit, err := strconv.ParseUint(strings.TrimSpace(value), 10, 53); err == nil && limit > 0 {
+					if p.ContextWindows == nil {
+						p.ContextWindows = map[string]uint64{}
+					}
+					p.ContextWindows[model] = limit
+				} else {
+					delete(p.ContextWindows, model)
+				}
+			}
+		})
 	}
 }
 

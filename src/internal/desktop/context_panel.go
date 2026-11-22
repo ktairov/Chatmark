@@ -110,16 +110,25 @@ func (a *app) contextPanel(c *ui.Context) {
 func (a *app) contextUsage(c *ui.Context) {
 	t := c.Theme()
 	estimate := a.contextEstimate()
-	doc := a.file.Document
+	cfg := a.config
 	limit := uint64(0)
 	if i := slices.IndexFunc(a.preferences.Providers, func(p settings.Provider) bool {
-		return p.ID == settings.Value(doc.Meta.DefaultProvider)
+		return p.ID == cfg.ID
 	}); i >= 0 {
-		limit = a.preferences.Providers[i].ContextWindows[settings.Value(doc.Meta.DefaultModel)]
+		limit = a.preferences.Providers[i].ContextWindows[cfg.Model]
 	}
 	source, label := "unknown", a.contextTokenLabel(estimate)
 	if limit > 0 {
 		source = "manual setting"
+	}
+	var profile *modelProfileView
+	if cfg.Kind == "ollama" {
+		profile = a.inspectModel(cfg, true, false)
+		if profile != nil && profile.allocated > 0 {
+			limit, source = profile.allocated, "allocated by Ollama"
+		}
+	}
+	if limit > 0 {
 		label += " / " + a.contextTokenLabel(limit)
 	}
 	ui.Row(c).FillWidth().Shrink(0).Padding(14).AlignItems(ui.Center).
@@ -129,14 +138,29 @@ func (a *app) contextUsage(c *ui.Context) {
 		ui.Text(c, label).FontSize(12).FontWeight(650)
 	})
 	ui.Column(c).FillWidth().Padding(0, 14, 10).Gap(10).Children(func() {
-		ui.Text(c, strings.ReplaceAll(a.t("Context window: {value0}"), "{value0}", a.t(source))).FontSize(11).TextColor(a.chromeMuted(c))
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			window := strings.ReplaceAll(a.t("Context window: {value0}"), "{value0}", a.t(source))
+			if profile != nil && profile.checkingAllocation {
+				window = a.t("Checking Ollama…")
+			}
+			ui.Text(c, window).FontSize(11).TextColor(a.chromeMuted(c)).Grow(1).MinWidth(0)
+			if profile != nil && iconButton(c, a.t("Refresh context"), iconRefresh).Size(24, 24).
+				Disabled(profile.loading || profile.checkingAllocation).Clicked() {
+				a.inspectModel(cfg, true, true)
+			}
+		})
+		ratio := float64(0)
 		if limit == 0 {
 			ui.Text(c, a.t("Set a context window for this model to see how much of it the conversation uses.")).
 				FillWidth().FontSize(11).LineHeight(1.45).TextColor(a.chromeMuted(c))
-			return
+		} else {
+			ratio = float64(estimate) / float64(limit)
+			ui.Progress(c, min(1, ratio)).FillWidth().Height(3).Margin(2, 0, 1)
 		}
-		ratio := float64(estimate) / float64(limit)
-		ui.Progress(c, min(1, ratio)).FillWidth().Height(3).Margin(2, 0, 1)
+		if profile != nil && profile.profile.ContextLimit > 0 {
+			ui.Text(c, a.t("Model capability: up to")+" "+a.contextTokenLabel(profile.profile.ContextLimit)+" "+a.t("tokens")).
+				FillWidth().FontSize(11).TextColor(a.chromeMuted(c))
+		}
 		if ratio > .8 {
 			ui.Text(c, a.t("Context is nearing the available window. Select an older continuous range and run Compact.")).
 				FillWidth().Padding(8).Radius(7).FontSize(11).TextColor(t.Warning).Background(a.paletteColor("gold-soft", t.Background))

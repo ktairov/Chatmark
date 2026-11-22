@@ -120,7 +120,7 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		switch cfg.Thinking {
 		case "on", "off":
 			request["think"] = cfg.Thinking == "on"
-		case "low", "medium", "high":
+		case "low", "medium", "high", "max":
 			request["think"] = cfg.Thinking
 		}
 		if cfg.MaxOutputTokens > 0 {
@@ -128,9 +128,17 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		}
 	} else if cfg.Kind == "openai" || cfg.Kind == "openrouter" {
 		request["stream_options"] = map[string]bool{"include_usage": true}
-		switch cfg.Thinking {
-		case "low", "medium", "high", "xhigh":
-			request["reasoning_effort"] = cfg.Thinking
+		effort := cfg.Thinking
+		if effort == "off" {
+			effort = "none"
+		}
+		switch effort {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+			if cfg.Kind == "openrouter" {
+				request["reasoning"] = map[string]string{"effort": effort}
+			} else {
+				request["reasoning_effort"] = effort
+			}
 		}
 	}
 	if cfg.MaxOutputTokens > 0 && cfg.Kind != "ollama" {

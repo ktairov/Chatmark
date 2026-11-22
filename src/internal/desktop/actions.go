@@ -160,7 +160,7 @@ func (a *app) generate(mode, id string) {
 	}
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()
 	d := file.Document
-	cfg.Thinking = provider.ThinkingMode(cfg, d.Meta.ThinkingMode)
+	cfg.Thinking = provider.ThinkingMode(a.discoveredThinking(cfg), d.Meta.ThinkingMode)
 	if a.configPath != "" {
 		cfg.AuthDirectory = filepath.Dir(a.configPath)
 	}

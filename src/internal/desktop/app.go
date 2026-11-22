@@ -57,6 +57,8 @@ type app struct {
 	tasksPage                                           *taskPage
 	taskMonitor                                         taskMonitor
 	recovery                                            workspaceRecovery
+	modelProfiles                                       map[modelProfileKey]*modelProfileView
+	contextOverridesOpen                                bool
 	composerSkills                                      *composerSkills
 	toolPermissionsOpen                                 bool
 	toolChangesRequest                                  string

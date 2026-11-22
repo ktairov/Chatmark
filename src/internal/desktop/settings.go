@@ -123,6 +123,7 @@ func (a *app) saveSettings() {
 			a.preferences, a.settingsOpen, a.settingsDraft = saved, false, nil
 			a.menuColorMode = ""
 			a.catalogs = map[string][]provider.Model{}
+			a.modelProfiles = nil
 			a.selectProvider(selectedID)
 			if a.config.ID == selectedID {
 				a.config.Model = selectedModel

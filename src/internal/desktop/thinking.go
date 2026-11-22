@@ -9,11 +9,10 @@ import (
 
 func (a *app) thinkingPicker(c *ui.Context, disabled bool) {
 	cfg := a.config
-	modes := provider.ThinkingChoices(cfg)
+	profile := a.inspectModel(cfg, false, false)
+	modes := provider.ThinkingChoices(a.discoveredThinking(cfg))
 	mode := a.file.Document.Meta.ThinkingMode
-	if mode == "" {
-		mode = "auto"
-	}
+	mode = provider.ThinkingMode(a.discoveredThinking(cfg), mode)
 	disabled = disabled || cfg.Model == "" || (len(modes) == 1 && modes[0] == mode)
 	c.Key("composer-thinking")
 	picker := ui.SelectBase(c, &mode)
@@ -21,6 +20,11 @@ func (a *app) thinkingPicker(c *ui.Context, disabled bool) {
 	ink := a.paletteColor("textSecondary", t.Text)
 	button := picker.Trigger.Label(a.t("Thinking mode")).Height(28).Gap(6).Padding(0, 7).Shrink(0).
 		AlignItems(ui.Center).Radius(6).Background(a.paletteColor("code", t.Surface)).Disabled(disabled)
+	if profile != nil && profile.loading {
+		button.Tooltip(a.t("Checking model thinking modes…"))
+	} else if profile != nil && profile.unavailable {
+		button.Tooltip(a.t("Could not verify this model's thinking modes"))
+	}
 	if disabled {
 		ink = a.chromeMuted(c)
 		button.Opacity(.65)
@@ -122,7 +126,7 @@ func (a *app) messageThinking(c *ui.Context, m conversation.Message, streaming b
 func (a *app) thinkingLabel(mode string) string {
 	labels := map[string]string{
 		"auto": "Auto", "off": "Off", "none": "Off", "on": "On", "adaptive": "Adaptive",
-		"minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high",
+		"minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Maximum",
 	}
 	if label, ok := labels[mode]; ok {
 		return a.t(label)

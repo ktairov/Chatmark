@@ -12,7 +12,7 @@ func ThinkingChoices(cfg Config) []string {
 	if len(cfg.ThinkingModes) > 0 {
 		for _, mode := range cfg.ThinkingModes {
 			switch mode {
-			case "off", "on", "adaptive", "none", "minimal", "low", "medium", "high", "xhigh":
+			case "off", "on", "adaptive", "none", "minimal", "low", "medium", "high", "xhigh", "max":
 				if !slices.Contains(choices, mode) {
 					choices = append(choices, mode)
 				}
