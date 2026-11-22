@@ -9,6 +9,26 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	defaultSidebarWidth      = 290
+	minSidebarWidth          = 240
+	maxSidebarWidth          = 640
+	minConversationPaneWidth = 360
+	sidebarDividerWidth      = 1
+)
+
+func clampSidebarWidth(width, window float32) float32 {
+	available := window - sidebarDividerWidth - minConversationPaneWidth
+	return min(max(minSidebarWidth, width), max(minSidebarWidth, min(maxSidebarWidth, available)))
+}
+
+func (a *app) conversationPaneWidth(window float32) float32 {
+	if a.sidebarHidden {
+		return window
+	}
+	return window - clampSidebarWidth(a.sidebarWidth, window) - sidebarDividerWidth
+}
+
 func (a *app) sidebarFontSize() float32 {
 	size := a.preferences.SidebarFontSize
 	if size == 0 {

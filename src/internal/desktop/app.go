@@ -446,6 +446,10 @@ func (a *app) reloadPending() {
 func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
+	windowWidth, _ := c.Size()
+	if a.sidebarWidth == 0 {
+		a.sidebarWidth = defaultSidebarWidth
+	}
 	locked := a.file != nil && a.file.IsProtected() && !a.file.IsUnlocked()
 	main := func() {
 		column := ui.Column(c).Grow(1).FillHeight().MinWidth(0)
@@ -475,7 +479,6 @@ func (a *app) view(c *ui.Context) {
 				})
 			} else {
 				a.chatHeader(c)
-				windowWidth, _ := c.Size()
 				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
 						a.articleSourceView(c)
@@ -503,7 +506,7 @@ func (a *app) view(c *ui.Context) {
 						a.composer(c, documentKey)
 
 					})
-					if a.contextOpen && windowWidth > contextPanelBreakpoint {
+					if a.contextOpen && a.contextPanelDocked(windowWidth) {
 						a.contextPanel(c)
 					}
 				})
@@ -514,13 +517,12 @@ func (a *app) view(c *ui.Context) {
 	if a.sidebarHidden {
 		main()
 	} else {
-		width, _ := c.Size()
-		if a.sidebarWidth == 0 {
-			a.sidebarWidth = 290
-		}
-		a.sidebarWidth = min(max(240, a.sidebarWidth), max(240, min(520, width-420)))
-		if ui.Split(c, &a.sidebarWidth, func() { a.sidebar(c) }, main).Fill().Changed() {
-			a.sidebarWidthChanged = c.Now()
+		visibleWidth := clampSidebarWidth(a.sidebarWidth, windowWidth)
+		draggedWidth := visibleWidth
+		if ui.Split(c, &draggedWidth, func() { a.sidebar(c) }, main).Fill().Changed() {
+			if width := clampSidebarWidth(draggedWidth, windowWidth); width != visibleWidth {
+				a.sidebarWidth, a.sidebarWidthChanged = width, c.Now()
+			}
 		}
 	}
 	if !a.sidebarWidthChanged.IsZero() {
@@ -531,7 +533,7 @@ func (a *app) view(c *ui.Context) {
 			a.persistSession()
 		}
 	}
-	if width, _ := c.Size(); a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && width <= contextPanelBreakpoint {
+	if a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && !a.contextPanelDocked(windowWidth) {
 		c.Key("context-drawer")
 		ui.Overlay(c, func() {
 			drawer := ui.Column(c).Absolute().Right(0).Top(54).Bottom(0).Width(contextPanelWidth).

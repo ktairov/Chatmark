@@ -62,12 +62,30 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 
 	start := a.sidebarWidth
 	tt.Press(start, 350)
-	tt.Move(start+30, 350)
-	tt.Move(start+70, 350)
-	tt.Release(start+70, 350)
-	if a.sidebarWidth < start+50 {
-		t.Fatalf("Dragging the divider did not resize the sidebar: %.0f → %.0f", start, a.sidebarWidth)
+	tt.Move(550, 350)
+	tt.Move(620, 350)
+	tt.Release(620, 350)
+	if a.sidebarWidth < 600 || a.sidebarWidth > maxSidebarWidth {
+		t.Fatalf("Dragging the divider did not widen the sidebar past the old limit: %.0f → %.0f", start, a.sidebarWidth)
 	}
+	preferred := a.sidebarWidth
+	tt.SetSize(900, 800)
+	divider, ok := tt.Find("Divider")
+	if !ok || divider.X > 539 || a.sidebarWidth != preferred {
+		t.Fatalf("A narrower window did not preserve the chat and its preferred sidebar width: %+v, %.0f", divider, a.sidebarWidth)
+	}
+	tt.SetSize(1120, 800)
+	divider, ok = tt.Find("Divider")
+	if !ok || divider.X != preferred {
+		t.Fatalf("The divider did not return to the preferred sidebar width: %+v", divider)
+	}
+	a.contextOpen = true
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	if a.contextOpen {
+		t.Fatal("With a wide sidebar, context should open as a dismissible drawer")
+	}
+
 	path := filepath.Join(t.TempDir(), "native-state.json")
 	a.stateWriter = settings.NewStateWriter(path)
 	a.persistSession()

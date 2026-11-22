@@ -91,14 +91,15 @@ const (
 
 func (a *app) chatMessageWidth(c *ui.Context) float32 {
 	window, _ := c.Size()
-	width := window - 2*(chatColumnPadding+scrollbarGutter(c))
-	if !a.sidebarHidden {
-		width -= a.sidebarWidth + 1 // Split divider.
-	}
-	if a.contextOpen && window > contextPanelBreakpoint {
+	width := a.conversationPaneWidth(window) - 2*(chatColumnPadding+scrollbarGutter(c))
+	if a.contextOpen && a.contextPanelDocked(window) {
 		width -= contextPanelWidth
 	}
 	return min(width, a.readingWidth()) - (2*historyRowPadding + historyAvatarWidth + historyAvatarGap)
+}
+
+func (a *app) contextPanelDocked(window float32) bool {
+	return window > contextPanelBreakpoint && a.conversationPaneWidth(window) >= minConversationPaneWidth+contextPanelWidth
 }
 
 func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
