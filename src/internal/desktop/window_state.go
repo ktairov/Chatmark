@@ -64,7 +64,7 @@ func (a *app) setupWindow() {
 	state := &windowStateStore{path: filepath.Join(filepath.Dir(a.configPath), "native-window-state.json")}
 	mygo.App.SetWindowStateStore(state)
 	a.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: "Chatmark — Go Preview", Width: 1120, Height: 800,
+		Title: "Chatmark", Width: 1120, Height: 800,
 		MinWidth: 800, MinHeight: 600, StateKey: mainWindowKey, Content: ui.View(a.view),
 	})
 	record := func() { state.record(a.win) }

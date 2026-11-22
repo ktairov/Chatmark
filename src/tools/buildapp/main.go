@@ -56,7 +56,7 @@ func build(platform string, diskImage bool, sign string) error {
 	if err := saveConfig(updated); err != nil {
 		return err
 	}
-	fmt.Printf("Building Chatmark Go Preview %s\n", version)
+	fmt.Printf("Building Chatmark %s\n", version)
 
 	args := []string{"run", "github.com/egoist/mygo/cmd/mygo@v0.7.4", "build", "-platform", platform}
 	if !diskImage {

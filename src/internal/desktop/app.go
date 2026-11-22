@@ -119,7 +119,7 @@ type app struct {
 }
 
 func Run(root string) error {
-	mygo.App.SetName("Chatmark Go Preview")
+	mygo.App.SetName("Chatmark")
 	mygo.App.SetLanguages("en", "ru")
 	mygo.Theme.SetSource(mygo.ThemeSystem)
 	a, err := loadApp(root)
