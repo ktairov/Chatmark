@@ -1,6 +1,4 @@
 {
-  "Link a file": "Добавить ссылку на файл",
-  "Right-click for attachment options": "Правый клик для настроек вложений",
   "Enable all tools": "Включить все инструменты",
   "Disable all tools": "Выключить все инструменты",
   "Tool permissions": "Разрешения инструментов",
@@ -934,8 +932,6 @@
   "Passwords must match and cannot be empty": "Пароли должны совпадать и не могут быть пустыми",
   "Export decrypted copy": "Экспортировать расшифрованную копию",
   "The exported Markdown and copied attachments will be readable without a password.": "Экспортированные Markdown и вложения можно будет открыть без пароля.",
-  "Attach files": "Прикрепить файлы",
-  "Link files without copying": "Добавить ссылки без копирования",
   "Clear attachments": "Убрать вложения",
   "Preview image": "Показать изображение",
   "Save attachment": "Сохранить вложение",

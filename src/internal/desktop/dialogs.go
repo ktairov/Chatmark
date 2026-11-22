@@ -68,7 +68,7 @@ func (a *app) quitDialog(c *ui.Context) {
 				a.draft = ""
 				a.editingID, a.editDraft, a.renaming = "", "", false
 				a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
-				a.password, a.composerSkills, a.attachmentPaths = nil, nil, nil
+				a.password, a.composerSkills, a.pendingAttachments = nil, nil, nil
 				clear(a.drafts)
 				stay()
 				mygo.App.Quit()

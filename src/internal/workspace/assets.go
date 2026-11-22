@@ -14,7 +14,7 @@ import (
 	"chatmark/internal/conversation"
 )
 
-const maxAttachment = 32 << 20
+const MaxMessageAttachmentBytes = 32 << 20
 
 type Attachment struct {
 	ID     string `json:"id"`
@@ -23,6 +23,28 @@ type Attachment struct {
 	Path   string `json:"path"`
 	Copied bool   `json:"copied"`
 }
+
+// PreparedAttachment holds the file contents selected for a draft message.
+// The source may change or disappear before the message is sent.
+type PreparedAttachment struct {
+	source string
+	data   []byte
+}
+
+func (a PreparedAttachment) Name() string { return filepath.Base(a.source) }
+func (a PreparedAttachment) Size() int    { return len(a.data) }
+
+func PrepareAttachment(source string) (PreparedAttachment, error) {
+	data, err := readAsset(source)
+	if err != nil {
+		return PreparedAttachment{}, err
+	}
+	if len(data) > MaxMessageAttachmentBytes {
+		return PreparedAttachment{}, errors.New("Attachment exceeds 32 MiB")
+	}
+	return PreparedAttachment{source: source, data: data}, nil
+}
+
 type assetFile struct {
 	name string
 	data []byte
@@ -48,8 +70,8 @@ func readAsset(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxAttachment+128))
-	if len(data) >= maxAttachment+128 {
+	data, err := io.ReadAll(io.LimitReader(f, MaxMessageAttachmentBytes+128))
+	if len(data) >= MaxMessageAttachmentBytes+128 {
 		return nil, errors.New("Attachment exceeds 32 MiB")
 	}
 	return data, err
@@ -128,6 +150,28 @@ func (s *Store) ReadAttachment(file File, a Attachment) ([]byte, error) {
 
 // AppendWithAttachments commits the message only after its owned files exist.
 func (s *Store) AppendWithAttachments(file File, m conversation.Message, paths []string, copyFiles bool, provider, model string) (File, error) {
+	attachments := make([]PreparedAttachment, 0, len(paths))
+	total := 0
+	for _, source := range paths {
+		attachment, err := PrepareAttachment(source)
+		if err != nil {
+			return file, err
+		}
+		total += attachment.Size()
+		if total > MaxMessageAttachmentBytes {
+			return file, errors.New("Attachments exceed 32 MiB per message")
+		}
+		attachments = append(attachments, attachment)
+	}
+	return s.appendAttachments(file, m, attachments, copyFiles, provider, model)
+}
+
+// AppendPreparedAttachments saves the selected copies together with the message.
+func (s *Store) AppendPreparedAttachments(file File, m conversation.Message, attachments []PreparedAttachment, provider, model string) (File, error) {
+	return s.appendAttachments(file, m, attachments, true, provider, model)
+}
+
+func (s *Store) appendAttachments(file File, m conversation.Message, attachments []PreparedAttachment, copyFiles bool, provider, model string) (File, error) {
 	unlock, err := s.lockIfScheduled(file)
 	if err != nil {
 		return file, err
@@ -163,17 +207,14 @@ func (s *Store) AppendWithAttachments(file File, m conversation.Message, paths [
 		}
 	}()
 	total := 0
-	for _, source := range paths {
-		data, err := readAsset(source)
-		if err != nil {
-			return file, err
-		}
-		total += len(data)
-		if total > maxAttachment {
+	for _, attachment := range attachments {
+		data := attachment.data
+		total += attachment.Size()
+		if total > MaxMessageAttachmentBytes {
 			return file, errors.New("Attachments exceed 32 MiB per message")
 		}
-		name := filepath.Base(source)
-		a := Attachment{ID: conversation.ID(), Name: name, Kind: "file", Path: source, Copied: copyFiles}
+		name := attachment.Name()
+		a := Attachment{ID: conversation.ID(), Name: name, Kind: "file", Path: attachment.source, Copied: copyFiles}
 		switch http.DetectContentType(data) {
 		case "image/png", "image/jpeg", "image/gif", "image/webp":
 			a.Kind = "image"
@@ -195,7 +236,7 @@ func (s *Store) AppendWithAttachments(file File, m conversation.Message, paths [
 			}
 			created = append(created, target)
 			a.Path = filepath.ToSlash(filepath.Join(".chatmark", "assets", view.Document.Meta.ID, filename))
-		} else if !filepath.IsAbs(source) {
+		} else if !filepath.IsAbs(attachment.source) {
 			return file, fmt.Errorf("Attachment requires an absolute path: %s", name)
 		}
 		value, err := json.Marshal(a)

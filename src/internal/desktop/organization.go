@@ -87,7 +87,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 				}
 			}
 			a.entries, a.folders, a.file = entries, folders, selected
-			a.attachmentPaths = nil
+			a.pendingAttachments = nil
 			a.assetPreview = nil
 			a.draft = ""
 			if selected != nil {
@@ -177,7 +177,7 @@ func (a *app) applyOrganizationForm() {
 	f := *a.form
 	if f.operation == "discard-draft" {
 		a.form, a.file = nil, nil
-		a.draft, a.attachmentPaths, a.selectedMessages = "", nil, nil
+		a.draft, a.pendingAttachments, a.selectedMessages = "", nil, nil
 		a.status = "Draft discarded"
 		return
 	}

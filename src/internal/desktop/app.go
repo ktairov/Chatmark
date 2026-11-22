@@ -24,7 +24,6 @@ import (
 )
 
 type app struct {
-	attachmentOptionsOpen                    bool
 	sendAction                               string
 	settingsBraveInput, settingsOutputTokens string
 	settingsBraveRemove                      bool
@@ -112,10 +111,10 @@ type app struct {
 	showHidden       bool
 	pendingCompact   *compactSave
 	password         *passwordForm
-	attachmentPaths  []string
-	linkAttachments  bool
-	assetPreview     ui.ImageSource
-	previewID        string
+
+	pendingAttachments []workspace.PreparedAttachment
+	assetPreview       ui.ImageSource
+	previewID          string
 }
 
 func Run(root string) error {
@@ -249,8 +248,8 @@ func (a *app) switchWorkspace(root string) {
 				a.keepDraft()
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
 				a.toolActivities = nil
-				a.attachmentPaths = nil
-				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
+				a.pendingAttachments = nil
+				a.toolPermissionsOpen = false
 				a.assetPreview = nil
 				if file != nil {
 					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
@@ -338,8 +337,8 @@ func (a *app) open(path string) {
 			a.detachGeneration()
 			a.tasksPage = nil
 			a.file = &f
-			a.attachmentPaths = nil
-			a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
+			a.pendingAttachments = nil
+			a.toolPermissionsOpen = false
 			a.assetPreview = nil
 			a.selectChatModel()
 			a.showArchive = f.Document.Meta.Archived
@@ -397,8 +396,8 @@ func (a *app) create() {
 			a.busy = false
 			if err == nil {
 				a.file = &f
-				a.attachmentPaths = nil
-				a.toolPermissionsOpen, a.attachmentOptionsOpen = false, false
+				a.pendingAttachments = nil
+				a.toolPermissionsOpen = false
 				a.assetPreview = nil
 				a.config = cfg
 				a.selectedMessages, a.showHidden = nil, false

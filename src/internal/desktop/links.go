@@ -165,7 +165,7 @@ func (a *app) followLink(href string) {
 				return
 			}
 			a.file = &f
-			a.attachmentPaths = nil
+			a.pendingAttachments = nil
 			a.assetPreview = nil
 			a.draft = a.drafts[a.key()]
 			a.showArchive = f.Document.Meta.Archived

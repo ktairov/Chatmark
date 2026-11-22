@@ -22,7 +22,9 @@ import (
 
 type passwordForm struct{ operation, current, next, confirm, messageID string }
 
-func (a *app) hasDraft() bool { return strings.TrimSpace(a.draft) != "" || len(a.attachmentPaths) > 0 }
+func (a *app) hasDraft() bool {
+	return strings.TrimSpace(a.draft) != "" || len(a.pendingAttachments) > 0
+}
 
 func (a *app) lockChat() {
 	if a.file == nil || a.hasDraft() {
@@ -52,7 +54,7 @@ func (a *app) clearProtectedView() {
 		delete(a.undo, a.key())
 		a.draft = ""
 		a.editDraft = ""
-		a.attachmentPaths = nil
+		a.pendingAttachments = nil
 		a.assetPreview = nil
 	}
 }
@@ -205,51 +207,65 @@ func (a *app) exportChat(decrypted bool) {
 	}()
 }
 
-func (a *app) chooseAttachments() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Multiple: true, Title: a.t("Attach files")})
+func (a *app) chooseAttachment(open func(mygo.OpenDialogOptions) ([]string, error)) {
+	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived {
+		return
+	}
+	store, key, opening := a.store, a.key(), a.openingChat
+	paths, err := open(mygo.OpenDialogOptions{
+		Parent: a.win, Message: a.t("Attach a file"), CreateDirectories: true,
+	})
+	if a.store != store || a.key() != key || a.openingChat != opening || a.navigationBlocked() {
+		return
+	}
 	if err != nil {
 		a.reportProblem(err.Error())
 		return
 	}
-	a.attachmentPaths = append(a.attachmentPaths, paths...)
+	if len(paths) != 1 {
+		return
+	}
+	remaining := workspace.MaxMessageAttachmentBytes
+	for _, pending := range a.pendingAttachments {
+		remaining -= pending.Size()
+	}
+	a.busy = true
+	go func() {
+		attachment, err := workspace.PrepareAttachment(paths[0])
+		if err == nil && attachment.Size() > remaining {
+			err = errors.New("Attachments exceed 32 MiB per message")
+		}
+		a.update(func() {
+			a.busy = false
+			if err != nil {
+				a.reportProblem(err.Error())
+				return
+			}
+			a.pendingAttachments = append(a.pendingAttachments, attachment)
+		})
+	}()
 }
 
 func (a *app) attachmentComposer(c *ui.Context, disabled bool) {
-	label := "Attach a copy"
-	if a.linkAttachments {
-		label = "Link a file"
-	}
-	button := a.composerIcon(c, a.t(label), iconAttach, 16, false, disabled)
-	button.Tooltip(a.t(label) + " · " + a.t("Right-click for attachment options"))
-	if button.Clicked() {
-		a.chooseAttachments()
-	}
-	if !disabled && (button.RightClicked() || button.Shortcut(ui.Shift, ui.KeyF10)) {
-		a.attachmentOptionsOpen = !a.attachmentOptionsOpen
-	}
-	if !disabled {
-		ui.PopoverBase(c, button, &a.attachmentOptionsOpen, func(panel ui.Element) {
-			popupSurface(c, panel)
-			panel.AttachTo(button, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-7).Width(232).Padding(10)
-			ui.Checkbox(c, &a.linkAttachments, a.t("Link files without copying")).FontSize(12)
-		})
+	if a.composerIcon(c, a.t("Attach a copy"), iconAttach, 16, false, disabled).Clicked() {
+		a.chooseAttachment(mygo.Dialog.Open)
 	}
 }
 
 func (a *app) pendingAttachmentChips(c *ui.Context, disabled bool) {
-	if len(a.attachmentPaths) == 0 {
+	if len(a.pendingAttachments) == 0 {
 		return
 	}
 	t := c.Theme()
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Padding(5, 4, 0).Children(func() {
-		for index, path := range a.attachmentPaths {
+		for index, attachment := range a.pendingAttachments {
 			c.Key(index)
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(1, 5).Radius(10).
 				Border(1, t.Border).Background(t.Surface).Children(func() {
-				name := filepath.Base(path)
-				ui.Text(c, name).FontSize(11).MaxWidth(160).SingleLine().Ellipsis("…").Tooltip(path)
+				name := attachment.Name()
+				ui.Text(c, name).FontSize(11).MaxWidth(160).SingleLine().Ellipsis("…").Tooltip(name)
 				if iconButton(c, a.t("Remove attachment")+" · "+name, iconClose).Size(16, 16).Disabled(disabled).Clicked() {
-					a.attachmentPaths = slices.Delete(slices.Clone(a.attachmentPaths), index, index+1)
+					a.pendingAttachments = slices.Delete(slices.Clone(a.pendingAttachments), index, index+1)
 				}
 			})
 		}

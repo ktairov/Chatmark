@@ -178,14 +178,13 @@ func (a *app) generate(mode, id string) {
 	if !saveOnly && skillSelection != nil {
 		extraSkills = slices.Clone(skillSelection.next)
 	}
-	paths := slices.Clone(a.attachmentPaths)
-	copyAttachments := !a.linkAttachments
+	attachments := slices.Clone(a.pendingAttachments)
 	var user *conversation.Message
 	var initial func(conversation.Document) (conversation.Document, error)
 	reply := conversation.NewMessage("assistant", "")
 	reply.Provider, reply.Model = responseIdentity(cfg), cfg.Model
 	if sending {
-		if strings.TrimSpace(a.draft) == "" && len(paths) == 0 {
+		if strings.TrimSpace(a.draft) == "" && len(attachments) == 0 {
 			return
 		}
 		m := conversation.NewMessage("user", strings.TrimSpace(a.draft))
@@ -263,7 +262,7 @@ func (a *app) generate(mode, id string) {
 		if sending && file.IsDraft() {
 			title := strings.Join(strings.Fields(user.Content), " ")
 			if title == "" {
-				title = filepath.Base(paths[0])
+				title = attachments[0].Name()
 			}
 			characters := []rune(title)
 			title = string(characters[:min(64, len(characters))])
@@ -273,8 +272,8 @@ func (a *app) generate(mode, id string) {
 			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
 			return
 		}
-		if sending && len(paths) > 0 {
-			saved, err = store.AppendWithAttachments(saved, *user, paths, copyAttachments, responseIdentity(cfg), cfg.Model)
+		if sending && len(attachments) > 0 {
+			saved, err = store.AppendPreparedAttachments(saved, *user, attachments, responseIdentity(cfg), cfg.Model)
 		} else if initial != nil {
 			saved, err = store.Mutate(saved, func(d conversation.Document) (conversation.Document, error) {
 				changed, err := initial(d)
@@ -304,7 +303,7 @@ func (a *app) generate(mode, id string) {
 			a.file = &saved
 			if sending {
 				a.draft = ""
-				a.attachmentPaths = nil
+				a.pendingAttachments = nil
 				delete(a.drafts, key)
 			}
 			if saveOnly || file.IsDraft() {
