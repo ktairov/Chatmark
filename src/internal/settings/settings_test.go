@@ -137,3 +137,24 @@ func TestSettingsExportOmitsCredentialsAndOpaqueFields(t *testing.T) {
 		t.Fatalf("Export lost the endpoint or changed the original: %v", err)
 	}
 }
+
+func TestSettingsCanRemoveStoredBraveKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	prefs := Defaults()
+	prefs.BraveSearchKey = "fixture-brave-key1234"
+	if _, err := Save(path, prefs); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs.BraveSearchKey = ""
+	if _, err := Save(path, prefs); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Load(path)
+	if err != nil || reopened.BraveSearchKey != "" {
+		t.Fatalf("Reload restored the removed key: %v", err)
+	}
+}

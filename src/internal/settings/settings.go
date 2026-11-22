@@ -137,7 +137,12 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*s = Settings(next)
-	return json.Unmarshal(data, &s.extra)
+	if err := json.Unmarshal(data, &s.extra); err != nil {
+		return err
+	}
+	// The typed field owns this value, including when clearing it omits it.
+	delete(s.extra, "brave_search_key")
+	return nil
 }
 func (s Settings) Clone() Settings {
 	data, _ := json.Marshal(s)
