@@ -18,26 +18,28 @@ func (a *app) sidebarFontSize() float32 {
 }
 
 func (a *app) sidebar(c *ui.Context) {
-	ui.Column(c).Fill().Padding(8, 10).Gap(7).FontSize(a.sidebarFontSize()).
+	const inset = 10
+	ui.Column(c).Fill().Padding(8, 0).Gap(7).FontSize(a.sidebarFontSize()).
 		Background(c.Theme().Surface).Children(func() {
-		ui.Row(c).FillWidth().Padding(0, 4).AlignItems(ui.Center).Gap(6).MinHeight(53).Children(func() {
-			if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {
-				a.openSettings()
-			}
-			ui.Column(c).MinWidth(0).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "Chatmark").FontWeight(700).FontSize(15)
-				ui.Text(c, a.t("Local conversations")).TextColor(c.Theme().TextMuted).FontSize(11).SingleLine()
+		ui.Column(c).FillWidth().Padding(0, inset).Gap(7).Children(func() {
+			ui.Row(c).FillWidth().Padding(0, 4).AlignItems(ui.Center).Gap(6).MinHeight(53).Children(func() {
+				if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {
+					a.openSettings()
+				}
+				ui.Column(c).MinWidth(0).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "Chatmark").FontWeight(700).FontSize(15)
+					ui.Text(c, a.t("Local conversations")).TextColor(c.Theme().TextMuted).FontSize(11).SingleLine()
+				})
+				if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
+					a.beginFolderForm("new-folder", a.activeFolder)
+				}
+				if a.headerControl(c, a.t("New chat"), iconNewChat, a.store == nil || a.chatNavigationBlocked()).Clicked() {
+					a.create()
+				}
 			})
-			if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
-				a.beginFolderForm("new-folder", a.activeFolder)
-			}
-			if a.headerControl(c, a.t("New chat"), iconNewChat, a.store == nil || a.chatNavigationBlocked()).Clicked() {
-				a.create()
-			}
+			a.sidebarSearch(c)
+			a.sidebarTabs(c)
 		})
-
-		a.sidebarSearch(c)
-		a.sidebarTabs(c)
 
 		tags := map[string]int{}
 		for _, entry := range a.entries {
@@ -49,11 +51,17 @@ func (a *app) sidebar(c *ui.Context) {
 			a.tagFilter = ""
 		}
 
-		ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).PaddingEnd(scrollbarGutter(c)).Children(func() {
+		tree := ui.Scroll(c).Grow(1).FillWidth().MinHeight(0)
+		if a.tasksPage != nil {
+			tree.MarginX(inset).PaddingEnd(scrollbarGutter(c))
+		} else {
+			tree.PaddingStart(inset).PaddingEnd(scrollbarTrackWidth(c))
+		}
+		tree.Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() { a.sidebarTree(c) })
 		})
 		if a.tasksPage == nil {
-			ui.Column(c).FillWidth().Padding(6, 0).Gap(3).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
+			ui.Column(c).FillWidth().MarginX(inset).Padding(6, 0).Gap(3).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 					ui.Icon(c, iconTag).Size(13, 13).TextColor(c.Theme().TextMuted)
 					ui.Text(c, a.t("Tags")).FontSize(11).TextColor(c.Theme().TextMuted)
@@ -87,7 +95,7 @@ func (a *app) sidebar(c *ui.Context) {
 			})
 		}
 
-		a.workspaceFooter(c)
+		ui.Column(c).FillWidth().Padding(0, inset).Children(func() { a.workspaceFooter(c) })
 	})
 }
 

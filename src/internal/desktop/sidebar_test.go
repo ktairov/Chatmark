@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -76,6 +77,37 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	state, err := settings.LoadState(path)
 	if err != nil || state.SidebarWidth != a.sidebarWidth {
 		t.Fatalf("Sidebar width was not saved: %+v, %v", state, err)
+	}
+}
+
+func TestChatTreeUsesTheSpaceBesideTheSidebarScrollbar(t *testing.T) {
+	a, tt, _ := testApp(t)
+	for i := range 32 {
+		a.folders = append(a.folders, fmt.Sprintf("Folder %02d", i))
+	}
+	tt.Frame()
+	row, ok := tt.Find("Workspace root")
+	if gap := a.sidebarWidth - row.X - row.W; !ok || gap > 14 {
+		t.Fatalf("Unexpected gap between the chat tree and sidebar divider: %v", gap)
+	}
+
+	x, y := a.sidebarWidth-8, row.Y+16
+	tt.Move(row.X+row.W/2, y)
+	tt.Move(x, y)
+	tt.Press(x, y)
+	tt.Move(x, y+40)
+	tt.Move(x, y+80)
+	tt.Release(x, y+80)
+	if scrolled, ok := tt.Find("Workspace root"); ok && scrolled.H > 0 && scrolled.Y >= row.Y-50 {
+		t.Fatalf("Dragging the scrollbar did not scroll the chat tree: %+v → %+v", row, scrolled)
+	}
+
+	tt.Scroll(x, y, 0, -1e6)
+	x, y = row.X+row.W-1, row.Y+row.H/2
+	tt.Move(x, y)
+	tt.ClickAt(x, y)
+	if !a.chatsCollapsed {
+		t.Fatal("The visible scrollbar intercepted the edge of the chat tree row")
 	}
 }
 

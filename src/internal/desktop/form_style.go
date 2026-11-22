@@ -92,15 +92,19 @@ func scrollbarGutter(c *ui.Context) float32 {
 	return max(6, c.Theme().ScrollbarWidth) + 8
 }
 
-func compactPopupScrollbar(c *ui.Context, panel, scroll ui.Element) {
+func scrollbarTrackWidth(c *ui.Context) float32 {
 	width := c.Theme().ScrollbarWidth
 	if width <= 0 {
 		width = 6
 	}
+	return width + 6
+}
+
+func compactPopupScrollbar(c *ui.Context, panel, scroll ui.Element) {
 	// Use the popup's edge padding for the track while keeping its full
 	// pointer target clear of the menu rows and trailing controls.
 	panel.PaddingEnd(1)
-	scroll.PaddingEnd(width + 6)
+	scroll.PaddingEnd(scrollbarTrackWidth(c))
 }
 
 // SelectBase supplies keyboard selection and puts the popup inside the active dialog.
