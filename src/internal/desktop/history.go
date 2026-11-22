@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 func (a *app) historyView(c *ui.Context) {
@@ -103,13 +104,28 @@ func (a *app) configureMarkdown(c *ui.Context) {
 	}
 }
 
-type previewText struct{ original, rendered string }
+type previewText struct {
+	original, rendered string
+	listMarkerDigits   int
+	listDocument       *parser.Document
+}
 
 func messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options, tableWidth float32) {
 	cached := ui.Local(card, previewText{}, func() previewText { return previewText{} })
 	if cached.original != source {
 		cached.original = source
 		cached.rendered = linkifyConversations(chatmarkdown.Prepare(source))
+		cached.updateListMarkers(options.Extensions, streaming)
+	} else if !streaming && cached.listDocument != nil {
+		cached.updateListMarkers(options.Extensions, false)
+	}
+	if cached.listMarkerDigits > 0 && options.Theme != nil {
+		theme := *options.Theme
+		fitListMarkers(c, &theme, cached.listMarkerDigits)
+		fitted := ui.Local(card, "list-markdown-options", func() markdown.Options { return markdown.Options{} })
+		copyMarkdownRendering(fitted, options)
+		fitted.Theme = &theme
+		options = fitted
 	}
 	if tableWidth > 0 && strings.Contains(cached.rendered, "|") {
 		tableAwareMarkdown(c, cached.rendered, streaming, options, tableWidth)

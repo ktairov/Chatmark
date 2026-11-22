@@ -56,6 +56,27 @@ func TestMarkdownTableWrapsToItsMeasuredViewport(t *testing.T) {
 	}
 }
 
+func TestMarkdownOrderedListMarkersStayOnOneLine(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.preferences.ContentFontSize = 22
+	reply := conversation.NewMessage("assistant", "8. Archives\n9. Compression\n")
+	a.live = &reply
+	tt.Frame()
+	reply.Content += "10. Permissions\n11. Monitoring\n\n---\n\n" +
+		"98) Parent\n\n    99. Nested first\n    100. Nested second\n99) Another parent\n100) Last parent"
+	tt.Frame()
+	for _, item := range []struct{ marker, label string }{
+		{"9.", "Compression"}, {"10.", "Permissions"}, {"11.", "Monitoring"},
+		{"99.", "Nested first"}, {"100.", "Nested second"}, {"100)", "Last parent"},
+	} {
+		marker, markerOK := tt.Find(item.marker)
+		label, labelOK := tt.Find(item.label)
+		if !markerOK || !labelOK || marker.H == 0 || marker.H != label.H || marker.Y != label.Y || marker.X+marker.W >= label.X {
+			t.Errorf("%s must stay on one line beside %q: %+v, %+v", item.marker, item.label, marker, label)
+		}
+	}
+}
+
 func TestMarkdownTablesUseAvailableMessageWidth(t *testing.T) {
 	a, _, _ := testApp(t)
 	a.sidebarHidden = true
