@@ -102,7 +102,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		viewportHeight := min(420, h/2, menuHeight)
 		scroll := ui.Scroll(c).FillWidth().Height(viewportHeight)
 		if menuHeight > viewportHeight {
-			scroll.PaddingEnd(scrollbarGutter(c))
+			compactPopupScrollbar(c, panel, scroll)
 		}
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().Children(func() {

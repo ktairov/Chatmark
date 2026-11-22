@@ -82,7 +82,7 @@ func (a *app) drawTreeMenu(c *ui.Context) {
 			panel.Margin(0).Children(func() {
 				scroll := ui.Scroll(c).Fill()
 				if scrollable {
-					scroll.PaddingEnd(scrollbarGutter(c))
+					compactPopupScrollbar(c, panel, scroll)
 				}
 				scroll.Children(func() {
 					ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {

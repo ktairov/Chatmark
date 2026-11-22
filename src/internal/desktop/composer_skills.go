@@ -108,7 +108,8 @@ func (a *app) skillPicker(c *ui.Context, disabled bool) {
 			const visibleSkills = 5
 			scroll := ui.Scroll(c).FillWidth().Height(float32(min(len(matches), visibleSkills) * 44))
 			if len(matches) > visibleSkills {
-				scroll.PaddingEnd(scrollbarGutter(c))
+				compactPopupScrollbar(c, panel, scroll)
+				search.MarginEnd(4)
 			}
 			scroll.Children(func() {
 				ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {

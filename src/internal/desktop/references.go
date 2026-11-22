@@ -216,7 +216,7 @@ func (a *app) referencePicker(c *ui.Context, input ui.Element, disabled bool) {
 			viewport := min(280, h/2, contentHeight)
 			list := ui.List(c, &p.list, len(options)).FillWidth().Height(viewport)
 			if contentHeight > viewport {
-				list.PaddingEnd(scrollbarGutter(c))
+				compactPopupScrollbar(c, panel, list)
 			}
 			list.Rows(func(row ui.ListRow) {
 				option := options[row.Index]

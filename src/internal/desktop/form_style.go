@@ -92,6 +92,17 @@ func scrollbarGutter(c *ui.Context) float32 {
 	return max(6, c.Theme().ScrollbarWidth) + 8
 }
 
+func compactPopupScrollbar(c *ui.Context, panel, scroll ui.Element) {
+	width := c.Theme().ScrollbarWidth
+	if width <= 0 {
+		width = 6
+	}
+	// Use the popup's edge padding for the track while keeping its full
+	// pointer target clear of the menu rows and trailing controls.
+	panel.PaddingEnd(1)
+	scroll.PaddingEnd(width + 6)
+}
+
 // SelectBase supplies keyboard selection and puts the popup inside the active dialog.
 func selectList(c *ui.Context, parts ui.SelectParts[string], value string, options []string, display func(string) string, icon *ui.SVG, width float32) {
 	t := c.Theme()
@@ -101,7 +112,7 @@ func selectList(c *ui.Context, parts ui.SelectParts[string], value string, optio
 		const visibleOptions = 7
 		scroll := ui.Scroll(c).FillWidth().Height(float32(min(len(options), visibleOptions) * 32))
 		if len(options) > visibleOptions {
-			scroll.PaddingEnd(scrollbarGutter(c))
+			compactPopupScrollbar(c, panel, scroll)
 		}
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().Children(func() {

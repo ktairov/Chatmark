@@ -397,6 +397,10 @@ func TestModelMenuSetsDefaultWithoutChangingActiveModel(t *testing.T) {
 	if !ok {
 		t.Fatal("Default model button was not visible")
 	}
+	menu, ok := tt.Find("Available provider models")
+	if gap := menu.X + menu.W - star.X - star.W; !ok || gap > 15 {
+		t.Fatalf("The scrollable menu leaves too much space after the default model button: %v", gap)
+	}
 	// Hover before clicking so the model list's scrollbar is visible and can take pointer input.
 	x, y := star.X+star.W-2, star.Y+star.H/2
 	tt.Move(x, y)
