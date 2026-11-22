@@ -35,7 +35,7 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 	a.settingsRow(c, "Default model for new conversations", "", func() {
 		a.defaultModelSettings(c, draft, disabled)
 	})
-	ui.Row(c).FillWidth().MinHeight(310).Radius(9).Border(1, t.Border).Children(func() {
+	ui.Row(c).FillWidth().MinHeight(310).Radius(9).Border(1, t.Border).Clip().Children(func() {
 		ui.Column(c).Width(178).Shrink(0).AlignSelf(ui.Stretch).Padding(7).Gap(4).Background(t.Surface).
 			BorderEndWidth(1).BorderColor(t.Border).Children(func() {
 			for index, p := range draft.Providers {
