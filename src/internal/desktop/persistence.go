@@ -47,6 +47,8 @@ func loadApp(root string) (*app, error) {
 				}
 			}
 			a.restoreSelection()
+		} else {
+			a.recovery.path = root
 		}
 		err = loadErr
 		if err == nil {

@@ -15,8 +15,9 @@ import (
 )
 
 type Store struct {
-	Root string
-	mu   sync.Mutex
+	Root     string
+	identity os.FileInfo
+	mu       sync.Mutex
 }
 type Entry struct {
 	Path, Title, ID, Updated, Created string
@@ -54,10 +55,24 @@ func Open(root string) (*Store, error) {
 	if !info.IsDir() {
 		return nil, errors.New("Workspace must be a directory")
 	}
-	return &Store{Root: root}, nil
+	return &Store{Root: root, identity: info}, nil
+}
+
+func (s *Store) CheckRoot() error {
+	info, err := os.Lstat(s.Root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !os.SameFile(s.identity, info) {
+		return errors.New("Workspace folder changed on disk")
+	}
+	return nil
 }
 
 func (s *Store) safe(path string) (string, error) {
+	if err := s.CheckRoot(); err != nil {
+		return "", err
+	}
 	if filepath.IsAbs(path) || !filepath.IsLocal(path) {
 		return "", errors.New("Path escapes workspace")
 	}
@@ -79,6 +94,9 @@ func (s *Store) safe(path string) (string, error) {
 func (s *Store) List() ([]Entry, error)    { return s.list(false) }
 func (s *Store) ListAll() ([]Entry, error) { return s.list(true) }
 func (s *Store) list(archive bool) ([]Entry, error) {
+	if err := s.CheckRoot(); err != nil {
+		return nil, err
+	}
 	var entries []Entry
 	var problems []error
 	add := func(path string) {

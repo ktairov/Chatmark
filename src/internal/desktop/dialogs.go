@@ -64,7 +64,15 @@ func (a *app) quitDialog(c *ui.Context) {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Clicked() {
 				stay()
 			}
-			if a.dialogActionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(a.blocked() || len(a.generations) > 0).Clicked() {
+			busy := a.blocked() || len(a.generations) > 0
+			if a.recovery.path != "" {
+				busy = a.workspaceRecoveryBusy()
+			}
+			if a.dialogActionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(busy).Clicked() {
+				if a.recovery.path != "" {
+					a.clearUnavailableWorkspace()
+				}
+				a.recovery.items = nil
 				a.draft = ""
 				a.editingID, a.editDraft, a.renaming = "", "", false
 				a.settingsOpen, a.settingsDraft, a.form = false, nil, nil

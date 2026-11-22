@@ -14,7 +14,7 @@ import (
 )
 
 func (a *app) modalOpen() bool {
-	return a.quitPrompt || a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen ||
+	return a.quitPrompt || a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen || a.recovery.review ||
 		a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
 }
 
@@ -65,7 +65,10 @@ func updateMenuItems(current, next []*mygo.MenuItem) {
 
 func (a *app) menuItems() []*mygo.MenuItem {
 	ready := !a.navigationBlocked() && !a.modalOpen()
-	workspace := a.store != nil
+	if a.recovery.path != "" {
+		ready = !a.workspaceRecoveryBusy() && !a.modalOpen()
+	}
+	workspace := a.store != nil && a.recovery.path == ""
 	chat := workspace && a.file != nil && a.tasksPage == nil
 	archived, protected, unlocked, pinned, writable, scheduled := false, false, false, false, false, false
 	if chat {

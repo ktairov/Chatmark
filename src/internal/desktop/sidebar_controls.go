@@ -191,7 +191,7 @@ func (a *app) workspaceDialog(c *ui.Context) {
 						current := a.store != nil && root == a.store.Root
 						if a.workspaceOption(c, "manage:"+root, workspaceName(root, roots), current, a.busy).Tooltip(root).Clicked() {
 							close()
-							if !current {
+							if !current || a.recovery.path != "" {
 								a.switchWorkspace(root)
 							}
 						}
@@ -202,7 +202,11 @@ func (a *app) workspaceDialog(c *ui.Context) {
 		dialogFooter(c, func() {
 			if a.store != nil && a.dialogActionButton(c, a.t("Refresh"), "").Disabled(a.busy).Clicked() {
 				close()
-				a.refresh()
+				if a.recovery.path != "" {
+					a.reopenWorkspace(a.recovery.path)
+				} else {
+					a.refresh()
+				}
 			}
 			if a.dialogActionButton(c, a.t("Open Existing…"), "").Disabled(a.busy).Clicked() {
 				close()

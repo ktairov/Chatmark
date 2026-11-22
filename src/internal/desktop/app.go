@@ -56,6 +56,7 @@ type app struct {
 	palette                                             map[string]string
 	tasksPage                                           *taskPage
 	taskMonitor                                         taskMonitor
+	recovery                                            workspaceRecovery
 	composerSkills                                      *composerSkills
 	toolPermissionsOpen                                 bool
 	toolChangesRequest                                  string
@@ -168,7 +169,7 @@ func (a *app) navigationBlocked() bool {
 	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
 func (a *app) canClose() bool {
-	if a.navigationBlocked() || len(a.generations) > 0 || a.hasDraft() {
+	if a.navigationBlocked() || len(a.generations) > 0 || a.hasDraft() || len(a.recovery.items) > 0 {
 		return false
 	}
 	active := ""
@@ -186,7 +187,7 @@ func (a *app) canClose() bool {
 	return true
 }
 func (a *app) choose() {
-	if a.navigationBlocked() {
+	if a.recovery.path == "" && a.navigationBlocked() || a.recovery.path != "" && a.workspaceRecoveryBusy() {
 		return
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: true})
@@ -201,6 +202,10 @@ func (a *app) choose() {
 }
 
 func (a *app) switchWorkspace(root string) {
+	if a.recovery.path != "" {
+		a.reopenWorkspace(root)
+		return
+	}
 	if len(a.generations) > 0 {
 		a.reportProblem("Finish or stop active replies before switching workspaces.")
 		return
@@ -455,6 +460,11 @@ func (a *app) reloadPending() {
 
 func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
+	a.monitorWorkspace(c)
+	if a.recovery.path != "" {
+		a.workspaceRecoveryView(c)
+		return
+	}
 	t := c.Theme()
 	windowWidth, _ := c.Size()
 	if a.sidebarWidth == 0 {
@@ -589,6 +599,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.errorToasts(c)
 	a.backgroundTasks(c)
+	if len(a.recovery.items) > 0 {
+		a.recoveredTextNotice(c)
+	}
 
 	dialogOpen := a.modalOpen()
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {

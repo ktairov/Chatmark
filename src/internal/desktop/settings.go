@@ -19,7 +19,7 @@ import (
 func (a *app) openSettings() { a.openSettingsSection("General") }
 
 func (a *app) openSettingsSection(section string) {
-	if a.navigationBlocked() {
+	if a.recovery.path == "" && a.navigationBlocked() || a.recovery.path != "" && a.workspaceRecoveryBusy() {
 		return
 	}
 	a.busy = true

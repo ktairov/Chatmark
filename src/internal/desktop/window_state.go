@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"chatmark/internal/settings"
 	"github.com/egoist/mygo"
@@ -73,6 +74,7 @@ func (a *app) setupWindow() {
 		MinWidth: 800, MinHeight: 600, StateKey: mainWindowKey, Content: ui.View(a.view),
 	})
 	record := func() { state.record(a.win) }
+	a.win.OnFocus(func() { a.checkWorkspace(time.Now()) })
 	record()
 	a.win.OnMove(record)
 	a.win.OnResize(record)
@@ -120,7 +122,7 @@ func (a *app) setupWindow() {
 		e.PreventDefault()
 		a.cancelGenerations()
 		a.win.Show()
-		if len(a.pending) == 0 && a.pendingCompact == nil {
+		if a.recovery.path != "" || len(a.pending) == 0 && a.pendingCompact == nil {
 			a.quitPrompt = true
 		}
 	})

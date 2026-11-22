@@ -76,7 +76,7 @@ func (a *app) pollTasks(now time.Time) {
 				return
 			}
 			m.polling, m.next = false, now.Add(15*time.Second)
-			if err != nil || a.busy {
+			if err != nil || a.busy || a.recovery.path != "" {
 				return
 			}
 			next := make(map[string]string, len(entries))
