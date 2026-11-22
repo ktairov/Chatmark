@@ -81,35 +81,37 @@ func (a *app) sidebar(c *ui.Context) {
 			ui.Column(c).FillWidth().Gap(2).Children(func() { a.sidebarTree(c) })
 		})
 		if a.tasksPage == nil {
-			ui.Column(c).FillWidth().MarginX(inset).Padding(6, 0).Gap(3).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-					ui.Icon(c, iconTag).Size(13, 13).TextColor(c.Theme().TextMuted)
-					ui.Text(c, a.t("Tags")).FontSize(11).TextColor(c.Theme().TextMuted)
-					ui.Spacer(c)
-					if quietButton(c, a.t("Manage")).FontSize(11).TextColor(c.Theme().Accent).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
-						a.tagManager = true
-					}
-				})
-				if len(tags) == 0 {
-					ui.Text(c, a.t("No tags yet")).FontSize(11).TextColor(c.Theme().TextMuted)
-					return
-				}
-				ui.Scroll(c).FillWidth().MaxHeight(110).PaddingEnd(scrollbarGutter(c)).Children(func() {
-					ui.Row(c).FillWidth().Wrap().Gap(5).Children(func() {
-						names := make([]string, 0, len(tags))
-						for tag := range tags {
-							names = append(names, tag)
+			ui.Column(c).FillWidth().Padding(0, inset).Children(func() {
+				ui.Column(c).FillWidth().Padding(6, 0).Gap(3).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+						ui.Icon(c, iconTag).Size(13, 13).TextColor(c.Theme().TextMuted)
+						ui.Text(c, a.t("Tags")).FontSize(11).TextColor(c.Theme().TextMuted)
+						ui.Spacer(c)
+						if quietButton(c, a.t("Manage")).FontSize(11).TextColor(c.Theme().Accent).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+							a.tagManager = true
 						}
-						slices.Sort(names)
-						for _, tag := range names {
-							if a.sidebarChip(c, tag, fmt.Sprint(tags[tag]), a.tagFilter == tag).Clicked() {
-								if a.tagFilter == tag {
-									a.tagFilter = ""
-								} else {
-									a.tagFilter = tag
+					})
+					if len(tags) == 0 {
+						ui.Text(c, a.t("No tags yet")).FontSize(11).TextColor(c.Theme().TextMuted)
+						return
+					}
+					ui.Scroll(c).FillWidth().MaxHeight(110).PaddingEnd(scrollbarGutter(c)).Children(func() {
+						ui.Row(c).FillWidth().Wrap().Gap(5).Children(func() {
+							names := make([]string, 0, len(tags))
+							for tag := range tags {
+								names = append(names, tag)
+							}
+							slices.Sort(names)
+							for _, tag := range names {
+								if a.sidebarChip(c, tag, fmt.Sprint(tags[tag]), a.tagFilter == tag).Clicked() {
+									if a.tagFilter == tag {
+										a.tagFilter = ""
+									} else {
+										a.tagFilter = tag
+									}
 								}
 							}
-						}
+						})
 					})
 				})
 			})

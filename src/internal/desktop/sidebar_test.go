@@ -129,6 +129,24 @@ func TestChatTreeUsesTheSpaceBesideTheSidebarScrollbar(t *testing.T) {
 	}
 }
 
+func TestManageTagsButtonFitsInTheSidebar(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.entries = []workspace.Entry{{Path: a.file.Path, ID: a.file.Document.Meta.ID, Title: "Tagged conversation", Tags: []string{"buffet", "power"}}}
+	for _, width := range []float32{240, 503, 640} {
+		a.sidebarWidth = width
+		tt.Frame()
+		bounds, ok := tt.Find("Manage")
+		if !ok || bounds.W == 0 || bounds.X+bounds.W > width-8 {
+			t.Fatalf("Manage button is clipped in a %.0f px sidebar: %+v", width, bounds)
+		}
+		tt.ClickAt(bounds.X+bounds.W-2, bounds.Y+bounds.H/2)
+		if !a.tagManager || !tt.HasText("Manage tags") {
+			t.Fatalf("Could not open Manage tags in a %.0f px sidebar", width)
+		}
+		tt.Key(0, ui.KeyEscape)
+	}
+}
+
 func TestSidebarBranchTreeRecoversCyclesAndCrossFolderReferences(t *testing.T) {
 	root, child, cycleA, cycleB := "root", "child", "a", "b"
 	entries := []workspace.Entry{
