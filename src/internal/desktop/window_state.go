@@ -35,6 +35,11 @@ func (s *windowStateStore) LoadWindowStates() (map[string]mygo.WindowState, erro
 }
 
 func (s *windowStateStore) SaveWindowStates(states map[string]mygo.WindowState) error {
+	// MyGo captures geometry after a delay. Use the bounds observed before
+	// an immediate minimize so a subsequent quit cannot roll them back.
+	if s.last.Width > 0 && s.last.Height > 0 {
+		states[mainWindowKey] = s.last
+	}
 	data, err := json.MarshalIndent(states, "", "  ")
 	if err != nil {
 		return err
@@ -52,7 +57,7 @@ func (s *windowStateStore) record(w *mygo.Window) {
 	}
 }
 
-func (s *windowStateStore) saveBeforeHiding(w *mygo.Window) error {
+func (s *windowStateStore) save(w *mygo.Window) error {
 	s.record(w)
 	if s.last.Width <= 0 || s.last.Height <= 0 {
 		return nil
@@ -71,9 +76,15 @@ func (a *app) setupWindow() {
 	record()
 	a.win.OnMove(record)
 	a.win.OnResize(record)
+	a.win.OnEnterFullScreen(record)
 	a.win.OnLeaveFullScreen(record)
 	a.win.OnRestore(record)
 
+	save := func() {
+		if err := state.save(a.win); err != nil {
+			a.reportProblem(err.Error())
+		}
+	}
 	quitting := false
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if quitting {
@@ -81,9 +92,7 @@ func (a *app) setupWindow() {
 		}
 		e.PreventDefault()
 		a.persistSession()
-		if err := state.saveBeforeHiding(a.win); err != nil {
-			a.reportProblem(err.Error())
-		}
+		save()
 		if a.canClose() {
 			if a.file != nil && a.file.IsUnlocked() {
 				a.lockChat()
@@ -104,6 +113,7 @@ func (a *app) setupWindow() {
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if a.canClose() {
 			quitting = true
+			save()
 			a.persistSession()
 			return
 		}
