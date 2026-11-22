@@ -19,13 +19,13 @@ var (
 func displayFont(id string) string {
 	switch id {
 	case "humanist":
-		return "Avenir Next"
+		return "Avenir Next, Avenir, Segoe UI, sans-serif"
 	case "serif":
-		return "Georgia"
+		return "Charter, Iowan Old Style, Georgia, serif"
 	case "mono":
 		return "monospace"
 	default:
-		return "system-ui"
+		return "Inter, system-ui"
 	}
 }
 

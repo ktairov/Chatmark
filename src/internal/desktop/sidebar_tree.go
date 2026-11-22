@@ -306,7 +306,11 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 			ui.Box(c).Width(18)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, e.Title).SingleLine().TextColor(a.paletteColor("textSecondary", c.Theme().Text))
+			ink := a.paletteColor("textSecondary", c.Theme().Text)
+			if active {
+				ink = c.Theme().Text
+			}
+			ui.Text(c, e.Title).SingleLine().TextColor(ink)
 			if parent != nil {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, iconBranch).Size(11, 11).TextColor(c.Theme().TextMuted)

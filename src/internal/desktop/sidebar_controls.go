@@ -17,7 +17,7 @@ func (a *app) sidebarSearch(c *ui.Context) {
 			ui.Icon(c, iconSearch).Size(17, 17).TextColor(a.chromeMuted(c))
 			c.Key("search")
 			input := ui.TextInputBase(c, &a.query).Placeholder(a.t("Search or tag:name, name")).
-				Label(a.t("Search conversations")).PlaceholderColor(a.chromeMuted(c)).Grow(1).MinWidth(0)
+				Label(a.t("Search conversations")).FontSize(14).PlaceholderColor(a.chromeMuted(c)).Grow(1).MinWidth(0)
 			if a.focusSearch {
 				input.Focus()
 				a.focusSearch = false

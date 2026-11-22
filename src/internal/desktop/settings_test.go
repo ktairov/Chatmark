@@ -220,7 +220,7 @@ func TestLegacyTypographyAndCodePaletteApplyToChat(t *testing.T) {
 	a.preferences.ContentFontSize, a.preferences.ContentWidth = 23, 680
 	tt.Frame()
 	theme := a.markdownOptions.Theme
-	if theme.Font != "Georgia" || theme.FontSize != 23 || a.readingWidth() != 680 {
+	if theme.Font != "Charter, Iowan Old Style, Georgia, serif" || theme.FontSize != 23 || a.readingWidth() != 680 {
 		t.Fatalf("Unexpected reading layout: %+v, width %v", theme, a.readingWidth())
 	}
 	if a.palette["syntax-keyword"] != "#81a1c1" || theme.CodeColors == nil {

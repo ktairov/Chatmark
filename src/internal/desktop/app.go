@@ -656,7 +656,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			if role != "" {
 				role = strings.ToUpper(role[:1]) + role[1:]
 			}
-			ui.Text(c, a.t(role)).FontWeight(650).FontSize(14).TextColor(ink)
+			ui.Text(c, a.t(role)).FontWeight(700).FontSize(14).TextColor(ink)
 			if stamp, err := time.Parse(time.RFC3339Nano, m.CreatedAt); err == nil {
 				ui.Text(c, stamp.Local().Format("Jan 2, 3:04 PM")).TextColor(c.Theme().TextMuted).FontSize(11)
 			}
