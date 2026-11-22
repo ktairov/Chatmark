@@ -89,7 +89,6 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		panel.AttachTo(trigger, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-8).
 			Width(min(340, w-40)).Padding(6).Radius(10).Shadow(0, 14, 42, 0, ui.RGBA(0, 0, 0, .13)).
 			Label(a.t("Available provider models"))
-		const providerLabelHeight = 18
 		menuHeight := float32(0)
 		if len(groups) == 0 {
 			menuHeight = 26
@@ -98,7 +97,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 			if index > 0 {
 				menuHeight += 11
 			}
-			menuHeight += providerLabelHeight + 29*float32(len(group.models))
+			menuHeight += 22 + 29*float32(len(group.models))
 		}
 		viewportHeight := min(420, h/2, menuHeight)
 		scroll := ui.Scroll(c).FillWidth().Height(viewportHeight)
@@ -111,7 +110,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 					if index > 0 {
 						menuDivider(c)
 					}
-					ui.Row(c).Height(providerLabelHeight).FillWidth().AlignItems(ui.End).Children(func() {
+					ui.Row(c).Height(22).FillWidth().AlignItems(ui.Center).Children(func() {
 						ui.Text(c, group.label).FontSize(10).FontWeight(650).TextColor(t.TextMuted).Padding(0, 8).Grow(1)
 					})
 					for _, model := range group.models {
@@ -157,16 +156,14 @@ func (a *app) modelMenuOption(c *ui.Context, picker ui.SelectParts[modelChoice],
 			ink = readableColor(t.Accent, t.Surface, t.Text)
 		}
 		option.Children(func() {
-			if selected {
-				ui.Icon(c, iconCheck).Size(13, 13).Shrink(0).TextColor(ink)
-			} else {
-				ui.Box(c).Size(13, 13).Shrink(0)
-			}
 			label := model.Name
 			if label == "" {
 				label = model.ID
 			}
-			ui.Text(c, label).FontSize(12).TextColor(ink).SingleLine().MinWidth(0).Ellipsis("…")
+			ui.Text(c, label).FontSize(12).TextColor(ink).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
+			if selected {
+				ui.Icon(c, iconCheck).Size(13, 13).Shrink(0).TextColor(ink)
+			}
 		})
 		isDefault := settings.Value(a.preferences.DefaultProvider) == id && settings.Value(a.preferences.DefaultModel) == model.ID
 		star := iconStar
