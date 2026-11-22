@@ -136,6 +136,10 @@ func (a *app) followLink(href string) {
 		a.reportProblem(err.Error())
 		return
 	}
+	a.openLinkTarget(link)
+}
+
+func (a *app) openLinkTarget(link conversationLink) {
 	a.keepDraft()
 	a.busy = true
 	s := a.store

@@ -263,7 +263,7 @@ func (a *app) pendingAttachmentChips(c *ui.Context, disabled bool) {
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(1, 5).Radius(10).
 				Border(1, t.Border).Background(t.Surface).Children(func() {
 				name := attachment.Name()
-				ui.Text(c, name).FontSize(11).MaxWidth(160).SingleLine().Ellipsis("…").Tooltip(name)
+				ui.Text(c, attachment.Kind()+": "+name).FontSize(11).MaxWidth(200).SingleLine().Ellipsis("…").Tooltip(name)
 				if iconButton(c, a.t("Remove attachment")+" · "+name, iconClose).Size(16, 16).Disabled(disabled).Clicked() {
 					a.pendingAttachments = slices.Delete(slices.Clone(a.pendingAttachments), index, index+1)
 				}
@@ -279,6 +279,10 @@ func (a *app) messageAttachments(c *ui.Context, m conversation.Message) {
 			continue
 		}
 		c.Key("attachment:" + attachment.ID)
+		if attachment.Kind == "conversation" || attachment.Kind == "message" {
+			a.messageReference(c, attachment)
+			continue
+		}
 		ui.Row(c).Wrap().Gap(6).Children(func() {
 			ui.Text(c, attachment.Name)
 			if attachment.Kind == "image" && a.actionButton(c, a.t("Preview image"), "").Disabled(a.navigationBlocked()).Clicked() {
@@ -294,6 +298,22 @@ func (a *app) messageAttachments(c *ui.Context, m conversation.Message) {
 				a.assetPreview = nil
 			}
 		}
+	}
+}
+
+func (a *app) messageReference(c *ui.Context, attachment workspace.Attachment) {
+	chatID, messageID, err := attachment.ReferenceTarget()
+	t := c.Theme()
+	button := ui.ButtonBase(c).Label(attachment.Name).Tooltip(attachment.Name).Padding(2, 7).
+		Border(1, t.Border).Radius(10).AlignSelf(ui.Start).Disabled(err != nil || a.navigationBlocked())
+	button.Children(func() {
+		text := ui.Text(c, attachment.Name).FontSize(11).TextColor(t.Accent).SingleLine().Ellipsis("…")
+		if button.Hovered() {
+			text.Underline()
+		}
+	})
+	if button.Clicked() && !a.protectedDraftBlocksNavigation() {
+		a.openLinkTarget(conversationLink{ID: chatID, Message: messageID})
 	}
 }
 

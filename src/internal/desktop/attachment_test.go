@@ -25,7 +25,7 @@ func TestAttachCopiesTheSelectedFileBeforeSending(t *testing.T) {
 		return []string{source}, nil
 	})
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if !a.file.IsDraft() || len(a.pendingAttachments) != 1 || !tt.HasText("notes.txt") {
+	if !a.file.IsDraft() || len(a.pendingAttachments) != 1 || !tt.HasText("file: notes.txt") {
 		t.Fatal("Attaching the selected file did not preserve the unsent draft")
 	}
 	if err := os.Remove(source); err != nil {

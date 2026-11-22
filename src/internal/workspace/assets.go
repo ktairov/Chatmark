@@ -27,12 +27,49 @@ type Attachment struct {
 // PreparedAttachment holds the file contents selected for a draft message.
 // The source may change or disappear before the message is sent.
 type PreparedAttachment struct {
-	source string
-	data   []byte
+	source    string
+	data      []byte
+	reference Attachment
 }
 
-func (a PreparedAttachment) Name() string { return filepath.Base(a.source) }
-func (a PreparedAttachment) Size() int    { return len(a.data) }
+func (a PreparedAttachment) Name() string {
+	if a.reference.Kind != "" {
+		return a.reference.Name
+	}
+	return filepath.Base(a.source)
+}
+
+func (a PreparedAttachment) Kind() string {
+	if a.reference.Kind != "" {
+		return a.reference.Kind
+	}
+	return "file"
+}
+
+func (a PreparedAttachment) Size() int { return len(a.data) }
+
+func PrepareReference(chatID, messageID, name string) PreparedAttachment {
+	ref := Attachment{ID: conversation.ID(), Name: name, Kind: "conversation", Path: chatID}
+	if messageID != "" {
+		ref.Kind, ref.Path = "message", chatID+"/"+messageID
+	}
+	return PreparedAttachment{reference: ref}
+}
+
+func (a Attachment) ReferenceTarget() (chatID, messageID string, err error) {
+	switch a.Kind {
+	case "conversation":
+		if safeID(a.Path) {
+			return a.Path, "", nil
+		}
+	case "message":
+		chatID, messageID, found := strings.Cut(a.Path, "/")
+		if found && safeID(chatID) && safeID(messageID) {
+			return chatID, messageID, nil
+		}
+	}
+	return "", "", errors.New("Invalid conversation reference")
+}
 
 func PrepareAttachment(source string) (PreparedAttachment, error) {
 	data, err := readAsset(source)
@@ -208,6 +245,14 @@ func (s *Store) appendAttachments(file File, m conversation.Message, attachments
 	}()
 	total := 0
 	for _, attachment := range attachments {
+		if attachment.reference.Kind != "" {
+			value, err := json.Marshal(attachment.reference)
+			if err != nil {
+				return file, err
+			}
+			m.Attachments = append(m.Attachments, value)
+			continue
+		}
 		data := attachment.data
 		total += attachment.Size()
 		if total > MaxMessageAttachmentBytes {

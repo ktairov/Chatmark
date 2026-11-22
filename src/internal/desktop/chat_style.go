@@ -256,9 +256,10 @@ func (a *app) composer(c *ui.Context, key string) {
 			a.skillChips(c, disabled)
 			a.pendingAttachmentChips(c, disabled)
 			c.Key("composer:" + key)
-			a.composerInput(c, disabled)
+			input := a.composerInput(c, disabled)
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
 				a.attachmentComposer(c, disabled)
+				a.referencePicker(c, input, disabled)
 				a.skillPicker(c, disabled)
 				a.toolsControls(c, disabled)
 				a.modelPicker(c, disabled)

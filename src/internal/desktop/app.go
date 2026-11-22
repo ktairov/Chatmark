@@ -113,6 +113,7 @@ type app struct {
 	password         *passwordForm
 
 	pendingAttachments []workspace.PreparedAttachment
+	composerReferences *referencePickerState
 	assetPreview       ui.ImageSource
 	previewID          string
 }

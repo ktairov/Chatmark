@@ -35,11 +35,11 @@ func parseShortcutChord(binding string) shortcutChord {
 	return chord
 }
 
-func (a *app) composerInput(c *ui.Context, disabled bool) {
+func (a *app) composerInput(c *ui.Context, disabled bool) ui.Element {
 	input := ui.TextAreaBase(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Message the model…")).
 		Height(63).Padding(6, 6).FillWidth().Disabled(disabled)
 	if disabled || a.modalOpen() {
-		return
+		return input
 	}
 	type newlineEdit struct {
 		pending bool
@@ -53,6 +53,9 @@ func (a *app) composerInput(c *ui.Context, disabled bool) {
 	submit := parseShortcutChord(a.configuredShortcut(composerSubmit))
 	newline := parseShortcutChord(a.configuredShortcut(composerNewline))
 	input.OnTextKey(func(key ui.TextKey) bool {
+		if a.handleReferenceKey(key) {
+			return true
+		}
 		switch (shortcutChord{mods: key.Mods, key: key.Key}) {
 		case submit:
 			a.draft = key.Text()
@@ -77,4 +80,5 @@ func (a *app) composerInput(c *ui.Context, disabled bool) {
 		edit.pending, edit.caret = false, start+1
 		c.Invalidate()
 	}
+	return input
 }

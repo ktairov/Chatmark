@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -12,7 +14,7 @@ import (
 	"chatmark/internal/workspace"
 )
 
-// ContextWithAttachments reads only copied files owned by the conversation.
+// ContextWithAttachments resolves conversation references and copied files.
 // An imported absolute path must never cause a local file to be sent to a model.
 func ContextWithAttachments(store *workspace.Store, file workspace.File, d conversation.Document) ([]Message, error) {
 	out, err := Context(d)
@@ -24,6 +26,8 @@ func ContextWithAttachments(store *workspace.Store, file workspace.File, d conve
 		index++
 	}
 	total := 0
+	referenceBudget := 60_000
+	sources := map[string]workspace.File{}
 	for _, m := range d.Messages {
 		if !included(d, m) {
 			continue
@@ -34,6 +38,14 @@ func ContextWithAttachments(store *workspace.Store, file workspace.File, d conve
 			var a workspace.Attachment
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, errors.New("Invalid attachment metadata")
+			}
+			if a.Kind == "conversation" || a.Kind == "message" {
+				ref, err := referenceContext(store, a, sources, &referenceBudget)
+				if err != nil {
+					return nil, err
+				}
+				entry.Content += "\n\n" + ref
+				continue
 			}
 			if !a.Copied {
 				continue
@@ -55,6 +67,70 @@ func ContextWithAttachments(store *workspace.Store, file workspace.File, d conve
 		}
 	}
 	return out, nil
+}
+
+func referenceContext(store *workspace.Store, attachment workspace.Attachment, sources map[string]workspace.File, remaining *int) (string, error) {
+	if *remaining == 0 {
+		return "[Further references omitted: shared reference budget reached]", nil
+	}
+	chatID, messageID, err := attachment.ReferenceTarget()
+	if err != nil {
+		return "", err
+	}
+	source, cached := sources[chatID]
+	if !cached {
+		source, err = store.Find(chatID)
+		if err != nil {
+			return "", err
+		}
+		if source.IsProtected() {
+			return "", errors.New("Encrypted conversations cannot be referenced yet.")
+		}
+		sources[chatID] = source
+	}
+	var result strings.Builder
+	truncated := false
+	write := func(text string) {
+		for index := range text {
+			if *remaining == 0 {
+				result.WriteString(text[:index])
+				truncated = true
+				return
+			}
+			*remaining -= 1
+		}
+		result.WriteString(text)
+	}
+	write(fmt.Sprintf("Referenced %s: %s", attachment.Kind, source.Document.Meta.Title))
+	if messageID == "" {
+		write("\nSource file: " + source.Path)
+	}
+	found := false
+	for _, m := range source.Document.Messages {
+		if (m.State != "" && m.State != "active") || m.Role == "tool" || slices.Contains(source.Document.Context.Excluded, m.ID) ||
+			(messageID != "" && m.ID != messageID) {
+			continue
+		}
+		found = true
+		write("\n\n" + m.Role + ": ")
+		write(m.Content)
+		for _, raw := range m.Attachments {
+			var copied workspace.Attachment
+			if json.Unmarshal(raw, &copied) == nil && copied.Copied {
+				write("\n- " + copied.Name + " (" + copied.Path + ")")
+			}
+		}
+		if truncated || messageID != "" {
+			break
+		}
+	}
+	if messageID != "" && !found {
+		return "", errors.New("Referenced message is unavailable.")
+	}
+	if truncated {
+		result.WriteString("\n[Reference truncated: shared reference budget reached]")
+	}
+	return result.String(), nil
 }
 
 type ImageInput struct{ MIME, Base64 string }
