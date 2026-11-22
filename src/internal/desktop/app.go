@@ -41,56 +41,56 @@ type app struct {
 	nativeMenuItems                          []*mygo.MenuItem
 	menuColorMode                            string
 
-	treeMenu                                                                 *treeMenuState
-	treeMenuFocus                                                            string
-	problem                                                                  string
-	sidebarWidthChanged                                                      time.Time
-	sidebarWidth                                                             float32
-	workspaceManager, chatsCollapsed, pinnedCollapsed                        bool
-	tagManager                                                               bool
-	sidebarSelectionKey                                                      string
-	sidebarSort                                                              string
-	branchExpanded                                                           map[string]bool
-	settingsSection                                                          string
-	sidebarHidden, contextOpen, toolboxOpen, systemOpen, modelConnectionOpen bool
-	palette                                                                  map[string]string
-	tasksPage                                                                *taskPage
-	composerSkills                                                           *composerSkills
-	toolPermissionsOpen                                                      bool
-	toolChangesRequest                                                       string
-	win                                                                      *mygo.Window
-	store                                                                    *workspace.Store
-	entries                                                                  []workspace.Entry
-	file                                                                     *workspace.File
-	contextEstimateFile                                                      *workspace.File
-	contextEstimateTokens                                                    uint64
-	config                                                                   provider.Config
-	draft, query, status                                                     string
-	drafts                                                                   map[string]string
-	busy                                                                     bool
-	cancel                                                                   context.CancelFunc
-	live                                                                     *conversation.Message
-	pending                                                                  []conversation.Message
-	quitPrompt                                                               bool
-	markdownOptions                                                          markdown.Options
-	mathRenderer                                                             *mathrender.Renderer
-	mathInitialized                                                          bool
-	dispatch                                                                 func(func())
-	histories                                                                map[string]*ui.ListState
-	historyRows                                                              []conversation.Message
-	editingID, editDraft                                                     string
-	renaming                                                                 bool
-	titleDraft                                                               string
-	undo                                                                     map[string]undoChange
-	thinking                                                                 map[string]bool
-	focusSearch                                                              bool
-	preferences                                                              settings.Settings
-	configPath                                                               string
-	state                                                                    settings.State
-	stateWriter                                                              *settings.StateWriter
-	settingsOpen                                                             bool
-	settingsDraft                                                            *settings.Settings
-	settingsProvider                                                         int
+	treeMenu                                            *treeMenuState
+	treeMenuFocus                                       string
+	problem                                             string
+	sidebarWidthChanged                                 time.Time
+	sidebarWidth                                        float32
+	workspaceManager, chatsCollapsed, pinnedCollapsed   bool
+	tagManager                                          bool
+	sidebarSelectionKey                                 string
+	sidebarSort                                         string
+	branchExpanded                                      map[string]bool
+	settingsSection                                     string
+	sidebarHidden, contextOpen, toolboxOpen, systemOpen bool
+	palette                                             map[string]string
+	tasksPage                                           *taskPage
+	composerSkills                                      *composerSkills
+	toolPermissionsOpen                                 bool
+	toolChangesRequest                                  string
+	win                                                 *mygo.Window
+	store                                               *workspace.Store
+	entries                                             []workspace.Entry
+	file                                                *workspace.File
+	contextEstimateFile                                 *workspace.File
+	contextEstimateTokens                               uint64
+	config                                              provider.Config
+	draft, query, status                                string
+	drafts                                              map[string]string
+	busy                                                bool
+	cancel                                              context.CancelFunc
+	live                                                *conversation.Message
+	pending                                             []conversation.Message
+	quitPrompt                                          bool
+	markdownOptions                                     markdown.Options
+	mathRenderer                                        *mathrender.Renderer
+	mathInitialized                                     bool
+	dispatch                                            func(func())
+	histories                                           map[string]*ui.ListState
+	historyRows                                         []conversation.Message
+	editingID, editDraft                                string
+	renaming                                            bool
+	titleDraft                                          string
+	undo                                                map[string]undoChange
+	thinking                                            map[string]bool
+	focusSearch                                         bool
+	preferences                                         settings.Settings
+	configPath                                          string
+	state                                               settings.State
+	stateWriter                                         *settings.StateWriter
+	settingsOpen                                        bool
+	settingsDraft                                       *settings.Settings
+	settingsProvider                                    int
 
 	settingsHeaders  string
 	settingsError    string
@@ -565,9 +565,6 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 	a.drawTreeMenu(c)
-	if a.modelConnectionOpen {
-		a.modelConnectionDialog(c)
-	}
 	if a.workspaceManager {
 		a.workspaceDialog(c)
 	}
@@ -640,60 +637,6 @@ func (a *app) view(c *ui.Context) {
 	}
 	if a.win != nil {
 		a.menu()
-	}
-}
-
-func (a *app) connection(c *ui.Context) {
-	options := []string{}
-	for _, p := range a.preferences.Providers {
-		if p.ID == a.config.ID {
-			options = append(options, p.Models...)
-		}
-	}
-	for _, m := range a.catalogs[a.config.ID] {
-		if !slices.Contains(options, m.ID) {
-			options = append(options, m.ID)
-		}
-	}
-	disabled := a.navigationBlocked()
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			labels := []string{}
-			selected := ""
-			for i, p := range a.preferences.Providers {
-				label := fmt.Sprintf("%d · %s", i+1, p.Name)
-				labels = append(labels, label)
-				if p.ID == a.config.ID {
-					selected = label
-				}
-			}
-			if len(labels) > 0 {
-				c.Key("provider-picker")
-				if formSelect(c, a.t("Provider"), &selected, labels, disabled).Grow(1).Changed() {
-					if i := slices.Index(labels, selected); i >= 0 {
-						a.selectProvider(a.preferences.Providers[i].ID)
-						a.persistSession()
-					}
-				}
-			} else {
-				ui.Text(c, a.t("Session connection"))
-			}
-			if len(options) > 0 {
-				selectedModel := a.config.Model
-				c.Key("model-picker")
-				if formSelect(c, a.t("Model"), &selectedModel, options, disabled).Grow(1).Changed() {
-					a.config.Model = selectedModel
-					a.persistSession()
-				}
-			}
-		})
-		labeledInput(c, a.t("Model ID"), &a.config.Model).Placeholder(a.t("Model ID")).Disabled(disabled)
-		if quietButton(c, a.t("Refresh model catalog")).AlignSelf(ui.Start).Disabled(disabled || a.catalogBusy).Clicked() {
-			a.fetchCatalog(false)
-		}
-	})
-	if !provider.Supported(a.config.Kind) {
-		ui.Text(c, a.t("This provider's inference protocol is not yet ported")).TextColor(c.Theme().Warning)
 	}
 }
 

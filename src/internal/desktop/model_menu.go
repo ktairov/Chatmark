@@ -9,8 +9,7 @@ import (
 )
 
 type modelChoice struct {
-	provider, model    string
-	connectionSettings bool
+	provider, model string
 }
 
 type modelGroup struct {
@@ -92,7 +91,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 			Label(a.t("Available provider models"))
 		menuHeight := float32(0)
 		if len(groups) == 0 {
-			menuHeight = 55
+			menuHeight = 26
 		}
 		for index, group := range groups {
 			if index > 0 {
@@ -113,16 +112,6 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 					}
 					ui.Row(c).Height(22).FillWidth().AlignItems(ui.Center).Children(func() {
 						ui.Text(c, group.label).FontSize(10).FontWeight(650).TextColor(t.TextMuted).Padding(0, 8).Grow(1)
-						if index == 0 {
-							advanced := picker.Item(modelChoice{connectionSettings: true}).Label(a.t("Connection settings")).
-								Tooltip(a.t("Connection settings")).Size(26, 22).Radius(5).AlignItems(ui.Center).Justify(ui.Center)
-							if advanced.Highlighted() {
-								advanced.Background(t.Selection)
-							}
-							advanced.Children(func() {
-								ui.Icon(c, iconSettings).Size(13, 13).TextColor(t.TextMuted)
-							})
-						}
 					})
 					for _, model := range group.models {
 						a.modelMenuOption(c, picker, current, group.id, model)
@@ -130,23 +119,14 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 				}
 				if len(groups) == 0 {
 					ui.Text(c, a.t("No models configured. Add one in Providers.")).FontSize(11).TextColor(t.TextMuted).Padding(4, 8)
-					advanced := picker.Item(modelChoice{connectionSettings: true})
-					if advanced.Highlighted() {
-						advanced.Background(t.Selection)
-					}
-					menuRow(c, advanced, a.t("Connection settings"), iconSettings, false).Height(28)
 				}
 			})
 		})
 	})
 	if trigger.Changed() {
-		if current.connectionSettings {
-			a.modelConnectionOpen = true
-		} else {
-			a.selectProvider(current.provider)
-			a.config.Model = current.model
-			a.persistSession()
-		}
+		a.selectProvider(current.provider)
+		a.config.Model = current.model
+		a.persistSession()
 	}
 }
 
@@ -206,19 +186,6 @@ func (a *app) modelMenuOption(c *ui.Context, picker ui.SelectParts[modelChoice],
 		if button.Clicked() {
 			a.saveModelDefault(value, isDefault)
 		}
-	})
-}
-
-func (a *app) modelConnectionDialog(c *ui.Context) {
-	close := func() { a.modelConnectionOpen = false }
-	a.dialog(c, a.t("Connection settings"), 460, 0, a.catalogBusy, close, func() {
-		dialogBody(c, func() { a.connection(c) })
-		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Done"), "primary").Disabled(a.catalogBusy).Clicked() {
-				a.persistSession()
-				close()
-			}
-		})
 	})
 }
 

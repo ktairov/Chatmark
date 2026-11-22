@@ -137,17 +137,11 @@ func (a *app) saveSettings() {
 	}()
 }
 
-func (a *app) fetchCatalog(draft bool) {
-	if a.catalogBusy || a.busy {
+func (a *app) fetchSettingsCatalog() {
+	if a.catalogBusy || a.busy || !a.flushProviderFields() || a.settingsDraft == nil || a.settingsProvider >= len(a.settingsDraft.Providers) {
 		return
 	}
-	cfg := a.config
-	if draft {
-		if !a.flushProviderFields() || a.settingsDraft == nil || a.settingsProvider >= len(a.settingsDraft.Providers) {
-			return
-		}
-		cfg = connection(a.settingsDraft.Providers[a.settingsProvider])
-	}
+	cfg := connection(a.settingsDraft.Providers[a.settingsProvider])
 	if !provider.Supported(cfg.Kind) {
 		a.reportProblem("Model discovery for this provider is not yet ported")
 		a.settingsError = a.status
@@ -164,18 +158,14 @@ func (a *app) fetchCatalog(draft bool) {
 		a.update(func() {
 			a.catalogBusy = false
 			if err != nil {
-				if draft {
-					a.settingsError = err.Error()
-				} else {
-					a.reportProblem(err.Error())
-				}
+				a.settingsError = err.Error()
 				return
 			}
 			if a.catalogs == nil {
 				a.catalogs = map[string][]provider.Model{}
 			}
 			a.catalogs[cfg.ID] = models
-			if draft && a.settingsDraft != nil {
+			if a.settingsDraft != nil {
 				for i := range a.settingsDraft.Providers {
 					p := &a.settingsDraft.Providers[i]
 					if p.ID == cfg.ID {

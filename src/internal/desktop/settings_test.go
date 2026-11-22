@@ -288,7 +288,7 @@ func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
 	}
 }
 
-func TestComposerModelMenuSelectsModelAndOpensConnectionSettings(t *testing.T) {
+func TestComposerModelMenuOffersOnlyModels(t *testing.T) {
 	a, tt, _ := testApp(t)
 	a.preferences = settings.Defaults()
 	a.preferences.Providers = append(a.preferences.Providers, settings.Provider{
@@ -304,18 +304,23 @@ func TestComposerModelMenuSelectsModelAndOpensConnectionSettings(t *testing.T) {
 	if a.config.ID != "review" || a.config.Model != "review-model" {
 		t.Fatal("Selecting a grouped model did not update the provider and model")
 	}
-	for _, label := range []string{"Model", "Connection settings"} {
-		if err := tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tt.Click("Model ID"); err != nil {
+	if err := tt.Click("Model"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("custom-model")
-	if a.config.Model != "custom-model" {
-		t.Fatal("The model ID field did not accept input")
+	if _, found := tt.Find("Connection settings"); found {
+		t.Fatal("The model menu shows a connection settings action")
+	}
+	tt.Key(0, ui.KeyEscape)
+	a.preferences.Providers = nil
+	tt.Frame()
+	if err := tt.Click("Model"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("No models configured. Add one in Providers.") {
+		t.Fatal("The empty model menu is missing its guidance")
+	}
+	if _, found := tt.Find("Connection settings"); found {
+		t.Fatal("The empty model menu shows a connection settings action")
 	}
 }
 

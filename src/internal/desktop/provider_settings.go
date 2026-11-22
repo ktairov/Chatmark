@@ -119,7 +119,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 		c.Key("model-search")
 		textControl(c, a.t("Search models"), &a.providerQuery).Placeholder(a.t("Search available models…")).Grow(1).MinWidth(0).Disabled(disabled)
 		if iconButton(c, a.t("Refresh model catalog"), iconRefresh).Disabled(disabled || p.BaseURL == "" || !provider.Supported(p.Kind)).Clicked() {
-			a.fetchCatalog(true)
+			a.fetchSettingsCatalog()
 		}
 	})
 	models := []provider.Model{}
@@ -141,7 +141,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("%d %s", len(p.Models), a.t("selected"))).Grow(1).FontSize(11).TextColor(t.TextMuted)
 		if len(a.catalogs[p.ID]) == 0 && quietButton(c, a.t("Load catalog")).Disabled(disabled || p.BaseURL == "" || !provider.Supported(p.Kind)).Clicked() {
-			a.fetchCatalog(true)
+			a.fetchSettingsCatalog()
 		}
 	})
 	const rowHeight, rowGap, listPadding = 32, 3, 4
