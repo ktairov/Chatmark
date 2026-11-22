@@ -74,6 +74,85 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	}
 }
 
+func TestBraveSearchSettingsReplaceAndRemoveKey(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs := settings.Defaults()
+	prefs.Language = "en"
+	prefs.BraveSearchKey = "fixture-brave-key1234"
+	if _, err := settings.Save(a.configPath, prefs); err != nil {
+		t.Fatal(err)
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen := func() {
+		t.Helper()
+		a.openSettingsSection("Tools")
+		pump(t, tt, queue, func() bool { return !a.busy })
+	}
+	checkStored := func(want string) {
+		t.Helper()
+		stored, err := settings.Load(a.configPath)
+		if err != nil || stored.BraveSearchKey != want {
+			t.Fatalf("Unexpected Brave Search key on disk: %v", err)
+		}
+	}
+
+	reopen()
+	if !tt.HasText("••••1234") || !tt.HasText("Replace API key") || tt.HasText(prefs.BraveSearchKey) {
+		t.Fatal("The saved key should appear only as a masked hint")
+	}
+	click("Remove key")
+	if !tt.HasText("Removal pending") || !tt.HasText("The saved key will be removed when you save settings.") {
+		t.Fatal("Remove key did not show the pending removal")
+	}
+	checkStored(prefs.BraveSearchKey)
+	click("Undo removal")
+	if a.settingsBraveRemove || !tt.HasText("Key saved") {
+		t.Fatal("Undo removal did not restore the saved-key state")
+	}
+	click("Remove key")
+	label, ok := tt.Find("Replace API key")
+	if !ok {
+		t.Fatal("The replacement field is missing")
+	}
+	tt.ClickAt(label.X+28, label.Y+label.H+18)
+	tt.Type("fixture-replacement5678")
+	if a.settingsBraveRemove || !tt.HasText("New key pending") || !tt.HasText("The new key will be stored when you save settings.") {
+		t.Fatal("Typing a replacement did not cancel the pending removal")
+	}
+	checkStored(prefs.BraveSearchKey)
+	click("Save settings")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	checkStored("fixture-replacement5678")
+	reopen()
+	if !tt.HasText("••••5678") {
+		t.Fatal("The saved replacement did not update the masked hint")
+	}
+	click("Remove key")
+	click("Cancel")
+	checkStored("fixture-replacement5678")
+	reopen()
+	click("Remove key")
+	if !a.settingsBraveRemove {
+		t.Fatal("The reopened dialog did not stage removal")
+	}
+	click("Save settings")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.settingsOpen {
+		t.Fatalf("Saving the key removal did not close settings: %s", a.settingsError)
+	}
+	checkStored("")
+	reopen()
+	if !tt.HasText("No key saved") || tt.HasText("Remove key") || tt.HasText("Replace API key") {
+		t.Fatal("The empty state should show the initial API key field")
+	}
+}
+
 func TestRestartRestoresMovedChatAndModelWithoutDrafts(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("CHATMARK_CONFIG_DIR", configDir)

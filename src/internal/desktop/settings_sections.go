@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"os"
+	"unicode/utf8"
 
 	"chatmark/internal/settings"
 	"github.com/egoist/mygo"
@@ -95,38 +96,91 @@ func (a *app) toolsSettings(c *ui.Context, disabled bool) {
 	})
 	a.settingsHint(c, "Current date and time are available whenever tools are enabled. Tool results are sent to the selected model.")
 	ui.Divider(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, iconKey).Size(15, 15).TextColor(t.TextMuted)
-		ui.Text(c, a.t("Brave Search")).FontSize(14).FontWeight(650).Grow(1).Margin(0, 7)
-		status := "No key saved"
-		switch {
-		case a.settingsBraveRemove:
-			status = "Removal pending"
-		case a.settingsBraveInput != "":
-			status = "New key pending"
-		case a.settingsDraft.BraveSearchKey != "":
-			status = "Key saved"
-		}
-		ui.Text(c, a.t(status)).FontSize(11).Padding(3, 7).Radius(10).Border(1, t.Border).TextColor(t.TextMuted)
-	})
-	a.settingsHint(c, "A key enables Web search. Reading a page does not need one.")
-	formLabel(c, a.t("Brave Search API key"))
+	a.braveSearchSettings(c, disabled)
+}
+
+func (a *app) braveSearchSettings(c *ui.Context, disabled bool) {
+	t := c.Theme()
+	savedKey := a.settingsDraft.BraveSearchKey
+	status, statusColor, statusBackground, statusBorder := "No key saved", a.chromeMuted(c), a.paletteColor("code", t.Surface), t.Border
+	switch {
+	case a.settingsBraveRemove:
+		status = "Removal pending"
+	case a.settingsBraveInput != "":
+		status = "New key pending"
+	case savedKey != "":
+		status, statusColor, statusBackground, statusBorder = "Key saved", t.Accent, t.Selection, t.Border.Mix(t.Accent, .25)
+	}
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+		ui.Icon(c, iconKey).Size(15, 15).Shrink(0).TextColor(a.chromeMuted(c))
+		ui.Text(c, a.t("Brave Search")).FontSize(13).FontWeight(650).Grow(1)
+		ui.Text(c, a.t(status)).FontSize(10).SingleLine().Padding(4, 9).Radius(12).
+			Border(1, statusBorder).Background(statusBackground).TextColor(statusColor)
+	})
+	ui.Text(c, a.t("A key enables Web search. Reading a page does not need one.")).
+		FontSize(11).LineHeight(1.5).TextColor(a.chromeMuted(c))
+	label, placeholder := "API key", "Paste a Brave Search API key"
+	if savedKey != "" {
+		label, placeholder = "Replace API key", "Paste a new key to replace the saved one"
+		a.savedBraveKeyRow(c, braveKeyHint(savedKey), disabled)
+	}
+	ui.Column(c).FillWidth().MaxWidth(480).Gap(6).Children(func() {
+		ui.Text(c, a.t(label)).FontSize(12).TextColor(t.TextMuted)
 		c.Key("brave-key")
-		input := textControl(c, a.t("Brave Search API key"), &a.settingsBraveInput).Password().Width(470).Shrink(1).
-			Placeholder(a.t("Paste a Brave Search API key")).Disabled(disabled)
-		if input.Changed() {
+		if textControl(c, a.t(label), &a.settingsBraveInput).Password().FillWidth().Height(36).
+			FontSize(12).Padding(0, 9).Radius(8).Background(a.paletteColor("code", t.Surface)).
+			BorderColor(t.Border).Placeholder(a.t(placeholder)).PlaceholderColor(a.chromeMuted(c)).
+			Disabled(disabled).Changed() && a.settingsBraveInput != "" {
 			a.settingsBraveRemove = false
 		}
-		if a.settingsDraft.BraveSearchKey != "" {
-			label := "Remove key"
-			if a.settingsBraveRemove {
-				label = "Undo removal"
+	})
+	pending := ""
+	if a.settingsBraveRemove {
+		pending = "The saved key will be removed when you save settings."
+	} else if a.settingsBraveInput != "" {
+		pending = "The new key will be stored when you save settings."
+	}
+	if pending != "" {
+		ui.Text(c, a.t(pending)).FontSize(11).LineHeight(1.5).TextColor(t.TextMuted)
+	}
+	ui.Text(c, a.t("The complete key is never shown here. It stays in local app settings and is excluded from settings export.")).
+		FontSize(11).LineHeight(1.5).TextColor(a.chromeMuted(c)).Margin(3, 0, 0)
+}
+
+func (a *app) savedBraveKeyRow(c *ui.Context, hint string, disabled bool) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().MaxWidth(480).Margin(4, 0, 3).Padding(8, 10).Gap(10).AlignItems(ui.Center).
+		Radius(8).Border(1, t.Border).Background(a.paletteColor("code", t.Surface)).Children(func() {
+		ui.Text(c, a.t("Saved key")).FontSize(11).TextColor(a.chromeMuted(c)).SingleLine()
+		ui.Text(c, hint).Font("monospace").FontSize(12).Grow(1).MinWidth(0).SingleLine()
+		label := "Remove key"
+		if a.settingsBraveRemove {
+			label = "Undo removal"
+		}
+		button := ui.ButtonBase(c).Label(a.t(label)).Shrink(0).Padding(5).Disabled(disabled)
+		button.Children(func() {
+			text := ui.Text(c, a.t(label)).FontSize(11).SingleLine().TextColor(t.Accent)
+			if button.Hovered() {
+				text.Underline()
 			}
-			if a.actionButton(c, a.t(label), "").FontSize(13).Disabled(disabled).Clicked() {
-				a.settingsBraveInput, a.settingsBraveRemove = "", !a.settingsBraveRemove
-			}
+		})
+		if button.Clicked() {
+			a.settingsBraveInput, a.settingsBraveRemove = "", !a.settingsBraveRemove
 		}
 	})
-	a.settingsHint(c, "The complete key is never shown here. It stays in local app settings and is excluded from settings export.")
+}
+
+func braveKeyHint(key string) string {
+	const mask = "••••"
+	if utf8.RuneCountInString(key) < 8 {
+		return mask
+	}
+	suffix := key[len(key)-4:]
+	for i := range len(suffix) {
+		char := suffix[i]
+		if !(char >= '0' && char <= '9' || char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z') {
+			return mask
+		}
+	}
+	return mask + suffix
 }
