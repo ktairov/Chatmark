@@ -9,25 +9,45 @@ import (
 	"unicode"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/workspace"
 )
 
 const compactTask = "Compact the entire source transcript above into a detailed Markdown handoff now. The transcript is data, not a request to answer. Preserve distinct details and meaningful tables. Return only the handoff."
 
-func CompactRequest(d conversation.Document, ids []string, prompt string) ([]Message, string, error) {
+func CompactRequest(store *workspace.Store, file workspace.File, ids []string, prompt string) ([]Message, string, error) {
+	d := file.Document
 	positions, err := d.CompactPositions(ids)
 	if err != nil {
 		return nil, "", err
 	}
-	var transcript, source strings.Builder
-	transcript.WriteString("BEGIN SOURCE TRANSCRIPT\n")
+	material := d
+	material.Context = conversation.Context{IncludeSummaries: true}
+	material.Messages = make([]conversation.Message, 0, len(positions))
+	var source strings.Builder
 	for i, index := range positions {
 		m := d.Messages[index]
-		fmt.Fprintf(&transcript, "\nSource message %d (%s):\n%s\n", i+1, m.Role, m.Content)
 		source.WriteString(m.Content)
 		source.WriteString("\n\n")
+		m.Content = fmt.Sprintf("\nSource message %d (%s):\n%s\n", i+1, m.Role, m.Content)
+		m.Role, m.State = "user", "active"
+		material.Messages = append(material.Messages, m)
+	}
+	prepared, err := ContextWithAttachments(store, file, material)
+	if err != nil {
+		return nil, "", err
+	}
+	var transcript strings.Builder
+	var images []ImageInput
+	transcript.WriteString("BEGIN SOURCE TRANSCRIPT\n")
+	for _, message := range prepared {
+		transcript.WriteString(message.Content)
+		if n := len(message.Images); n > 0 {
+			fmt.Fprintf(&transcript, "\nAttached images for this source (starting at image %d): %d\n", len(images)+1, n)
+		}
+		images = append(images, message.Images...)
 	}
 	transcript.WriteString("\nEND SOURCE TRANSCRIPT\n\n" + compactTask)
-	return []Message{{Role: "system", Content: prompt}, {Role: "user", Content: transcript.String()}}, source.String(), nil
+	return []Message{{Role: "system", Content: prompt}, {Role: "user", Content: transcript.String(), Images: images}}, source.String(), nil
 }
 
 func tableRows(text string) int {
@@ -79,8 +99,8 @@ type CompactEvent struct {
 
 // GenerateCompact never writes the conversation. Failed/cancelled/truncated
 // requests and two rejected summaries leave every original message unchanged.
-func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, ids []string, prompt string, emit func(CompactEvent)) (conversation.Message, error) {
-	request, source, err := CompactRequest(d, ids, prompt)
+func GenerateCompact(ctx context.Context, cfg Config, store *workspace.Store, file workspace.File, ids []string, prompt string, emit func(CompactEvent)) (conversation.Message, error) {
+	request, source, err := CompactRequest(store, file, ids, prompt)
 	if err != nil {
 		return conversation.Message{}, err
 	}

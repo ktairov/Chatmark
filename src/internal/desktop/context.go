@@ -119,7 +119,7 @@ func (a *app) compactSelected() {
 		defer cancel()
 		lastUpdate := time.Time{}
 		var rate provider.GenerationRate
-		summary, err := provider.GenerateCompact(ctx, cfg, file.Document, ids, prompt, func(event provider.CompactEvent) {
+		summary, err := provider.GenerateCompact(ctx, cfg, store, file, ids, prompt, func(event provider.CompactEvent) {
 			now := time.Now()
 			if event.Reset {
 				preview.Content, preview.Reasoning = "", ""

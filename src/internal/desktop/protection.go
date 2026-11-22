@@ -259,25 +259,42 @@ func (a *app) chooseAttachment(open func(mygo.OpenDialogOptions) ([]string, erro
 	if len(paths) != 1 {
 		return
 	}
-	remaining := workspace.MaxMessageAttachmentBytes
-	for _, pending := range a.pendingAttachments {
-		remaining -= pending.Size()
-	}
 	a.busy = true
 	go func() {
 		attachment, err := workspace.PrepareAttachment(paths[0])
-		if err == nil && attachment.Size() > remaining {
-			err = errors.New("Attachments exceed 32 MiB per message")
-		}
 		a.update(func() {
 			a.busy = false
 			if err != nil {
 				a.reportProblem(err.Error())
 				return
 			}
-			a.pendingAttachments = append(a.pendingAttachments, attachment)
+			a.addPendingAttachment(attachment)
 		})
 	}()
+}
+
+func (a *app) pasteClipboardImage(data []byte) {
+	if len(data) == 0 || a.navigationBlocked() || a.recovery.path != "" || a.file == nil || a.file.Document.ReadOnly != "" {
+		return
+	}
+	attachment, err := workspace.PrepareClipboardImage(a.t("Pasted image")+".png", data)
+	if err != nil {
+		a.reportProblem(err.Error())
+		return
+	}
+	a.addPendingAttachment(attachment)
+}
+
+func (a *app) addPendingAttachment(attachment workspace.PreparedAttachment) {
+	remaining := workspace.MaxMessageAttachmentBytes
+	for _, pending := range a.pendingAttachments {
+		remaining -= pending.Size()
+	}
+	if attachment.Size() > remaining {
+		a.reportProblem("Attachments exceed 32 MiB per message")
+		return
+	}
+	a.pendingAttachments = append(a.pendingAttachments, attachment)
 }
 
 func (a *app) attachmentComposer(c *ui.Context, disabled bool) {

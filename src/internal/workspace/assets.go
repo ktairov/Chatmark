@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ type Attachment struct {
 // The source may change or disappear before the message is sent.
 type PreparedAttachment struct {
 	source    string
+	name      string
 	data      []byte
 	reference Attachment
 }
@@ -36,12 +38,19 @@ func (a PreparedAttachment) Name() string {
 	if a.reference.Kind != "" {
 		return a.reference.Name
 	}
+	if a.name != "" {
+		return a.name
+	}
 	return filepath.Base(a.source)
 }
 
 func (a PreparedAttachment) Kind() string {
 	if a.reference.Kind != "" {
 		return a.reference.Kind
+	}
+	switch http.DetectContentType(a.data) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return "image"
 	}
 	return "file"
 }
@@ -80,6 +89,17 @@ func PrepareAttachment(source string) (PreparedAttachment, error) {
 		return PreparedAttachment{}, errors.New("Attachment exceeds 32 MiB")
 	}
 	return PreparedAttachment{source: source, data: data}, nil
+}
+
+func PrepareClipboardImage(name string, data []byte) (PreparedAttachment, error) {
+	if len(data) > MaxMessageAttachmentBytes {
+		return PreparedAttachment{}, errors.New("Attachment exceeds 32 MiB")
+	}
+	info, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || info.Width <= 0 || info.Height <= 0 || int64(info.Width)*int64(info.Height) > 24_000_000 {
+		return PreparedAttachment{}, errors.New("Unsupported image or image is too large")
+	}
+	return PreparedAttachment{name: name, data: bytes.Clone(data)}, nil
 }
 
 type assetFile struct {
@@ -259,11 +279,7 @@ func (s *Store) appendAttachments(file File, m conversation.Message, attachments
 			return file, errors.New("Attachments exceed 32 MiB per message")
 		}
 		name := attachment.Name()
-		a := Attachment{ID: conversation.ID(), Name: name, Kind: "file", Path: attachment.source, Copied: copyFiles}
-		switch http.DetectContentType(data) {
-		case "image/png", "image/jpeg", "image/gif", "image/webp":
-			a.Kind = "image"
-		}
+		a := Attachment{ID: conversation.ID(), Name: name, Kind: attachment.Kind(), Path: attachment.source, Copied: copyFiles}
 		if copyFiles {
 			if err := os.MkdirAll(dir, 0700); err != nil {
 				return file, err

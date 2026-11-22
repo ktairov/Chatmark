@@ -3,6 +3,7 @@ package desktop
 import (
 	"strings"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,6 +42,15 @@ func (a *app) composerInput(c *ui.Context, disabled bool) ui.Element {
 	if disabled || a.modalOpen() {
 		return input
 	}
+	services := c.Services()
+	input.OnPaste(func(string) bool {
+		for _, item := range services.ReadClipboardData(transfer.PNG).Items() {
+			if data, err := item.Read(transfer.PNG); err == nil {
+				a.pasteClipboardImage(data)
+			}
+		}
+		return false
+	})
 	type newlineEdit struct {
 		pending bool
 		caret   int
