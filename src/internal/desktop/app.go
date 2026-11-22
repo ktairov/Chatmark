@@ -446,6 +446,7 @@ func (a *app) reloadPending() {
 func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
 	t := c.Theme()
+	locked := a.file != nil && a.file.IsProtected() && !a.file.IsUnlocked()
 	main := func() {
 		column := ui.Column(c).Grow(1).FillHeight().MinWidth(0)
 		if a.tasksPage != nil || a.file == nil {
@@ -454,6 +455,10 @@ func (a *app) view(c *ui.Context) {
 		column.Children(func() {
 			if a.tasksPage != nil {
 				a.taskPageView(c)
+				return
+			}
+			if locked {
+				a.lockedConversation(c)
 				return
 			}
 			if a.file == nil {
@@ -526,7 +531,7 @@ func (a *app) view(c *ui.Context) {
 			a.persistSession()
 		}
 	}
-	if width, _ := c.Size(); a.contextOpen && a.file != nil && a.tasksPage == nil && width <= contextPanelBreakpoint {
+	if width, _ := c.Size(); a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && width <= contextPanelBreakpoint {
 		c.Key("context-drawer")
 		ui.Overlay(c, func() {
 			drawer := ui.Column(c).Absolute().Right(0).Top(54).Bottom(0).Width(contextPanelWidth).

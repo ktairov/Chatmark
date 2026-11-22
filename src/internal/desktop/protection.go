@@ -26,6 +26,40 @@ func (a *app) hasDraft() bool {
 	return strings.TrimSpace(a.draft) != "" || len(a.pendingAttachments) > 0
 }
 
+func (a *app) lockedConversation(c *ui.Context) {
+	t := c.Theme()
+	muted := a.chromeMuted(c)
+	ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 14).Gap(10).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+		a.sidebarToggle(c)
+		ui.Text(c, a.file.Document.Meta.Title).FontSize(14).Bold().Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		glyph := iconMoon
+		if t.Dark {
+			glyph = iconSun
+		}
+		if a.composerIcon(c, a.t("Toggle Day/Night Mode"), glyph, 17, false, false).Background(ui.Transparent).Clicked() {
+			a.toggleMenuTheme()
+		}
+	})
+	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).Padding(0, 20).Children(func() {
+		ui.Icon(c, iconLockKeyhole).Size(42, 42).TextColor(muted)
+		ui.Text(c, a.t("Conversation is locked")).FontSize(20).Bold().TextAlign(ui.Center).Margin(11, 0, 24)
+		ui.Text(c, a.t("Enter the password to view its messages.")).
+			MaxWidth(400).FontSize(14).LineHeight(1.5).TextAlign(ui.Center).TextColor(muted).Margin(0, 0, 13)
+		label := a.t("Unlock conversation")
+		button := ui.ButtonBase(c).Label(label).Height(38).Padding(0, 14).Gap(4).Radius(8).
+			Background(sendAccent(t.Accent)).TextColor(ui.Hex("#ffffff")).AlignItems(ui.Center).
+			Disabled(a.navigationBlocked())
+		button.Children(func() {
+			ui.Icon(c, iconUnlockKeyhole).Size(15, 15)
+			ui.Text(c, label).FontSize(14).SingleLine()
+		})
+		if button.Clicked() {
+			a.password = &passwordForm{operation: "unlock"}
+		}
+	})
+}
+
 func (a *app) lockChat() {
 	if a.file == nil || a.hasDraft() {
 		return

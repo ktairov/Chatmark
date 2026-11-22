@@ -336,14 +336,8 @@ func (a *app) chatHeader(c *ui.Context) {
 		for _, tag := range file.Document.Meta.Tags {
 			ui.Text(c, tag).FontSize(11).Padding(2, 6).Radius(8).Background(t.Surface).TextColor(t.TextMuted).SingleLine()
 		}
-		if file.IsProtected() {
-			if file.IsUnlocked() {
-				if quietButton(c, a.t("Lock")).Disabled(a.navigationBlocked() || a.hasDraft()).Clicked() {
-					a.lockChat()
-				}
-			} else if quietButton(c, a.t("Unlock")).Disabled(a.navigationBlocked()).Clicked() {
-				a.password = &passwordForm{operation: "unlock"}
-			}
+		if file.IsUnlocked() && quietButton(c, a.t("Lock")).Disabled(a.navigationBlocked() || a.hasDraft()).Clicked() {
+			a.lockChat()
 		}
 		if iconButton(c, a.t("Rename"), iconEdit).Disabled(a.navigationBlocked() || file.Document.Meta.Archived).Clicked() {
 			a.startRename()

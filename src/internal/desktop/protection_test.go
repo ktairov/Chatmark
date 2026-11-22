@@ -14,7 +14,13 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	}
 	a.file = &f
 	tt.Frame()
-	if err = tt.Click("Unlock"); err != nil {
+	if !tt.HasText("Conversation is locked") || !tt.HasText("Enter the password to view its messages.") {
+		t.Fatal("The protected conversation did not show the locked screen")
+	}
+	if _, found := tt.Find("Message"); found {
+		t.Fatal("The composer is still visible while the conversation is locked")
+	}
+	if err = tt.Click("Unlock conversation"); err != nil {
 		t.Fatal(err)
 	}
 	if err = tt.Click("Current password"); err != nil {
