@@ -421,13 +421,21 @@ func (a *app) renameDialog(c *ui.Context) {
 				a.saveTitle()
 			}
 		})
-		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel rename"), "").Disabled(a.busy).Clicked() {
-				dismiss()
-			}
-			if a.dialogActionButton(c, a.t("Save title"), "primary").Disabled(a.busy).Clicked() {
-				a.saveTitle()
-			}
-		})
+		a.renameConversationFooter(c, dismiss, a.saveTitle)
+	})
+}
+
+func (a *app) renameConversationFooter(c *ui.Context, dismiss, submit func()) {
+	dialogFooter(c, func() {
+		if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			dismiss()
+		}
+		label := "Confirm"
+		if a.busy {
+			label = "Saving…"
+		}
+		if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy).Clicked() {
+			submit()
+		}
 	})
 }

@@ -193,13 +193,19 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if err := tt.Click("Rename"); err != nil {
 		t.Fatal(err)
 	}
+	if !tt.HasText("Cancel") {
+		t.Fatal("Rename dialog is missing the Cancel button")
+	}
 	if err := tt.Click("Conversation title"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Command("selectAll")
 	tt.Type("Renamed λ")
-	if err := tt.Click("Save title"); err != nil {
+	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
+	}
+	if !tt.HasText("Saving…") {
+		t.Fatal("Rename dialog is missing the saving label")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file.Document.Meta.Title != "Renamed λ" {

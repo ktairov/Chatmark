@@ -257,6 +257,10 @@ func (a *app) organizationFormView(c *ui.Context) {
 				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.busy)
 			}
 		})
+		if f.operation == "rename-chat" {
+			a.renameConversationFooter(c, cancel, a.applyOrganizationForm)
+			return
+		}
 		dialogFooter(c, func() {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()

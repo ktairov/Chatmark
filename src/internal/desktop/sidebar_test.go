@@ -142,4 +142,13 @@ func TestChatTreeMenuDismissesAndOpensRename(t *testing.T) {
 	if a.treeMenu != nil || a.form == nil || a.form.operation != "rename-chat" || a.form.value != title {
 		t.Fatal("Rename did not open the dialog for the selected chat")
 	}
+	if !tt.HasText("Confirm") {
+		t.Fatal("Rename dialog is missing the Confirm button")
+	}
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if a.form != nil {
+		t.Fatal("Cancel did not dismiss the rename dialog")
+	}
 }
