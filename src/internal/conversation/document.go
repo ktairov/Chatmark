@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,7 +39,12 @@ type Message struct {
 	InputTokens     *uint64           `json:"input_tokens,omitempty"`
 	OutputTokens    *uint64           `json:"output_tokens,omitempty"`
 	TokensPerSecond *float64          `json:"tokens_per_second,omitempty"`
+	Cost            *float64          `json:"cost,omitempty"`
 	Content         string            `json:"-"`
+}
+
+func ValidCost(cost float64) bool {
+	return cost >= 0 && !math.IsInf(cost, 0)
 }
 
 type Context struct {

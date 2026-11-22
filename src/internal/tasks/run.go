@@ -123,7 +123,7 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 		}
 	} else if runErr == nil && strings.TrimSpace(reply.Content) == "" {
 		runErr = errors.New("Provider returned an empty task report")
-	} else if user.ID != "" && (runErr == nil || reply.Content != "" || reply.Reasoning != "") {
+	} else if user.ID != "" && (runErr == nil || reply.Content != "" || reply.Reasoning != "" || reply.Cost != nil) {
 		messages = []conversation.Message{user, reply}
 	}
 	if runErr != nil {
@@ -209,7 +209,11 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	defer cancel()
 	limitReached := false
 	var rate provider.GenerationRate
+	var costs provider.Costs
 	emit := func(d provider.Delta) {
+		if d.Costs.Reported != nil {
+			costs = d.Costs
+		}
 		if len(d.Content)+len(d.Reasoning)+len(reply.Content)+len(reply.Reasoning) > 512<<10 {
 			limitReached = true
 			cancel()
@@ -233,6 +237,10 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	if limitReached {
 		err = errors.New("Task report exceeds 512 KiB")
 	}
+	if err == nil && cfg.Kind == "openrouter" && strings.TrimSpace(reply.Content) == "" {
+		err = errors.New("Provider returned an empty task report")
+	}
+	reply.Cost = costs.ResponseCost(nil, false, err != nil)
 	reply.TokensPerSecond = rate.Final(time.Now())
 	if err != nil {
 		reply.Error, reply.Interrupted = err.Error(), true

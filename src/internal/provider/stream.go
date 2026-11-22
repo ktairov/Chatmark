@@ -50,6 +50,7 @@ type Usage struct {
 type Delta struct {
 	Content, Reasoning string
 	Usage              Usage
+	Costs              Costs
 }
 
 func included(d conversation.Document, m conversation.Message) bool {
@@ -81,10 +82,15 @@ func Context(d conversation.Document) ([]Message, error) {
 }
 
 func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta)) error {
-	return streamRound(ctx, cfg, messages, nil, emit)
+	var cost *float64
+	err := streamRound(ctx, cfg, messages, nil, emit, func(value float64) { cost = &value })
+	if cost != nil {
+		emit(Delta{Costs: Costs{Total: cost, Reported: cost}})
+	}
+	return err
 }
 
-func streamRound(ctx context.Context, cfg Config, messages []Message, round *toolRound, emit func(Delta)) error {
+func streamRound(ctx context.Context, cfg Config, messages []Message, round *toolRound, emit func(Delta), reportCost func(float64)) error {
 	if !Supported(cfg.Kind) {
 		return errors.New("This provider's inference protocol is not yet ported")
 	}
@@ -157,8 +163,9 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 			PromptCount *uint64         `json:"prompt_eval_count"`
 			OutputCount *uint64         `json:"eval_count"`
 			Usage       struct {
-				Input  *uint64 `json:"prompt_tokens"`
-				Output *uint64 `json:"completion_tokens"`
+				Input  *uint64         `json:"prompt_tokens"`
+				Output *uint64         `json:"completion_tokens"`
+				Cost   json.RawMessage `json:"cost"`
 			} `json:"usage"`
 			Message struct {
 				Content  string     `json:"content"`
@@ -177,6 +184,12 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		}
 		if err := json.Unmarshal([]byte(raw), &event); err != nil {
 			return fmt.Errorf("Malformed provider event: %w", err)
+		}
+		if cfg.Kind == "openrouter" && len(event.Usage.Cost) > 0 {
+			var cost *float64
+			if json.Unmarshal(event.Usage.Cost, &cost) == nil && cost != nil && conversation.ValidCost(*cost) {
+				reportCost(*cost)
+			}
 		}
 		if len(event.Error) > 0 && string(event.Error) != "null" {
 			return errors.New("Provider reported a stream error")

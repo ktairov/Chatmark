@@ -354,6 +354,7 @@ func (a *app) generate(mode, id string) {
 			messages = append(messages, provider.Message{Role: "user", Content: "Continue the immediately preceding assistant response without repeating existing text or adding a preamble."})
 		}
 		var rate provider.GenerationRate
+		var costs provider.Costs
 		emit := func(delta provider.Delta) {
 			now := time.Now()
 			rate.Observe(delta, now)
@@ -364,6 +365,9 @@ func (a *app) generate(mode, id string) {
 			}
 			if delta.Usage.Output != nil {
 				reply.OutputTokens = delta.Usage.Output
+			}
+			if delta.Costs.Reported != nil {
+				costs = delta.Costs
 			}
 			if now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
@@ -432,9 +436,13 @@ func (a *app) generate(mode, id string) {
 		} else if err == nil {
 			err = provider.Stream(ctx, cfg, messages, emit)
 		}
+		if err == nil && cfg.Kind == "openrouter" && strings.TrimSpace(reply.Content[len(initialReply.Content):]) == "" {
+			err = errors.New("The model returned no visible answer")
+		}
 		if err != nil {
 			reply.Error, reply.Interrupted = err.Error(), true
 		}
+		reply.Cost = costs.ResponseCost(initialReply.Cost, mode == "continue", err != nil)
 		reply.TokensPerSecond = rate.Final(time.Now())
 		final, saveErr := writeReply(store, saved, reply)
 		entries, listErr := store.ListAll()

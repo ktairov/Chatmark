@@ -32,7 +32,7 @@ var russian = func() map[string]string {
 	return result
 }()
 
-func (a *app) t(text string) string {
+func (a *app) language() string {
 	language := a.preferences.Language
 	if a.settingsOpen && a.settingsDraft != nil {
 		language = a.settingsDraft.Language
@@ -40,7 +40,11 @@ func (a *app) t(text string) string {
 	if language == "system" {
 		language = a.resolvedLanguage
 	}
-	if strings.HasPrefix(language, "ru") {
+	return language
+}
+
+func (a *app) t(text string) string {
+	if strings.HasPrefix(a.language(), "ru") {
 		if value, ok := russian[text]; ok {
 			return value
 		}

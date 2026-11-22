@@ -34,13 +34,13 @@ func TestCompactRetriesRejectedSummaryAtMostOnce(t *testing.T) {
 				text = strings.Repeat("Detailed facts preserved. ", 180)
 			}
 			data, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]string{"content": text}}}})
-			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", data)
+			fmt.Fprintf(w, "data: %s\n\ndata: {\"usage\":{\"cost\":%d}}\n\ndata: [DONE]\n\n", data, attempt)
 		}))
 		d, _ := conversation.New("Compact")
 		m := conversation.NewMessage("assistant", strings.Repeat("Dense source facts. ", 400))
 		d, _ = d.Append(m)
 		resets := 0
-		_, err := GenerateCompact(context.Background(), Config{Kind: "openai", BaseURL: server.URL, Model: "test"}, d, []string{m.ID}, "Prompt", func(e CompactEvent) {
+		summary, err := GenerateCompact(context.Background(), Config{Kind: "openrouter", BaseURL: server.URL, Model: "test"}, d, []string{m.ID}, "Prompt", func(e CompactEvent) {
 			if e.Reset {
 				resets++
 			}
@@ -48,6 +48,9 @@ func TestCompactRetriesRejectedSummaryAtMostOnce(t *testing.T) {
 		server.Close()
 		if (err == nil) != success || calls.Load() != 2 || resets != 1 {
 			t.Fatalf("Retry bound: success=%t err=%v calls=%d resets=%d", success, err, calls.Load(), resets)
+		}
+		if success && !equalTestCost(summary.Cost, new(3.0)) {
+			t.Fatal("Compact did not include the rejected draft's charge")
 		}
 	}
 }

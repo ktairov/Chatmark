@@ -134,6 +134,12 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 	}
 	callsUsed, resultBytes := 0, 0
 	var totalUsage Usage
+	var costs requestCosts
+	defer func() {
+		if summary := costs.summary(); summary.Reported != nil {
+			emit(Delta{Costs: summary})
+		}
+	}()
 	for step := 0; step <= maxToolCalls; step++ {
 		round := &toolRound{definitions: definitions, calls: map[int]call{}}
 		if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
@@ -142,6 +148,7 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 		}
 		var content strings.Builder
 		var roundUsage Usage
+		var roundCost *float64
 		err := streamRound(ctx, cfg, messages, round, func(d Delta) {
 			content.WriteString(d.Content)
 			if d.Usage.Input != nil {
@@ -154,7 +161,8 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 				d.Usage = Usage{}
 				emit(d)
 			}
-		})
+		}, func(cost float64) { roundCost = &cost })
+		costs.add(roundCost)
 		totalUsage = mergeUsage(totalUsage, roundUsage)
 		if totalUsage.Input != nil || totalUsage.Output != nil {
 			emit(Delta{Usage: totalUsage})

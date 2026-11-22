@@ -84,6 +84,7 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 	if err != nil {
 		return conversation.Message{}, err
 	}
+	var costs requestCosts
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return conversation.Message{}, err
@@ -99,6 +100,7 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 			messages = append(messages, Message{Role: "user", Content: "The previous handoff omitted too much detail. Re-read the full source, preserve facts and tables, and generate a detailed replacement. " + compactTask})
 		}
 		var rate GenerationRate
+		var attemptCosts Costs
 		err := Stream(ctx, cfg, messages, func(delta Delta) {
 			rate.Observe(delta, time.Now())
 			summary.Content += delta.Content
@@ -108,6 +110,9 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 			}
 			if delta.Usage.Output != nil {
 				summary.OutputTokens = delta.Usage.Output
+			}
+			if delta.Costs.Reported != nil {
+				attemptCosts = delta.Costs
 			}
 			if emit != nil {
 				emit(CompactEvent{Delta: delta})
@@ -120,6 +125,8 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 		if err := ctx.Err(); err != nil {
 			return summary, err
 		}
+		costs.add(attemptCosts.Total)
+		summary.Cost = costs.summary().Total
 		issue := CompactQualityIssue(source, summary.Content)
 		if issue == "" {
 			return summary, nil

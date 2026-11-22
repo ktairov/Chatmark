@@ -101,7 +101,7 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 func TestStopPersistsPartialReply(t *testing.T) {
 	nextChunk := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial λ\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"usage\":{\"cost\":0.0036}}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Partial λ\"}}]}\n\n")
 		w.(http.Flusher).Flush()
 		select {
 		case <-nextChunk:
@@ -114,6 +114,7 @@ func TestStopPersistsPartialReply(t *testing.T) {
 	}))
 	defer s.Close()
 	a, tt, queue := testApp(t)
+	a.config.Kind = "openrouter"
 	a.config.BaseURL = s.URL
 	a.draft = "Question"
 	tt.Frame()
@@ -136,7 +137,7 @@ func TestStopPersistsPartialReply(t *testing.T) {
 		t.Fatalf("Stop save: %v", err)
 	}
 	last := f.Document.Messages[1]
-	if last.Content != "Partial λ streamed" || !last.Interrupted || last.Error == "" || last.TokensPerSecond == nil {
+	if last.Content != "Partial λ streamed" || !last.Interrupted || last.Error == "" || last.TokensPerSecond == nil || last.Cost == nil || *last.Cost != 0.0036 {
 		t.Fatalf("Lost partial response: %+v", last)
 	}
 }
@@ -327,13 +328,15 @@ func TestRegenerateAndContinue(t *testing.T) {
 				if mode == "continue" {
 					content = " continued."
 				}
-				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", content)
+				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: {\"usage\":{\"cost\":0.002}}\n\ndata: [DONE]\n\n", content)
 			}))
 			defer s.Close()
 			a, tt, queue := testApp(t)
 			a.config.BaseURL = s.URL
+			a.config.Kind = "openrouter"
 			reply := conversation.NewMessage("assistant", "Old answer")
-			reply.Provider, reply.Model = "openai", "test-model"
+			reply.Provider, reply.Model = "openrouter", "test-model"
+			reply.Cost = new(0.001)
 			reply.Interrupted = mode == "continue"
 			f, _ := a.store.Append(*a.file, conversation.NewMessage("user", "Question"), reply)
 			a.file = &f
@@ -361,6 +364,9 @@ func TestRegenerateAndContinue(t *testing.T) {
 				if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].ID != reply.ID || a.file.Document.Messages[1].Content != "Old answer continued." || len(messages) != 3 {
 					t.Fatal("Continue did not extend the original reply")
 				}
+			}
+			if !tt.HasText("$0.003") {
+				t.Fatalf("%s lost the original charge", mode)
 			}
 		})
 	}

@@ -214,6 +214,11 @@ func (a *app) taskHistoryView(c *ui.Context, history *taskHistory) {
 			}
 			ui.Text(c, a.t(label)).FillWidth()
 		}
+		label := "Response cost (USD)"
+		if result.Error != "" || result.Interrupted {
+			label = "Reported cost so far (USD)"
+		}
+		a.costLabel(c, result.Cost, label, 10)
 	})
 }
 

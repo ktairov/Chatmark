@@ -391,13 +391,16 @@ func (a *app) systemDisclosure(c *ui.Context) {
 				a.systemOpen = !a.systemOpen
 			}
 			ui.Spacer(c)
-			glyph := iconMoon
-			if t.Dark {
-				glyph = iconSun
-			}
-			if a.composerIcon(c, a.t("Toggle Day/Night Mode"), glyph, 17, false, false).Background(ui.Transparent).Clicked() {
-				a.toggleMenuTheme()
-			}
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+				a.costLabel(c, recordedConversationCost(a.file.Document.Messages), "Recorded conversation cost (USD)", 12)
+				glyph := iconMoon
+				if t.Dark {
+					glyph = iconSun
+				}
+				if a.composerIcon(c, a.t("Toggle Day/Night Mode"), glyph, 17, false, false).Background(ui.Transparent).Clicked() {
+					a.toggleMenuTheme()
+				}
+			})
 		})
 		if a.systemOpen {
 			prompt := a.file.Document.System

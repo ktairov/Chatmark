@@ -12,13 +12,13 @@ import (
 
 func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Scheduled report\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Scheduled report\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"usage\":{\"cost\":0}}\n\ndata: [DONE]\n\n")
 	}))
 	defer server.Close()
 	a, tt, queue := testApp(t)
 	a.configPath = filepath.Join(t.TempDir(), "settings.json")
 	prefs := settings.Defaults()
-	prefs.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openai", BaseURL: server.URL}}
+	prefs.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openrouter", BaseURL: server.URL}}
 	var err error
 	a.preferences, err = settings.Save(a.configPath, prefs)
 	if err != nil {
@@ -71,6 +71,9 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	history := a.tasksPage.history
 	if !tt.HasText("Run history") || !tt.HasText("Result") || history.results[entry.Last.ID].Content != "Scheduled report" {
 		t.Fatal("The selected task did not show its saved result")
+	}
+	if cost := history.results[entry.Last.ID].Cost; cost == nil || *cost != 0 || !tt.HasText("$0.000") {
+		t.Fatal("The scheduled task did not display its recorded zero charge")
 	}
 	click("Pause schedule")
 	settle()
