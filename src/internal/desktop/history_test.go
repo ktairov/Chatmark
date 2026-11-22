@@ -7,7 +7,54 @@ import (
 
 	"chatmark/internal/conversation"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
+
+func TestMarkdownTableWrapsToItsMeasuredViewport(t *testing.T) {
+	const content = "| Семейство | Производитель | Применение | Пример |\n| --- | --- | --- | --- |\n" +
+		"| **Микроконтроллеры общего назначения** | Texas Instruments | Встраиваемые устройства и датчики | Контроллер домашней автоматики |"
+	width := float32(430)
+	options := markdown.Options{Theme: &markdown.Theme{FontSize: 20}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(width).Children(func() {
+			tableAwareMarkdown(c, content, false, &options, 900)
+		})
+	}, 920, 680)
+	check := func() ui.Rect {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		first, ok := tt.Find("Семейство")
+		if !ok || first.H <= 0 {
+			t.Fatalf("The first column is clipped: %+v", first)
+		}
+		last, ok := tt.Find("Пример")
+		if !ok || last.H <= 0 || last.X+last.W >= width {
+			t.Fatalf("The last column is clipped: %+v", last)
+		}
+		tt.Scroll(first.X+4, first.Y+4, 500, 0)
+		if scrolled, _ := tt.Find("Семейство"); scrolled.X != first.X {
+			t.Fatalf("A fitted table scrolls horizontally: %+v -> %+v", first, scrolled)
+		}
+		return last
+	}
+	narrow := check()
+	width = 610
+	if wide := check(); wide.X <= narrow.X {
+		t.Fatalf("Columns did not expand with their viewport: %+v -> %+v", narrow, wide)
+	}
+	width = 240
+	tt.Frame()
+	tt.Frame()
+	first, ok := tt.Find("Семейство")
+	if !ok || first.H <= 0 {
+		t.Fatal("The table is missing in the narrow viewport")
+	}
+	tt.Scroll(first.X+4, first.Y+4, 500, 0)
+	if after, _ := tt.Find("Семейство"); after.X >= first.X {
+		t.Fatal("A table that cannot fit must remain scrollable")
+	}
+}
 
 func TestMarkdownTablesUseAvailableMessageWidth(t *testing.T) {
 	a, _, _ := testApp(t)
@@ -59,6 +106,29 @@ func TestStreamingTableKeepsColumnsVisibleAsRowsArrive(t *testing.T) {
 	narrow, ok := tt.Find("Recovery")
 	if !ok || narrow.W <= 0 || narrow.W >= wide.W || narrow.X+narrow.W > 1010 {
 		t.Fatalf("The last column did not refit as a new row arrived: %+v -> %+v", wide, narrow)
+	}
+}
+
+func TestStreamingTableRefitsAtTheSameViewportWidth(t *testing.T) {
+	a, _, _ := testApp(t)
+	a.sidebarHidden = true
+	a.preferences.ContentWidth, a.preferences.ContentFontSize = 1200, 20
+	description := strings.Repeat("Микроконтроллеры популярны в обучении и домашних проектах. ", 4)
+	reply := conversation.NewMessage("assistant", "| Семейство | Производитель | Особенности и применение |\n| --- | --- | --- |\n"+
+		"| **AVR** | Microchip | "+description+" |\n")
+	a.live = &reply
+	tt := ui.NewTester(a.view, 1527, 1010)
+	tt.Frame()
+	reply.Content += "| **NXP LPC и i.MX RT** | Nordic Semiconductor | " + description + " |\n"
+	tt.Frame()
+	label := "Производитель"
+	before, ok := tt.Find(label)
+	if !ok || before.H == 0 {
+		t.Fatal("The streamed table header is missing")
+	}
+	tt.Scroll(before.X+5, before.Y+5, 500, 0)
+	if after, _ := tt.Find(label); after.X != before.X {
+		t.Fatalf("Later rows left the old, scrollable column widths in place: %+v -> %+v", before, after)
 	}
 }
 

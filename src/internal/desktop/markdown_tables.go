@@ -11,6 +11,18 @@ import (
 
 func tableAwareMarkdown(c *ui.Context, source string, streaming bool, options *markdown.Options, width float32) {
 	viewport := ui.Column(c).FillWidth().MinWidth(0)
+	actual := viewport.LayoutBounds().W
+	if actual > 0 {
+		width = min(width, actual)
+	}
+	// Bounds are from the preceding layout. Refit after resize or when a
+	// parent such as a split gives the markdown less space than estimated.
+	services := c.Services()
+	viewport.Draw(func(_ *ui.Painter, bounds ui.Rect) {
+		if bounds.W > 0 && (bounds.W < actual-.5 || bounds.W > actual+.5) {
+			services.Invalidate()
+		}
+	})
 	view := ui.Local(viewport, "table-markdown", func() markdown.Options { return markdown.Options{} })
 	copyMarkdownRendering(view, options)
 	view.Block = func(c *ui.Context, doc *parser.Document, index int) bool {
@@ -36,8 +48,9 @@ func renderFittedTable(c *ui.Context, doc *parser.Document, index int, width flo
 	if pad == 0 {
 		pad = .6
 	}
-	budget := width - 3 - float32(len(block.Align))*(2*pad*fontSize+1)
-	minColumn := fontSize * 5
+	// Leave room for the table's outer border and rounding on each column.
+	budget := width - 3 - float32(len(block.Align))*(2*pad*fontSize+2)
+	minColumn := fontSize * 3
 	if budget <= 0 || len(block.Align) == 0 {
 		return false
 	}
@@ -61,10 +74,16 @@ func renderFittedTable(c *ui.Context, doc *parser.Document, index int, width flo
 	if budget < minimum {
 		return false
 	}
-	limit := tableColumnLimit(natural, budget, minColumn)
+	limit := tableColumnLimit(natural, budget)
 	theme := *options.Theme
 	theme.TableMaxColumn = limit / fontSize
-	host := ui.Column(c).Key(int(width)).FillWidth().MinWidth(0)
+	// MyGo keeps open tables' previous column widths while rows arrive.
+	// A lower cap must start a fresh layout for this specific table.
+	key := struct {
+		start           int
+		limit, fontSize float32
+	}{block.Start, limit, fontSize}
+	host := ui.Column(c).Key(key).FillWidth().MinWidth(0)
 	table := ui.Local(host, "standalone-table", func() markdown.Options { return markdown.Options{} })
 	copyMarkdownRendering(table, options)
 	table.Theme = &theme
@@ -78,16 +97,16 @@ func renderFittedTable(c *ui.Context, doc *parser.Document, index int, width flo
 
 // tableColumnLimit leaves narrow columns at their measured width. The
 // remaining columns share the space available for wrapping their text.
-func tableColumnLimit(natural []float32, budget, minimum float32) float32 {
+func tableColumnLimit(natural []float32, budget float32) float32 {
 	slices.Sort(natural)
 	for i, width := range natural {
 		share := budget / float32(len(natural)-i)
 		if width >= share {
-			return max(minimum, share)
+			return share
 		}
 		budget -= width
 	}
-	return max(minimum, natural[len(natural)-1])
+	return natural[len(natural)-1]
 }
 
 func measureTableCell(c *ui.Context, doc *parser.Document, cell int, header bool, theme *markdown.Theme) (float32, bool) {
