@@ -172,6 +172,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 			}), sep(),
 			item("chatmark.conversation.system", verb(a.systemOpen, "Hide System Prompt", "Show System Prompt"), "", ready && chat && !protected, func() { a.systemOpen = !a.systemOpen }),
 			item("chatmark.toggle-context", verb(a.contextOpen, "Hide Context Panel", "Show Context Panel"), "", ready && chat, func() { a.contextOpen = !a.contextOpen }), sep(),
+			item("chatmark.conversation.restore-messages", "Restore Hidden Messages", "", ready && chat && writable && a.file.Document.HasRestorableMessages(), a.restoreHiddenMessages),
 			item("chatmark.conversation.encrypt", verb(protected, verb(unlocked, "Lock Conversation", "Unlock Conversation…"), "Encrypt Conversation…"), "",
 				ready && chat && !a.hasDraft() && (protected || !archived && !scheduled && writable), func() {
 					switch {

@@ -10,8 +10,6 @@ import (
 )
 
 func (s *Store) Import(source string) (File, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	data, err := readAsset(source)
 	if err != nil {
 		return File{}, err
@@ -24,8 +22,17 @@ func (s *Store) Import(source string) (File, error) {
 		return File{}, errors.New("Finish protecting attachments in the source workspace before importing")
 	}
 	if len(d.Meta.Tasks) > 0 {
-		return File{}, errors.New("Import of scheduled tasks is not supported")
+		if d.Meta.Encrypted {
+			return File{}, errors.New("Encrypted conversations cannot contain scheduled tasks")
+		}
+		lock, err := s.taskLock(".workspace.lock", false)
+		if err != nil {
+			return File{}, err
+		}
+		defer lock.Close()
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	dir, err := s.assetDir(d.Meta.ID)
 	if err != nil {
 		return File{}, err
@@ -39,6 +46,28 @@ func (s *Store) Import(source string) (File, error) {
 	// Refuse a duplicate even if its message body cannot be parsed.
 	if listErr != nil {
 		return File{}, listErr
+	}
+	if len(d.Meta.Tasks) > 0 {
+		ids := map[string]bool{}
+		for _, entry := range entries {
+			if !entry.HasTasks {
+				continue
+			}
+			existing, err := s.Read(entry.Path)
+			if err != nil {
+				return File{}, err
+			}
+			for _, node := range existing.Document.Meta.Tasks {
+				var task struct{ ID string }
+				if node.Decode(&task) == nil && task.ID != "" {
+					ids[strings.ToLower(task.ID)] = true
+				}
+			}
+		}
+		d, err = d.PauseImportedTasks(ids)
+		if err != nil {
+			return File{}, err
+		}
 	}
 	sourceDir, err := filepath.EvalSymlinks(filepath.Dir(source))
 	if err != nil {

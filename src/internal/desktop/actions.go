@@ -112,6 +112,13 @@ func (a *app) saveEdit() {
 	id, text := a.editingID, a.editDraft
 	a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.Edit(id, text) }, func() { a.editingID, a.editDraft = "", "" })
 }
+func (a *app) restoreHiddenMessages() {
+	if a.navigationBlocked() || a.file == nil || !a.file.Document.HasRestorableMessages() {
+		return
+	}
+	a.mutate(conversation.Document.RestoreHiddenMessages, nil)
+}
+
 func (a *app) undoLast() {
 	if a.navigationBlocked() || a.file == nil {
 		return

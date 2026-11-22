@@ -576,6 +576,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	if a.settingsOpen {
 		a.settingsView(c)
+		a.memoryDeleteDialog(c)
 	}
 	if a.renaming {
 		a.renameDialog(c)

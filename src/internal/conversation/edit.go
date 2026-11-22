@@ -197,6 +197,28 @@ func (d Document) Edit(id, content string) (Document, error) {
 }
 
 // DeleteMessage hides the message without removing its frame or stable ID.
+func restorableMessage(m Message) bool {
+	return m.State == "deleted" || m.State == "excluded"
+}
+
+func (d Document) HasRestorableMessages() bool {
+	return slices.ContainsFunc(d.Messages, restorableMessage)
+}
+
+func (d Document) RestoreHiddenMessages() (Document, error) {
+	replacements := map[string]Message{}
+	for _, m := range d.Messages {
+		if restorableMessage(m) {
+			m.State = "active"
+			replacements[m.ID] = m
+		}
+	}
+	if len(replacements) == 0 {
+		return d, nil
+	}
+	return d.Update(nil, replacements)
+}
+
 func (d Document) DeleteMessage(id string) (Document, error) {
 	index := slices.IndexFunc(d.Messages, func(m Message) bool { return m.ID == id })
 	if index < 0 {

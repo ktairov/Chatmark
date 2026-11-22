@@ -245,6 +245,11 @@ type memoryEntry struct {
 	ConversationID string   `yaml:"conversation_id" json:"-"`
 	Content        string   `yaml:"-" json:"content,omitempty"`
 	Revision       string   `yaml:"-" json:"revision"`
+	Source         struct {
+		ConversationID string `yaml:"conversation_id"`
+		MessageID      string `yaml:"message_id"`
+	} `yaml:"source" json:"-"`
+	header string
 }
 
 func (s *Session) memory(id string) (memoryEntry, error) {
@@ -269,6 +274,7 @@ func (s *Session) readMemory(id string, allows func(memoryEntry) bool) (memoryEn
 	}
 	item.Content = clip(strings.TrimSpace(body), 4000)
 	item.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+	item.header = header
 	return item, nil
 }
 func (s *Session) searchMemory(ctx context.Context, a args) (any, error) {

@@ -1,0 +1,62 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"chatmark/internal/conversation"
+)
+
+func TestImportPausesTasksPreservesHistoryAndRejectsDuplicateIDs(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := conversation.ID()
+	source := func() (string, conversation.TaskRun) {
+		t.Helper()
+		doc, err := conversation.New("Scheduled source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := conversation.Task{ID: id, Name: "Report", ConversationID: doc.Meta.ID, Prompt: "Report", ProviderID: "fixture", Model: "test",
+			Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"}, Enabled: true}
+		doc, err = doc.WithTask(id, &task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := conversation.TaskRun{TaskID: id, ID: conversation.ID(), StartedAt: conversation.Now(), FinishedAt: conversation.String(conversation.Now()), Status: "completed"}
+		doc, err = doc.WithTaskRun(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := strings.Replace(doc.Raw, "enabled: true", "enabled: true\n      future_task_field: retained", 1)
+		raw = strings.Replace(raw, "conversation_id: "+doc.Meta.ID, "conversation_id: old-owner", 1)
+		path := filepath.Join(t.TempDir(), "export.md")
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path, run
+	}
+	path, run := source()
+	file, err := store.Import(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task conversation.Task
+	doc := file.Document
+	if len(doc.Meta.Tasks) != 1 || doc.Meta.Tasks[0].Decode(&task) != nil || task.Enabled || task.ID != id || task.ConversationID != doc.Meta.ID ||
+		!strings.Contains(doc.Raw, "future_task_field: retained") || len(doc.TaskRuns) != 1 || doc.TaskRuns[0].ID != run.ID {
+		t.Fatalf("Import did not pause and retain the original task: %+v, %+v", task, doc.TaskRuns)
+	}
+	duplicate, _ := source()
+	if _, err := store.Import(duplicate); err == nil || !strings.Contains(err.Error(), "this ID already exists") {
+		t.Fatalf("Duplicate task ID: %v", err)
+	}
+	entries, err := store.ListAll()
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("Duplicate import changed the workspace: %+v, %v", entries, err)
+	}
+}

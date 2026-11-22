@@ -3,11 +3,14 @@ package conversation
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+var importedTaskID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 type Schedule struct {
 	Frequency       string `yaml:"frequency" json:"frequency"`
@@ -50,6 +53,54 @@ type TaskRun struct {
 }
 
 const taskRunStart = "<!-- chatmark:task-run "
+
+// PauseImportedTasks detaches schedules from the source workspace before the
+// destination can discover them. The journal and unknown fields are retained.
+func (d Document) PauseImportedTasks(existing map[string]bool) (Document, error) {
+	if len(d.Meta.Tasks) == 0 {
+		return d, nil
+	}
+	if d.Meta.Encrypted {
+		return d, errors.New("Encrypted conversations cannot contain scheduled tasks")
+	}
+	tasks := slices.Clone(d.Meta.Tasks)
+	imported := map[string]bool{}
+	for i, node := range tasks {
+		var task Task
+		if node.Kind != yaml.MappingNode || node.Decode(&task) != nil || !importedTaskID.MatchString(task.ID) {
+			return d, errors.New("Invalid imported task ID or definition")
+		}
+		id := strings.ToLower(task.ID)
+		if existing[id] || imported[id] {
+			return d, errors.New("A task with this ID already exists")
+		}
+		imported[id] = true
+		node.Content = slices.Clone(node.Content)
+		for _, field := range []struct {
+			name  string
+			value any
+		}{{"enabled", false}, {"conversation_id", d.Meta.ID}} {
+			value := &yaml.Node{}
+			if err := value.Encode(field.value); err != nil {
+				return d, err
+			}
+			index := -1
+			for j := 0; j < len(node.Content); j += 2 {
+				if node.Content[j].Value == field.name {
+					index = j + 1
+					break
+				}
+			}
+			if index >= 0 {
+				node.Content[index] = value
+			} else {
+				node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: field.name}, value)
+			}
+		}
+		tasks[i] = node
+	}
+	return d.withHeader(map[string]any{"tasks": tasks})
+}
 
 func (d Document) WithTask(id string, task *Task) (Document, error) {
 	if d.ReadOnly != "" {

@@ -80,6 +80,9 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 		}
 		action(label, iconContext, false, false, func() { a.showHidden = !a.showHidden })
 	}
+	if file.Document.HasRestorableMessages() {
+		action("Restore Hidden Messages", iconRefresh, false, file.Document.ReadOnly != "", a.restoreHiddenMessages)
+	}
 	menuDivider(c)
 	action(archive, iconArchive, false, file.IsDraft(), func() {
 		a.changeMetadata(file, conversation.MetadataPatch{Archived: conversation.Bool(!meta.Archived)})

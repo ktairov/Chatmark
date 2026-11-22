@@ -14,6 +14,8 @@ type settingsResources struct {
 	items                           []localtools.CatalogItem
 	defaults                        []string
 	loading                         bool
+	memoryEdit                      *memoryDraft
+	memoryDelete                    *localtools.CatalogItem
 }
 
 func (a *app) loadSettingsResources(section string) {
@@ -70,7 +72,7 @@ func (a *app) resourceHeaderActions(c *ui.Context, disabled bool) {
 	if view.section == "Skills" {
 		folder = "skills"
 	}
-	if a.settingsAction(c, "Refresh", iconRefresh, disabled || view.loading || a.store == nil).Clicked() {
+	if a.settingsAction(c, "Refresh", iconRefresh, disabled || view.loading || view.memoryEdit != nil || a.store == nil).Clicked() {
 		a.loadSettingsResources(view.section)
 	}
 	if a.settingsAction(c, "Open in Finder", iconFolderOpen, disabled || a.store == nil).Clicked() {
@@ -91,10 +93,12 @@ func (a *app) resourceSettings(c *ui.Context, disabled bool) {
 	a.settingsHint(c, help)
 	ui.Divider(c)
 	if !skills {
+		a.settingsHint(c, "Memory changes apply immediately.")
+		filterDisabled := disabled || view.memoryEdit != nil
 		c.Key("search-memory")
-		textControl(c, a.t("Search memory"), &view.query).Placeholder(a.t("Search title, tags or text")).FillWidth()
+		textControl(c, a.t("Search memory"), &view.query).Placeholder(a.t("Search title, tags or text")).FillWidth().Disabled(filterDisabled)
 		c.Key("memory-scope")
-		namedSelect(c, a.t("Scope"), &view.scope, []string{"All", "Workspace", "Conversation"}, disabled, func(scope string) string {
+		namedSelect(c, a.t("Scope"), &view.scope, []string{"All", "Workspace", "Conversation"}, filterDisabled, func(scope string) string {
 			if scope == "All" {
 				return a.t("All scopes")
 			}
@@ -111,7 +115,8 @@ func (a *app) resourceSettings(c *ui.Context, disabled bool) {
 					continue
 				}
 				shown++
-				button := ui.ButtonBase(c).Key(item.ID).Label(item.Title).FillWidth().Padding(8).Radius(6).Justify(ui.Start).Disabled(disabled || view.loading)
+				button := ui.ButtonBase(c).Key(item.ID).Label(item.Title).FillWidth().Padding(8).Radius(6).Justify(ui.Start).
+					Disabled(disabled || view.loading || view.memoryEdit != nil)
 				if button.Hovered() || item.ID == view.selected {
 					button.Background(t.Selection)
 				}
@@ -128,8 +133,9 @@ func (a *app) resourceSettings(c *ui.Context, disabled bool) {
 						ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
 					})
 				})
-				if button.Clicked() {
+				if button.Clicked() && view.selected != item.ID {
 					view.selected = item.ID
+					view.memoryEdit = nil
 				}
 			}
 			if shown == 0 {
@@ -153,13 +159,15 @@ func (a *app) resourceSettings(c *ui.Context, disabled bool) {
 				return
 			}
 			item := view.items[index]
+			if !skills {
+				a.memorySettingsDetails(c, view, item, disabled || view.loading)
+				return
+			}
 			ui.Text(c, item.Title).FontSize(15).FontWeight(650)
-			if skills {
-				ui.Text(c, item.Description).FontSize(12).TextColor(t.TextMuted)
-				chosen := slices.Contains(view.defaults, item.ID)
-				if ui.Checkbox(c, &chosen, a.t("Use by default in new conversations")).Disabled(disabled || view.loading || item.Content == "").Changed() {
-					a.changeDefaultSkill(view, item.ID, chosen)
-				}
+			ui.Text(c, item.Description).FontSize(12).TextColor(t.TextMuted)
+			chosen := slices.Contains(view.defaults, item.ID)
+			if ui.Checkbox(c, &chosen, a.t("Use by default in new conversations")).Disabled(disabled || view.loading || item.Content == "").Changed() {
+				a.changeDefaultSkill(view, item.ID, chosen)
 			}
 			ui.Text(c, item.Content).FontSize(13).FillWidth().Selectable()
 		})

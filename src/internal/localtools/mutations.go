@@ -165,59 +165,78 @@ func (s *Session) changeMemory(ctx context.Context, a args, remove bool) (any, e
 	if s.Protected {
 		return nil, errors.New("Protected chats cannot change plaintext memory")
 	}
-	unlock, err := s.memoryLock()
+	entry, err := s.mutateMemory(ctx, a, remove, false)
 	if err != nil {
 		return nil, err
 	}
+	if remove {
+		return map[string]any{"id": entry.ID, "deleted": true}, nil
+	}
+	return entry, nil
+}
+
+func (s *Session) mutateMemory(ctx context.Context, a args, remove, local bool) (memoryEntry, error) {
+	unlock, err := s.memoryLock()
+	if err != nil {
+		return memoryEntry{}, err
+	}
 	defer unlock()
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return memoryEntry{}, err
 	}
 	var entry memoryEntry
 	if a.ID != "" {
-		entry, err = s.memory(a.ID)
+		if local {
+			entry, err = s.savedMemory(a.ID)
+			a.Scope = entry.Scope
+		} else {
+			entry, err = s.memory(a.ID)
+		}
 		if err != nil {
-			return nil, err
+			return memoryEntry{}, err
 		}
 		if a.Revision == "" || a.Revision != entry.Revision {
-			return nil, errors.New("Memory changed. Read its current revision first")
+			return memoryEntry{}, errors.New("Memory changed. Read its current revision first")
 		}
-	} else if remove || a.Revision != "" {
-		return nil, errors.New("An existing memory ID and revision are required")
+	} else if local || remove || a.Revision != "" {
+		return memoryEntry{}, errors.New("An existing memory ID and revision are required")
 	}
 	if remove {
 		if err := s.root.Remove(filepath.FromSlash(child(memoryBase, entry.ID+".md"))); err != nil {
-			return nil, err
+			return memoryEntry{}, err
 		}
-		return map[string]any{"id": entry.ID, "deleted": true}, nil
+		return entry, nil
 	}
 	if a.Scope != "workspace" && a.Scope != "conversation" {
-		return nil, errors.New("Choose workspace or conversation memory")
+		return memoryEntry{}, errors.New("Choose workspace or conversation memory")
 	}
 	if a.ID != "" && a.Scope != entry.Scope {
-		return nil, errors.New("Existing memory scope cannot change")
+		return memoryEntry{}, errors.New("Existing memory scope cannot change")
 	}
-	if a.Scope == "conversation" && !memoryID.MatchString(s.chatID) {
-		return nil, errors.New("Conversation memory requires a valid owner")
+	if entry.ID == "" && a.Scope == "conversation" && !memoryID.MatchString(s.chatID) {
+		return memoryEntry{}, errors.New("Conversation memory requires a valid owner")
 	}
-	if !memoryID.MatchString(s.chatID) {
-		return nil, errors.New("Memory requires a valid source conversation ID")
+	if !local && !memoryID.MatchString(s.chatID) {
+		return memoryEntry{}, errors.New("Memory requires a valid source conversation ID")
+	}
+	if a.Content == nil {
+		return memoryEntry{}, errors.New("Invalid memory content")
 	}
 	title, content := strings.TrimSpace(a.Title), strings.TrimSpace(*a.Content)
 	if title == "" || utf8.RuneCountInString(title) > 160 || strings.ContainsFunc(title, unicode.IsControl) {
-		return nil, errors.New("Invalid memory title")
+		return memoryEntry{}, errors.New("Invalid memory title")
 	}
 	if content == "" || utf8.RuneCountInString(content) > 4000 || strings.ContainsFunc(content, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' }) {
-		return nil, errors.New("Invalid memory content")
+		return memoryEntry{}, errors.New("Invalid memory content")
 	}
 	if len(a.Tags) > 10 {
-		return nil, errors.New("Use at most ten memory tags")
+		return memoryEntry{}, errors.New("Use at most ten memory tags")
 	}
 	tags := []string{}
 	for _, tag := range a.Tags {
 		tag = strings.TrimSpace(tag)
 		if tag == "" || utf8.RuneCountInString(tag) > 40 || strings.ContainsFunc(tag, unicode.IsControl) {
-			return nil, errors.New("Invalid memory tag")
+			return memoryEntry{}, errors.New("Invalid memory tag")
 		}
 		if !slices.ContainsFunc(tags, func(other string) bool { return strings.EqualFold(tag, other) }) {
 			tags = append(tags, tag)
@@ -226,32 +245,38 @@ func (s *Session) changeMemory(ctx context.Context, a args, remove bool) (any, e
 	if entry.ID == "" {
 		files, err := s.directoryEntries(memoryBase)
 		if err != nil {
-			return nil, err
+			return memoryEntry{}, err
 		}
 		if len(files) >= 2000 {
-			return nil, errors.New("Memory catalog is too large")
+			return memoryEntry{}, errors.New("Memory catalog is too large")
 		}
 		entry.ID, entry.CreatedAt = conversation.ID(), conversation.Now()
 	}
-	if tags == nil {
-		tags = []string{}
+	header := map[string]any{}
+	if a.ID == "" {
+		var owner *string
+		if a.Scope == "conversation" {
+			owner = &s.chatID
+		}
+		header = map[string]any{"id": entry.ID, "scope": a.Scope, "conversation_id": owner,
+			"source": map[string]any{"conversation_id": s.chatID, "message_id": nil}, "created_at": entry.CreatedAt}
+	} else if err := decodeYAML(entry.header, &header); err != nil {
+		return memoryEntry{}, err
 	}
-	var owner *string
-	if a.Scope == "conversation" {
-		owner = &s.chatID
-	}
-	header := map[string]any{"id": entry.ID, "title": title, "tags": tags, "scope": a.Scope, "conversation_id": owner,
-		"source": map[string]any{"conversation_id": s.chatID, "message_id": nil}, "created_at": entry.CreatedAt, "updated_at": conversation.Now()}
+	header["title"], header["tags"], header["updated_at"] = title, tags, conversation.Now()
 	raw, err := yaml.Marshal(header)
 	if err != nil {
-		return nil, err
+		return memoryEntry{}, err
 	}
 	text := "---\n" + string(raw) + "---\n\n" + content + "\n"
 	if len(text) > 32<<10 {
-		return nil, errors.New("Memory exceeds 32 KiB")
+		return memoryEntry{}, errors.New("Memory exceeds 32 KiB")
 	}
 	if err = s.atomicText(ctx, child(memoryBase, entry.ID+".md"), text, a.ID == ""); err != nil {
-		return nil, err
+		return memoryEntry{}, err
+	}
+	if local {
+		return s.savedMemory(entry.ID)
 	}
 	return s.memory(entry.ID)
 }
