@@ -62,7 +62,19 @@ func (a *app) passwordView(c *ui.Context) {
 	if f == nil {
 		return
 	}
-	title := map[string]string{"unlock": "Unlock", "protect": "Set password", "change": "Change password", "remove": "Remove password", "export": "Export decrypted copy", "branch": "Password for the branch"}[f.operation]
+	title, action, pending := "Change password", "Save", ""
+	switch f.operation {
+	case "unlock":
+		title, action, pending = "Unlock conversation", "Unlock", "Unlocking…"
+	case "protect":
+		title, action, pending = "Encrypt conversation", "Encrypt", "Encrypting…"
+	case "remove":
+		title, action = "Remove password", "Remove encryption"
+	case "export":
+		title, action = "Export decrypted copy", "Confirm"
+	case "branch":
+		title, action, pending = "Create branch", "Create branch", "Creating…"
+	}
 	cancel := func() { a.password = nil }
 	a.dialog(c, a.t(title), 460, 0, a.busy, cancel, func() {
 		dialogBody(c, func() {
@@ -85,7 +97,11 @@ func (a *app) passwordView(c *ui.Context) {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			if a.dialogActionButton(c, a.t("Apply"), "primary").Disabled(a.busy).Clicked() {
+			label := action
+			if a.busy && pending != "" {
+				label = pending
+			}
+			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy).Clicked() {
 				a.applyPassword()
 			}
 		})
@@ -106,10 +122,12 @@ func (a *app) applyPassword() {
 		a.status = "Passwords must match and cannot be empty"
 		return
 	}
-	a.password = nil
 	if f.operation == "branch" {
 		a.createBranch(f.messageID, f.next)
 		return
+	}
+	if f.operation != "unlock" && f.operation != "protect" {
+		a.password = nil
 	}
 	file, s := *a.file, a.store
 	a.busy = true
@@ -130,6 +148,7 @@ func (a *app) applyPassword() {
 		a.update(func() {
 			a.busy = false
 			if err == nil {
+				a.password = nil
 				if !next.IsUnlocked() {
 					a.clearProtectedView()
 				}

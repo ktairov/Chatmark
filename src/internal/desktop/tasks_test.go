@@ -46,6 +46,9 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 		t.Fatal("The interval field did not replace the calendar time")
 	}
 	click("Save schedule")
+	if !tt.HasText("Saving…") {
+		t.Fatal("The schedule dialog did not show its pending action")
+	}
 	settle()
 	if a.tasksPage.draft != nil || len(a.tasksPage.entries) != 1 {
 		t.Fatalf("Task was not saved: %s", a.status)

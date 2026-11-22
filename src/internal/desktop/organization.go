@@ -266,11 +266,27 @@ func (a *app) organizationFormView(c *ui.Context) {
 				cancel()
 			}
 			apply, style := "Apply", "primary"
-			if f.operation == "discard-draft" {
+			switch {
+			case f.operation == "new-folder":
+				apply = "Confirm"
+				if a.busy {
+					apply = "Creating…"
+				}
+			case f.operation == "rename-folder" || f.operation == "move-chat":
+				apply = "Confirm"
+				if a.busy {
+					apply = "Saving…"
+				}
+			case f.operation == "tags":
+				apply = "Save"
+			case f.operation == "discard-draft":
 				apply, style = "Discard", "danger"
-			} else if strings.HasPrefix(f.operation, "trash") {
+			case strings.HasPrefix(f.operation, "trash"):
 				apply, style = "Move to Trash", "danger"
-			} else if f.operation == "delete-tag" {
+				if a.busy {
+					apply = "Moving…"
+				}
+			case f.operation == "delete-tag":
 				apply, style = "Delete", "danger"
 			}
 			if a.dialogActionButton(c, a.t(apply), style).Disabled(a.busy).Clicked() {

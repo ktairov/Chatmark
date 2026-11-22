@@ -165,6 +165,7 @@
   "Enable Tools to read referenced files or let the model discover and load skills. Scripts are not executed automatically.": "Включите инструменты для чтения связанных файлов или поиска и загрузки навыков моделью. Скрипты не выполняются автоматически.",
   "Enable schedule": "Включить расписание",
   "Encrypt": "Зашифровать",
+  "Encrypt conversation": "Зашифровать разговор",
   "Encrypt conversation…": "Зашифровать разговор…",
   "Encrypt the new branch": "Зашифровать новое ответвление",
   "Encrypting…": "Шифрование…",

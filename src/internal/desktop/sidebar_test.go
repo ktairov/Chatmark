@@ -33,6 +33,19 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 		t.Fatal("Workspace menu did not switch to the chosen workspace")
 	}
 
+	if err := tt.Click("Manage workspaces"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Open Existing…") {
+		t.Fatal("Workspace dialog is missing the Open Existing… action")
+	}
+	if err := tt.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	if a.workspaceManager {
+		t.Fatal("Done did not dismiss the workspace dialog")
+	}
+
 	if err := tt.Click("Archive"); err != nil {
 		t.Fatal(err)
 	}

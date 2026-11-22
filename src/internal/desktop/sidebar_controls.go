@@ -200,16 +200,16 @@ func (a *app) workspaceDialog(c *ui.Context) {
 			})
 		})
 		dialogFooter(c, func() {
-			if a.store != nil && a.dialogActionButton(c, a.t("Refresh"), "").Clicked() {
+			if a.store != nil && a.dialogActionButton(c, a.t("Refresh"), "").Disabled(a.busy).Clicked() {
 				close()
 				a.refresh()
 			}
-			if a.dialogActionButton(c, a.t("Close"), "").Clicked() {
-				close()
-			}
-			if a.dialogActionButton(c, a.t("Open workspace…"), "primary").Clicked() {
+			if a.dialogActionButton(c, a.t("Open Existing…"), "").Disabled(a.busy).Clicked() {
 				close()
 				a.choose()
+			}
+			if a.dialogActionButton(c, a.t("Done"), "").Clicked() {
+				close()
 			}
 		})
 	})

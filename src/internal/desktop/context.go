@@ -44,6 +44,9 @@ func (a *app) createBranch(id, password string) {
 		}
 		return branch.Document.Meta.ID, nil
 	}, func() {
+		if a.password != nil && a.password.operation == "branch" {
+			a.password = nil
+		}
 		a.selectedMessages = nil
 		a.query = ""
 		a.tagFilter = ""

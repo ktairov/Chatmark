@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"chatmark/internal/conversation"
-	"chatmark/internal/workspace"
 )
 
 func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
@@ -26,8 +25,11 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("Research")
-	if err := tt.Click("Apply"); err != nil {
+	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
+	}
+	if !tt.HasText("Creating…") {
+		t.Fatal("The new folder dialog did not show its pending action")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if len(a.folders) != 1 || a.folders[0] != "Research" {
@@ -41,7 +43,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("Work, λ")
-	if err := tt.Click("Apply"); err != nil {
+	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
@@ -121,7 +123,15 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	if err := a.store.CreateFolder("Target"); err != nil {
 		t.Fatal(err)
 	}
-	a.workspaceAction(func(s *workspace.Store) (string, error) { _, err := s.Move(*a.file, "Target"); return "", err }, nil)
+	a.setChatForm("move-chat", *a.file)
+	a.form.value = "Target"
+	tt.Frame()
+	if err := tt.Click("Confirm"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Saving…") {
+		t.Fatal("The move conversation dialog did not show its pending action")
+	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.draft != "Unsent draft" || !strings.HasPrefix(a.file.Path, "Target") {
 		t.Fatal("Move lost composer draft")
@@ -140,6 +150,9 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	}
 	if err := tt.Click("Move to Trash"); err != nil {
 		t.Fatal(err)
+	}
+	if !tt.HasText("Moving…") {
+		t.Fatal("The trash dialog did not show its pending action")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file != nil || a.draft != "" {

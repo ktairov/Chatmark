@@ -1,6 +1,10 @@
 package desktop
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
 
 func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	a, tt, q := testApp(t)
@@ -17,8 +21,14 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Type("fixture password")
-	if err = tt.Click("Apply"); err != nil {
-		t.Fatal(err)
+	if !tt.HasText("Unlock conversation") || !tt.HasText("Unlock") {
+		t.Fatal("The unlock dialog is missing its title or action")
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnter)
+	if !tt.HasText("Unlocking…") {
+		t.Fatal("The unlock dialog did not show its pending action")
 	}
 	pump(t, tt, q, func() bool { return !a.busy })
 	if !a.file.IsUnlocked() {
