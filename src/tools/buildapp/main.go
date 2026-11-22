@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 )
 
 const configPath = "mygo.json"
@@ -58,16 +60,87 @@ func build(platform string, diskImage bool, sign string) error {
 	}
 	fmt.Printf("Building Chatmark %s\n", version)
 
-	args := []string{"run", "github.com/egoist/mygo/cmd/mygo@v0.7.4", "build", "-platform", platform}
-	if !diskImage {
-		args = append(args, "-skip-dmg")
-	}
+	args := []string{"run", "github.com/egoist/mygo/cmd/mygo@v0.7.4", "build", "-platform", platform, "-skip-dmg"}
 	if sign != "" {
 		args = append(args, "-sign", sign)
 	}
 	cmd := exec.Command("go", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	arch := strings.TrimPrefix(platform, "darwin/")
+	dir := filepath.Join("build", "native", "darwin-"+arch)
+	app := filepath.Join(dir, "Chatmark.app")
+	var signing struct {
+		MacOS struct{ SigningIdentity, Entitlements string }
+	}
+	if err := json.Unmarshal(config, &signing); err != nil {
+		return err
+	}
+	if sign == "" {
+		sign = signing.MacOS.SigningIdentity
+	}
+	if err := installScheduler(app, sign, signing.MacOS.Entitlements); err != nil {
+		return err
+	}
+	if diskImage {
+		return packageBundle(app, dir, version, arch)
+	}
+	return nil
+}
+
+func installScheduler(app, sign, entitlements string) error {
+	const agent = "com.chatmark.go-preview.scheduler.bundled.plist"
+	dir := filepath.Join(app, "Contents", "Library", "LaunchAgents")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join("branding", agent))
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, agent), data, 0644); err != nil {
+		return err
+	}
+	if sign == "" {
+		sign = "-"
+	}
+	args := []string{"--force", "--deep", "--sign", sign}
+	if sign != "-" {
+		args = append(args, "--options", "runtime", "--timestamp")
+	}
+	if entitlements != "" {
+		args = append(args, "--entitlements", entitlements)
+	}
+	return runTool("codesign", append(args, app)...)
+}
+
+func packageBundle(app, dir, version, arch string) error {
+	staging, err := os.MkdirTemp("", "chatmark-dmg-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	if err := runTool("ditto", "--noclone", app, filepath.Join(staging, filepath.Base(app))); err != nil {
+		return err
+	}
+	if err := os.Symlink("/Applications", filepath.Join(staging, "Applications")); err != nil {
+		return err
+	}
+	name := "chatmark-go-preview-" + version
+	if arch != "universal" {
+		name += "-" + arch
+	}
+	return runTool("hdiutil", "create", "-srcfolder", staging, "-volname", "Chatmark", "-format", "UDZO", filepath.Join(dir, name+".dmg"))
+}
+
+func runTool(name string, args ...string) error {
+	output, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s: %w: %s", name, err, output)
+	}
+	return nil
 }
 
 func reserveVersion(config []byte) ([]byte, string, error) {

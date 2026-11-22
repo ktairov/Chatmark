@@ -33,7 +33,8 @@ func (a *app) loadTaskHistory() {
 
 	key := taskKey(entry.Path, entry.Task.ID)
 	history := &taskHistory{key: key, loading: true}
-	if page.history != nil && page.history.key == key {
+	if page.history != nil && page.history.key == key &&
+		(len(page.history.runs) == 0 || page.history.selected != page.history.runs[0].ID) {
 		history.selected = page.history.selected
 	}
 	page.history = history
@@ -82,6 +83,9 @@ func (a *app) loadTaskHistory() {
 			}
 			history.title = file.Document.Meta.Title
 			history.runs, history.results, history.err, history.loading = runs, results, err, false
+			if err == nil {
+				a.markViewedTask()
+			}
 		})
 	}()
 }
@@ -174,8 +178,10 @@ func (a *app) taskHistoryView(c *ui.Context, history *taskHistory) {
 	}
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(10).Children(func() {
 		ui.Text(c, a.t("Run"))
-		namedSelect(c, a.t("Select run"), &history.selected, options, false, func(id string) string { return labels[id] }).
-			Height(32).Width(310)
+		if namedSelect(c, a.t("Select run"), &history.selected, options, false, func(id string) string { return labels[id] }).
+			Height(32).Width(310).Changed() {
+			a.markViewedTask()
+		}
 	})
 	i := slices.IndexFunc(history.runs, func(run conversation.TaskRun) bool { return run.ID == history.selected })
 	run := history.runs[max(0, i)]

@@ -17,6 +17,7 @@ import (
 	"chatmark/internal/mathrender"
 	"chatmark/internal/provider"
 	"chatmark/internal/settings"
+	"chatmark/internal/tasks"
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -54,6 +55,7 @@ type app struct {
 	sidebarHidden, contextOpen, toolboxOpen, systemOpen bool
 	palette                                             map[string]string
 	tasksPage                                           *taskPage
+	taskMonitor                                         taskMonitor
 	composerSkills                                      *composerSkills
 	toolPermissionsOpen                                 bool
 	toolChangesRequest                                  string
@@ -132,6 +134,14 @@ func Run(root string) error {
 		}
 		a.setupWindow()
 		a.menu()
+		if a.configPath != "" {
+			config := a.configPath
+			go func() {
+				if err := tasks.MigrateRegistration(config); err != nil {
+					fmt.Fprintln(os.Stderr, "Background scheduling:", err)
+				}
+			}()
+		}
 		if a.store != nil {
 			a.persistSession()
 		}
@@ -578,6 +588,7 @@ func (a *app) view(c *ui.Context) {
 		a.problem = ""
 	}
 	a.errorToasts(c)
+	a.backgroundTasks(c)
 
 	dialogOpen := a.modalOpen()
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {

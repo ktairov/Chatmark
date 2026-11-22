@@ -11,10 +11,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 )
 
 const launchLabel = "com.chatmark.go-preview.scheduler"
+const bundledLabel = launchLabel + ".bundled"
+
+var registrationLock sync.Mutex
 
 func launchAgent() (string, string, error) {
 	if runtime.GOOS != "darwin" {
@@ -28,6 +33,12 @@ func launchAgent() (string, string, error) {
 }
 
 func Registered() bool {
+	registrationLock.Lock()
+	defer registrationLock.Unlock()
+	return bundledSchedulerStatus() == serviceEnabled || legacyRegistered()
+}
+
+func legacyRegistered() bool {
 	_, domain, err := launchAgent()
 	if err != nil {
 		return false
@@ -59,6 +70,87 @@ func registrationXML(executable, config string) []byte {
 }
 
 func SetRegistration(config string, enabled bool) error {
+	registrationLock.Lock()
+	defer registrationLock.Unlock()
+	if !bundledConfig(config) || bundledSchedulerStatus() == serviceUnavailable {
+		return setLegacyRegistration(config, enabled)
+	}
+	if !enabled {
+		return errors.Join(updateBundledScheduler(false), setLegacyRegistration(config, false))
+	}
+	return enableBundledRegistration()
+}
+
+func bundledConfig(config string) bool {
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return false
+	}
+	path, err := filepath.Abs(config)
+	return err == nil && path == filepath.Join(root, "com.chatmark.desktop", "settings.json")
+}
+
+func MigrateRegistration(config string) error {
+	registrationLock.Lock()
+	defer registrationLock.Unlock()
+	if !bundledConfig(config) || bundledSchedulerStatus() == serviceUnavailable || !legacyRegistered() {
+		return nil
+	}
+	path, _, err := launchAgent()
+	if err != nil {
+		return err
+	}
+	oldConfig, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments.3", "raw", "-o", "-", path).Output()
+	if err != nil || strings.TrimSpace(string(oldConfig)) != config {
+		return nil
+	}
+	return enableBundledRegistration()
+}
+
+func enableBundledRegistration() error {
+	path, domain, err := launchAgent()
+	if err != nil {
+		return err
+	}
+	old, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if old != nil && !old.Mode().IsRegular() {
+		return errors.New("Expected a regular LaunchAgent configuration file")
+	}
+	legacyLoaded := legacyRegistered()
+	if legacyLoaded {
+		service := domain + "/" + launchLabel
+		if err := launchctl("bootout", service); err != nil && legacyRegistered() {
+			return err
+		}
+	}
+	err = updateBundledScheduler(true)
+	if err == nil && bundledSchedulerStatus() == serviceEnabled {
+		if old == nil {
+			return nil
+		}
+		if err = os.Remove(path); err == nil {
+			return nil
+		}
+		if !legacyLoaded {
+			return errors.Join(err, updateBundledScheduler(false))
+		}
+	}
+	if err == nil {
+		err = errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
+	}
+	if legacyLoaded {
+		err = errors.Join(err, updateBundledScheduler(false))
+		if old != nil {
+			err = errors.Join(err, launchctl("bootstrap", domain, path))
+		}
+	}
+	return err
+}
+
+func setLegacyRegistration(config string, enabled bool) error {
 	path, domain, err := launchAgent()
 	if err != nil {
 		return err

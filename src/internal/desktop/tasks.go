@@ -26,6 +26,7 @@ type taskPage struct {
 	remove      *tasks.Entry
 	running     bool
 	history     *taskHistory
+	seenAttempt string
 }
 type taskDraft struct {
 	file      workspace.File
@@ -212,7 +213,7 @@ func (a *app) runTask(entry tasks.Entry) {
 func taskKey(path, id string) string { return path + ":" + id }
 
 func (page *taskPage) selectedTask() *tasks.Entry {
-	if len(page.entries) == 0 {
+	if page == nil || len(page.entries) == 0 {
 		return nil
 	}
 	index := slices.IndexFunc(page.entries, func(entry tasks.Entry) bool { return taskKey(entry.Path, entry.Task.ID) == page.selectedKey })
@@ -236,7 +237,12 @@ func (a *app) sidebarTaskRow(c *ui.Context, entry tasks.Entry) {
 		row.Children(func() {
 			a.taskStatusIcon(c, entry)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, entry.Task.Name).SingleLine().MinWidth(0).Ellipsis("…")
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, entry.Task.Name).SingleLine().MinWidth(0).Ellipsis("…")
+					if entry.UnreadRun != "" {
+						ui.Box(c).Size(7, 7).Radius(4).Background(t.Accent).Shrink(0).Tooltip(a.t("Unread task result"))
+					}
+				})
 				ui.Text(c, a.taskNextRun(entry)).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0).Ellipsis("…")
 			})
 		})

@@ -528,6 +528,8 @@
   "Unlocking…": "Разблокировка…",
   "Unpin": "Открепить",
   "Unread task result": "Непрочитанный результат задачи",
+  "New task result": "Новый результат задачи",
+  "Task run failed": "Ошибка запуска задачи",
   "Updated": "Обновлено",
   "Use 1–64 characters without commas or line breaks.": "Используйте от 1 до 64 символов без запятых и переводов строк.",
   "Use by default in new conversations": "Использовать по умолчанию в новых разговорах",

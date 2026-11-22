@@ -17,10 +17,12 @@ import (
 var taskID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 type Entry struct {
-	Task conversation.Task
-	Path string
-	Err  error
-	Last *conversation.TaskRun
+	Task         conversation.Task
+	Path         string
+	Err          error
+	Last         *conversation.TaskRun
+	UnreadRun    string
+	UnreadFailed bool
 }
 
 func ForDocument(d conversation.Document) []Entry {
@@ -42,9 +44,55 @@ func ForDocument(d conversation.Document) []Entry {
 				entry.Last, latest = &run, start
 			}
 		}
+		if run := latestReport(d, task.ID); run != nil && settings.Value(task.SeenRunID) != run.ID {
+			entry.UnreadRun = run.ID
+			entry.UnreadFailed = run.Status == "failed"
+		}
 		entries = append(entries, entry)
 	}
 	return entries
+}
+
+func latestReport(d conversation.Document, id string) *conversation.TaskRun {
+	var latest *conversation.TaskRun
+	for _, run := range d.TaskRuns {
+		if run.TaskID == id && run.FinishedAt != nil && (run.Status == "completed" || run.Status == "failed") &&
+			(latest == nil || !runAfter(*latest, run)) {
+			latest = &run
+		}
+	}
+	return latest
+}
+
+func MarkRead(store *workspace.Store, path, id, runID string) error {
+	file, err := store.Read(path)
+	if err != nil {
+		return err
+	}
+	lease, err := store.LockTaskConversation(file.Document.Meta.ID)
+	if err != nil {
+		return err
+	}
+	defer lease.Close()
+	file, err = store.Read(path)
+	if err != nil {
+		return err
+	}
+	_, err = lease.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+		latest := latestReport(d, id)
+		if latest == nil || latest.ID != runID {
+			return d, nil
+		}
+		for _, entry := range ForDocument(d) {
+			if entry.Task.ID == id && entry.UnreadRun == runID {
+				task := entry.Task
+				task.SeenRunID = &runID
+				return d.WithTask(id, &task)
+			}
+		}
+		return d, nil
+	})
+	return err
 }
 
 func Catalog(store *workspace.Store) ([]Entry, error) {
@@ -164,6 +212,7 @@ func Save(store *workspace.Store, file workspace.File, task conversation.Task) (
 		for _, item := range ForDocument(d) {
 			if item.Task.ID == task.ID {
 				old = &item.Task
+				task.SeenRunID = old.SeenRunID
 				break
 			}
 		}

@@ -1,13 +1,17 @@
 package desktop
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"chatmark/internal/conversation"
 	"chatmark/internal/settings"
+	"chatmark/internal/tasks"
 )
 
 func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
@@ -75,6 +79,10 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	if cost := history.results[entry.Last.ID].Cost; cost == nil || *cost != 0 || !tt.HasText("$0.000") {
 		t.Fatal("The scheduled task did not display its recorded zero charge")
 	}
+	settle()
+	if seen := a.tasksPage.entries[0].Task.SeenRunID; seen == nil || *seen != entry.Last.ID {
+		t.Fatal("Opening the result did not persist its read status")
+	}
 	click("Pause schedule")
 	settle()
 	if a.tasksPage.entries[0].Task.Enabled {
@@ -85,5 +93,42 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.tasksPage != nil || a.file.Document.Meta.ID != entry.Task.ConversationID {
 		t.Fatal("Task destination did not open the source conversation")
+	}
+}
+
+func TestBackgroundTaskRefreshNotifiesAndReloadsOpenChat(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Background report\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	prefs := settings.Defaults()
+	prefs.Providers = []settings.Provider{{ID: "test", Kind: "openai", BaseURL: server.URL}}
+	file, err := tasks.Save(a.store, *a.file, conversation.Task{Name: "External report", Prompt: "Give a report", ProviderID: "test", Model: "fixture", Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	a.pollTasks(time.Now())
+	pump(t, tt, queue, func() bool { return !a.taskMonitor.polling })
+	id := tasks.ForDocument(file.Document)[0].Task.ID
+	run, err := tasks.Run(context.Background(), a.store, prefs, id, time.Time{})
+	if err != nil || run.Status != "completed" {
+		t.Fatalf("External run: %+v %v", run, err)
+	}
+	a.pollTasks(time.Now())
+	pump(t, tt, queue, func() bool { return !a.taskMonitor.polling })
+	if a.taskMonitor.notice == nil || !tt.HasText("External report · New task result") || len(a.file.Document.Messages) != 2 {
+		t.Fatal("The new result was not announced and loaded into the open chat")
+	}
+	if err := tt.Click("Open task"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool {
+		return !a.busy && a.tasksPage != nil && a.tasksPage.history != nil && !a.tasksPage.history.loading
+	})
+	entries, err := tasks.Catalog(a.store)
+	if err != nil || len(entries) != 1 || entries[0].UnreadRun != "" || settings.Value(entries[0].Task.SeenRunID) != run.ID {
+		t.Fatalf("Read status did not survive reload: %+v %v", entries, err)
 	}
 }
