@@ -89,6 +89,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		panel.AttachTo(trigger, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-8).
 			Width(min(340, w-40)).Padding(6).Radius(10).Shadow(0, 14, 42, 0, ui.RGBA(0, 0, 0, .13)).
 			Label(a.t("Available provider models"))
+		const providerLabelHeight = 18
 		menuHeight := float32(0)
 		if len(groups) == 0 {
 			menuHeight = 26
@@ -97,7 +98,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 			if index > 0 {
 				menuHeight += 11
 			}
-			menuHeight += 22 + 29*float32(len(group.models))
+			menuHeight += providerLabelHeight + 29*float32(len(group.models))
 		}
 		viewportHeight := min(420, h/2, menuHeight)
 		scroll := ui.Scroll(c).FillWidth().Height(viewportHeight)
@@ -110,7 +111,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 					if index > 0 {
 						menuDivider(c)
 					}
-					ui.Row(c).Height(22).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Height(providerLabelHeight).FillWidth().AlignItems(ui.End).Children(func() {
 						ui.Text(c, group.label).FontSize(10).FontWeight(650).TextColor(t.TextMuted).Padding(0, 8).Grow(1)
 					})
 					for _, model := range group.models {
