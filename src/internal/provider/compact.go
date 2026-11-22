@@ -103,7 +103,7 @@ func GenerateCompact(ctx context.Context, cfg Config, d conversation.Document, i
 		var attemptCosts Costs
 		err := Stream(ctx, cfg, messages, func(delta Delta) {
 			rate.Observe(delta, time.Now())
-			summary.Content += delta.Content
+			summary.Content = delta.ApplyContent(summary.Content)
 			summary.Reasoning += delta.Reasoning
 			if delta.Usage.Input != nil {
 				summary.InputTokens = delta.Usage.Input

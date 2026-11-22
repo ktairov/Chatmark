@@ -127,6 +127,8 @@ func chatGPTEvents(s *nativeStream) func(string) error {
 				return errors.New("ChatGPT plan usage limit reached")
 			case "subscription_sharing_usage_unavailable":
 				return errors.New("ChatGPT plan usage is unavailable for this connection")
+			case "server_error", "rate_limit_exceeded", "overloaded":
+				return interruptedStreamError{"ChatGPT reported a temporary stream error"}
 			}
 			return errors.New("ChatGPT did not complete the response")
 		case "response.completed":

@@ -125,7 +125,17 @@ func geminiEvents(s *nativeStream) func(string) error {
 		if err := json.Unmarshal([]byte(raw), &event); err != nil {
 			return err
 		}
-		if len(event.Error) > 0 && string(event.Error) != "null" || event.Feedback.Reason != "" {
+		if len(event.Error) > 0 && string(event.Error) != "null" {
+			var detail struct{ Status string }
+			if json.Unmarshal(event.Error, &detail) == nil {
+				switch detail.Status {
+				case "UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED":
+					return interruptedStreamError{"Gemini reported a temporary stream error"}
+				}
+			}
+			return errors.New("Gemini rejected the request")
+		}
+		if event.Feedback.Reason != "" {
 			return errors.New("Gemini rejected the request")
 		}
 		if event.Usage.Input != nil {

@@ -126,10 +126,10 @@ func (a *app) compactSelected() {
 				rate = provider.GenerationRate{}
 			} else {
 				rate.Observe(event.Delta, now)
-				preview.Content += event.Delta.Content
+				preview.Content = event.Delta.ApplyContent(preview.Content)
 				preview.Reasoning += event.Delta.Reasoning
 			}
-			if !event.Reset && now.Sub(lastUpdate) < 30*time.Millisecond {
+			if !event.Reset && event.Status == "" && event.Delta.Status == "" && event.Delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
 			}
 			lastUpdate = now
@@ -139,6 +139,10 @@ func (a *app) compactSelected() {
 				a.live = &copy
 				if event.Status != "" {
 					a.status = event.Status
+				} else if event.Delta.Status != "" {
+					a.status = event.Delta.Status
+				} else if event.Delta.Content != "" || event.Delta.Reasoning != "" {
+					a.status = "Compacting selected messages…"
 				}
 			})
 		})

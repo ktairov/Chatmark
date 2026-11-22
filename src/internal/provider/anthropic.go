@@ -88,6 +88,7 @@ func anthropicEvents(s *nativeStream) func(string) error {
 		var event struct {
 			Type    string                     `json:"type"`
 			Index   int                        `json:"index"`
+			Error   struct{ Type string }      `json:"error"`
 			Block   map[string]json.RawMessage `json:"content_block"`
 			Message struct {
 				Usage anthropicUsage `json:"usage"`
@@ -104,6 +105,10 @@ func anthropicEvents(s *nativeStream) func(string) error {
 		}
 		switch event.Type {
 		case "error":
+			switch event.Error.Type {
+			case "overloaded_error", "api_error", "rate_limit_error":
+				return interruptedStreamError{"Anthropic reported a temporary stream error"}
+			}
 			return errors.New("Anthropic reported a stream error")
 		case "message_start":
 			s.usage = Usage{event.Message.Usage.Input, event.Message.Usage.Output}

@@ -51,6 +51,13 @@ type Delta struct {
 	Content, Reasoning string
 	Usage              Usage
 	Costs              Costs
+	Status             string
+	TrimContent        int
+}
+
+// ApplyContent incorporates a chunk or removes trailing tool markup.
+func (d Delta) ApplyContent(content string) string {
+	return content[:max(0, len(content)-d.TrimContent)] + d.Content
 }
 
 func included(d conversation.Document, m conversation.Message) bool {
@@ -82,11 +89,9 @@ func Context(d conversation.Document) ([]Message, error) {
 }
 
 func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta)) error {
-	var cost *float64
-	err := streamRound(ctx, cfg, messages, nil, emit, func(value float64) { cost = &value })
-	if cost != nil {
-		emit(Delta{Costs: Costs{Total: cost, Reported: cost}})
-	}
+	var recovery streamRecovery
+	_, _, err := recovery.turn(ctx, cfg, messages, nil, false, emit)
+	recovery.publish(emit)
 	return err
 }
 
@@ -192,6 +197,15 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 			}
 		}
 		if len(event.Error) > 0 && string(event.Error) != "null" {
+			var detail struct {
+				Code json.RawMessage `json:"code"`
+			}
+			if json.Unmarshal(event.Error, &detail) == nil {
+				switch strings.Trim(string(detail.Code), "\"") {
+				case "429", "502", "503", "504", "529":
+					return interruptedStreamError{"Provider reported a temporary stream error"}
+				}
+			}
 			return errors.New("Provider reported a stream error")
 		}
 		if cfg.Kind == "ollama" {

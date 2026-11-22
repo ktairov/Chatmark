@@ -329,7 +329,7 @@ func (a *app) generate(mode, id string) {
 			if a.generations == nil {
 				a.generations = map[string]*chatGeneration{}
 			}
-			generation.file, generation.live = saved, &initialReply
+			generation.file, generation.live, generation.status = saved, &initialReply, "Receiving response…"
 			a.generations[key], a.activeGeneration = generation, generation
 			delete(a.toolActivities[activityChatID], initialReply.ID)
 			a.live, a.status = &initialReply, "Receiving response…"
@@ -358,7 +358,7 @@ func (a *app) generate(mode, id string) {
 		emit := func(delta provider.Delta) {
 			now := time.Now()
 			rate.Observe(delta, now)
-			reply.Content += delta.Content
+			reply.Content = delta.ApplyContent(reply.Content)
 			reply.Reasoning += delta.Reasoning
 			if delta.Usage.Input != nil {
 				reply.InputTokens = delta.Usage.Input
@@ -369,7 +369,7 @@ func (a *app) generate(mode, id string) {
 			if delta.Costs.Reported != nil {
 				costs = delta.Costs
 			}
-			if now.Sub(lastUpdate) < 30*time.Millisecond {
+			if delta.Status == "" && delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
 			}
 			lastUpdate = now
@@ -377,8 +377,13 @@ func (a *app) generate(mode, id string) {
 			copy.TokensPerSecond = rate.Estimate(now)
 			a.update(func() {
 				generation.live = &copy
+				if delta.Status != "" {
+					generation.status = delta.Status
+				} else if delta.Content != "" || delta.Reasoning != "" {
+					generation.status = "Receiving response…"
+				}
 				if a.activeGeneration == generation {
-					a.live, a.status = &copy, "Receiving response…"
+					a.live, a.status = &copy, generation.status
 				}
 			})
 		}

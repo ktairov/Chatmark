@@ -155,6 +155,10 @@ func (a *app) generationActivity(c *ui.Context, message conversation.Message) {
 			break
 		}
 	}
+	switch a.status {
+	case provider.RestoringConnection, provider.CorrectingToolFormat, provider.FinishingFromTools:
+		label = a.status
+	}
 	ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 		generationIndicator(c, a.t("Response in progress"), 16, 2)
 		ui.Text(c, a.t(label)).FontSize(12).SingleLine().TextColor(a.chromeMuted(c))

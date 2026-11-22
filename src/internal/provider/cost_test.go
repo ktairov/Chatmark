@@ -37,6 +37,7 @@ func TestOpenRouterCostAcrossToolRounds(t *testing.T) {
 						send(tc.finalFrame)
 					}
 					if tc.failed {
+						send(`{"error":{"code":400}}`)
 						return
 					}
 				}

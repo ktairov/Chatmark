@@ -15,6 +15,7 @@ type chatGeneration struct {
 	cancel  context.CancelFunc
 	live    *conversation.Message
 	pending *conversation.Message
+	status  string
 }
 
 // A checked-out chat can be switched during inference, after its outgoing
@@ -62,7 +63,7 @@ func (a *app) attachGeneration() {
 		return
 	}
 	a.activeGeneration, a.live, a.cancel, a.busy = gen, gen.live, gen.cancel, true
-	a.status = "Receiving response…"
+	a.status = gen.status
 }
 
 func (a *app) cancelGenerations() {

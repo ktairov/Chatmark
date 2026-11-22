@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,11 +48,34 @@ type call struct {
 	Arguments string
 }
 
+type toolAction struct {
+	name      string
+	arguments [sha256.Size]byte
+}
+
+func actionKey(c call) toolAction {
+	switch c.Name {
+	case "create_article", "write_file", "delete_file", "write_memory", "delete_memory", "run_python":
+		var arguments any
+		decoder := json.NewDecoder(strings.NewReader(c.Arguments))
+		decoder.UseNumber()
+		if json.Valid([]byte(c.Arguments)) && decoder.Decode(&arguments) == nil {
+			if canonical, err := json.Marshal(arguments); err == nil {
+				return toolAction{c.Name, sha256.Sum256(canonical)}
+			}
+		}
+		return toolAction{c.Name, sha256.Sum256([]byte(c.Arguments))}
+	default:
+		return toolAction{}
+	}
+}
+
 type toolRound struct {
 	definitions   []Tool
 	calls         map[int]call
 	terminal      bool
 	providerParts []json.RawMessage
+	request       []Message
 }
 
 type wireCall struct {
@@ -133,40 +157,16 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 		allowed[tool.Name] = true
 	}
 	callsUsed, resultBytes := 0, 0
-	var totalUsage Usage
-	var costs requestCosts
-	defer func() {
-		if summary := costs.summary(); summary.Reported != nil {
-			emit(Delta{Costs: summary})
-		}
-	}()
+	var recovery streamRecovery
+	defer recovery.publish(emit)
+	completedActions := map[toolAction]string{}
 	for step := 0; step <= maxToolCalls; step++ {
-		round := &toolRound{definitions: definitions, calls: map[int]call{}}
+		available := definitions
 		if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
-			round.definitions = nil
+			available = nil
 			messages = append(messages, Message{Role: "system", Content: "The tool budget has been reached. Answer the user from the information already gathered and mention any relevant gaps."})
 		}
-		var content strings.Builder
-		var roundUsage Usage
-		var roundCost *float64
-		err := streamRound(ctx, cfg, messages, round, func(d Delta) {
-			content.WriteString(d.Content)
-			if d.Usage.Input != nil {
-				roundUsage.Input = d.Usage.Input
-			}
-			if d.Usage.Output != nil {
-				roundUsage.Output = d.Usage.Output
-			}
-			if d.Content != "" || d.Reasoning != "" {
-				d.Usage = Usage{}
-				emit(d)
-			}
-		}, func(cost float64) { roundCost = &cost })
-		costs.add(roundCost)
-		totalUsage = mergeUsage(totalUsage, roundUsage)
-		if totalUsage.Input != nil || totalUsage.Output != nil {
-			emit(Delta{Usage: totalUsage})
-		}
+		round, content, err := recovery.turn(ctx, cfg, messages, available, callsUsed > 0, emit)
 		if err != nil {
 			return err
 		}
@@ -204,23 +204,30 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			}
 			ordered = append(ordered, c)
 		}
-		messages = append(messages, Message{Role: "assistant", Content: content.String(), calls: ordered, providerParts: round.providerParts})
+		messages = append(round.request, Message{Role: "assistant", Content: content, calls: ordered, providerParts: round.providerParts})
 		for _, c := range ordered {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			report := activity != nil && callsUsed < maxToolCalls && resultBytes < maxToolResultBytes
+			key := actionKey(c)
+			cached, found := completedActions[key]
+			reuse := recovery.recovered && found
+			report := activity != nil && !reuse && callsUsed < maxToolCalls && resultBytes < maxToolResultBytes
 			if report {
 				activity(ToolActivity{Index: callsUsed, Name: c.Name, Status: ToolStarted, Arguments: json.RawMessage(c.Arguments)})
 			}
 			result := ""
 			var err error
+			executed := false
 			if callsUsed >= maxToolCalls || resultBytes >= maxToolResultBytes {
 				err = errors.New("Tool call budget reached")
 			} else if !allowed[c.Name] {
 				err = errors.New("Tool is unavailable")
+			} else if reuse {
+				result = cached
 			} else {
 				result, err = runner.Call(ctx, c.Name, json.RawMessage(c.Arguments))
+				executed = true
 			}
 			stopped := ctx.Err()
 			if report {
@@ -241,6 +248,9 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			}
 			if len(result) > 32<<10 {
 				result = `{"error":"Tool result exceeds size limit"}`
+			}
+			if executed && key.name != "" {
+				completedActions[key] = result
 			}
 			if len(result) > maxToolResultBytes-resultBytes {
 				result = `{"error":"Tool result exceeds remaining response budget"}`

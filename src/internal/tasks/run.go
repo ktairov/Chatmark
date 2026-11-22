@@ -208,14 +208,23 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	streamContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	limitReached := false
+	droppedContent := 0
 	var rate provider.GenerationRate
 	var costs provider.Costs
 	emit := func(d provider.Delta) {
 		if d.Costs.Reported != nil {
 			costs = d.Costs
 		}
-		if len(d.Content)+len(d.Reasoning)+len(reply.Content)+len(reply.Reasoning) > 512<<10 {
+		if d.TrimContent > 0 {
+			skipped := min(d.TrimContent, droppedContent)
+			droppedContent -= skipped
+			d.TrimContent -= skipped
+			reply.Content = d.ApplyContent(reply.Content)
+			return
+		}
+		if limitReached || len(d.Content)+len(d.Reasoning)+len(reply.Content)+len(reply.Reasoning) > 512<<10 {
 			limitReached = true
+			droppedContent += len(d.Content)
 			cancel()
 			return
 		}
