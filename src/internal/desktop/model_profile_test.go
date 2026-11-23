@@ -12,6 +12,28 @@ import (
 	"chatmark/internal/settings"
 )
 
+func TestChatGPTPlanThinkingPickerPersistsModelMode(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.config = provider.Config{
+		ID: "plan", Kind: "chatgpt", Model: "gpt-6.2-sol", ThinkingModes: []string{"auto"},
+	}
+	tt.Frame()
+	if err := tt.Click("Thinking mode"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Extra high") || !tt.HasText("Maximum") || tt.HasText("Off") {
+		t.Fatalf("Unexpected Thinking menu: %v", tt.Texts())
+	}
+	if err := tt.Click("Maximum"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	file, err := a.store.Read(a.file.Path)
+	if err != nil || file.Document.Meta.ThinkingMode != "max" || !tt.HasText("Thinking: Maximum") {
+		t.Fatalf("The selected Thinking mode did not persist: %q, %v", file.Document.Meta.ThinkingMode, err)
+	}
+}
+
 func TestOpenRouterUsesDiscoveredThinkingModeInRequest(t *testing.T) {
 	efforts := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

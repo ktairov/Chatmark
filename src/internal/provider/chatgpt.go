@@ -69,7 +69,7 @@ func chatGPTBody(cfg Config, messages []Message, tools []Tool) map[string]any {
 		effort = "none"
 	}
 	switch effort {
-	case "none", "minimal", "low", "medium", "high", "xhigh":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		body["reasoning"] = map[string]string{"effort": effort}
 	}
 	if len(tools) > 0 {
