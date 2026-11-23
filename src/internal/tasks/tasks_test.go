@@ -356,4 +356,53 @@ func TestRegistrationEscapesPathsAndInvokesHeadlessTick(t *testing.T) {
 	if !slices.Equal(plist.Args, want) {
 		t.Fatalf("Unexpected LaunchAgent arguments: %q", plist.Args)
 	}
+	if !strings.Contains(string(registrationXML(executable, config)), "<key>AbandonProcessGroup</key><true/>") {
+		t.Fatal("LaunchAgent must let independent task workers outlive the tick")
+	}
+}
+
+func TestDispatchIncludesBusyConversationAndSkipsTaskAlreadyRunning(t *testing.T) {
+	store, _, _, first := fixture(t, "http://127.0.0.1:1", "report")
+	file, err := store.Create("Second conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := first
+	second.ID, second.ConversationID = conversation.ID(), file.Document.Meta.ID
+	if _, err := store.Mutate(file, func(doc conversation.Document) (conversation.Document, error) {
+		return doc.WithTask(second.ID, &second)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := store.LockTaskConversation(first.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	now := time.Now()
+	dispatch := func() []string {
+		t.Helper()
+		var ids []string
+		if err := dispatchWorkspace(context.Background(), store, now, func(id string, slot time.Time) error {
+			if !slot.Equal(Slot(first.Schedule, now, false)) {
+				t.Errorf("Worker received the wrong schedule slot: %v", slot)
+			}
+			ids = append(ids, id)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	if ids := dispatch(); len(ids) != 2 || !slices.Contains(ids, first.ID) || !slices.Contains(ids, second.ID) {
+		t.Fatalf("A busy conversation prevented dispatch: %v", ids)
+	}
+	active, err := store.LockTask(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	if ids := dispatch(); !slices.Equal(ids, []string{second.ID}) {
+		t.Fatalf("An active task was dispatched again: %v", ids)
+	}
 }

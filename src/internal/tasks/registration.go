@@ -65,7 +65,7 @@ func registrationXML(executable, config string) []byte {
 		_ = xml.EscapeText(&data, []byte(arg))
 		data.WriteString("</string>")
 	}
-	data.WriteString(`</array><key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/><key>ProcessType</key><string>Background</string><key>AssociatedBundleIdentifiers</key><array><string>com.chatmark.go-preview</string></array></dict></plist>`)
+	data.WriteString(`</array><key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/><key>AbandonProcessGroup</key><true/><key>ProcessType</key><string>Background</string><key>AssociatedBundleIdentifiers</key><array><string>com.chatmark.go-preview</string></array></dict></plist>`)
 	return data.Bytes()
 }
 
