@@ -52,6 +52,7 @@ type Delta struct {
 	Usage              Usage
 	Costs              Costs
 	Status             string
+	ClearStatus        bool
 	TrimContent        int
 }
 

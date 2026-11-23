@@ -376,7 +376,7 @@ func (a *app) generate(mode, id string) {
 			if delta.Costs.Reported != nil {
 				costs = delta.Costs
 			}
-			if delta.Status == "" && delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
+			if delta.Status == "" && !delta.ClearStatus && delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
 			}
 			lastUpdate = now
@@ -386,7 +386,7 @@ func (a *app) generate(mode, id string) {
 				generation.live = &copy
 				if delta.Status != "" {
 					generation.status = delta.Status
-				} else if delta.Content != "" || delta.Reasoning != "" {
+				} else if delta.ClearStatus || delta.Content != "" || delta.Reasoning != "" {
 					generation.status = "Receiving response…"
 				}
 				if a.activeGeneration == generation {

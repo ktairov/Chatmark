@@ -60,6 +60,9 @@ func (r *streamRecovery) turn(ctx context.Context, cfg Config, messages []Messag
 			}
 		}
 		err := streamRound(ctx, cfg, request, wireRound, func(delta Delta) {
+			if delta.Status != "" || delta.ClearStatus {
+				emit(Delta{Status: delta.Status, ClearStatus: delta.ClearStatus})
+			}
 			if delta.Usage.Input != nil {
 				usage.Input = delta.Usage.Input
 			}

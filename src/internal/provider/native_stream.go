@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 )
 
 type nativeStream struct {
@@ -61,6 +62,12 @@ func streamNative(ctx context.Context, cfg Config, messages []Message, round *to
 	if round != nil {
 		tools = round.definitions
 	}
+	if cfg.Kind == "chatgpt" {
+		if err := authorizeChatGPT(ctx, &cfg); err != nil {
+			return err
+		}
+		return streamChatGPTResponse(ctx, cfg, cfg.BaseURL+"/responses", chatGPTBody(cfg, messages, tools), &s, streamTimeout(cfg, 120*time.Second))
+	}
 	var endpoint string
 	var body any
 	var consume func(string) error
@@ -72,8 +79,6 @@ func streamNative(ctx context.Context, cfg Config, messages []Message, round *to
 	case "gemini":
 		endpoint, body, err = geminiRequest(cfg, messages, tools)
 		consume = geminiEvents(&s)
-	case "chatgpt":
-		endpoint, body, consume, err = chatGPTRequest(ctx, &cfg, messages, tools, &s)
 	}
 	if err != nil {
 		return err

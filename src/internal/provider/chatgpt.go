@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"chatmark/internal/chatgptauth"
 	"chatmark/internal/settings"
@@ -28,13 +30,6 @@ func authorizeChatGPT(ctx context.Context, cfg *Config) error {
 	}
 	cfg.APIKey, cfg.BaseURL = token, chatGPTBase
 	return nil
-}
-
-func chatGPTRequest(ctx context.Context, cfg *Config, messages []Message, tools []Tool, stream *nativeStream) (string, any, func(string) error, error) {
-	if err := authorizeChatGPT(ctx, cfg); err != nil {
-		return "", nil, nil, err
-	}
-	return cfg.BaseURL + "/responses", chatGPTBody(*cfg, messages, tools), chatGPTEvents(stream), nil
 }
 
 func chatGPTBody(cfg Config, messages []Message, tools []Tool) map[string]any {
@@ -87,13 +82,28 @@ func chatGPTBody(cfg Config, messages []Message, tools []Tool) map[string]any {
 	return body
 }
 
-func chatGPTEvents(s *nativeStream) func(string) error {
+const (
+	PreparingArticle  = "Preparing article…"
+	PreparingToolCall = "Preparing tool call…"
+)
+
+type chatGPTToolProgress struct {
+	label                string
+	characters, reported int
+}
+
+func chatGPTEvents(s *nativeStream, markProgress func(), setStatus func(string)) func(string) error {
 	var completed []json.RawMessage
 	var emitted bool
+	preparations := map[uint64]*chatGPTToolProgress{}
 	return func(raw string) error {
+		if raw == "[DONE]" {
+			return nil
+		}
 		var event struct {
 			Type, Delta string
 			Item        json.RawMessage
+			OutputIndex *uint64 `json:"output_index"`
 			Response    struct {
 				Output []json.RawMessage
 				Usage  struct {
@@ -108,13 +118,64 @@ func chatGPTEvents(s *nativeStream) func(string) error {
 			return err
 		}
 		switch event.Type {
+		case "response.output_item.added":
+			markProgress()
+			var item struct{ Type, Name string }
+			if len(event.Item) > 0 && json.Unmarshal(event.Item, &item) != nil {
+				return errors.New("Invalid ChatGPT output item")
+			}
+			if item.Type == "function_call" {
+				if event.OutputIndex == nil {
+					return errors.New("Missing ChatGPT output item index")
+				}
+				label := PreparingToolCall
+				if strings.TrimPrefix(item.Name, "chatmark.") == "create_article" {
+					label = PreparingArticle
+				}
+				if len(preparations) < maxToolCalls || preparations[*event.OutputIndex] != nil {
+					preparations[*event.OutputIndex] = &chatGPTToolProgress{label: label}
+					setStatus(label)
+				}
+			}
+		case "response.function_call_arguments.delta", "response.function_call_arguments.done":
+			if event.OutputIndex == nil {
+				return errors.New("Missing ChatGPT tool argument index")
+			}
+			done := event.Type == "response.function_call_arguments.done"
+			if !done && event.Delta == "" {
+				break
+			}
+			markProgress()
+			index := *event.OutputIndex
+			progress := preparations[index]
+			if progress == nil && !done && len(preparations) < maxToolCalls {
+				progress = &chatGPTToolProgress{label: PreparingToolCall}
+				preparations[index] = progress
+			}
+			if progress != nil {
+				progress.characters += utf8.RuneCountInString(event.Delta)
+				if progress.characters > progress.reported &&
+					(done || progress.reported == 0 || progress.characters-progress.reported >= 1024) {
+					progress.reported = progress.characters
+					setStatus(fmt.Sprintf("%s · %d characters", progress.label, progress.characters))
+				}
+			}
 		case "response.output_text.delta", "response.refusal.delta":
-			emitted = emitted || event.Delta != ""
-			s.emit(Delta{Content: event.Delta})
+			if event.Delta != "" {
+				markProgress()
+				setStatus("")
+				emitted = true
+				s.emit(Delta{Content: event.Delta})
+			}
 		case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
-			s.emit(Delta{Reasoning: event.Delta})
+			if event.Delta != "" {
+				markProgress()
+				setStatus("")
+				s.emit(Delta{Reasoning: event.Delta})
+			}
 		case "response.output_item.done":
 			if len(event.Item) > 0 {
+				markProgress()
 				completed = append(completed, event.Item)
 			}
 		case "error", "response.failed", "response.incomplete":
@@ -132,6 +193,8 @@ func chatGPTEvents(s *nativeStream) func(string) error {
 			}
 			return errors.New("ChatGPT did not complete the response")
 		case "response.completed":
+			markProgress()
+			setStatus("")
 			if event.Response.Output != nil {
 				completed = event.Response.Output
 			}

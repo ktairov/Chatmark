@@ -129,7 +129,7 @@ func (a *app) compactSelected() {
 				preview.Content = event.Delta.ApplyContent(preview.Content)
 				preview.Reasoning += event.Delta.Reasoning
 			}
-			if !event.Reset && event.Status == "" && event.Delta.Status == "" && event.Delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
+			if !event.Reset && event.Status == "" && event.Delta.Status == "" && !event.Delta.ClearStatus && event.Delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
 				return
 			}
 			lastUpdate = now
@@ -141,7 +141,7 @@ func (a *app) compactSelected() {
 					a.status = event.Status
 				} else if event.Delta.Status != "" {
 					a.status = event.Delta.Status
-				} else if event.Delta.Content != "" || event.Delta.Reasoning != "" {
+				} else if event.Delta.ClearStatus || event.Delta.Content != "" || event.Delta.Reasoning != "" {
 					a.status = "Compacting selected messages…"
 				}
 			})

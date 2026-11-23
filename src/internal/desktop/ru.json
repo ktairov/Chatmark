@@ -686,6 +686,8 @@
   "Pin Conversation": "Закрепить разговор",
   "Preparing article… · {count} characters": "Подготовка статьи… · {count} символов",
   "Preparing tool call… · {count} characters": "Подготовка вызова инструмента… · {count} символов",
+  "ChatGPT stream stopped making progress before completion.": "ChatGPT слишком долго не обновлял ответ.",
+  "ChatGPT stream exceeded its maximum duration.": "Поток ChatGPT превысил максимальную длительность.",
   "Queued": "В очереди",
   "Quit": "Выйти",
   "Quit Chatmark": "Выйти из Chatmark",

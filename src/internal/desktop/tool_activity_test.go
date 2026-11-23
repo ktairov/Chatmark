@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"chatmark/internal/conversation"
 	"chatmark/internal/provider"
 )
 
@@ -91,5 +92,22 @@ func TestToolDetailsOmitURLCredentialsAndPayloads(t *testing.T) {
 	})
 	if file.target != "outputs/file.md" || len(file.args) != 1 || file.args[0][0] != "path" {
 		t.Fatalf("Unexpected visible file details: %+v", file)
+	}
+}
+
+func TestChatGPTPreparationStatusInChat(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.preferences.Language = "ru"
+	reply := conversation.NewMessage("assistant", "")
+	a.busy, a.live = true, &reply
+	a.status = provider.PreparingArticle + " · 4096 characters"
+	tt.Frame()
+	if !tt.HasText("Подготовка статьи… · 4096 символов") {
+		t.Fatalf("Missing localized preparation progress: %v", tt.Texts())
+	}
+	a.status = "Receiving response…"
+	tt.Frame()
+	if tt.HasText("Подготовка статьи…") {
+		t.Fatal("Preparation progress remained after the status cleared")
 	}
 }

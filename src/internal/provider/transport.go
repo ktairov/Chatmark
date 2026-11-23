@@ -77,9 +77,10 @@ func streamRequest(ctx context.Context, cfg Config, endpoint string, payload any
 	if err != nil {
 		return nil, err
 	}
-	var timeout time.Duration
-	if cfg.TimeoutSeconds > 0 && cfg.TimeoutSeconds <= 86400 {
-		timeout = time.Duration(cfg.TimeoutSeconds) * time.Second
+	timeout := streamTimeout(cfg, 0)
+	if cfg.Kind == "chatgpt" {
+		// ChatGPT Plan sets an inactivity deadline on the request context.
+		timeout = 0
 	}
 	client := providerClient(timeout)
 	body, err := startStream(ctx, client, cfg, endpoint, data)
@@ -88,6 +89,13 @@ func streamRequest(ctx context.Context, cfg Config, endpoint string, payload any
 		return nil, err
 	}
 	return responseBody{body, client}, nil
+}
+
+func streamTimeout(cfg Config, fallback time.Duration) time.Duration {
+	if cfg.TimeoutSeconds > 0 && cfg.TimeoutSeconds <= 86400 {
+		return time.Duration(cfg.TimeoutSeconds) * time.Second
+	}
+	return fallback
 }
 
 func startStream(ctx context.Context, client *http.Client, cfg Config, endpoint string, data []byte) (io.ReadCloser, error) {

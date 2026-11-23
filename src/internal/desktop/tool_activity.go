@@ -146,8 +146,10 @@ func (a *app) toolActivityList(c *ui.Context, rows []toolActivityRow, streaming 
 
 func (a *app) generationActivity(c *ui.Context, message conversation.Message) {
 	status := ""
-	switch a.status {
-	case provider.RestoringConnection, provider.CorrectingToolFormat, provider.FinishingFromTools:
+	label, _, _ := strings.Cut(a.status, " · ")
+	switch label {
+	case provider.RestoringConnection, provider.CorrectingToolFormat, provider.FinishingFromTools,
+		provider.PreparingArticle, provider.PreparingToolCall:
 		status = a.status
 	}
 	rows := a.toolActivities[a.file.Document.Meta.ID][message.ID]
@@ -177,8 +179,18 @@ func generationActivityLabel(rows []toolActivityRow, thinking bool, status strin
 func (a *app) generationActivityRow(c *ui.Context, label string) {
 	ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 		generationIndicator(c, a.t("Response in progress"), 16, 2)
-		ui.Text(c, a.t(label)).FontSize(12).SingleLine().TextColor(a.chromeMuted(c))
+		ui.Text(c, a.generationActivityText(label)).FontSize(12).SingleLine().TextColor(a.chromeMuted(c))
 	})
+}
+
+func (a *app) generationActivityText(status string) string {
+	label, value, found := strings.Cut(status, " · ")
+	if found && (label == provider.PreparingArticle || label == provider.PreparingToolCall) {
+		if count, ok := strings.CutSuffix(value, " characters"); ok {
+			return strings.ReplaceAll(a.t(label+" · {count} characters"), "{count}", count)
+		}
+	}
+	return a.t(status)
 }
 
 func (a *app) toolActivityItem(c *ui.Context, row toolActivityRow) {

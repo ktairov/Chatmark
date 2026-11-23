@@ -130,7 +130,7 @@ type progressRecorder struct {
 }
 
 func (p *progressRecorder) update(d provider.Delta, reply conversation.Message) {
-	if d.Content == "" && d.Reasoning == "" && d.TrimContent == 0 && d.Status == "" {
+	if d.Content == "" && d.Reasoning == "" && d.TrimContent == 0 && d.Status == "" && !d.ClearStatus {
 		return
 	}
 	p.mu.Lock()
@@ -139,7 +139,7 @@ func (p *progressRecorder) update(d provider.Delta, reply conversation.Message) 
 	p.value.Content, p.value.Reasoning = reply.Content, reply.Reasoning
 	p.value.GenerationStatus = d.Status
 	p.dirty = true
-	p.flushLocked(first || d.Status != "")
+	p.flushLocked(first || d.Status != "" || d.ClearStatus)
 }
 
 func (p *progressRecorder) activity(event provider.ToolActivity) {
