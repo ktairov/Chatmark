@@ -83,14 +83,14 @@ func (a *app) exportSettings() {
 
 func (a *app) settingsAction(c *ui.Context, label string, glyph *ui.SVG, disabled bool) ui.Element {
 	t := c.Theme()
-	button := ui.ButtonBase(c).Label(a.t(label)).Height(36).Gap(7).Padding(0, 10).Radius(8).
+	button := ui.ButtonBase(c).Label(a.t(label)).Height(36).Gap(7).Padding(0, 10).Radius(8).FontSize(13).
 		AlignItems(ui.Center).Border(1, t.Border).Background(a.paletteColor("code", t.Background)).Disabled(disabled)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover)
 	}
 	return button.Children(func() {
 		ui.Icon(c, glyph).Size(15, 15).Shrink(0).TextColor(t.TextMuted)
-		ui.Text(c, a.t(label)).FontSize(13).SingleLine()
+		ui.Text(c, a.t(label)).SingleLine()
 	})
 }
 

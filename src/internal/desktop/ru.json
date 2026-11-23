@@ -548,6 +548,8 @@
   "Updated": "Обновлено",
   "Use 1–64 characters without commas or line breaks.": "Используйте от 1 до 64 символов без запятых и переводов строк.",
   "Use by default in new conversations": "Использовать по умолчанию в новых разговорах",
+  "Skill list": "Список навыков",
+  "Skill preview": "Просмотр навыка",
   "Use for next reply only": "Только для следующего ответа",
   "Use the globe button beside the message field to enable or disable all tools together. Tool calls appear under the assistant’s reply.": "Кнопка с глобусом рядом с полем сообщения включает и отключает все инструменты. Вызовы отображаются под ответом модели.",
   "Use throughout this conversation": "Для всего этого разговора",

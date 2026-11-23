@@ -229,7 +229,7 @@ func (a *app) settingsView(c *ui.Context) {
 			c.Key("settings-section:" + a.settingsSection)
 			ui.Scroll(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 				padding := float32(20)
-				if a.settingsSection == "Compact" {
+				if a.settingsSection == "Compact" || a.settingsSection == "Skills" {
 					padding = 24
 				}
 				ui.Column(c).FillWidth().Padding(18, padding).Gap(10).Children(func() {
@@ -239,6 +239,10 @@ func (a *app) settingsView(c *ui.Context) {
 								draft.CompactPrompt = settings.DefaultCompactPrompt
 							}
 						})
+					} else if a.settingsSection == "Skills" {
+						a.settingsSectionHeading(c, "Skills", "Copy a standard SKILL.md folder into this workspace, then refresh the list.", func() {
+							a.resourceHeaderActions(c, disabled)
+						})
 					} else {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 							ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650).Grow(1)
@@ -247,7 +251,7 @@ func (a *app) settingsView(c *ui.Context) {
 								if a.actionButton(c, a.t("Restore defaults"), "").FontSize(13).Disabled(disabled).Clicked() {
 									a.resetShortcuts(draft)
 								}
-							case "Skills", "Memory":
+							case "Memory":
 								a.resourceHeaderActions(c, disabled)
 							case "Providers":
 								if a.settingsAction(c, "Add provider", iconPlus, disabled).Clicked() {
@@ -276,7 +280,9 @@ func (a *app) settingsView(c *ui.Context) {
 
 					case "Keybindings":
 						a.shortcutSettings(c, disabled)
-					case "Skills", "Memory":
+					case "Skills":
+						a.skillSettings(c, disabled)
+					case "Memory":
 						a.resourceSettings(c, disabled)
 					case "Themes":
 						a.settingsHint(c, "Original Plainmark palettes for Day and Night modes.")
