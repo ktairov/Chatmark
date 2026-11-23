@@ -142,6 +142,74 @@ func TestFinishedJournalRecoversWithoutRepeatingProviderCall(t *testing.T) {
 	}
 }
 
+func TestConversationQueueCanBeStoppedAndLaterRunCanProceed(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Report\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	store, file, prefs, task := fixture(t, server.URL, "report")
+	slot := Slot(task.Schedule, time.Now(), false)
+	type outcome struct {
+		run conversation.TaskRun
+		err error
+	}
+	start := func(slot time.Time) (*workspace.TaskConversation, chan outcome, conversation.TaskRun) {
+		t.Helper()
+		lease, err := store.LockTaskConversation(task.ConversationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { lease.Close() })
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		done := make(chan outcome, 1)
+		go func() {
+			run, err := Run(ctx, store, prefs, task.ID, slot)
+			done <- outcome{run, err}
+		}()
+		for ctx.Err() == nil {
+			run, err := LiveRun(store, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run != nil {
+				if run.Status != "queued" {
+					t.Fatalf("Expected queued run, got %+v", run)
+				}
+				return lease, done, *run
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("No queued run appeared")
+		return nil, nil, conversation.TaskRun{}
+	}
+	lease, done, queued := start(slot)
+	if err := Stop(store, task.ID, queued.ID); err != nil {
+		t.Fatal(err)
+	}
+	stopped := <-done
+	if stopped.err != nil || stopped.run.Status != "stopped" || calls.Load() != 0 {
+		t.Fatalf("Stopping queued run contacted provider or failed: %+v, calls %d", stopped, calls.Load())
+	}
+	history, err := History(store, file.Document, task.ID)
+	if err != nil || len(history) != 1 || history[0].Status != "stopped" {
+		t.Fatalf("Stopped run missing from history while conversation is locked: %+v, %v", history, err)
+	}
+	lease.Close()
+	repeated, err := Run(context.Background(), store, prefs, task.ID, slot)
+	if err != nil || repeated.ID != queued.ID || repeated.Status != "stopped" || calls.Load() != 0 {
+		t.Fatalf("Stopped schedule slot was retried: %+v, %v", repeated, err)
+	}
+	lease, done, queued = start(time.Time{})
+	lease.Close()
+	completed := <-done
+	if completed.err != nil || completed.run.ID != queued.ID || completed.run.Status != "completed" || calls.Load() != 1 {
+		t.Fatalf("Queued run did not execute after release: %+v, calls %d", completed, calls.Load())
+	}
+}
+
 func fixture(t *testing.T, baseURL, mode string) (*workspace.Store, workspace.File, settings.Settings, conversation.Task) {
 	t.Helper()
 	store, err := workspace.Open(t.TempDir())

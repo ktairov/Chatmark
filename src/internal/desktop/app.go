@@ -427,7 +427,7 @@ func (a *app) retry() {
 		saved := file
 		var err error
 		for _, reply := range pending {
-			saved, err = writeReply(store, saved, reply)
+			saved, err = writeReply(store.Mutate, saved, reply)
 			if err != nil {
 				break
 			}

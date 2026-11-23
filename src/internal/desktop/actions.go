@@ -140,15 +140,17 @@ func responseIdentity(cfg provider.Config) string {
 	return cfg.Kind
 }
 
-func writeReply(store *workspace.Store, file workspace.File, reply conversation.Message) (workspace.File, error) {
+func writeReply(mutate func(workspace.File, func(conversation.Document) (conversation.Document, error)) (workspace.File, error), file workspace.File, reply conversation.Message) (workspace.File, error) {
 	for _, m := range file.Document.Messages {
 		if m.ID == reply.ID {
-			return store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+			return mutate(file, func(d conversation.Document) (conversation.Document, error) {
 				return d.Update(nil, map[string]conversation.Message{reply.ID: reply})
 			})
 		}
 	}
-	return store.Append(file, reply)
+	return mutate(file, func(d conversation.Document) (conversation.Document, error) {
+		return d.Append(reply)
+	})
 }
 
 func (a *app) generate(mode, id string) {
@@ -266,6 +268,21 @@ func (a *app) generate(mode, id string) {
 		defer cancel()
 		saved := file
 		var err error
+		mutate, attach := store.Mutate, store.AppendPreparedAttachments
+		var lease *workspace.TaskConversation
+		if !saveOnly && len(file.Document.Meta.Tasks) > 0 {
+			lease, err = store.LockTaskConversation(file.Document.Meta.ID)
+			if err != nil {
+				a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
+				return
+			}
+			defer func() {
+				if lease != nil {
+					lease.Close()
+				}
+			}()
+			mutate, attach = lease.Mutate, lease.AppendPreparedAttachments
+		}
 		if sending && file.IsDraft() {
 			title := strings.Join(strings.Fields(user.Content), " ")
 			if title == "" {
@@ -280,9 +297,9 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 		if sending && len(attachments) > 0 {
-			saved, err = store.AppendPreparedAttachments(saved, *user, attachments, responseIdentity(cfg), cfg.Model)
+			saved, err = attach(saved, *user, attachments, responseIdentity(cfg), cfg.Model)
 		} else if initial != nil {
-			saved, err = store.Mutate(saved, func(d conversation.Document) (conversation.Document, error) {
+			saved, err = mutate(saved, func(d conversation.Document) (conversation.Document, error) {
 				changed, err := initial(d)
 				if err != nil {
 					return d, err
@@ -456,7 +473,11 @@ func (a *app) generate(mode, id string) {
 		}
 		reply.Cost = costs.ResponseCost(initialReply.Cost, mode == "continue", err != nil)
 		reply.TokensPerSecond = rate.Final(time.Now())
-		final, saveErr := writeReply(store, saved, reply)
+		final, saveErr := writeReply(mutate, saved, reply)
+		if lease != nil {
+			lease.Close()
+			lease = nil
+		}
 		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.generationEntries(store, saved.Path, entries, listErr)

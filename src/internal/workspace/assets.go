@@ -238,6 +238,17 @@ func (s *Store) appendAttachments(file File, m conversation.Message, attachments
 		return file, err
 	}
 	defer unlock()
+	return s.appendAttachmentsLocked(file, m, attachments, copyFiles, provider, model)
+}
+
+func (l *TaskConversation) AppendPreparedAttachments(file File, m conversation.Message, attachments []PreparedAttachment, provider, model string) (File, error) {
+	if file.Document.Meta.ID != l.id {
+		return file, errors.New("Task lock belongs to a different conversation")
+	}
+	return l.store.appendAttachmentsLocked(file, m, attachments, true, provider, model)
+}
+
+func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attachments []PreparedAttachment, copyFiles bool, provider, model string) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	disk, err := s.check(file)

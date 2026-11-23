@@ -44,16 +44,12 @@ func (a *app) loadTaskHistory() {
 		var runs []conversation.TaskRun
 		results := map[string]conversation.Message{}
 		if err == nil {
-			for _, run := range file.Document.TaskRuns {
-				if run.TaskID == taskID {
-					runs = append(runs, run)
-				}
-			}
+			runs, err = tasks.History(store, file.Document, taskID)
 			if last != nil {
 				i := slices.IndexFunc(runs, func(run conversation.TaskRun) bool { return run.ID == last.ID })
 				if i < 0 {
 					runs = append(runs, *last)
-				} else if runs[i].FinishedAt == nil {
+				} else if runs[i].FinishedAt == nil && last.FinishedAt != nil {
 					runs[i] = *last
 				}
 			}

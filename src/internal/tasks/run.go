@@ -33,17 +33,8 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 	if err != nil {
 		return empty, err
 	}
-	lease, err := store.LockTaskConversation(entry.Task.ConversationID)
-	if err != nil {
-		return empty, err
-	}
-	defer lease.Close()
-	// A pause, edit or relocation could have happened while acquiring locks.
-	entry, err = lookup(store, id)
-	if err != nil {
-		return empty, err
-	}
 	task := entry.Task
+	conversationID := task.ConversationID
 	file, err := store.Read(entry.Path)
 	if err != nil {
 		return empty, err
@@ -53,8 +44,7 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 	}
 	runID := conversation.ID()
 	if !slot.IsZero() {
-		now := time.Now().In(slot.Location())
-		if !task.Enabled || slot.After(now) || !Slot(task.Schedule, slot, false).Equal(slot) || !activeFor(task, slot) {
+		if !validSlot(task, slot) {
 			return empty, errors.New("The scheduled slot is no longer valid")
 		}
 		runID = SlotID(task.Schedule, slot)
@@ -63,29 +53,79 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 	if err != nil {
 		return empty, err
 	}
-	for _, orphan := range orphans {
+	for i, orphan := range orphans {
 		if orphan.FinishedAt == nil {
 			orphan.FinishedAt = conversation.String(conversation.Now())
 			orphan.Status = "failed"
 			orphan.Error = conversation.String("Previous process stopped. Run explicitly to retry")
-		}
-		// A final record can exist after the provider finished but before the
-		// conversation save. Recover any saved messages along with that record.
-		messages := recoveredMessages(file.Document, orphan)
-		file, err = persist(store, lease, file, orphan, messages...)
-		if err != nil {
-			return empty, err
-		}
-	}
-	for _, run := range file.Document.TaskRuns {
-		if run.TaskID == id && run.ID == runID {
-			return run, nil
+			if err := writeActive(store, orphan); err != nil {
+				return empty, err
+			}
+			orphans[i] = orphan
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	run := conversation.TaskRun{TaskID: id, ID: runID, StartedAt: conversation.Now(), Status: "running"}
+	run := conversation.TaskRun{TaskID: id, ID: runID, StartedAt: conversation.Now(), Status: "queued"}
+	lease, err := store.LockTaskConversation(conversationID)
+	if errors.Is(err, workspace.ErrTaskBusy) {
+		for _, previous := range file.Document.TaskRuns {
+			if previous.TaskID == id && previous.ID == runID {
+				return previous, nil
+			}
+		}
+		for _, previous := range orphans {
+			if previous.ID == runID {
+				return withoutPending(previous), nil
+			}
+		}
+		if err := writeActive(store, run); err != nil {
+			return empty, err
+		}
+		lease, err = waitForConversation(ctx, store, entry, run, slot)
+		if err != nil {
+			// Keep the terminal record in the journal when the conversation is
+			// still locked. History can display it and a later run can flush it.
+			return finishWaiting(store, run, err)
+		}
+	}
+	if err != nil {
+		return empty, err
+	}
+	defer lease.Close()
+	// Reload under the lease because the task or conversation can change while waiting.
+	entry, err = lookup(store, id)
+	if err != nil {
+		return finishWaiting(store, run, err)
+	}
+	file, err = store.Read(entry.Path)
+	if err != nil {
+		return finishWaiting(store, run, err)
+	}
+	task = entry.Task
+	if file.Document.ReadOnly != "" || file.Document.Meta.ID != conversationID || task.ConversationID != conversationID {
+		return finishWaiting(store, run, errors.New("Task conversation is unavailable or read-only"))
+	}
+	for _, orphan := range orphans {
+		// Recover any messages saved to the journal before the conversation commit.
+		file, err = persist(store, lease, file, orphan, recoveredMessages(file.Document, orphan)...)
+		if err != nil {
+			return empty, err
+		}
+	}
+	for _, previous := range file.Document.TaskRuns {
+		if previous.TaskID == id && previous.ID == runID {
+			return previous, nil
+		}
+	}
+	if stopRequested(store, id, runID) || !slot.IsZero() && !validSlot(task, slot) {
+		return finishWaiting(store, run, context.Canceled)
+	}
+	if err := ctx.Err(); err != nil {
+		return finishWaiting(store, run, err)
+	}
+	run.Status = "running"
 	if err := writeActive(store, run); err != nil {
 		return empty, err
 	}
@@ -142,6 +182,54 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 		return run, err
 	}
 	return run, nil
+}
+
+func validSlot(task conversation.Task, slot time.Time) bool {
+	return task.Enabled && !slot.After(time.Now()) && Slot(task.Schedule, slot, false).Equal(slot) && activeFor(task, slot)
+}
+
+func waitForConversation(ctx context.Context, store *workspace.Store, entry Entry, run conversation.TaskRun, slot time.Time) (*workspace.TaskConversation, error) {
+	timeout := time.NewTimer(30 * time.Minute)
+	defer timeout.Stop()
+	retry := time.NewTicker(250 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if stopRequested(store, run.TaskID, run.ID) {
+			return nil, context.Canceled
+		}
+		if !slot.IsZero() {
+			if file, err := store.Read(entry.Path); err == nil {
+				for _, current := range ForDocument(file.Document) {
+					if current.Task.ID == run.TaskID && !validSlot(current.Task, slot) {
+						return nil, context.Canceled
+					}
+				}
+			}
+		}
+		lease, err := store.LockTaskConversation(entry.Task.ConversationID)
+		if !errors.Is(err, workspace.ErrTaskBusy) {
+			return lease, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timeout.C:
+			return nil, errors.New("Task queue timed out after waiting for its conversation. No provider request was sent.")
+		case <-retry.C:
+		}
+	}
+}
+
+func finishWaiting(store *workspace.Store, run conversation.TaskRun, reason error) (conversation.TaskRun, error) {
+	run.FinishedAt = conversation.String(conversation.Now())
+	run.Status = "stopped"
+	if !errors.Is(reason, context.Canceled) {
+		run.Status, run.Error = "failed", conversation.String(reason.Error())
+	}
+	return run, writeActive(store, run)
 }
 
 func generate(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, task conversation.Task, run conversation.TaskRun, preview *progressRecorder) (conversation.Message, conversation.Message, bool, error) {

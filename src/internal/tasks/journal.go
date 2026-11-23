@@ -6,12 +6,50 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
 )
+
+// History includes terminal journal records that are still waiting for the
+// conversation to become writable.
+func History(store *workspace.Store, doc conversation.Document, task string) ([]conversation.TaskRun, error) {
+	if !taskID.MatchString(task) {
+		return nil, errors.New("Invalid task ID")
+	}
+	var runs []conversation.TaskRun
+	seen := make(map[string]int)
+	for _, run := range doc.TaskRuns {
+		if run.TaskID == task {
+			seen[run.ID] = len(runs)
+			runs = append(runs, run)
+		}
+	}
+	journal, err := activeRuns(store, task)
+	if err != nil {
+		return nil, err
+	}
+	for _, run := range journal {
+		if i, exists := seen[run.ID]; !exists {
+			runs = append(runs, withoutPending(run))
+		} else if runs[i].FinishedAt == nil {
+			runs[i] = withoutPending(run)
+		}
+	}
+	slices.SortStableFunc(runs, func(a, b conversation.TaskRun) int {
+		if runAfter(a, b) {
+			return -1
+		}
+		if runAfter(b, a) {
+			return 1
+		}
+		return 0
+	})
+	return runs, nil
+}
 
 func taskPath(store *workspace.Store, task, name string) (string, error) {
 	path := store.Root

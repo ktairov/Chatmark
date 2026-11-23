@@ -306,6 +306,8 @@ func (a *app) taskNextRun(entry tasks.Entry) string {
 	switch {
 	case entry.Err != nil:
 		return a.t("Failed")
+	case entry.Last != nil && entry.Last.FinishedAt == nil && entry.Last.Status == "queued":
+		return a.t("Queued")
 	case entry.Last != nil && entry.Last.FinishedAt == nil:
 		return a.t("Running")
 	case !entry.Task.Enabled:
