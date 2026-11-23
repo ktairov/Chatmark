@@ -70,6 +70,10 @@ func namedSelect(c *ui.Context, label string, value *string, options []string, d
 	if display == nil {
 		display = func(value string) string { return value }
 	}
+	return valueSelect(c, label, value, options, disabled, display)
+}
+
+func valueSelect[T comparable](c *ui.Context, label string, value *T, options []T, disabled bool, display func(T) string) ui.Element {
 	t := c.Theme()
 	selectParts := ui.SelectBase(c, value)
 	button := selectParts.Trigger.Label(label).Height(38).MinWidth(0).Padding(0, 9).Gap(8).
@@ -108,7 +112,7 @@ func compactPopupScrollbar(c *ui.Context, panel, scroll ui.Element) {
 }
 
 // SelectBase supplies keyboard selection and puts the popup inside the active dialog.
-func selectList(c *ui.Context, parts ui.SelectParts[string], value string, options []string, display func(string) string, icon *ui.SVG, width float32) {
+func selectList[T comparable](c *ui.Context, parts ui.SelectParts[T], value T, options []T, display func(T) string, icon *ui.SVG, width float32) {
 	t := c.Theme()
 	parts.Popup(func(panel ui.Element) {
 		popupSurface(c, panel)

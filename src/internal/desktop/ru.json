@@ -80,6 +80,8 @@
   "Choose an existing parent folder.": "Выберите существующую родительскую папку.",
   "Choose a provider and model before scheduling a task.": "Перед настройкой расписания выберите провайдера и модель.",
   "Choose a supported Thinking mode before saving.": "Перед сохранением выберите поддерживаемый режим рассуждения.",
+  "Choose a configured model before saving.": "Перед сохранением выберите настроенную модель.",
+  "Remove unavailable skills before saving.": "Перед сохранением уберите недоступные навыки.",
   "Choose at most 20 context references.": "Выберите не более 20 ссылок для контекста.",
   "Choose model": "Выбрать модель",
   "Choose the other end of the range": "Выберите другой конец диапазона",

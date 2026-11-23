@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.configPath = filepath.Join(t.TempDir(), "settings.json")
 	prefs := settings.Defaults()
-	prefs.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openrouter", BaseURL: server.URL}}
+	prefs.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openrouter", BaseURL: server.URL, Models: []string{"test-model"}}}
 	var err error
 	a.preferences, err = settings.Save(a.configPath, prefs)
 	if err != nil {
@@ -54,6 +55,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	if !tt.HasText("Interval (minutes)") {
 		t.Fatal("The interval field did not replace the calendar time")
 	}
+	pump(t, tt, queue, func() bool { return a.taskExecutionIssue(a.tasksPage.draft) == "" })
 	click("Save schedule")
 	if !tt.HasText("Saving…") {
 		t.Fatal("The schedule dialog did not show its pending action")
@@ -115,7 +117,7 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	}))
 	defer server.Close()
 	a, tt, queue := testApp(t)
-	a.preferences.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openai", BaseURL: server.URL}}
+	a.preferences.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openai", BaseURL: server.URL, Models: []string{"test-model"}}}
 	a.config.ID = "test"
 	original := conversation.NewMessage("user", "Original discussion")
 	destination, err := a.store.Append(*a.file, original)
@@ -201,6 +203,71 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	messages = run()
 	if !hasText(messages, original.Content) || !hasText(messages, "Previous scheduled report") || hasText(messages, selected.Content) {
 		t.Fatalf("Unexpected edited run context: %+v", messages)
+	}
+}
+
+func TestTaskExecutionUsesConfiguredModelsAndInstalledSkills(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.preferences.Providers = []settings.Provider{
+		{ID: "first", Name: "First", Kind: "openai", Models: []string{"gpt-5"}},
+		{ID: "second", Name: "Second", Kind: "openai", Models: []string{"plain"}, ModelNames: map[string]string{"plain": "Friendly model"}},
+	}
+	skillDir := filepath.Join(a.store.Root, ".chatmark", "skills", "summarize")
+	if err := os.MkdirAll(skillDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: Summarize\ndescription: Summarize text\n---\nFind the main points."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := tasks.Save(a.store, *a.file, conversation.Task{
+		Name: "Execution test", Prompt: "Extract the main points", ProviderID: "first", Model: "gpt-5",
+		ThinkingMode: settings.Ptr("high"), SkillIDs: []string{"missing"}, FilesEnabled: true,
+		Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &owner
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("Scheduled tasks")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	click("Edit schedule")
+	pump(t, tt, queue, func() bool { return !a.tasksPage.draft.skillsLoading })
+	draft := a.tasksPage.draft
+	if issue := a.taskExecutionIssue(draft); issue != "Remove unavailable skills before saving." {
+		t.Fatal(issue)
+	}
+	click("Save schedule")
+	if a.busy || a.tasksPage.draft == nil {
+		t.Fatal("An unavailable skill should block saving")
+	}
+	tt.Scroll(750, 570, 0, 575)
+	click("Task model")
+	click("Second · Friendly model")
+	if draft.task.Model != "plain" || settings.Value(draft.task.ThinkingMode) != "auto" {
+		t.Fatalf("Model change failed to reset Thinking: %+v", draft.task)
+	}
+	if !draft.task.FilesEnabled || draft.task.WebEnabled {
+		t.Fatal("Opening an existing schedule should preserve its tool permissions")
+	}
+	click("Remove · missing")
+	click("Summarize")
+	click("Tools: workspace files, Python and web")
+	if draft.task.FilesEnabled || draft.task.WebEnabled {
+		t.Fatal("The shared tools control did not disable tools")
+	}
+	click("Tools: workspace files, Python and web")
+	click("Save schedule")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	task := a.tasksPage.selectedTask().Task
+	if a.tasksPage.draft != nil || task.ProviderID != "second" || task.Model != "plain" ||
+		!slices.Equal(task.SkillIDs, []string{"summarize"}) || !task.FilesEnabled || !task.WebEnabled {
+		t.Fatalf("Unexpected task settings: %+v", task)
 	}
 }
 

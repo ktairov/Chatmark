@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"chatmark/internal/conversation"
-	"chatmark/internal/provider"
+	"chatmark/internal/localtools"
 	"chatmark/internal/settings"
 	"chatmark/internal/tasks"
 	"chatmark/internal/workspace"
@@ -33,7 +33,9 @@ type taskDraft struct {
 	task          conversation.Task
 	interval      string
 	errorText     string
-	skills        string
+	skills        []localtools.CatalogItem
+	skillsLoading bool
+	skillsError   error
 	referenceText string
 	references    referencePickerState
 }
@@ -112,7 +114,7 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 			p := a.preferences.Providers[0]
 			task.ProviderID, task.Model = p.ID, settings.Value(p.DefaultModel)
 		}
-		a.tasksPage.draft = &taskDraft{file: *a.file, task: task, interval: "60", skills: strings.Join(task.SkillIDs, ", ")}
+		a.editTaskDraft(&taskDraft{file: *a.file, task: task, interval: "60"})
 		return
 	}
 	file, err := a.store.Read(entry.Path)
@@ -125,11 +127,11 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 			if current.Task.ResultMode == "" {
 				current.Task.ResultMode = "report"
 			}
-			draft := &taskDraft{file: file, task: current.Task, interval: "60", skills: strings.Join(current.Task.SkillIDs, ", ")}
+			draft := &taskDraft{file: file, task: current.Task, interval: "60"}
 			if value := current.Task.Schedule.IntervalMinutes; value != nil {
 				draft.interval = strconv.Itoa(*value)
 			}
-			a.tasksPage.draft = draft
+			a.editTaskDraft(draft)
 			return
 		}
 	}
@@ -139,14 +141,12 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 func (a *app) saveTaskDraft() {
 	draft, store, page := a.tasksPage.draft, a.store, a.tasksPage
 	task := draft.task
+	if issue := a.taskExecutionIssue(draft); issue != "" {
+		draft.errorText = issue
+		return
+	}
 	if task.ID == "" {
 		task.ID, task.CreatedAt = conversation.ID(), conversation.Now()
-	}
-	task.SkillIDs = nil
-	for raw := range strings.SplitSeq(draft.skills, ",") {
-		if id := strings.TrimSpace(raw); id != "" && !slices.Contains(task.SkillIDs, id) {
-			task.SkillIDs = append(task.SkillIDs, id)
-		}
 	}
 	task.Schedule.IntervalMinutes = nil
 	if task.Schedule.Frequency == "interval" {
@@ -477,18 +477,19 @@ func (a *app) taskRemoveDialog(c *ui.Context) {
 
 func (a *app) taskDialog(c *ui.Context) {
 	page := a.tasksPage
+	draft := page.draft
 	title := "Schedule task"
-	if page.draft.task.ID != "" {
+	if draft.task.ID != "" {
 		title = "Edit schedule"
 	}
 	cancel := func() { page.draft = nil }
 	a.dialog(c, a.t(title), 620, 680, a.busy, cancel, func() {
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			dialogBody(c, func() {
-				if page.draft.errorText != "" {
-					ui.Text(c, a.t(page.draft.errorText)).TextColor(c.Theme().Danger)
+				if draft.errorText != "" {
+					ui.Text(c, a.t(draft.errorText)).TextColor(c.Theme().Danger)
 				}
-				a.taskForm(c, page.draft)
+				a.taskForm(c, draft)
 			})
 		})
 		dialogFooter(c, func() {
@@ -499,7 +500,7 @@ func (a *app) taskDialog(c *ui.Context) {
 			if a.busy {
 				label = "Saving…"
 			}
-			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy || a.taskExecutionIssue(draft) != "").Clicked() {
 				a.saveTaskDraft()
 			}
 		})
@@ -551,71 +552,5 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 		})
 	}
 	ui.Checkbox(c, &task.Enabled, a.t("Enable schedule")).Disabled(disabled)
-	ui.Column(c).FillWidth().Padding(12).Gap(10).Radius(8).Border(1, c.Theme().Border).Children(func() {
-		ui.Text(c, a.t("Execution")).FontWeight(650)
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			a.taskProvider(c, task, disabled)
-			field(c, a.t("Model ID"), &task.Model, disabled, false)
-		})
-		for _, p := range a.preferences.Providers {
-			if p.ID != task.ProviderID {
-				continue
-			}
-			cfg := connection(p)
-			cfg.Model = task.Model
-			if slices.Contains(p.Models, task.Model) || task.Model == settings.Value(p.DefaultModel) {
-				a.inspectModel(cfg, false, false)
-			}
-			cfg = a.discoveredThinking(cfg)
-			modes := provider.ThinkingChoices(cfg)
-			if len(modes) > 1 {
-				mode := provider.ThinkingMode(cfg, settings.Value(task.ThinkingMode))
-				formLabel(c, a.t("Task thinking mode"))
-				c.Key("task-thinking")
-				if namedSelect(c, a.t("Task thinking mode"), &mode, modes, disabled, a.thinkingLabel).FillWidth().Changed() {
-					task.ThinkingMode = settings.Ptr(mode)
-				}
-			}
-			break
-		}
-		ui.Row(c).Gap(12).Wrap().Children(func() {
-			ui.Checkbox(c, &task.FilesEnabled, a.t("Workspace tools")).Disabled(disabled)
-			ui.Checkbox(c, &task.WebEnabled, a.t("Web tools")).Disabled(disabled)
-		})
-		field(c, a.t("Installed skill IDs"), &draft.skills, disabled, false)
-	})
-}
-
-func (a *app) taskProvider(c *ui.Context, task *conversation.Task, disabled bool) {
-	var labels, ids []string
-	selected := ""
-	for _, p := range a.preferences.Providers {
-		if !provider.Supported(p.Kind) && p.ID != task.ProviderID {
-			continue
-		}
-		label := fmt.Sprintf("%d · %s", len(labels)+1, p.Name)
-		ids, labels = append(ids, p.ID), append(labels, label)
-		if p.ID == task.ProviderID {
-			selected = label
-		}
-	}
-	if selected == "" && task.ProviderID != "" {
-		selected = task.ProviderID
-		ids, labels = append(ids, task.ProviderID), append(labels, selected)
-	}
-	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-		label := a.t("Provider connection")
-		formLabel(c, label)
-		c.Key("task-provider")
-		if formSelect(c, label, &selected, labels, disabled).FillWidth().Changed() {
-			if i := slices.Index(labels, selected); i != -1 {
-				task.ProviderID = ids[i]
-				for _, p := range a.preferences.Providers {
-					if p.ID == task.ProviderID {
-						task.Model = settings.Value(p.DefaultModel)
-					}
-				}
-			}
-		}
-	})
+	a.taskExecution(c, draft, disabled)
 }
