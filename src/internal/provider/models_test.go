@@ -5,8 +5,59 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
+
+func TestChatGPTPlanCatalogUsesSubscriptionModelFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error("Unexpected ChatGPT Plan catalog request")
+		}
+		if r.Header.Get("X-Test") != "" {
+			t.Error("ChatGPT Plan catalog must use the OAuth connection's headers")
+		}
+		fmt.Fprint(w, `{"models":[
+			{"slug":" z-model ","display_name":" Model Z ","visibility":"list"},
+			{"slug":"hidden","display_name":"Hidden","visibility":"hide"},
+			{"slug":"unknown-visibility"},
+			{"slug":"a-model","display_name":"  ","visibility":"list"},
+			{"slug":"z-model","display_name":"Duplicate","visibility":"list"},
+			{"slug":" ","visibility":"list"},
+			{"slug":12,"visibility":"list"},
+			{"slug":"n-model","display_name":null,"visibility":"list"}
+		]}`)
+	}))
+	defer server.Close()
+	cfg := Config{Kind: "chatgpt", APIKey: "fixture", Headers: map[string]string{"X-Test": "custom"}}
+	got, err := readChatGPTCatalog(t.Context(), server.Client(), cfg, server.URL+"/v1/models")
+	want := []Model{{ID: "z-model", Name: "Model Z"}, {ID: "a-model", Name: "a-model"}, {ID: "n-model", Name: "n-model"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("Unexpected subscription catalog: %v, %v", got, err)
+	}
+}
+
+func TestChatGPTPlanCatalogDistinguishesEmptyFromMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		valid      bool
+	}{
+		{"empty", `{"models":[]}`, true},
+		{"missing", `{"data":[]}`, false},
+		{"wrong type", `{"models":{}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			got, err := readChatGPTCatalog(t.Context(), server.Client(), Config{Kind: "chatgpt"}, server.URL)
+			if (err == nil) != tc.valid || len(got) != 0 {
+				t.Fatalf("Unexpected catalog result: %v, %v", got, err)
+			}
+		})
+	}
+}
 
 func TestCatalogProtocolsUseConfiguredHeaders(t *testing.T) {
 	for _, kind := range []string{"ollama", "openai", "openrouter", "openai_compatible"} {

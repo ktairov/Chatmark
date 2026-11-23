@@ -42,6 +42,9 @@ func Models(ctx context.Context, cfg Config) ([]Model, error) {
 	}
 	client := providerClient(30 * time.Second)
 	defer client.CloseIdleConnections()
+	if cfg.Kind == "chatgpt" {
+		return readChatGPTCatalog(ctx, client, cfg, u.String())
+	}
 	var models []Model
 	seen := map[string]bool{}
 	add := func(id, name string) {
@@ -56,7 +59,7 @@ func Models(ctx context.Context, cfg Config) ([]Model, error) {
 	}
 	cursors := map[string]bool{}
 	for page := 0; page < 20; page++ {
-		payload, err := readModelPage(ctx, client, cfg, u.String())
+		payload, err := readModelPage[modelPage](ctx, client, cfg, u.String())
 		if err != nil {
 			return nil, err
 		}
@@ -120,8 +123,44 @@ type modelPage struct {
 	LastID   string `json:"last_id"`
 }
 
-func readModelPage(ctx context.Context, client *http.Client, cfg Config, endpoint string) (modelPage, error) {
-	var payload modelPage
+func readChatGPTCatalog(ctx context.Context, client *http.Client, cfg Config, endpoint string) ([]Model, error) {
+	type catalog struct {
+		Models []json.RawMessage `json:"models"`
+	}
+	payload, err := readModelPage[catalog](ctx, client, cfg, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if payload.Models == nil {
+		return nil, errors.New("ChatGPT returned an invalid model catalog.")
+	}
+	models := make([]Model, 0, len(payload.Models))
+	seen := make(map[string]bool, len(payload.Models))
+	for _, raw := range payload.Models {
+		var item struct {
+			Slug        string `json:"slug"`
+			DisplayName any    `json:"display_name"`
+			Visibility  string `json:"visibility"`
+		}
+		if err := json.Unmarshal(raw, &item); err != nil || item.Visibility != "list" {
+			continue
+		}
+		id := strings.TrimSpace(item.Slug)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		name, _ := item.DisplayName.(string)
+		if name = strings.TrimSpace(name); name == "" {
+			name = id
+		}
+		models = append(models, Model{ID: id, Name: name})
+	}
+	return models, nil
+}
+
+func readModelPage[T any](ctx context.Context, client *http.Client, cfg Config, endpoint string) (T, error) {
+	var payload T
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return payload, err

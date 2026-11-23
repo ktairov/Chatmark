@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
 	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo/ui"
@@ -400,6 +402,49 @@ func TestComposerModelMenuOffersOnlyModels(t *testing.T) {
 	}
 	if _, found := tt.Find("Connection settings"); found {
 		t.Fatal("The empty model menu shows a connection settings action")
+	}
+}
+
+func TestChatGPTPlanCatalogOrderAndSavedSelection(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs := settings.Defaults()
+	prefs.Providers = []settings.Provider{{
+		ID: "plan", Name: "ChatGPT Plan", Kind: "chatgpt", BaseURL: "https://api.openai.com/v1",
+		Models: []string{"saved-model"}, ModelNames: map[string]string{"saved-model": "Saved model"},
+	}}
+	var err error
+	a.preferences, err = settings.Save(a.configPath, prefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.selectProvider("plan")
+	a.catalogs = map[string][]provider.Model{"plan": {
+		{ID: "z-model", Name: "Model Z"}, {ID: "a-model", Name: "Model A"},
+	}}
+	groups := a.modelGroups()
+	if len(groups) != 1 || !slices.Equal(groups[0].models, []provider.Model{{ID: "saved-model", Name: "Saved model"}}) {
+		t.Fatalf("Unselected catalog models appeared in the composer: %v", groups)
+	}
+	a.openSettingsSection("Providers")
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	z, hasZ := tt.Find("Model Z")
+	first, hasA := tt.Find("Model A")
+	saved, hasSaved := tt.Find("Saved model")
+	if !hasZ || !hasA || !hasSaved || z.Y >= first.Y || first.Y >= saved.Y {
+		t.Fatalf("Provider settings did not preserve catalog order: Z=%+v A=%+v saved=%+v", z, first, saved)
+	}
+	if err := tt.Click("Model A"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Save settings"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	groups = a.modelGroups()
+	want := []provider.Model{{ID: "saved-model", Name: "Saved model"}, {ID: "a-model", Name: "Model A"}}
+	if len(groups) != 1 || !slices.Equal(groups[0].models, want) {
+		t.Fatalf("Friendly names or enabled models were lost after saving: %v", groups)
 	}
 }
 

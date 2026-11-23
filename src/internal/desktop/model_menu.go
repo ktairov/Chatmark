@@ -45,6 +45,9 @@ func (a *app) modelGroups() []modelGroup {
 		for _, model := range a.catalogs[connection.ID] {
 			index, exists := positions[model.ID]
 			if !exists {
+				if connection.Kind == "chatgpt" {
+					continue
+				}
 				positions[model.ID] = len(group.models)
 				group.models = append(group.models, model)
 			} else if model.Name != "" && model.Name != model.ID {

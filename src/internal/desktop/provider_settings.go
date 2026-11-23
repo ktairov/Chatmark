@@ -123,22 +123,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			a.fetchSettingsCatalog()
 		}
 	})
-	models := []provider.Model{}
-	for _, model := range p.Models {
-		models = append(models, provider.Model{ID: model, Name: modelDisplayName(*p, model)})
-	}
-	for _, model := range a.catalogs[p.ID] {
-		if i := slices.IndexFunc(models, func(item provider.Model) bool { return item.ID == model.ID }); i >= 0 {
-			if model.Name != "" && model.Name != model.ID {
-				models[i] = model
-			}
-		} else {
-			models = append(models, model)
-		}
-	}
-	slices.SortFunc(models, func(left, right provider.Model) int {
-		return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
-	})
+	models := providerSettingsModels(*p, a.catalogs[p.ID])
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("%d %s", len(p.Models), a.t("selected"))).Grow(1).FontSize(11).TextColor(t.TextMuted)
 		if len(a.catalogs[p.ID]) == 0 && quietButton(c, a.t("Load catalog")).Disabled(disabled || p.BaseURL == "" || !provider.Supported(p.Kind)).Clicked() {
@@ -204,6 +189,30 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 		}
 		a.contextOverrides(c, p, disabled)
 	}
+}
+
+func providerSettingsModels(p settings.Provider, catalog []provider.Model) []provider.Model {
+	models := make([]provider.Model, 0, len(catalog)+len(p.Models))
+	seen := make(map[string]bool, cap(models))
+	for _, model := range catalog {
+		if model.Name == "" || model.Name == model.ID {
+			model.Name = modelDisplayName(p, model.ID)
+		}
+		models = append(models, model)
+		seen[model.ID] = true
+	}
+	for _, id := range p.Models {
+		if !seen[id] {
+			models = append(models, provider.Model{ID: id, Name: modelDisplayName(p, id)})
+			seen[id] = true
+		}
+	}
+	if p.Kind != "chatgpt" {
+		slices.SortFunc(models, func(left, right provider.Model) int {
+			return strings.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name))
+		})
+	}
+	return models
 }
 
 func (a *app) contextOverrides(c *ui.Context, p *settings.Provider, disabled bool) {

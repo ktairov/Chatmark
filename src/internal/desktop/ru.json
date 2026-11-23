@@ -239,6 +239,7 @@
   "List, read, and search workspace files and conversations. Read PDF attachments as extracted text.": "Получать списки, читать и искать файлы и разговоры рабочего пространства. Извлекать текст из PDF-вложений.",
   "Load available models": "Загрузить доступные модели",
   "Load catalog": "Загрузить каталог",
+  "ChatGPT returned an invalid model catalog.": "ChatGPT вернул каталог моделей в неверном формате.",
   "Load the catalog to choose models from this provider.": "Загрузите каталог для выбора моделей этого провайдера.",
   "Loading memory…": "Загрузка памяти…",
   "Loading runs…": "Загрузка запусков…",
