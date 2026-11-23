@@ -52,13 +52,12 @@ func (p *referencePickerState) reset(query string) {
 	p.request++
 }
 
-func (a *app) referenceOptions(p *referencePickerState, query string) []referenceOption {
+func (a *app) referenceOptions(p *referencePickerState, query, excludedChat string) []referenceOption {
 	needle := strings.ToLower(query)
-	currentID := a.file.Document.Meta.ID
 	var options []referenceOption
 	count := 0
 	for _, entry := range a.entries {
-		if entry.ID == currentID || entry.Encrypted || !strings.Contains(strings.ToLower(entry.Title), needle) {
+		if entry.ID == excludedChat || entry.Encrypted || !strings.Contains(strings.ToLower(entry.Title), needle) {
 			continue
 		}
 		options = append(options, referenceOption{entry: entry})
@@ -88,7 +87,7 @@ func (a *app) expandReference(p *referencePickerState, entry workspace.Entry) {
 	go func() {
 		source, err := store.Read(entry.Path)
 		a.update(func() {
-			if a.composerReferences != p || !p.open || p.request != request {
+			if a.store != store || !p.open || p.request != request {
 				return
 			}
 			p.loading = false
@@ -109,12 +108,17 @@ func (a *app) expandReference(p *referencePickerState, entry workspace.Entry) {
 	}()
 }
 
-func (a *app) addReference(p *referencePickerState, option referenceOption) {
-	id, name := "", option.entry.Title
-	if m := option.message; m != nil {
+func (o referenceOption) target() (id, name string) {
+	name = o.entry.Title
+	if m := o.message; m != nil {
 		id = m.ID
 		name += " · " + m.Role + ": " + referencePreview(m.Content, 50)
 	}
+	return id, name
+}
+
+func (a *app) addReference(p *referencePickerState, option referenceOption) {
+	id, name := option.target()
 	a.pendingAttachments = append(a.pendingAttachments, workspace.PrepareReference(option.entry.ID, id, name))
 	p.open = false
 	p.reset("")
@@ -127,7 +131,16 @@ func referencePreview(text string, limit int) string {
 
 func (a *app) handleReferenceKey(key ui.TextKey) bool {
 	p := a.composerReferences
-	if p == nil || p.key != a.key() || key.Mods != 0 {
+	if p == nil || p.key != a.key() || a.file == nil {
+		return false
+	}
+	return a.referenceKey(key, p, a.file.Document.Meta.ID, func(option referenceOption) {
+		a.addReference(p, option)
+	})
+}
+
+func (a *app) referenceKey(key ui.TextKey, p *referencePickerState, excludedChat string, choose func(referenceOption)) bool {
+	if key.Mods != 0 {
 		return false
 	}
 	switch key.Key {
@@ -144,7 +157,7 @@ func (a *app) handleReferenceKey(key ui.TextKey) bool {
 		p.reset(query)
 	}
 	p.open = true
-	options := a.referenceOptions(p, query)
+	options := a.referenceOptions(p, query, excludedChat)
 	if len(options) == 0 {
 		return false
 	}
@@ -152,7 +165,7 @@ func (a *app) handleReferenceKey(key ui.TextKey) bool {
 	option := options[p.active]
 	switch key.Key {
 	case ui.KeyEnter:
-		a.addReference(p, option)
+		choose(option)
 		key.SetText(text[:start])
 	case ui.KeyDown, ui.KeyUp:
 		step := 1
@@ -204,44 +217,47 @@ func (a *app) referencePicker(c *ui.Context, input ui.Element, disabled bool) {
 		popupSurface(c, panel)
 		panel.AttachTo(button, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-7).
 			Width(min(390, w-32)).Label(a.t("Conversation references"))
-		options := a.referenceOptions(p, query)
-		ui.Column(c).FillWidth().Children(func() {
-			ui.Text(c, a.t("Reference a conversation or message")).FontSize(12).TextColor(a.chromeMuted(c)).Padding(7)
-			if len(options) == 0 {
-				ui.Text(c, a.t("No matching conversations")).FontSize(12).Padding(7)
-				return
-			}
-			p.active = min(p.active, len(options)-1)
-			contentHeight := float32(len(options) * referenceRowHeight)
-			viewport := min(280, h/2, contentHeight)
-			list := ui.List(c, &p.list, len(options)).FillWidth().Height(viewport)
-			if contentHeight > viewport {
-				compactPopupScrollbar(c, panel, list)
-			}
-			list.Rows(func(row ui.ListRow) {
-				option := options[row.Index]
-				a.referenceRow(row.Context, p, row.Index, option, func() {
-					a.draft = a.draft[:start]
-					a.addReference(p, option)
-					input.Focus()
-					c.Invalidate()
-				})
-			})
-			if p.expanded != "" && len(p.messages) == 0 {
-				label := "No messages in this conversation"
-				if p.loading {
-					label = "Loading…"
-				} else if p.problem != "" {
-					label = p.problem
-				}
-				ui.Text(c, a.t(label)).FontSize(12).FillWidth().Padding(7)
-			}
+		a.referenceList(c, panel, p, a.referenceOptions(p, query, a.file.Document.Meta.ID), min(280, h/2), func(option referenceOption) {
+			a.draft = a.draft[:start]
+			a.addReference(p, option)
+			input.Focus()
+			c.Invalidate()
 		})
 	})
 	if panel.Dismissed() {
 		p.dismissed = a.draft
 		p.reset(query)
 	}
+}
+
+func (a *app) referenceList(c *ui.Context, panel ui.Element, p *referencePickerState, options []referenceOption, maxHeight float32, choose func(referenceOption)) {
+	ui.Column(c).FillWidth().Children(func() {
+		ui.Text(c, a.t("Reference a conversation or message")).FontSize(12).TextColor(a.chromeMuted(c)).Padding(7)
+		if len(options) == 0 {
+			ui.Text(c, a.t("No matching conversations")).FontSize(12).Padding(7)
+			return
+		}
+		p.active = min(p.active, len(options)-1)
+		contentHeight := float32(len(options) * referenceRowHeight)
+		viewport := min(maxHeight, contentHeight)
+		list := ui.List(c, &p.list, len(options)).FillWidth().Height(viewport)
+		if contentHeight > viewport {
+			compactPopupScrollbar(c, panel, list)
+		}
+		list.Rows(func(row ui.ListRow) {
+			option := options[row.Index]
+			a.referenceRow(row.Context, p, row.Index, option, func() { choose(option) })
+		})
+		if p.expanded != "" && len(p.messages) == 0 {
+			label := "No messages in this conversation"
+			if p.loading {
+				label = "Loading…"
+			} else if p.problem != "" {
+				label = p.problem
+			}
+			ui.Text(c, a.t(label)).FontSize(12).FillWidth().Padding(7)
+		}
+	})
 }
 
 func (a *app) referenceRow(c *ui.Context, p *referencePickerState, i int, option referenceOption, choose func()) {

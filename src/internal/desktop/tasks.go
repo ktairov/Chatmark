@@ -29,11 +29,13 @@ type taskPage struct {
 	seenAttempt string
 }
 type taskDraft struct {
-	file      workspace.File
-	task      conversation.Task
-	interval  string
-	errorText string
-	skills    string
+	file          workspace.File
+	task          conversation.Task
+	interval      string
+	errorText     string
+	skills        string
+	referenceText string
+	references    referencePickerState
 }
 
 func (a *app) openTasks() {
@@ -512,12 +514,17 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 		c.Key("task-instruction")
 		textAreaControl(c, a.t("Task instruction"), &task.Prompt, 110).Disabled(disabled)
 	})
+	previousMode := task.ResultMode
 	choice(c, a.t("Result mode"), &task.ResultMode, []string{"report", "monitor"}, disabled, func(value string) string {
 		return a.t(map[string]string{"report": "Report — save every result", "monitor": "Monitoring — save significant changes only"}[value])
 	})
 	if task.ResultMode == "monitor" {
+		if previousMode != task.ResultMode {
+			task.IncludeLastResult = new(true)
+		}
 		ui.Text(c, a.t("The first run establishes a baseline. Later runs compare findings with the last successful report; unchanged runs are recorded in history without adding messages.")).FontSize(12).TextColor(c.Theme().TextMuted)
 	}
+	a.taskRunContext(c, draft, disabled)
 	ui.Row(c).FillWidth().Gap(12).Children(func() {
 		choice(c, a.t("Frequency"), &task.Schedule.Frequency, []string{"daily", "weekly", "interval"}, disabled, func(value string) string {
 			return a.t(map[string]string{"daily": "Daily", "weekly": "Weekly", "interval": "Every N minutes"}[value])

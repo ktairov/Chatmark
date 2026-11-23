@@ -16,6 +16,8 @@ import (
 
 var taskID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+const MaxContextReferences = 20
+
 type Entry struct {
 	Task         conversation.Task
 	Path         string
@@ -198,6 +200,21 @@ func Save(store *workspace.Store, file workspace.File, task conversation.Task) (
 		}
 		if err := validate(task, d.Meta.ID); err != nil {
 			return d, err
+		}
+		if len(task.ContextReferences) > MaxContextReferences {
+			return d, errors.New("Choose at most 20 context references.")
+		}
+		for _, node := range task.ContextReferences {
+			var reference workspace.Attachment
+			if err := node.Decode(&reference); err != nil {
+				return d, err
+			}
+			if _, _, err := reference.ReferenceTarget(); err != nil {
+				return d, err
+			}
+			if reference.Copied {
+				return d, errors.New("Task context must reference a conversation or message.")
+			}
 		}
 		if task.SourceMessageIDs == nil {
 			ids := make([]string, 0)

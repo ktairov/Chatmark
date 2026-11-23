@@ -58,11 +58,15 @@ func (a PreparedAttachment) Kind() string {
 func (a PreparedAttachment) Size() int { return len(a.data) }
 
 func PrepareReference(chatID, messageID, name string) PreparedAttachment {
+	return PreparedAttachment{reference: NewReference(chatID, messageID, name)}
+}
+
+func NewReference(chatID, messageID, name string) Attachment {
 	ref := Attachment{ID: conversation.ID(), Name: name, Kind: "conversation", Path: chatID}
 	if messageID != "" {
 		ref.Kind, ref.Path = "message", chatID+"/"+messageID
 	}
-	return PreparedAttachment{reference: ref}
+	return ref
 }
 
 func (a Attachment) ReferenceTarget() (chatID, messageID string, err error) {

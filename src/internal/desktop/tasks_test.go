@@ -2,16 +2,21 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
 	"chatmark/internal/settings"
 	"chatmark/internal/tasks"
+	"chatmark/internal/workspace"
 )
 
 func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
@@ -93,6 +98,109 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.tasksPage != nil || a.file.Document.Meta.ID != entry.Task.ConversationID {
 		t.Fatal("Task destination did not open the source conversation")
+	}
+}
+
+func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
+	requests := make(chan []provider.Message, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []provider.Message `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		requests <- payload.Messages
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Previous scheduled report\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.preferences.Providers = []settings.Provider{{ID: "test", Name: "Test provider", Kind: "openai", BaseURL: server.URL}}
+	a.config.ID = "test"
+	original := conversation.NewMessage("user", "Original discussion")
+	destination, err := a.store.Append(*a.file, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &destination
+	source, err := a.store.Create("Reference source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := conversation.NewMessage("user", "Selected source text")
+	if _, err := a.store.Append(source, selected, conversation.NewMessage("assistant", "Unselected source text")); err != nil {
+		t.Fatal(err)
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle := func() {
+		t.Helper()
+		pump(t, tt, queue, func() bool { return !a.busy })
+	}
+	const originalLabel = "Include original discussion (up to 32,000 characters)"
+	const lastLabel = "Include the last successful result (up to 6,000 characters)"
+	const referenceLabel = "Add a conversation or message"
+	click("Scheduled tasks")
+	settle()
+	click("Schedule current conversation")
+	click("Task instruction")
+	tt.Type("Check the source")
+	click(originalLabel)
+	click(lastLabel)
+	click(referenceLabel)
+	tt.Type("@Reference")
+	click("Reference source")
+	click(referenceLabel)
+	tt.Type("@Reference")
+	click("Show messages in Reference source")
+	pump(t, tt, queue, func() bool { return !a.tasksPage.draft.references.loading })
+	click("user: Selected source text")
+	click("Remove Reference source")
+	click("Save schedule")
+	settle()
+	entry := a.tasksPage.selectedTask()
+	if entry == nil || entry.Task.SourceMessageIDs == nil || len(*entry.Task.SourceMessageIDs) != 0 ||
+		entry.Task.IncludeLastResult == nil || *entry.Task.IncludeLastResult || len(entry.Task.ContextReferences) != 1 {
+		t.Fatalf("Unexpected saved task context: %+v", entry)
+	}
+	var target workspace.Attachment
+	if err := entry.Task.ContextReferences[0].Decode(&target); err != nil || target.Kind != "message" || target.Path != source.Document.Meta.ID+"/"+selected.ID {
+		t.Fatalf("Unexpected saved reference: %+v, %v", target, err)
+	}
+	run := func() []provider.Message {
+		t.Helper()
+		result, err := tasks.Run(context.Background(), a.store, a.preferences, entry.Task.ID, time.Time{})
+		if err != nil || result.Status != "completed" {
+			t.Fatalf("Task run: %+v, %v", result, err)
+		}
+		select {
+		case messages := <-requests:
+			return messages
+		default:
+			t.Fatal("Task did not reach the provider")
+			return nil
+		}
+	}
+	hasText := func(messages []provider.Message, text string) bool {
+		return slices.ContainsFunc(messages, func(message provider.Message) bool { return strings.Contains(message.Content, text) })
+	}
+	messages := run()
+	if !hasText(messages, selected.Content) || hasText(messages, original.Content) || hasText(messages, "Unselected source text") {
+		t.Fatalf("Unexpected first run context: %+v", messages)
+	}
+	click("Edit schedule")
+	click(originalLabel)
+	click(lastLabel)
+	click("Remove " + target.Name)
+	click("Save schedule")
+	settle()
+	messages = run()
+	if !hasText(messages, original.Content) || !hasText(messages, "Previous scheduled report") || hasText(messages, selected.Content) {
+		t.Fatalf("Unexpected edited run context: %+v", messages)
 	}
 }
 
