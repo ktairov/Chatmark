@@ -115,6 +115,9 @@ func persist(store *workspace.Store, lease *workspace.TaskConversation, file wor
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return next, err
 	}
+	if preview, err := progressPath(store, run.TaskID, run.ID); err == nil {
+		_ = os.Remove(preview)
+	}
 	if stopRequested(store, run.TaskID, run.ID) {
 		if stop, err := taskPath(store, run.TaskID, "stop.json"); err == nil {
 			_ = os.Remove(stop)
@@ -129,21 +132,18 @@ type pendingMessage struct {
 }
 
 type progress struct {
-	RunID     string           `json:"run_id"`
-	Content   string           `json:"content"`
-	Reasoning string           `json:"reasoning"`
-	Tools     []any            `json:"tools"`
-	StartedAt string           `json:"started_at"`
-	UpdatedAt string           `json:"updated_at"`
-	Pending   []pendingMessage `json:"native_pending_messages,omitempty"`
+	TaskProgress
+	Pending []pendingMessage `json:"native_pending_messages,omitempty"`
 }
 
-func saveResult(store *workspace.Store, lease *workspace.TaskConversation, file workspace.File, run *conversation.TaskRun, messages []conversation.Message) error {
-	state := progress{RunID: run.ID, Tools: []any{}, StartedAt: run.StartedAt, UpdatedAt: *run.FinishedAt}
+func saveResult(store *workspace.Store, lease *workspace.TaskConversation, file workspace.File, run *conversation.TaskRun, snapshot TaskProgress, messages []conversation.Message) error {
+	snapshot.Content, snapshot.Reasoning, snapshot.GenerationStatus = "", "", ""
+	snapshot.UpdatedAt = *run.FinishedAt
+	state := progress{TaskProgress: snapshot}
 	for _, message := range messages {
 		state.Pending = append(state.Pending, pendingMessage{message, message.Content})
 	}
-	if len(messages) > 0 {
+	if len(messages) > 0 || len(snapshot.Tools) > 0 {
 		run.Progress, _ = json.Marshal(state)
 	}
 	_, err := persist(store, lease, file, *run, messages...)

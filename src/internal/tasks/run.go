@@ -91,6 +91,9 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	preview := progressRecorder{store: store, task: id, value: TaskProgress{
+		RunID: run.ID, StartedAt: run.StartedAt, UpdatedAt: run.StartedAt, Tools: []ProgressTool{},
+	}}
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -106,10 +109,11 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 			case <-watchCtx.Done():
 				return
 			case <-ticker.C:
+				preview.flush()
 			}
 		}
 	}()
-	user, reply, baseline, runErr := generate(ctx, store, file, prefs, task, run)
+	user, reply, baseline, runErr := generate(ctx, store, file, prefs, task, run, &preview)
 	stopWatch()
 	<-done
 	run.FinishedAt = conversation.String(conversation.Now())
@@ -134,13 +138,13 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 	}
 	// Keep the final report in the journal until the atomic conversation save.
 	// Omit it from completed history, where it is already a message.
-	if err := saveResult(store, lease, file, &run, messages); err != nil {
+	if err := saveResult(store, lease, file, &run, preview.value, messages); err != nil {
 		return run, err
 	}
 	return run, nil
 }
 
-func generate(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, task conversation.Task, run conversation.TaskRun) (conversation.Message, conversation.Message, bool, error) {
+func generate(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, task conversation.Task, run conversation.TaskRun, preview *progressRecorder) (conversation.Message, conversation.Message, bool, error) {
 	p, err := configured(prefs, task.ProviderID)
 	if err != nil {
 		return conversation.Message{}, conversation.Message{}, false, err
@@ -226,6 +230,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 			droppedContent -= skipped
 			d.TrimContent -= skipped
 			reply.Content = d.ApplyContent(reply.Content)
+			preview.update(d, reply)
 			return
 		}
 		if limitReached || len(d.Content)+len(d.Reasoning)+len(reply.Content)+len(reply.Reasoning) > 512<<10 {
@@ -236,6 +241,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		}
 		reply.Content += d.Content
 		reply.Reasoning += d.Reasoning
+		preview.update(d, reply)
 		rate.Observe(d, time.Now())
 		if d.Usage.Input != nil {
 			reply.InputTokens = d.Usage.Input
@@ -245,7 +251,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		}
 	}
 	if task.FilesEnabled || task.WebEnabled || len(task.SkillIDs) != 0 {
-		err = streamTools(streamContext, store, file, prefs, task, cfg, reply.ID, messages, emit)
+		err = streamTools(streamContext, store, file, prefs, task, cfg, reply.ID, messages, preview.activity, emit)
 	} else {
 		err = provider.Stream(streamContext, cfg, messages, emit)
 	}
@@ -263,7 +269,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	return user, reply, baseline != "", err
 }
 
-func streamTools(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, task conversation.Task, cfg provider.Config, responseID string, messages []provider.Message, emit func(provider.Delta)) error {
+func streamTools(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, task conversation.Task, cfg provider.Config, responseID string, messages []provider.Message, activity func(provider.ToolActivity), emit func(provider.Delta)) error {
 	session, err := localtools.Open(store.Root, task.ConversationID)
 	if err != nil {
 		return err
@@ -284,7 +290,7 @@ func streamTools(ctx context.Context, store *workspace.Store, file workspace.Fil
 		messages = append([]provider.Message{{Role: "system", Content: guidance}}, messages...)
 	}
 	if task.FilesEnabled || task.WebEnabled {
-		return provider.StreamWithTools(ctx, cfg, messages, session, nil, emit)
+		return provider.StreamWithTools(ctx, cfg, messages, session, activity, emit)
 	}
 	return provider.Stream(ctx, cfg, messages, emit)
 }

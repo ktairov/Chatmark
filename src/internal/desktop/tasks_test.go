@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -268,6 +269,125 @@ func TestTaskExecutionUsesConfiguredModelsAndInstalledSkills(t *testing.T) {
 	if a.tasksPage.draft != nil || task.ProviderID != "second" || task.Model != "plain" ||
 		!slices.Equal(task.SkillIDs, []string{"summarize"}) || !task.FilesEnabled || !task.WebEnabled {
 		t.Fatalf("Unexpected task settings: %+v", task)
+	}
+}
+
+func TestTaskProgressShowsLiveReportsAndTools(t *testing.T) {
+	for _, manual := range []bool{true, false} {
+		name := "background"
+		if manual {
+			name = "manual"
+		}
+		t.Run(name, func(t *testing.T) {
+			finish := make(chan struct{})
+			complete := sync.OnceFunc(func() { close(finish) })
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Messages []provider.Message `json:"messages"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					return
+				}
+				if !slices.ContainsFunc(payload.Messages, func(message provider.Message) bool { return message.Role == "tool" }) {
+					fmt.Fprint(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"clock","function":{"name":"get_current_datetime","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+					return
+				}
+				fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"Draft report"}}]}`+"\n\n")
+				w.(http.Flusher).Flush()
+				select {
+				case <-finish:
+					fmt.Fprint(w, `data: {"choices":[{"delta":{"content":" is complete."}}]}`+"\n\ndata: [DONE]\n\n")
+				case <-r.Context().Done():
+				}
+			}))
+			defer server.Close()
+			defer complete()
+
+			a, tt, queue := testApp(t)
+			a.configPath = filepath.Join(t.TempDir(), "settings.json")
+			prefs := settings.Defaults()
+			prefs.Providers = []settings.Provider{{ID: "test", Name: "Test", Kind: "openai", BaseURL: server.URL}}
+			if _, err := settings.Save(a.configPath, prefs); err != nil {
+				t.Fatal(err)
+			}
+			file, err := tasks.Save(a.store, *a.file, conversation.Task{
+				Name: "Live test", Prompt: "Check the time", ProviderID: "test", Model: "test-model", FilesEnabled: true,
+				Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.file = &file
+			click := func(label string) {
+				t.Helper()
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
+			}
+			click("Scheduled tasks")
+			pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })
+			entry := a.tasksPage.selectedTask()
+			id := entry.Task.ID
+			result := make(chan error, 1)
+			if manual {
+				click("Run now")
+			} else {
+				store := a.store
+				go func() {
+					_, err := tasks.Run(context.Background(), store, prefs, id, time.Time{})
+					result <- err
+				}()
+			}
+			waitForView := func(done func() bool) {
+				t.Helper()
+				deadline := time.After(5 * time.Second)
+				for !done() {
+					tt.Advance(time.Second)
+					select {
+					case fn := <-queue:
+						fn()
+						tt.Frame()
+					case <-time.After(10 * time.Millisecond):
+					case <-deadline:
+						t.Fatalf("Timed out waiting for task state: %v", tt.Texts())
+					}
+				}
+			}
+			waitForView(func() bool {
+				view := a.tasksPage.live
+				return view != nil && view.progress != nil && view.progress.Content == "Draft report" &&
+					tt.HasText("Generating response…") && tt.HasText("Current date and time")
+			})
+			runID := a.tasksPage.live.progress.RunID
+			if progress := a.tasksPage.live.progress; len(progress.Tools) != 1 || progress.Tools[0].Status != provider.ToolCompleted {
+				t.Fatalf("Unexpected tool progress: %+v", progress.Tools)
+			}
+			waitForView(func() bool { return tt.HasText("Draft report") })
+			complete()
+			if !manual {
+				select {
+				case err := <-result:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("Background task did not finish")
+				}
+			}
+			waitForView(func() bool {
+				history := a.tasksPage.history
+				return !a.busy && history != nil && !history.loading &&
+					a.tasksPage.selectedTask().UnreadRun == "" && history.results[runID].Content == "Draft report is complete."
+			})
+			if progress, err := tasks.ReadProgress(a.store, id, runID); progress != nil || err != nil {
+				t.Fatalf("Temporary progress remained after save: %+v, %v", progress, err)
+			}
+			saved := tasks.RecordedProgress(a.tasksPage.history.runs[0])
+			if saved == nil || saved.Content != "" || len(saved.Tools) != 1 || tt.HasText("Generating response…") {
+				t.Fatalf("Unexpected saved run progress: %+v", saved)
+			}
+		})
 	}
 }
 

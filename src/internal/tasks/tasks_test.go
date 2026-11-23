@@ -122,7 +122,7 @@ func TestFinishedJournalRecoversWithoutRepeatingProviderCall(t *testing.T) {
 	message := conversation.NewMessage("assistant", "Recovered content")
 	message.TaskID, message.RunID = task.ID, run.ID
 	message.ID = "task-" + task.ID + "-" + run.ID + "-assistant"
-	run.Progress, _ = json.Marshal(progress{RunID: run.ID, Pending: []pendingMessage{{message, message.Content}}})
+	run.Progress, _ = json.Marshal(progress{TaskProgress: TaskProgress{RunID: run.ID}, Pending: []pendingMessage{{message, message.Content}}})
 	if err := writeActive(store, run); err != nil {
 		t.Fatal(err)
 	}

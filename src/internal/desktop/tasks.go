@@ -26,6 +26,7 @@ type taskPage struct {
 	remove      *tasks.Entry
 	running     bool
 	history     *taskHistory
+	live        *taskLiveView
 	seenAttempt string
 }
 type taskDraft struct {

@@ -92,6 +92,7 @@ func (a *app) loadTaskHistory() {
 
 func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
 	task, t := entry.Task, c.Theme()
+	a.refreshTaskProgress(c, entry)
 	history := a.tasksPage.history
 	if history != nil && history.key != taskKey(entry.Path, task.ID) {
 		history = nil
@@ -185,14 +186,23 @@ func (a *app) taskHistoryView(c *ui.Context, history *taskHistory) {
 	})
 	i := slices.IndexFunc(history.runs, func(run conversation.TaskRun) bool { return run.ID == history.selected })
 	run := history.runs[max(0, i)]
+	progress := a.visibleTaskProgress(run)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 		a.taskRunIcon(c, run.Status)
 		start, err := time.Parse(time.RFC3339Nano, run.StartedAt)
 		label := a.t(run.Status)
-		if err == nil && run.FinishedAt != nil {
-			if end, err := time.Parse(time.RFC3339Nano, *run.FinishedAt); err == nil {
-				label = fmt.Sprint(int64(max(0, end.Sub(start).Round(time.Second)/time.Second))) + a.t("s") +
-					strings.ReplaceAll(a.t(" · Finished {value0}"), "{value0}", taskRunTime(*run.FinishedAt))
+		if err == nil {
+			end := c.Now()
+			if run.FinishedAt != nil {
+				end, _ = time.Parse(time.RFC3339Nano, *run.FinishedAt)
+			} else {
+				c.After(time.Second)
+			}
+			if !end.IsZero() {
+				label = fmt.Sprint(int64(max(0, end.Sub(start).Round(time.Second)/time.Second))) + a.t("s")
+				if run.FinishedAt != nil {
+					label += strings.ReplaceAll(a.t(" · Finished {value0}"), "{value0}", taskRunTime(*run.FinishedAt))
+				}
 			}
 		}
 		ui.Text(c, label).FontSize(12).TextColor(a.chromeMuted(c))
@@ -203,13 +213,17 @@ func (a *app) taskHistoryView(c *ui.Context, history *taskHistory) {
 	ui.Column(c).Key(run.ID).FillWidth().Gap(12).Margin(12, 0, 0).Children(func() {
 		ui.Text(c, a.t("Result")).FontSize(14).Bold()
 		result := history.results[run.ID]
+		content := result.Content
+		if progress != nil && progress.Content != "" && (run.FinishedAt == nil || content == "") {
+			content = progress.Content
+		}
 		switch {
 		case run.Status == "unchanged":
 			ui.Text(c, a.t("No significant changes. No messages were added to the conversation.")).FillWidth()
-		case result.Content != "":
+		case content != "":
 			a.configureMarkdown(c)
 			card := ui.Column(c).FillWidth().MinWidth(0)
-			card.Children(func() { messageMarkdown(c, card, result.Content, false, &a.markdownOptions, 0) })
+			card.Children(func() { messageMarkdown(c, card, content, run.FinishedAt == nil, &a.markdownOptions, 0) })
 		default:
 			label := "No response was saved for this run."
 			switch run.Status {
@@ -225,6 +239,7 @@ func (a *app) taskHistoryView(c *ui.Context, history *taskHistory) {
 			label = "Reported cost so far (USD)"
 		}
 		a.costLabel(c, result.Cost, label, 10)
+		a.taskGenerationActivity(c, run, progress)
 	})
 }
 

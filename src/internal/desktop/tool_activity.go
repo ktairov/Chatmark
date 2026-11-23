@@ -107,7 +107,10 @@ func (a *app) recordToolActivity(chatID, messageID string, index int, status pro
 }
 
 func (a *app) messageToolActivity(c *ui.Context, messageID string, streaming bool) {
-	rows := a.toolActivities[a.file.Document.Meta.ID][messageID]
+	a.toolActivityList(c, a.toolActivities[a.file.Document.Meta.ID][messageID], streaming)
+}
+
+func (a *app) toolActivityList(c *ui.Context, rows []toolActivityRow, streaming bool) {
 	if len(rows) == 0 {
 		return
 	}
@@ -142,11 +145,24 @@ func (a *app) messageToolActivity(c *ui.Context, messageID string, streaming boo
 }
 
 func (a *app) generationActivity(c *ui.Context, message conversation.Message) {
+	status := ""
+	switch a.status {
+	case provider.RestoringConnection, provider.CorrectingToolFormat, provider.FinishingFromTools:
+		status = a.status
+	}
+	rows := a.toolActivities[a.file.Document.Meta.ID][message.ID]
+	a.generationActivityRow(c, generationActivityLabel(rows, message.Reasoning != "" && message.Content == "", status))
+}
+
+func generationActivityLabel(rows []toolActivityRow, thinking bool, status string) string {
+	if status != "" {
+		return status
+	}
 	label := "Generating response…"
-	if message.Reasoning != "" && message.Content == "" {
+	if thinking {
 		label = "Thinking…"
 	}
-	for _, row := range a.toolActivities[a.file.Document.Meta.ID][message.ID] {
+	for _, row := range rows {
 		if row.status == provider.ToolStarted {
 			label = "Running tool…"
 			if row.label == "Create article" {
@@ -155,10 +171,10 @@ func (a *app) generationActivity(c *ui.Context, message conversation.Message) {
 			break
 		}
 	}
-	switch a.status {
-	case provider.RestoringConnection, provider.CorrectingToolFormat, provider.FinishingFromTools:
-		label = a.status
-	}
+	return label
+}
+
+func (a *app) generationActivityRow(c *ui.Context, label string) {
 	ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 		generationIndicator(c, a.t("Response in progress"), 16, 2)
 		ui.Text(c, a.t(label)).FontSize(12).SingleLine().TextColor(a.chromeMuted(c))
