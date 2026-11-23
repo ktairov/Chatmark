@@ -396,6 +396,7 @@ func (a *app) create() {
 			a.busy = false
 			if err == nil {
 				a.file = &f
+				a.setToolsEnabled(true)
 				a.pendingAttachments = nil
 				a.toolPermissionsOpen = false
 				a.assetPreview = nil
@@ -404,8 +405,6 @@ func (a *app) create() {
 				a.showArchive, a.query, a.tagFilter = false, "", ""
 				a.draft = ""
 				a.activeFolder = folder
-			}
-			if err == nil {
 				a.rememberWorkspace()
 			}
 			a.result("Conversation draft", err)

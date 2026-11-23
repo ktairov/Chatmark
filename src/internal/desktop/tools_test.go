@@ -7,9 +7,84 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
+
+	"chatmark/internal/settings"
 )
+
+func TestNewConversationToolsDefaultAndPersist(t *testing.T) {
+	for _, name := range []string{"default-on", "turned-off"} {
+		t.Run(name, func(t *testing.T) {
+			requests := make(chan []string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Tools []struct{ Function struct{ Name string } }
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				var offered []string
+				for _, tool := range body.Tools {
+					offered = append(offered, tool.Function.Name)
+				}
+				requests <- offered
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Finished\"}}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer server.Close()
+
+			a, tt, queue := testApp(t)
+			a.config.BaseURL = server.URL
+			original := a.file.Document.Meta.ID
+			statePath := filepath.Join(t.TempDir(), "native-state.json")
+			a.stateWriter = settings.NewStateWriter(statePath)
+			t.Cleanup(func() { _ = a.stateWriter.Close() })
+			if err := tt.Click("New chat"); err != nil {
+				t.Fatal(err)
+			}
+			pump(t, tt, queue, func() bool { return !a.busy })
+			id := a.file.Document.Meta.ID
+			if id == original || !a.file.IsDraft() || !a.toolsEnabled() {
+				t.Fatal("New conversation should start as a draft with Tools enabled")
+			}
+			wantEnabled := name == "default-on"
+			if !wantEnabled {
+				if err := tt.Click("Workspace tools"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tt.Click("Message"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("First message")
+			if err := tt.Click("Send"); err != nil {
+				t.Fatal(err)
+			}
+			pump(t, tt, queue, func() bool { return !a.busy })
+			select {
+			case offered := <-requests:
+				if (len(offered) > 0) != wantEnabled || slices.Contains(offered, "create_article") != wantEnabled ||
+					slices.Contains(offered, "write_file") || slices.Contains(offered, "write_memory") {
+					t.Fatalf("Unexpected tools in first request: %v", offered)
+				}
+			default:
+				t.Fatal("Missing first provider request")
+			}
+			if a.file.IsDraft() || a.file.Document.Meta.ID != id || a.toolsEnabled() != wantEnabled {
+				t.Fatal("Publishing the draft did not preserve its tool preference")
+			}
+			if err := a.stateWriter.Close(); err != nil {
+				t.Fatal(err)
+			}
+			state, err := settings.LoadState(statePath)
+			if err != nil || state.Tools[a.store.Root][id] != wantEnabled || state.Tools[a.store.Root][original] {
+				t.Fatalf("Tool preference did not stay scoped to the new chat: %+v, %v", state.Tools, err)
+			}
+		})
+	}
+}
 
 func TestFileChangePermissionExpiresAfterOneReply(t *testing.T) {
 	var requests atomic.Int32

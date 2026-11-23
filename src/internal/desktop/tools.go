@@ -18,6 +18,7 @@ func (a *app) toolsControls(c *ui.Context, disabled bool) {
 	if tools.Clicked() {
 		enabled = !enabled
 		a.setToolsEnabled(enabled)
+		a.persistSession()
 	}
 	permissions := a.composerIcon(c, a.t("Tool permissions"), iconChevronUp, 13, a.toolPermissionsOpen, disabled).
 		Width(22).Expanded(a.toolPermissionsOpen)
@@ -58,7 +59,6 @@ func (a *app) setToolsEnabled(enabled bool) {
 		delete(a.state.Tools[root], id)
 		a.toolChangesRequest, a.toolPermissionsOpen = "", false
 	}
-	a.persistSession()
 }
 
 func (a *app) toolPermission(c *ui.Context, permission *string, label string, disabled bool) {
