@@ -375,7 +375,8 @@ func (a *app) canUndoCurrent() bool {
 
 func (a *app) systemDisclosure(c *ui.Context) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(4, 3, 0).Gap(6).Children(func() {
+	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(4, 3, 0).Children(func() {
+		a.articleSourceView(c)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			arrow := iconChevronRight
 			if a.systemOpen {
@@ -407,7 +408,7 @@ func (a *app) systemDisclosure(c *ui.Context) {
 			c.Key("conversation-system-prompt")
 			textAreaControl(c, a.t("Instructions applied to this conversation"), &prompt, 76).
 				Placeholder(a.t("Instructions applied to this conversation")).ReadOnly(true).
-				BorderColor(t.Border).FontSize(13).Radius(9)
+				BorderColor(t.Border).FontSize(13).Radius(9).Margin(6, 0, 0)
 		}
 	})
 }

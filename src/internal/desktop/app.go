@@ -510,7 +510,6 @@ func (a *app) view(c *ui.Context) {
 				a.chatHeader(c)
 				ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
-						a.articleSourceView(c)
 						a.systemDisclosure(c)
 						ui.Box(c).Height(13).Shrink(0)
 						if !a.contextOpen && (a.pendingCompact != nil || a.file.Document.Meta.ParentID != nil) {

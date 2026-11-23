@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,7 +10,56 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"chatmark/internal/conversation"
+	"github.com/egoist/mygo/ui"
 )
+
+func TestOpenedArticleShowsSourceLinkAndKeepsExportInMenu(t *testing.T) {
+	a, tt, queue := testApp(t)
+	message := conversation.NewMessage("assistant", "The article is ready.")
+	source, err := a.store.Append(*a.file, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	article, err := a.store.CreateArticle(context.Background(), source, message.ID,
+		"An article with detailed findings, examples and references", "# Article text", nil, "test", "test-model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.entries, err = a.store.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := a.store.Read(article.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &opened
+	tt.Frame()
+	link, hasLink := tt.Find("Source conversation")
+	prompt, hasPrompt := tt.Find("System prompt")
+	if !hasLink || !hasPrompt || link.H != 27 || link.X != prompt.X || link.Y+link.H != prompt.Y {
+		t.Fatalf("Unexpected article metadata layout: source %+v, prompt %+v", link, prompt)
+	}
+	if tt.HasText("Export article Markdown") {
+		t.Fatal("The header still shows an export button")
+	}
+	if err := tt.Click("Conversation actions"); err != nil {
+		t.Fatal(err)
+	}
+	if _, visible := tt.Find("Export article Markdown"); !visible {
+		t.Fatal("The article menu is missing Markdown export")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if err := tt.Click("Source conversation"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy && a.openingChat == nil })
+	if a.file.Document.Meta.ID != source.Document.Meta.ID {
+		t.Fatal("The source link opened the wrong conversation")
+	}
+}
 
 func TestToolsCreateAndShowLinkedArticleDuringReply(t *testing.T) {
 	var requests atomic.Int32

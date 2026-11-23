@@ -97,6 +97,9 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 	}
 	menuDivider(c)
 	action("Export Conversation…", iconImport, false, false, func() { a.exportChat(false) })
+	if meta.ArticleSource != nil {
+		action("Export article Markdown", iconImport, false, file.IsProtected(), func() { a.exportArticle(file.Path) })
+	}
 	if file.IsProtected() || a.canUndoCurrent() {
 		menuDivider(c)
 		if file.IsProtected() {
