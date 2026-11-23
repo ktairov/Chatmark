@@ -84,18 +84,37 @@ func canonicalRoots(paths []string) []string {
 		if path == "" {
 			continue
 		}
-		if absolute, err := filepath.Abs(path); err == nil {
-			path = absolute
-		}
-		if canonical, err := filepath.EvalSymlinks(path); err == nil {
-			path = canonical
-		}
+		path = canonicalWorkspacePath(path)
 		if !slices.Contains(result, path) {
 			result = append(result, path)
 		}
 	}
 	slices.Sort(result)
 	return result
+}
+
+func canonicalWorkspacePath(path string) string {
+	if path == "" {
+		return ""
+	}
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	if canonical, err := filepath.EvalSymlinks(path); err == nil {
+		return canonical
+	}
+	return path
+}
+
+func loadWorkspaceLocation(root, name string, navigation map[string]settings.Navigation) (*workspace.Store, []workspace.Entry, *workspace.File, error) {
+	if name != "" {
+		var err error
+		root, err = workspace.CreateRoot(root, name)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return loadWorkspace(root, navigation)
 }
 
 func loadWorkspace(root string, navigation map[string]settings.Navigation) (*workspace.Store, []workspace.Entry, *workspace.File, error) {
@@ -192,6 +211,13 @@ func (a *app) persistSession() {
 			nav.ChatID, nav.ChatPath = a.file.Document.Meta.ID, a.file.Path
 		}
 		a.state.Workspaces[a.store.Root] = nav
+	}
+	a.writeNavigationState()
+}
+
+func (a *app) writeNavigationState() {
+	if a.stateWriter == nil {
+		return
 	}
 	result := a.stateWriter.Write(a.state)
 	go func() {

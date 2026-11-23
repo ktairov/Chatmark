@@ -16,7 +16,7 @@ func (a *app) generalSettings(c *ui.Context, draft *settings.Settings, disabled 
 	ui.Text(c, draft.WorkspaceRoot).FillWidth().TextColor(c.Theme().TextMuted).FontSize(12).Selectable()
 	if a.settingsAction(c, "Manage workspaces", iconFolderOpen, disabled).AlignSelf(ui.Start).Clicked() {
 		close()
-		a.workspaceManager = true
+		a.openWorkspaceManager()
 	}
 	a.settingsHint(c, "Chats remain portable Markdown files and can be synchronized with your own Git repository.")
 	ui.Divider(c)

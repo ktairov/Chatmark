@@ -46,7 +46,8 @@ type app struct {
 	problem                                             string
 	sidebarWidthChanged                                 time.Time
 	sidebarWidth                                        float32
-	workspaceManager, chatsCollapsed, pinnedCollapsed   bool
+	workspaceManager                                    *workspaceManager
+	chatsCollapsed, pinnedCollapsed                     bool
 	tagManager                                          bool
 	sidebarSelectionKey                                 string
 	sidebarSort                                         string
@@ -192,20 +193,22 @@ func (a *app) choose() {
 	if a.recovery.path == "" && a.navigationBlocked() || a.recovery.path != "" && a.workspaceRecoveryBusy() {
 		return
 	}
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Directory: true})
-	if err != nil {
-		a.reportProblem(err.Error())
-		return
+	start := a.currentWorkspaceRoot()
+	if a.recovery.path != "" {
+		start = ""
 	}
-	if len(paths) == 0 {
-		return
+	if root := a.chooseWorkspaceFolder("", start); root != "" {
+		a.switchWorkspace(root)
 	}
-	a.switchWorkspace(paths[0])
 }
 
 func (a *app) switchWorkspace(root string) {
+	a.openWorkspaceLocation(root, "")
+}
+
+func (a *app) openWorkspaceLocation(root, name string) {
 	if a.recovery.path != "" {
-		a.reopenWorkspace(root)
+		a.reopenWorkspaceLocation(root, name)
 		return
 	}
 	if len(a.generations) > 0 {
@@ -218,21 +221,26 @@ func (a *app) switchWorkspace(root string) {
 	if a.navigationBlocked() {
 		return
 	}
-	a.tasksPage = nil
 	a.busy = true
 	navigation := a.state.Workspaces
-	roots := append(slices.Clone(a.workspaceOptions), root)
+	roots := slices.Clone(a.workspaceRoots())
+	current := a.currentWorkspaceRoot()
 	go func() {
-		s, entries, file, err := loadWorkspace(root, navigation)
-		options := canonicalRoots(roots)
+		if name == "" && current != "" && canonicalWorkspacePath(root) == current {
+			a.update(func() { a.busy = false })
+			return
+		}
+		s, entries, file, err := loadWorkspaceLocation(root, name, navigation)
 		var folders []string
 		if s != nil {
 			folders, _ = s.Folders()
+			roots = canonicalRoots(append(roots, s.Root))
 		}
 		a.update(func() {
 			a.busy = false
 			if s != nil {
-				a.workspaceOptions = options
+				a.workspaceManager, a.tasksPage = nil, nil
+				a.workspaceOptions = roots
 				a.expanded, a.branchExpanded = nil, nil
 				a.chatsCollapsed, a.pinnedCollapsed = false, false
 				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
@@ -568,7 +576,7 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 	a.drawTreeMenu(c)
-	if a.workspaceManager {
+	if a.workspaceManager != nil {
 		a.workspaceDialog(c)
 	}
 	if a.tagManager {

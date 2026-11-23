@@ -103,8 +103,8 @@ func (a *app) sidebarChip(c *ui.Context, tag, count string, active bool) ui.Elem
 
 func (a *app) workspaceRoots() []string {
 	roots := a.workspaceOptions
-	if a.store != nil && !slices.Contains(roots, a.store.Root) {
-		roots = append(slices.Clone(roots), a.store.Root)
+	if current := a.currentWorkspaceRoot(); current != "" && !slices.Contains(roots, current) {
+		roots = append(slices.Clone(roots), current)
 	}
 	return roots
 }
@@ -155,67 +155,11 @@ func (a *app) workspaceFooter(c *ui.Context) {
 			}
 		}
 		if iconButton(c, a.t("Manage workspaces"), iconFolder).Size(24, 26).Disabled(a.navigationBlocked()).Clicked() {
-			a.workspaceManager = true
+			a.openWorkspaceManager()
 		}
 		if iconButton(c, a.t("Import conversation"), iconImport).Size(24, 26).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
 			a.importChat()
 		}
-	})
-}
-
-func (a *app) workspaceOption(c *ui.Context, key, label string, selected, disabled bool) ui.Element {
-	t := c.Theme()
-	row := a.sidebarTreeRow(c, key, label, selected, true, disabled).Padding(0, 8).Gap(7)
-	return row.Children(func() {
-		ui.Icon(c, iconFolderClosed).Size(14, 14).TextColor(t.TextMuted)
-		ui.Text(c, label).SingleLine().Grow(1).MinWidth(0)
-		if selected {
-			ui.Icon(c, iconCheck).Size(14, 14).TextColor(t.Accent)
-		}
-	})
-}
-
-func (a *app) workspaceDialog(c *ui.Context) {
-	close := func() { a.workspaceManager = false }
-	roots := a.workspaceRoots()
-	a.dialog(c, a.t("Manage workspaces"), 520, 0, a.busy, close, func() {
-		dialogBody(c, func() {
-			const listHeight, rowHeight, rowGap = 270, 36, 4
-			scroll := ui.Scroll(c).MaxHeight(listHeight).FillWidth()
-			if len(roots)*(rowHeight+rowGap)-rowGap > listHeight {
-				scroll.PaddingEnd(scrollbarGutter(c))
-			}
-			scroll.Children(func() {
-				ui.Column(c).FillWidth().Gap(rowGap).Children(func() {
-					for _, root := range roots {
-						current := a.store != nil && root == a.store.Root
-						if a.workspaceOption(c, "manage:"+root, workspaceName(root, roots), current, a.busy).Tooltip(root).Clicked() {
-							close()
-							if !current || a.recovery.path != "" {
-								a.switchWorkspace(root)
-							}
-						}
-					}
-				})
-			})
-		})
-		dialogFooter(c, func() {
-			if a.store != nil && a.dialogActionButton(c, a.t("Refresh"), "").Disabled(a.busy).Clicked() {
-				close()
-				if a.recovery.path != "" {
-					a.reopenWorkspace(a.recovery.path)
-				} else {
-					a.refresh()
-				}
-			}
-			if a.dialogActionButton(c, a.t("Open Existing…"), "").Disabled(a.busy).Clicked() {
-				close()
-				a.choose()
-			}
-			if a.dialogActionButton(c, a.t("Done"), "").Clicked() {
-				close()
-			}
-		})
 	})
 }
 

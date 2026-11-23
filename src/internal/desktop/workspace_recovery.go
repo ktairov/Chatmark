@@ -137,6 +137,10 @@ func (a *app) clearUnavailableWorkspace() {
 }
 
 func (a *app) reopenWorkspace(root string) {
+	a.reopenWorkspaceLocation(root, "")
+}
+
+func (a *app) reopenWorkspaceLocation(root, name string) {
 	if a.workspaceRecoveryBusy() {
 		return
 	}
@@ -145,15 +149,17 @@ func (a *app) reopenWorkspace(root string) {
 		nav = map[string]settings.Navigation{}
 	}
 	previous, draft, previousStore := a.file, a.draft, a.store
+	roots := slices.Clone(a.workspaceRoots())
 	if previous != nil && !previous.IsDraft() {
 		nav[a.recovery.path] = settings.Navigation{ChatID: previous.Document.Meta.ID, ChatPath: previous.Path, Provider: a.config.ID, Model: a.config.Model}
 	}
 	a.busy = true
 	go func() {
-		store, rows, selected, err := loadWorkspace(root, nav)
+		store, rows, selected, err := loadWorkspaceLocation(root, name, nav)
 		var folders []string
 		if store != nil {
 			folders, _ = store.Folders()
+			roots = canonicalRoots(append(roots, store.Root))
 		}
 		restoreDraft := false
 		if store != nil && previous != nil && previousStore != nil && store.Root == previousStore.Root && previousStore.CheckRoot() == nil && !previous.IsProtected() {
@@ -169,6 +175,8 @@ func (a *app) reopenWorkspace(root string) {
 				return
 			}
 			a.clearUnavailableWorkspace()
+			a.workspaceManager, a.tasksPage = nil, nil
+			a.workspaceOptions = roots
 			a.store, a.entries, a.file, a.folders = store, rows, selected, folders
 			a.expanded, a.branchExpanded = nil, nil
 			a.activeFolder, a.showArchive, a.tagFilter = "", false, ""
@@ -187,47 +195,7 @@ func (a *app) reopenWorkspace(root string) {
 }
 
 func (a *app) forgetUnavailableWorkspace() {
-	if a.workspaceRecoveryBusy() {
-		return
-	}
-	root, config := a.recovery.path, a.configPath
-	a.busy = true
-	fallback := a.preferences.Clone()
-	go func() {
-		prefs, err := fallback, error(nil)
-		if config != "" {
-			prefs, err = settings.Load(config)
-		}
-		if err == nil {
-			prefs.WorkspaceRoots = slices.DeleteFunc(prefs.WorkspaceRoots, func(path string) bool { return path == root })
-			if prefs.WorkspaceRoot == root {
-				prefs.WorkspaceRoot = ""
-			}
-			if config != "" {
-				prefs, err = settings.Save(config, prefs)
-			}
-		}
-		a.update(func() {
-			a.busy = false
-			if err != nil {
-				a.reportProblem(err.Error())
-				return
-			}
-			a.clearUnavailableWorkspace()
-			a.preferences = prefs
-			a.workspaceOptions = slices.DeleteFunc(a.workspaceOptions, func(path string) bool { return path == root })
-			delete(a.state.Workspaces, root)
-			a.state.Workspace = ""
-			if a.stateWriter != nil {
-				result := a.stateWriter.Write(a.state)
-				go func() {
-					if err := <-result; err != nil {
-						a.update(func() { a.reportProblem(err.Error()) })
-					}
-				}()
-			}
-		})
-	}()
+	a.forgetWorkspace(a.recovery.path)
 }
 
 func (a *app) workspaceRecoveryView(c *ui.Context) {
@@ -246,7 +214,7 @@ func (a *app) workspaceRecoveryView(c *ui.Context) {
 				}{
 					{"Retry", "primary", func() { a.reopenWorkspace(a.recovery.path) }},
 					{"Open Existing…", "", a.choose},
-					{"Workspaces", "", func() { a.workspaceManager = true }},
+					{"Workspaces", "", a.openWorkspaceManager},
 					{"Settings", "", a.openSettings},
 					{"Remove from list", "", a.forgetUnavailableWorkspace},
 				} {
@@ -258,7 +226,7 @@ func (a *app) workspaceRecoveryView(c *ui.Context) {
 			a.recoveryTextView(c)
 		})
 	})
-	if a.workspaceManager {
+	if a.workspaceManager != nil {
 		a.workspaceDialog(c)
 	}
 	if a.settingsOpen {

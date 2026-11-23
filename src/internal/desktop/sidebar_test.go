@@ -43,7 +43,7 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	if err := tt.Click("Done"); err != nil {
 		t.Fatal(err)
 	}
-	if a.workspaceManager {
+	if a.workspaceManager != nil {
 		t.Fatal("Done did not dismiss the workspace dialog")
 	}
 

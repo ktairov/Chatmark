@@ -14,7 +14,7 @@ import (
 )
 
 func (a *app) modalOpen() bool {
-	return a.quitPrompt || a.tagManager || a.workspaceManager || a.renaming || a.settingsOpen || a.recovery.review ||
+	return a.quitPrompt || a.tagManager || a.workspaceManager != nil || a.renaming || a.settingsOpen || a.recovery.review ||
 		a.form != nil || a.password != nil || a.tasksPage != nil && (a.tasksPage.draft != nil || a.tasksPage.remove != nil)
 }
 
@@ -156,7 +156,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 			item("chatmark.new-conversation", "New Conversation", "CmdOrCtrl+N", ready && workspace, a.create),
 			item("chatmark.new-folder", "New Folder…", "", ready && workspace, func() { a.beginFolderForm("new-folder", a.activeFolder) }), sep(),
 			item("chatmark.workspace.open", "Open Workspace…", "CmdOrCtrl+O", ready, a.choose), recent,
-			item("chatmark.workspace.manage", "Manage Workspaces…", "", ready, func() { a.workspaceManager = true }),
+			item("chatmark.workspace.manage", "Manage Workspaces…", "", ready, a.openWorkspaceManager),
 			item("chatmark.workspace.reveal", "Reveal Workspace in Finder", "", ready && workspace, func() { mygo.Shell.ShowItemInFolder(a.store.Root) }), sep(),
 			item("chatmark.import", "Import Conversation…", "", ready && workspace, a.importChat),
 			item("chatmark.export", "Export Conversation…", "", ready && chat, func() { a.exportChat(false) })),

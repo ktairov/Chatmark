@@ -58,6 +58,35 @@ func Open(root string) (*Store, error) {
 	return &Store{Root: root, identity: info}, nil
 }
 
+// CreateRoot initializes a new workspace inside an existing directory.
+func CreateRoot(parent, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `/\`) {
+		return "", errors.New("Enter a folder name without path separators.")
+	}
+	if strings.TrimSpace(parent) == "" {
+		return "", errors.New("Choose an existing parent folder.")
+	}
+	location, err := Open(strings.TrimSpace(parent))
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Join(location.Root, name)
+	if err := os.Mkdir(root, 0755); err != nil {
+		return "", err
+	}
+	dirs := []string{root, filepath.Join(root, ".chatmark"), filepath.Join(root, ".chatmark", "archive"), filepath.Join(root, ".chatmark", "assets")}
+	for i, dir := range dirs[1:] {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			for j := i; j >= 0; j-- {
+				_ = os.Remove(dirs[j])
+			}
+			return "", err
+		}
+	}
+	return root, nil
+}
+
 func (s *Store) CheckRoot() error {
 	info, err := os.Lstat(s.Root)
 	if err != nil {
