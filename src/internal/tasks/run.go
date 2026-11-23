@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ const noChange = "CHATMARK_NO_CHANGE"
 
 // Run executes a saved task. A nonzero slot identifies an automatic run and is
 // checked again under the same locks used by the legacy application.
-func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, id string, slot time.Time) (conversation.TaskRun, error) {
+func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, configPath, id string, slot time.Time) (conversation.TaskRun, error) {
 	var empty conversation.TaskRun
 	if !taskID.MatchString(id) {
 		return empty, errors.New("Invalid task ID")
@@ -153,7 +154,7 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, i
 			}
 		}
 	}()
-	user, reply, baseline, runErr := generate(ctx, store, file, prefs, task, run, &preview)
+	user, reply, baseline, runErr := generate(ctx, store, file, prefs, configPath, task, run, &preview)
 	stopWatch()
 	<-done
 	run.FinishedAt = conversation.String(conversation.Now())
@@ -232,12 +233,19 @@ func finishWaiting(store *workspace.Store, run conversation.TaskRun, reason erro
 	return run, writeActive(store, run)
 }
 
-func generate(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, task conversation.Task, run conversation.TaskRun, preview *progressRecorder) (conversation.Message, conversation.Message, bool, error) {
+func generate(ctx context.Context, store *workspace.Store, file workspace.File, prefs settings.Settings, configPath string, task conversation.Task, run conversation.TaskRun, preview *progressRecorder) (conversation.Message, conversation.Message, bool, error) {
 	p, err := configured(prefs, task.ProviderID)
 	if err != nil {
 		return conversation.Message{}, conversation.Message{}, false, err
 	}
 	cfg := provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: task.Model, Headers: p.Headers, TimeoutSeconds: p.TimeoutSeconds, MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: p.ThinkingModes}
+	if cfg.Kind == "chatgpt" && configPath != "" {
+		path, err := filepath.Abs(configPath)
+		if err != nil {
+			return conversation.Message{}, conversation.Message{}, false, err
+		}
+		cfg.AuthDirectory = filepath.Dir(path)
+	}
 	mode := settings.Value(task.ThinkingMode)
 	if mode != "" && mode != "auto" && provider.CanInspectModel(cfg) {
 		if profile, err := provider.InspectModel(ctx, cfg); err == nil && profile.ThinkingModes != nil {

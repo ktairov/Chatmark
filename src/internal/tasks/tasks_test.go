@@ -84,12 +84,12 @@ func TestRunsShareSlotLockAndMonitorBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(context.Background(), store, prefs, task.ID, slot); !errors.Is(err, workspace.ErrTaskBusy) {
+	if _, err := Run(context.Background(), store, prefs, "", task.ID, slot); !errors.Is(err, workspace.ErrTaskBusy) {
 		t.Fatalf("A task already locked by another runner was started: %v", err)
 	}
 	lease.Close()
 	ctx := context.Background()
-	first, err := Run(ctx, store, prefs, task.ID, slot)
+	first, err := Run(ctx, store, prefs, "", task.ID, slot)
 	if err != nil || first.Status != "completed" {
 		t.Fatalf("First run: %+v, %v", first, err)
 	}
@@ -97,11 +97,11 @@ func TestRunsShareSlotLockAndMonitorBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repeated, err := Run(ctx, reopened, prefs, task.ID, slot)
+	repeated, err := Run(ctx, reopened, prefs, "", task.ID, slot)
 	if err != nil || repeated.ID != first.ID || calls.Load() != 1 {
 		t.Fatalf("Repeated slot executed again: %+v, %v", repeated, err)
 	}
-	manual, err := Run(ctx, reopened, prefs, task.ID, time.Time{})
+	manual, err := Run(ctx, reopened, prefs, "", task.ID, time.Time{})
 	if err != nil || manual.Status != "unchanged" || calls.Load() != 2 {
 		t.Fatalf("Manual monitor run: %+v, %v", manual, err)
 	}
@@ -128,7 +128,7 @@ func TestFinishedJournalRecoversWithoutRepeatingProviderCall(t *testing.T) {
 	if err := writeActive(store, run); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := Run(context.Background(), store, prefs, task.ID, slot)
+	recovered, err := Run(context.Background(), store, prefs, "", task.ID, slot)
 	if err != nil || recovered.Status != "completed" {
 		t.Fatalf("Recover saved journal: %+v, %v", recovered, err)
 	}
@@ -168,7 +168,7 @@ func TestConversationQueueCanBeStoppedAndLaterRunCanProceed(t *testing.T) {
 		t.Cleanup(cancel)
 		done := make(chan outcome, 1)
 		go func() {
-			run, err := Run(ctx, store, prefs, task.ID, slot)
+			run, err := Run(ctx, store, prefs, "", task.ID, slot)
 			done <- outcome{run, err}
 		}()
 		for ctx.Err() == nil {
@@ -200,7 +200,7 @@ func TestConversationQueueCanBeStoppedAndLaterRunCanProceed(t *testing.T) {
 		t.Fatalf("Stopped run missing from history while conversation is locked: %+v, %v", history, err)
 	}
 	lease.Close()
-	repeated, err := Run(context.Background(), store, prefs, task.ID, slot)
+	repeated, err := Run(context.Background(), store, prefs, "", task.ID, slot)
 	if err != nil || repeated.ID != queued.ID || repeated.Status != "stopped" || calls.Load() != 0 {
 		t.Fatalf("Stopped schedule slot was retried: %+v, %v", repeated, err)
 	}
@@ -231,7 +231,7 @@ func TestTaskHistorySavesToolDetailsWithoutToolPayloads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(store.Root, "fixture.txt"), []byte("private tool result"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	run, err := Run(context.Background(), store, prefs, task.ID, time.Time{})
+	run, err := Run(context.Background(), store, prefs, "", task.ID, time.Time{})
 	if err != nil || run.Status != "completed" {
 		t.Fatalf("Task failed: %+v, %v", run, err)
 	}
@@ -255,6 +255,34 @@ func TestTaskHistorySavesToolDetailsWithoutToolPayloads(t *testing.T) {
 	}
 	if failure.Status != "failed" || failure.Target != "missing.txt" || failure.Error != "Workspace path is unavailable" {
 		t.Fatalf("Missing failed tool details: %+v", failure)
+	}
+}
+
+func TestChatGPTTaskUsesTheExplicitSettingsDirectoryForAuth(t *testing.T) {
+	t.Setenv("CHATMARK_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	config := filepath.Join(dir, "custom-settings.json")
+	// A malformed file produces a distinct error before OAuth makes a request.
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{malformed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, file, prefs, task := fixture(t, "https://api.openai.com/v1", "report")
+	id := conversation.ID()
+	prefs.Providers[0].ID, prefs.Providers[0].Kind = id, "chatgpt"
+	task.ProviderID = id
+	if _, err := Save(store, file, task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.Save(config, prefs); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := settings.Load(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := Run(context.Background(), store, prefs, config, task.ID, time.Time{})
+	if err != nil || run.Status != "failed" || settings.Value(run.Error) != "Cannot read the ChatGPT credential file" {
+		t.Fatalf("Task did not use the explicit auth directory: %+v, %v", run, err)
 	}
 }
 
@@ -307,7 +335,7 @@ func TestStopTargetsTheActiveRun(t *testing.T) {
 	}
 	finished := make(chan result, 1)
 	go func() {
-		run, err := Run(ctx, store, prefs, task.ID, time.Time{})
+		run, err := Run(ctx, store, prefs, "", task.ID, time.Time{})
 		finished <- result{run, err}
 	}()
 	select {

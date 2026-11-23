@@ -176,7 +176,7 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	}
 	run := func() []provider.Message {
 		t.Helper()
-		result, err := tasks.Run(context.Background(), a.store, a.preferences, entry.Task.ID, time.Time{})
+		result, err := tasks.Run(context.Background(), a.store, a.preferences, a.configPath, entry.Task.ID, time.Time{})
 		if err != nil || result.Status != "completed" {
 			t.Fatalf("Task run: %+v, %v", result, err)
 		}
@@ -335,7 +335,7 @@ func TestTaskProgressShowsLiveReportsAndTools(t *testing.T) {
 			} else {
 				store := a.store
 				go func() {
-					_, err := tasks.Run(context.Background(), store, prefs, id, time.Time{})
+					_, err := tasks.Run(context.Background(), store, prefs, "", id, time.Time{})
 					result <- err
 				}()
 			}
@@ -412,7 +412,7 @@ func TestBackgroundTaskRefreshNotifiesAndReloadsOpenChat(t *testing.T) {
 	a.pollTasks(time.Now())
 	pump(t, tt, queue, func() bool { return !a.taskMonitor.polling })
 	id := tasks.ForDocument(file.Document)[0].Task.ID
-	run, err := tasks.Run(context.Background(), a.store, prefs, id, time.Time{})
+	run, err := tasks.Run(context.Background(), a.store, prefs, "", id, time.Time{})
 	if err != nil || run.Status != "completed" {
 		t.Fatalf("External run: %+v %v", run, err)
 	}

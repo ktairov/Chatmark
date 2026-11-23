@@ -83,7 +83,7 @@ func taskCLI(args []string) error {
 				}
 			}
 		}
-		run, err := tasks.Run(ctx, store, prefs, *id, slot)
+		run, err := tasks.Run(ctx, store, prefs, *config, *id, slot)
 		if err != nil {
 			return err
 		}

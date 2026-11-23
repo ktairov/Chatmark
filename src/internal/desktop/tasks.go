@@ -202,7 +202,7 @@ func (a *app) runTask(entry tasks.Entry) {
 		if err != nil {
 			return err
 		}
-		result, err := tasks.Run(ctx, store, prefs, entry.Task.ID, time.Time{})
+		result, err := tasks.Run(ctx, store, prefs, path, entry.Task.ID, time.Time{})
 		if err != nil {
 			return err
 		}
