@@ -28,43 +28,45 @@ func Prepare(source string) string {
 		out.WriteString(normalizeMath(source[last:]))
 		source = out.String()
 	}
-	if !strings.Contains(source, "|") || !strings.Contains(source, "<") {
+	if !strings.Contains(source, "<") {
 		return source
 	}
-	return tableLists(source)
+	return prepareInlineHTML(source)
 }
 
-// MyGo already lays out tables, formatting and <br>. Translate the legacy
-// list shorthand in table cells into bullet lines without interpreting HTML.
 var tableListTag = regexp.MustCompile(`(?i)^<(/?)(ul|li)\s*>$`)
 
-func tableLists(source string) string {
+// Like the Tauri view, display inline <br> mentions in prose and use <br>
+// for line breaks inside tables. Translate legacy lists in table cells, too.
+func prepareInlineHTML(source string) string {
 	doc := parser.Parse(source)
 	var out strings.Builder
 	last := 0
 	for i := 1; i < doc.Len(); i++ {
-		if doc.Block(i).Kind != parser.TableCell {
-			continue
-		}
+		inTable := doc.Block(i).Kind == parser.TableCell
 		bullet := false
 		for _, inline := range doc.Inlines(i) {
-			if inline.Kind != parser.HTML {
+			if inline.Kind != parser.HTML || inline.Start < last || inline.End > len(source) {
 				continue
 			}
-			tag := tableListTag.FindStringSubmatch(inline.Text)
-			if tag == nil {
-				continue
-			}
-			replace := ""
-			if tag[1] == "" && strings.EqualFold(tag[2], "li") {
-				replace = "• "
-				if bullet {
-					replace = "<br>" + replace
+			var replace string
+			if inTable {
+				tag := tableListTag.FindStringSubmatch(inline.Text)
+				if tag == nil {
+					continue
 				}
-				bullet = true
-			}
-			if inline.Start < last || inline.End > len(source) {
-				continue
+				if tag[1] == "" && strings.EqualFold(tag[2], "li") {
+					replace = "• "
+					if bullet {
+						replace = "<br>" + replace
+					}
+					bullet = true
+				}
+			} else {
+				if breakPattern.FindString(inline.Text) != inline.Text || inline.Text == "" {
+					continue
+				}
+				replace = "&lt;" + inline.Text[1:len(inline.Text)-1] + "&gt;"
 			}
 			out.WriteString(source[last:inline.Start])
 			out.WriteString(replace)

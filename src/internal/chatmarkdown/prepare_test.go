@@ -35,6 +35,19 @@ func TestPrepareRecognizesMathWithoutRewritingCurrencyOrCode(t *testing.T) {
 	}
 }
 
+func TestPrepareOnlyTreatsInlineBreakTagsAsBreaksInTables(t *testing.T) {
+	source := "4. Таблица с переносами строк (используя <br>)\n" +
+		"5. Another spelling (<BR />).\n\n" +
+		"First line.  \nSecond line. Code: `<br>`. Escaped: &lt;br&gt;.\n\n" +
+		"| Question |\n| --- |\n| First?<br>Second?<BR />Third? |\n\n" +
+		"```html\nExample <br>\n```\n"
+	want := strings.Replace(source, "(используя <br>)", "(используя &lt;br&gt;)", 1)
+	want = strings.Replace(want, "(<BR />)", "(&lt;BR /&gt;)", 1)
+	if got := Prepare(source); got != want {
+		t.Fatalf("Unexpected break-tag rendering input:\n%s", got)
+	}
+}
+
 func TestPreparePreservesRustExampleAndTableFormatting(t *testing.T) {
 	code := "let source = r#\"\n# Example\n```rust\nfn main() {}\n```\n\"#;\n"
 	source := "```rust\n" + code + "```\n\n" +
