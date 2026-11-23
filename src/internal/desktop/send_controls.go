@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const composerActionRadius = 9
+
 func (a *app) latestReplyTarget() *conversation.Message {
 	if a.file == nil {
 		return nil
@@ -78,11 +80,15 @@ func (a *app) sendControls(c *ui.Context, disabled bool) {
 	}
 
 	background, ink := sendAccent(t.Accent), ui.Hex("#ffffff")
-	border := background.Mix(ink, .25)
+	divider := background.Mix(ink, .25)
 	if inactive {
-		background, ink, border = a.paletteColor("code", t.Surface), t.Text, t.Border
+		background, ink, divider = a.paletteColor("code", t.Surface), t.Text, t.Border
 	}
-	ui.Row(c).Height(32).Shrink(0).Radius(9).Border(1, border).Background(background).AlignItems(ui.Stretch).Children(func() {
+	group := ui.Row(c).Height(32).Shrink(0).Radius(composerActionRadius).Background(background).AlignItems(ui.Stretch)
+	if inactive {
+		group.Border(1, t.Border)
+	}
+	group.Children(func() {
 		primary := ui.ButtonBase(c).Label(a.t(label)).Padding(0, 10).Gap(6).AlignItems(ui.Center).Disabled(inactive)
 		primary.Children(func() {
 			ui.Icon(c, glyph).Size(14, 14).TextColor(ink)
@@ -95,7 +101,9 @@ func (a *app) sendControls(c *ui.Context, disabled bool) {
 		c.Key("composer-send-option")
 		picker := ui.SelectBase(c, &mode)
 		trigger := picker.Trigger.Label(a.t("Send options")).Tooltip(a.t("Send options")).
-			Width(24).AlignItems(ui.Center).Justify(ui.Center).BorderStartWidth(1).BorderColor(border).Disabled(disabled)
+			Width(24).AlignItems(ui.Center).Justify(ui.Center).
+			Radius(0, composerActionRadius, composerActionRadius, 0).
+			BorderStartWidth(1).BorderColor(divider).Disabled(disabled)
 		if trigger.Hovered() {
 			trigger.Background(background.Mix(ink, .08))
 		}
@@ -141,8 +149,12 @@ func (a *app) composerAction(c *ui.Context, label string, glyph *ui.SVG, active 
 	if active {
 		background, ink = sendAccent(t.Accent), ui.Hex("#ffffff")
 	}
-	return ui.ButtonBase(c).Label(label).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).Radius(8).
-		Border(1, t.Border).Background(background).Children(func() {
+	button := ui.ButtonBase(c).Label(label).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
+		Radius(composerActionRadius).Background(background)
+	if !active {
+		button.Border(1, t.Border)
+	}
+	return button.Children(func() {
 		if glyph != nil {
 			ui.Icon(c, glyph).Size(14, 14).TextColor(ink)
 		}
