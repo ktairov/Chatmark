@@ -228,26 +228,34 @@ func (a *app) settingsView(c *ui.Context) {
 			})
 			c.Key("settings-section:" + a.settingsSection)
 			ui.Scroll(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
-				dialogBody(c, func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650).Grow(1)
-						switch a.settingsSection {
-						case "Keybindings":
-							if a.actionButton(c, a.t("Restore defaults"), "").FontSize(13).Disabled(disabled).Clicked() {
-								a.resetShortcuts(draft)
-							}
-						case "Skills", "Memory":
-							a.resourceHeaderActions(c, disabled)
-						case "Providers":
-							if a.settingsAction(c, "Add provider", iconPlus, disabled).Clicked() {
-								a.addSettingsProvider()
-							}
-						case "Compact":
-							if a.actionButton(c, a.t("Restore default"), "").FontSize(13).Disabled(disabled).Clicked() {
+				padding := float32(20)
+				if a.settingsSection == "Compact" {
+					padding = 24
+				}
+				ui.Column(c).FillWidth().Padding(18, padding).Gap(10).Children(func() {
+					if a.settingsSection == "Compact" {
+						a.settingsSectionHeading(c, "Compact", "Global prompt used for future context compaction.", func() {
+							if a.dialogActionButton(c, a.t("Restore default"), "").Height(36).FontSize(12).Padding(0, 10).Disabled(disabled).Clicked() {
 								draft.CompactPrompt = settings.DefaultCompactPrompt
 							}
-						}
-					})
+						})
+					} else {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+							ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650).Grow(1)
+							switch a.settingsSection {
+							case "Keybindings":
+								if a.actionButton(c, a.t("Restore defaults"), "").FontSize(13).Disabled(disabled).Clicked() {
+									a.resetShortcuts(draft)
+								}
+							case "Skills", "Memory":
+								a.resourceHeaderActions(c, disabled)
+							case "Providers":
+								if a.settingsAction(c, "Add provider", iconPlus, disabled).Clicked() {
+									a.addSettingsProvider()
+								}
+							}
+						})
+					}
 					if a.settingsError != "" {
 						ui.Text(c, a.t(a.settingsError)).TextColor(c.Theme().Danger)
 					}
@@ -282,11 +290,7 @@ func (a *app) settingsView(c *ui.Context) {
 					case "Tools":
 						a.toolsSettings(c, disabled)
 					case "Compact":
-						a.settingsHint(c, "Global prompt used for future context compaction.")
-						ui.Divider(c)
-						formLabel(c, a.t("Compact instructions"))
-						c.Key("compact-instructions")
-						textAreaControl(c, a.t("Compact instructions"), &draft.CompactPrompt, 220).Disabled(disabled)
+						a.compactSettings(c, &draft.CompactPrompt, disabled)
 					default:
 						a.generalSettings(c, draft, disabled, close)
 					}

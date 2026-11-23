@@ -9,6 +9,40 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *app) settingsSectionHeading(c *ui.Context, title, description string, actions func()) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(0, 0, 14).
+		BorderWidth(0, 0, 1).BorderColor(c.Theme().Border).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, a.t(title)).FontSize(16).FontWeight(650)
+			ui.Text(c, a.t(description)).FillWidth().FontSize(11).TextColor(a.chromeMuted(c))
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(actions)
+	})
+}
+
+var iconCompactResize = chromeIcon(`<path d="M6 19 19 6M12 19l7-7"/>`)
+
+func (a *app) compactSettings(c *ui.Context, prompt *string, disabled bool) {
+	t := c.Theme()
+	panel := ui.Column(c).Key("compact-instructions").FillWidth()
+	height := ui.Local(panel, "height", func() float32 { return 168 })
+	panel.Children(func() {
+		ui.TextArea(c, prompt).Label(a.t("Compact instructions")).FillWidth().Height(*height).Padding(8).
+			FontSize(12).Radius(8).Border(1, t.Border).Background(a.paletteColor("code", t.Background)).Disabled(disabled)
+		grip := ui.Box(c).Absolute().Bottom(2).Right(2).Size(13, 13).Role(ui.RoleNone).
+			AlignItems(ui.Center).Justify(ui.Center)
+		if !disabled {
+			grip.Cursor(ui.CursorResizeNS)
+			if _, dy, held := grip.Dragged(); held && dy != 0 {
+				_, windowHeight := c.Size()
+				*height = min(max(*height+dy, 64), max(168, windowHeight))
+				c.Invalidate()
+			}
+		}
+		grip.Children(func() { ui.Icon(c, iconCompactResize).Size(11, 11).TextColor(a.chromeMuted(c)) })
+	})
+}
+
 func (a *app) generalSettings(c *ui.Context, draft *settings.Settings, disabled bool, close func()) {
 	a.settingsHint(c, "Workspace and portable settings backup.")
 	ui.Divider(c)
