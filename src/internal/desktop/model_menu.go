@@ -85,7 +85,11 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		ui.Text(c, label).FontSize(11).SingleLine().MinWidth(0).Ellipsis("…")
 		ui.Icon(c, iconChevronUp).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 	})
+	wasOpen := ui.Local(trigger, "catalog-open", func() bool { return false })
 	picker.Popup(func(panel ui.Element) {
+		if !*wasOpen {
+			a.refreshOllamaCatalogs(c.Now())
+		}
 		groups := a.modelGroups()
 		w, h := c.Size()
 		popupSurface(c, panel)
@@ -127,6 +131,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 			})
 		})
 	})
+	*wasOpen = picker.Open()
 	if trigger.Changed() {
 		a.selectProvider(current.provider)
 		a.config.Model = current.model

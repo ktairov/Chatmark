@@ -42,6 +42,7 @@ func (a *app) openSettingsSection(section string) {
 				}
 			}
 			a.settingsDraft, a.settingsOpen, a.settingsProvider, a.settingsError = &prefs, true, 0, ""
+			a.ollamaDraftCatalogs = nil
 			a.settingsSection = section
 			a.shortcutEditing, a.shortcutSearch = "", ""
 			a.settingsResources, a.settingsNotice, a.settingsThemePreview = nil, "", ""
@@ -166,6 +167,9 @@ func (a *app) fetchSettingsCatalog() {
 				a.catalogs = map[string][]provider.Model{}
 			}
 			a.catalogs[cfg.ID] = models
+			if cfg.Kind == "ollama" {
+				a.rememberOllamaCatalog(ollamaCatalog{cfg, models})
+			}
 			if a.settingsDraft != nil {
 				for i := range a.settingsDraft.Providers {
 					p := &a.settingsDraft.Providers[i]

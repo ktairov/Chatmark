@@ -123,10 +123,11 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			a.fetchSettingsCatalog()
 		}
 	})
-	models := providerSettingsModels(*p, a.catalogs[p.ID])
+	discovered := a.settingsProviderCatalog(*p)
+	models := providerSettingsModels(*p, discovered)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf("%d %s", len(p.Models), a.t("selected"))).Grow(1).FontSize(11).TextColor(t.TextMuted)
-		if len(a.catalogs[p.ID]) == 0 && quietButton(c, a.t("Load catalog")).Disabled(disabled || p.BaseURL == "" || !provider.Supported(p.Kind)).Clicked() {
+		if len(discovered) == 0 && quietButton(c, a.t("Load catalog")).Disabled(disabled || p.BaseURL == "" || !provider.Supported(p.Kind)).Clicked() {
 			a.fetchSettingsCatalog()
 		}
 	})

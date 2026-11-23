@@ -97,10 +97,16 @@ type app struct {
 	settingsDraft                                       *settings.Settings
 	settingsProvider                                    int
 
-	settingsHeaders  string
-	settingsError    string
-	catalogs         map[string][]provider.Model
-	catalogBusy      bool
+	settingsHeaders string
+	settingsError   string
+	catalogs        map[string][]provider.Model
+	catalogBusy     bool
+
+	ollamaCatalogs      map[string]ollamaCatalog
+	ollamaDraftCatalogs map[string]ollamaCatalog
+	ollamaDiscovery     bool
+	ollamaRefresh       time.Time
+
 	resolvedLanguage string
 	nativeLocale     string
 	nativeDark       *bool
@@ -138,6 +144,7 @@ func Run(root string) error {
 		}
 		a.setupWindow()
 		a.menu()
+		a.refreshOllamaCatalogs(time.Now())
 		if a.configPath != "" {
 			config := a.configPath
 			go func() {
