@@ -175,7 +175,6 @@ func (a *app) generate(mode, id string) {
 	}
 	toolsEnabled := a.toolsEnabled()
 	braveKey := a.preferences.BraveSearchKey
-	changesEnabled := toolsEnabled && a.toolChangesRequest == a.toolPermissionKey() && !file.IsProtected()
 	articleEnabled := toolsEnabled && !file.IsProtected() && !d.Meta.Archived
 	if d.ReadOnly != "" {
 		a.reportProblem(d.ReadOnly)
@@ -252,10 +251,6 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 	}
-	if !saveOnly {
-		a.toolChangesRequest = ""
-	}
-	a.toolPermissionsOpen = false
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	a.persistSession()
 	a.busy = true
@@ -416,7 +411,7 @@ func (a *app) generate(mode, id string) {
 			session, err = localtools.Open(store.Root, request.Meta.ID)
 			if err == nil {
 				defer session.Close()
-				session.BraveKey, session.AllowChanges, session.Protected = braveKey, changesEnabled, saved.IsProtected()
+				session.BraveKey, session.AllowChanges, session.Protected = braveKey, toolsEnabled, saved.IsProtected()
 				if articleEnabled {
 					session.ArticleWriter = func(ctx context.Context, title, content string, folder *string) (any, error) {
 						article, err := store.CreateArticle(ctx, saved, initialReply.ID, title, content, folder, responseIdentity(cfg), cfg.Model)

@@ -316,10 +316,9 @@ password-protected PDF support are outside the current preview. Python 3.14
 runs with an individual WASI instance per call, access to its bundled standard
 library and limits of 256 MiB guest memory and 10 seconds of execution.
 
-Select **Allow file and memory changes for next reply** in an unprotected
-conversation and explicitly ask for the change. This expires after one reply.
-File changes are confined to `outputs/`, which is stored in
-`.chatmark/outputs/`. A memory update or deletion requires the current
+With **Workspace tools** enabled in an unprotected conversation, explicitly
+ask for the file or memory change. File changes are confined to `outputs/`,
+which is stored in `.chatmark/outputs/`. A memory update or deletion requires the current
 revision and respects the entry's workspace or conversation scope.
 
 **Select skills** accepts installed skill folder IDs. The saved selection uses
@@ -334,15 +333,14 @@ Cancellation stops further calls. Tests exercise fragmented
 OpenAI tool calls, Ollama tool messages, cancellation, workspace boundaries,
 and memory and skill access scopes with local fixtures.
 
-With Workspace tools enabled, select **Allow article creation for next reply**
-and ask the model to save an article. The permission is consumed by the next
-generation. It is available for unprotected conversations and lets the model
+With Workspace tools enabled, ask the model to save an article.
+This is available for unprotected conversations and lets the model
 create new Chatmark Markdown documents inside the workspace. Identical calls
 from the same response reuse the same article. Source metadata reconstructs the
 article card on the response, and the article links back to the source message.
 **Export article Markdown** saves visible content as plain Markdown outside the
-workspace. The desktop integration test covers authorization, creation, source
-metadata, plain Markdown export and permission expiry using a local provider.
+workspace. The desktop integration test covers creation, source metadata and
+plain Markdown export using a local provider.
 
 ## Scheduled tasks and headless execution
 

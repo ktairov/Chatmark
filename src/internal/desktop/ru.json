@@ -1,10 +1,6 @@
 {
   "Enable all tools": "Включить все инструменты",
   "Disable all tools": "Выключить все инструменты",
-  "Tool permissions": "Разрешения инструментов",
-  "Tools can save an article when requested.": "По запросу инструменты могут сохранить статью.",
-  "Enable Tools to save articles from this chat.": "Включите инструменты, чтобы сохранять статьи из этого чата.",
-  "Articles require an active unprotected conversation": "Для создания статей нужен активный незашифрованный чат",
   "Right-click for tool permissions": "Правый клик для настройки разрешений",
   "Remove skill": "Убрать навык",
   "Remove attachment": "Убрать вложение",
@@ -974,7 +970,6 @@
   "Installed skill IDs": "ID установленных skills",
   "Installed skill IDs, separated by commas": "ID установленных skills через запятую",
   "Apply skills": "Применить skills",
-  "Allow article creation for next reply": "Разрешить создание статьи в следующем ответе",
   "The model can save new Markdown articles in this workspace.": "Модель сможет сохранять новые статьи Markdown в этом рабочем пространстве.",
   "Open article": "Открыть статью",
   "Export article Markdown": "Экспортировать статью в Markdown",

@@ -66,7 +66,7 @@ func TestNewConversationToolsDefaultAndPersist(t *testing.T) {
 			select {
 			case offered := <-requests:
 				if (len(offered) > 0) != wantEnabled || slices.Contains(offered, "create_article") != wantEnabled ||
-					slices.Contains(offered, "write_file") || slices.Contains(offered, "write_memory") {
+					slices.Contains(offered, "write_file") != wantEnabled || slices.Contains(offered, "write_memory") != wantEnabled {
 					t.Fatalf("Unexpected tools in first request: %v", offered)
 				}
 			default:
@@ -86,7 +86,7 @@ func TestNewConversationToolsDefaultAndPersist(t *testing.T) {
 	}
 }
 
-func TestFileChangePermissionExpiresAfterOneReply(t *testing.T) {
+func TestWorkspaceToolsControlsFileChangesWithoutPermissionsPopup(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -119,9 +119,6 @@ func TestFileChangePermissionExpiresAfterOneReply(t *testing.T) {
 	defer server.Close()
 	a, tt, queue := testApp(t)
 	a.config.BaseURL = server.URL
-	if err := tt.Click("Workspace tools"); err != nil {
-		t.Fatal(err)
-	}
 	send := func(prompt string) {
 		t.Helper()
 		a.draft = prompt
@@ -131,17 +128,26 @@ func TestFileChangePermissionExpiresAfterOneReply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, found := tt.Find("Tool permissions"); found {
+		t.Fatal("The composer still has a Tool permissions button")
+	}
 	send("Hello")
 	if err := tt.RightClick("Workspace tools"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Allow file and memory changes for next reply"); err != nil {
+	if tt.HasText("Tool permissions") || a.toolsEnabled() {
+		t.Fatal("Right-click opened a popup or enabled Tools")
+	}
+	if err := tt.Click("Workspace tools"); err != nil {
 		t.Fatal(err)
 	}
 	send("Save note.txt")
 	output, err := os.ReadFile(filepath.Join(a.store.Root, ".chatmark", "outputs", "note.txt"))
-	if err != nil || string(output) != "test output" || a.toolChangesRequest != "" {
+	if err != nil || string(output) != "test output" {
 		t.Fatalf("Unexpected write result: %q, %v", output, err)
+	}
+	if err := tt.Click("Workspace tools"); err != nil {
+		t.Fatal(err)
 	}
 	send("Continue")
 	if requests.Load() != 4 {

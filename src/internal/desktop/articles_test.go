@@ -110,12 +110,6 @@ func TestToolsCreateAndShowLinkedArticleDuringReply(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.config.Kind = "openrouter"
 	a.config.BaseURL = server.URL
-	if err := tt.Click("Tool permissions"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("Enable Tools to save articles from this chat.") {
-		t.Fatal("Tool permissions were not visible with Tools off")
-	}
 	if err := tt.Click("Workspace tools"); err != nil {
 		t.Fatal(err)
 	}

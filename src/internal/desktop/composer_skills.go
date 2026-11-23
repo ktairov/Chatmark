@@ -17,15 +17,22 @@ type composerSkills struct {
 	next                    []string
 }
 
+func (a *app) composerSkillsKey() string {
+	if a.store == nil || a.file == nil {
+		return ""
+	}
+	return a.store.Root + "\x00" + a.file.Document.Meta.ID
+}
+
 func (a *app) chatSkills() *composerSkills {
-	if a.composerSkills != nil && a.composerSkills.key == a.toolPermissionKey() {
+	if a.composerSkills != nil && a.composerSkills.key == a.composerSkillsKey() {
 		return a.composerSkills
 	}
 	return nil
 }
 
 func (a *app) openSkillPicker() {
-	key := a.toolPermissionKey()
+	key := a.composerSkillsKey()
 	if key == "" {
 		return
 	}
@@ -203,7 +210,7 @@ func (a *app) skillChips(c *ui.Context, disabled bool) {
 
 func (a *app) changeComposerSkill(id string, persistent, remove bool) {
 	if a.chatSkills() == nil {
-		a.composerSkills = &composerSkills{key: a.toolPermissionKey()}
+		a.composerSkills = &composerSkills{key: a.composerSkillsKey()}
 	}
 	picker := a.composerSkills
 	removeNext := func() { picker.next = slices.DeleteFunc(picker.next, func(value string) bool { return value == id }) }

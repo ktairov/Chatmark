@@ -61,8 +61,6 @@ type app struct {
 	modelProfiles                                       map[modelProfileKey]*modelProfileView
 	contextOverridesOpen                                bool
 	composerSkills                                      *composerSkills
-	toolPermissionsOpen                                 bool
-	toolChangesRequest                                  string
 	win                                                 *mygo.Window
 	store                                               *workspace.Store
 	entries                                             []workspace.Entry
@@ -265,7 +263,6 @@ func (a *app) openWorkspaceLocation(root, name string) {
 				a.store, a.entries, a.file, a.draft = s, entries, file, ""
 				a.toolActivities = nil
 				a.pendingAttachments = nil
-				a.toolPermissionsOpen = false
 				a.assetPreview = nil
 				if file != nil {
 					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
@@ -354,7 +351,6 @@ func (a *app) open(path string) {
 			a.tasksPage = nil
 			a.file = &f
 			a.pendingAttachments = nil
-			a.toolPermissionsOpen = false
 			a.assetPreview = nil
 			a.selectChatModel()
 			a.showArchive = f.Document.Meta.Archived
@@ -414,7 +410,6 @@ func (a *app) create() {
 				a.file = &f
 				a.setToolsEnabled(true)
 				a.pendingAttachments = nil
-				a.toolPermissionsOpen = false
 				a.assetPreview = nil
 				a.config = cfg
 				a.selectedMessages, a.showHidden = nil, false
