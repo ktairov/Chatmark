@@ -22,7 +22,10 @@ type workspaceRecovery struct {
 	review   bool
 }
 
-type recoveryText struct{ title, content string }
+type recoveryText struct {
+	title, content string
+	protected      bool
+}
 
 func (a *app) monitorWorkspace(c *ui.Context) {
 	if a.win == nil || a.store == nil || a.recovery.path != "" {
@@ -87,43 +90,44 @@ func (a *app) captureWorkspaceText() {
 	if a.recovery.items == nil {
 		a.recovery.items = map[string]recoveryText{}
 	}
-	add := func(key, title, value string) {
+	add := func(key, title, value string, protected bool) {
 		if strings.TrimSpace(value) != "" {
-			a.recovery.items[key] = recoveryText{title, value}
+			a.recovery.items[key] = recoveryText{title, value, protected}
 		}
 	}
 	root := a.recovery.path
+	protected := a.file != nil && a.file.IsProtected()
 	if a.file != nil {
 		id, title := a.file.Document.Meta.ID, a.file.Document.Meta.Title
-		add(root+id+":draft", title+" · "+a.t("Message draft"), a.draft)
+		add(root+id+":draft", title+" · "+a.t("Message draft"), a.draft, protected)
 		if a.editingID != "" {
-			add(root+id+":edit", title+" · "+a.t("Unsaved message edit"), a.editDraft)
+			add(root+id+":edit", title+" · "+a.t("Unsaved message edit"), a.editDraft, protected)
 		}
 		if a.renaming {
-			add(root+id+":title", title+" · "+a.t("Rename conversation"), a.titleDraft)
+			add(root+id+":title", title+" · "+a.t("Rename conversation"), a.titleDraft, protected)
 		}
 	}
 	for path, draft := range a.drafts {
 		rel, err := filepath.Rel(root, path)
 		if err == nil && filepath.IsLocal(rel) && (a.file == nil || rel != a.file.Path) {
-			add(path+":draft", rel+" · "+a.t("Message draft"), draft)
+			add(path+":draft", rel+" · "+a.t("Message draft"), draft, false)
 		}
 	}
 	for _, generation := range a.generations {
 		if generation.pending != nil {
-			add(root+generation.pending.ID, a.t("Unsaved response"), generation.pending.Content)
+			add(root+generation.pending.ID, a.t("Unsaved response"), generation.pending.Content, generation.file.IsProtected())
 		} else if generation.live != nil {
-			add(root+generation.live.ID, a.t("Unsaved response"), generation.live.Content)
+			add(root+generation.live.ID, a.t("Unsaved response"), generation.live.Content, generation.file.IsProtected())
 		}
 	}
 	for _, reply := range a.pending {
-		add(root+reply.ID, a.t("Unsaved response"), reply.Content)
+		add(root+reply.ID, a.t("Unsaved response"), reply.Content, protected)
 	}
 	if a.live != nil {
-		add(root+a.live.ID, a.t("Unsaved response"), a.live.Content)
+		add(root+a.live.ID, a.t("Unsaved response"), a.live.Content, protected)
 	}
 	if a.pendingCompact != nil {
-		add(root+a.pendingCompact.summary.ID, a.t("Unsaved summary"), a.pendingCompact.summary.Content)
+		add(root+a.pendingCompact.summary.ID, a.t("Unsaved summary"), a.pendingCompact.summary.Content, protected)
 	}
 }
 

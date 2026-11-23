@@ -36,7 +36,7 @@ type File struct {
 	revision [32]byte
 	draft    bool
 	key      []byte
-	sealed   *conversation.Crypto
+	sealed   *conversation.Document
 }
 
 func Open(root string) (*Store, error) {

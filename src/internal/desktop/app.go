@@ -123,6 +123,8 @@ type app struct {
 	showHidden       bool
 	pendingCompact   *compactSave
 	password         *passwordForm
+	protectHidden    bool
+	cleanProtected   bool
 
 	pendingAttachments []workspace.PreparedAttachment
 	composerReferences *referencePickerState
@@ -168,11 +170,18 @@ func Run(root string) error {
 }
 
 func (a *app) update(fn func()) {
+	update := func() {
+		fn()
+		if a.protectHidden && (a.cleanProtected || a.file != nil && a.file.IsUnlocked()) {
+			a.discardHiddenProtectedView()
+			a.cleanProtected = a.busy
+		}
+	}
 	if a.dispatch != nil {
-		a.dispatch(fn)
+		a.dispatch(update)
 		return
 	}
-	a.win.Update(fn)
+	a.win.Update(update)
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
 func (a *app) navigationBlocked() bool {

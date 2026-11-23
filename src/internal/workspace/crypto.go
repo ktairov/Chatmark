@@ -11,12 +11,22 @@ import (
 func (f File) IsUnlocked() bool  { return f.sealed != nil && len(f.key) == 32 }
 func (f File) IsProtected() bool { return f.Document.Meta.Encrypted || f.IsUnlocked() }
 
+// Locked returns the sealed view without reading disk or changing a key that
+// an in-flight encrypted save may still need.
+func (f File) Locked() File {
+	if f.IsUnlocked() {
+		f.Document, f.sealed, f.key = *f.sealed, nil, nil
+	}
+	return f
+}
+
 func unlockWith(file File, key []byte) (File, error) {
 	plain, err := conversation.OpenDocument(file.Document, key)
 	if err != nil {
 		return file, err
 	}
-	file.sealed, file.key, file.Document = file.Document.Meta.Crypto, key, plain
+	sealed := file.Document
+	file.sealed, file.key, file.Document = &sealed, key, plain
 	return file, nil
 }
 
@@ -53,7 +63,7 @@ func (s *Store) Reload(file File) (File, error) {
 		return file, errors.New("File now belongs to a different chat")
 	}
 	if file.IsUnlocked() {
-		if !disk.Document.Meta.Encrypted || disk.Document.Meta.Crypto == nil || *disk.Document.Meta.Crypto != *file.sealed {
+		if !disk.Document.Meta.Encrypted || disk.Document.Meta.Crypto == nil || *disk.Document.Meta.Crypto != *file.sealed.Meta.Crypto {
 			return file, errors.New("Encryption changed on disk. Lock the conversation and unlock again")
 		}
 		return unlockWith(disk, file.key)
@@ -68,7 +78,7 @@ func (s *Store) saveView(disk, view File, d conversation.Document) (File, error)
 	if d.Raw == view.Document.Raw {
 		return view, nil
 	}
-	sealed, err := conversation.SealDocument(d, view.key, view.sealed)
+	sealed, err := conversation.SealDocument(d, view.key, view.sealed.Meta.Crypto)
 	if err != nil {
 		return view, err
 	}
@@ -76,7 +86,7 @@ func (s *Store) saveView(disk, view File, d conversation.Document) (File, error)
 	if err != nil {
 		return view, err
 	}
-	saved.Document, saved.key, saved.sealed = d, view.key, view.sealed
+	saved.Document, saved.key, saved.sealed = d, view.key, &sealed
 	return saved, nil
 }
 

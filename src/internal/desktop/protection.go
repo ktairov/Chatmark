@@ -166,6 +166,9 @@ func (a *app) applyPassword() {
 		a.password = nil
 	}
 	file, s := *a.file, a.store
+	if f.operation == "unlock" {
+		a.protectHidden, a.cleanProtected = false, false
+	}
 	a.busy = true
 	go func() {
 		var next workspace.File

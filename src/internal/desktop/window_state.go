@@ -81,6 +81,11 @@ func (a *app) setupWindow() {
 	a.win.OnEnterFullScreen(record)
 	a.win.OnLeaveFullScreen(record)
 	a.win.OnRestore(record)
+	a.win.OnHide(a.lockHiddenProtectedView)
+	a.win.OnMinimize(a.lockHiddenProtectedView)
+	a.watchApplicationHide()
+	mygo.Power.OnSuspend(a.lockHiddenProtectedView)
+	mygo.Power.OnLockScreen(a.lockHiddenProtectedView)
 
 	save := func() {
 		if err := state.save(a.win); err != nil {
@@ -95,13 +100,10 @@ func (a *app) setupWindow() {
 		e.PreventDefault()
 		a.persistSession()
 		save()
-		if a.canClose() {
-			if a.file != nil && a.file.IsUnlocked() {
-				a.lockChat()
-			}
-		} else {
+		if !a.canClose() {
 			a.cancelGenerations()
 		}
+		a.lockHiddenProtectedView()
 		a.win.Hide()
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {

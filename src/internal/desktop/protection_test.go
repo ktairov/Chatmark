@@ -1,8 +1,14 @@
 package desktop
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	"chatmark/internal/conversation"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -46,5 +52,115 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	pump(t, tt, q, func() bool { return !a.busy })
 	if a.file.IsUnlocked() || a.file.Document.ReadOnly == "" {
 		t.Fatal("Conversation remained unlocked")
+	}
+}
+
+func TestHidingAnUnlockedChatDropsDraftAndPreventsLateUnlock(t *testing.T) {
+	a, tt, queue := testApp(t)
+	file, err := a.store.Append(*a.file, conversation.NewMessage("user", "Private message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := a.store.Protect(file, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlocked, err := a.store.Unlock(sealed, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &unlocked
+	a.draft, a.editDraft, a.editingID = "Private draft", "Private edit", "message"
+	a.recovery.items = map[string]recoveryText{"ordinary": {content: "Ordinary recovery text"}}
+	a.captureWorkspaceText()
+	a.lockHiddenProtectedView()
+	tt.Frame()
+	if !a.file.Document.Meta.Encrypted || a.file.IsUnlocked() || len(a.file.Document.Messages) != 0 ||
+		a.draft != "" || a.editDraft != "" || len(a.recovery.items) != 1 || !tt.HasText("Conversation is locked") {
+		t.Fatalf("Protected view or recovery text remained visible: %v", tt.Texts())
+	}
+
+	a.password = &passwordForm{operation: "unlock", current: "fixture password"}
+	a.applyPassword()
+	a.lockHiddenProtectedView()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.IsUnlocked() || a.password != nil || tt.HasText("Private message") {
+		t.Fatal("An unlock completed after the hide event and exposed the conversation")
+	}
+	a.password = &passwordForm{operation: "unlock", current: "fixture password"}
+	a.applyPassword()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if !a.file.IsUnlocked() || !tt.HasText("Private message") {
+		t.Fatal("Explicitly unlocking the conversation after restoring it failed")
+	}
+}
+
+func TestHidingProtectedGenerationSavesPartialReplyAndKeepsViewLocked(t *testing.T) {
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Private partial reply\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+		close(stopped)
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	sealed, err := a.store.Protect(*a.file, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlocked, err := a.store.Unlock(sealed, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &unlocked
+	a.config.BaseURL = server.URL
+	a.draft = "Private request"
+	a.generate("send", "")
+	defer a.cancelGenerations()
+	pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content == "Private partial reply" })
+	select {
+	case <-started:
+	default:
+		t.Fatal("The mock provider did not begin streaming")
+	}
+	a.lockHiddenProtectedView()
+	tt.Frame()
+	if a.file.IsUnlocked() || a.live != nil || tt.HasText("Private partial reply") {
+		t.Fatal("Hiding the window did not immediately hide the protected reply")
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("The request continued after the protected window was hidden")
+	}
+	if a.file.IsUnlocked() || a.live != nil || len(a.pending) != 0 || len(a.generations) != 0 {
+		t.Fatal("The completed background save exposed protected text")
+	}
+	disk, err := a.store.Read(sealed.Path)
+	if err != nil || !disk.IsProtected() {
+		t.Fatalf("The partial reply was not saved as encrypted data: %v", err)
+	}
+	view, err := a.store.Unlock(*a.file, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if messages := view.Document.Messages; len(messages) != 2 || !messages[1].Interrupted || messages[1].Content != "Private partial reply" {
+		t.Fatalf("Unexpected messages in the encrypted save: %+v", messages)
+	}
+}
+
+func TestHidingAnOrdinaryChatKeepsItsDraftAndGeneration(t *testing.T) {
+	a, _, _ := testApp(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.cancel = cancel
+	a.draft = "Ordinary draft"
+	a.lockHiddenProtectedView()
+	if a.draft != "Ordinary draft" || ctx.Err() != nil {
+		t.Fatal("The privacy lock modified an unprotected conversation")
 	}
 }
