@@ -27,7 +27,7 @@ func (a *app) contextEstimate() uint64 {
 		count = utf16Length(doc.System)
 	}
 	for _, m := range doc.Messages {
-		if hiddenMessage(m) || m.Role == "note" || slices.Contains(doc.Context.Excluded, m.ID) || (!doc.Context.IncludeSummaries && m.Role == "summary") {
+		if hiddenMessage(m) || m.Role == "note" || m.Role == "tool" || slices.Contains(doc.Context.Excluded, m.ID) || (!doc.Context.IncludeSummaries && m.Role == "summary") {
 			continue
 		}
 		count += utf16Length(m.Content)
@@ -175,7 +175,7 @@ func (a *app) contextItems(c *ui.Context, doc conversation.Document, disabled bo
 	}
 	for i := range doc.Messages {
 		m := &doc.Messages[i]
-		if !hiddenMessage(*m) && m.Role != "note" {
+		if !hiddenMessage(*m) && m.Role != "note" && m.Role != "tool" {
 			rows = append(rows, m)
 		}
 	}

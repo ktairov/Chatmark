@@ -61,7 +61,10 @@ func (d Delta) ApplyContent(content string) string {
 }
 
 func included(d conversation.Document, m conversation.Message) bool {
-	return (m.State == "" || m.State == "active") && !slices.Contains(d.Context.Excluded, m.ID) && m.Role != "note" && (d.Context.IncludeSummaries || m.Role != "summary")
+	// Legacy tool frames lack a reliable matching call ID. Keep them in
+	// history; only live rounds send paired tool calls and results.
+	return (m.State == "" || m.State == "active") && !slices.Contains(d.Context.Excluded, m.ID) &&
+		m.Role != "note" && m.Role != "tool" && (d.Context.IncludeSummaries || m.Role != "summary")
 }
 
 func Context(d conversation.Document) ([]Message, error) {

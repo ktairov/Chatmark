@@ -218,9 +218,6 @@ func Parse(raw string) (Document, error) {
 			return d, err
 		}
 		d.frames = append(d.frames, frame{position + atStart, position + after + next, fields})
-		if m.Role == "tool" {
-			d.ReadOnly = "Tool sessions are not yet ported"
-		}
 		body = body[next:]
 	}
 	return d, nil

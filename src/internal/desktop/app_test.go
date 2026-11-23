@@ -98,6 +98,61 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	}
 }
 
+func TestLegacyToolChatCanBeEditedAndContinued(t *testing.T) {
+	requests := make(chan []provider.Message, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Messages []provider.Message `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		requests <- payload.Messages
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"New answer\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.config.BaseURL = server.URL
+	tool := conversation.NewMessage("tool", "Legacy tool output")
+	file, err := a.store.Append(*a.file, conversation.NewMessage("user", "Old question"), tool, conversation.NewMessage("assistant", "Old answer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	if !tt.HasText("Legacy tool output") {
+		t.Fatal("Legacy tool result was missing from the chat")
+	}
+	a.startEdit(file.Document.Messages[0])
+	a.editDraft = "Edited question"
+	a.saveEdit()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if err := tt.Click("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Follow-up")
+	if err := tt.Click("Send"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	select {
+	case messages := <-requests:
+		if len(messages) != 3 || messages[0].Content != "Edited question" || messages[1].Content != "Old answer" || messages[2].Content != "Follow-up" {
+			t.Fatalf("Unexpected provider context: %+v", messages)
+		}
+	default:
+		t.Fatal("Follow-up did not reach the provider")
+	}
+	saved, err := a.store.Read(file.Path)
+	if err != nil || len(saved.Document.Messages) != 5 {
+		t.Fatalf("Unexpected saved conversation: %+v, %v", saved.Document.Messages, err)
+	}
+	messages := saved.Document.Messages
+	if messages[1].ID != tool.ID || messages[1].Role != "tool" || messages[1].Content != tool.Content || messages[4].Content != "New answer" {
+		t.Fatalf("The tool result or the new answer was lost: %+v", messages)
+	}
+}
+
 func TestStopPersistsPartialReply(t *testing.T) {
 	nextChunk := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
