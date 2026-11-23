@@ -40,6 +40,8 @@ type ToolActivity struct {
 	Name      string
 	Status    ToolStatus
 	Arguments json.RawMessage // Only populated for ToolStarted.
+	Summary   string
+	Error     string
 }
 
 type call struct {
@@ -231,13 +233,20 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			}
 			stopped := ctx.Err()
 			if report {
-				status := ToolCompleted
-				if stopped != nil {
-					status = ToolStopped
-				} else if err != nil || len(result) > 32<<10 || len(result) > maxToolResultBytes-resultBytes {
-					status = ToolFailed
+				event := ToolActivity{Index: callsUsed, Name: c.Name, Status: ToolCompleted}
+				switch {
+				case stopped != nil:
+					event.Status, event.Error = ToolStopped, "Tool call canceled"
+				case err != nil:
+					event.Status, event.Error = ToolFailed, ShortToolText(err.Error(), 400)
+				case len(result) > 32<<10:
+					event.Status, event.Error = ToolFailed, "Tool result exceeds size limit"
+				case len(result) > maxToolResultBytes-resultBytes:
+					event.Status, event.Error = ToolFailed, "Tool result exceeds remaining response budget"
+				default:
+					event.Summary = toolResultSummary(c.Name, result)
 				}
-				activity(ToolActivity{Index: callsUsed, Name: c.Name, Status: status})
+				activity(event)
 			}
 			if stopped != nil {
 				return stopped

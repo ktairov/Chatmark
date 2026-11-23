@@ -84,13 +84,13 @@ func TestToolDetailsOmitURLCredentialsAndPayloads(t *testing.T) {
 	page := displayToolActivity(provider.ToolActivity{
 		Name: "read_web_page", Arguments: json.RawMessage(`{"url":"https://user:secret@example.com/path?token=secret#fragment"}`),
 	})
-	if page.target != "https://example.com/path" || len(page.args) != 1 || page.args[0][1] != page.target {
+	if page.target != "https://example.com/path" || len(page.args) != 1 || page.args[0].Value != page.target {
 		t.Fatalf("Unexpected visible URL details: %+v", page)
 	}
 	file := displayToolActivity(provider.ToolActivity{
 		Name: "write_file", Arguments: json.RawMessage(`{"path":"outputs/file.md","content":"private body"}`),
 	})
-	if file.target != "outputs/file.md" || len(file.args) != 1 || file.args[0][0] != "path" {
+	if file.target != "outputs/file.md" || len(file.args) != 1 || file.args[0].Field != "path" {
 		t.Fatalf("Unexpected visible file details: %+v", file)
 	}
 }

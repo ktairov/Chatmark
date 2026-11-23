@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -207,6 +209,52 @@ func TestConversationQueueCanBeStoppedAndLaterRunCanProceed(t *testing.T) {
 	completed := <-done
 	if completed.err != nil || completed.run.ID != queued.ID || completed.run.Status != "completed" || calls.Load() != 1 {
 		t.Fatalf("Queued run did not execute after release: %+v, calls %d", completed, calls.Load())
+	}
+}
+
+func TestTaskHistorySavesToolDetailsWithoutToolPayloads(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			fmt.Fprintln(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"first","function":{"name":"read_file","arguments":"{\"path\":\"fixture.txt\",\"start_line\":1,\"content\":\"private argument\"}"}},{"index":1,"id":"second","function":{"name":"read_file","arguments":"{\"path\":\"missing.txt\"}"}}]},"finish_reason":"tool_calls"}]}`)
+			fmt.Fprint(w, "\ndata: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Report\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	store, file, prefs, task := fixture(t, server.URL, "report")
+	task.FilesEnabled = true
+	if _, err := Save(store, file, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Root, "fixture.txt"), []byte("private tool result"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run, err := Run(context.Background(), store, prefs, task.ID, time.Time{})
+	if err != nil || run.Status != "completed" {
+		t.Fatalf("Task failed: %+v, %v", run, err)
+	}
+	saved, err := store.Read(file.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := History(store, saved.Document, task.ID)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("Could not load saved run: %+v, %v", history, err)
+	}
+	run = history[0]
+	details := RecordedProgress(run)
+	if details == nil || len(details.Tools) != 2 || strings.Contains(string(run.Progress), "private") {
+		t.Fatalf("Unexpected recorded activity: %s", run.Progress)
+	}
+	success, failure := details.Tools[0], details.Tools[1]
+	if success.Status != "completed" || success.Target != "fixture.txt" ||
+		!strings.Contains(string(success.Arguments), `"start_line":"1"`) || success.Summary != "1 line returned" {
+		t.Fatalf("Missing successful tool details: %+v", success)
+	}
+	if failure.Status != "failed" || failure.Target != "missing.txt" || failure.Error != "Workspace path is unavailable" {
+		t.Fatalf("Missing failed tool details: %+v", failure)
 	}
 }
 

@@ -106,9 +106,18 @@ func (a *app) taskGenerationActivity(c *ui.Context, run conversation.TaskRun, pr
 		status = progress.GenerationStatus
 		thinking = progress.Reasoning != "" && progress.Content == ""
 		for _, tool := range progress.Tools {
-			rows = append(rows, displayToolActivity(provider.ToolActivity{
+			row := displayToolActivity(provider.ToolActivity{
 				Name: tool.Name, Status: tool.Status, Arguments: tool.Arguments,
-			}))
+				Summary: tool.Summary, Error: tool.Error,
+			})
+			if row.target == "" {
+				target := tool.Target
+				if tool.Name == "read_web_page" {
+					target = provider.ToolPreviewURL(target)
+				}
+				row.target = provider.ShortToolText(target, 200)
+			}
+			rows = append(rows, row)
 		}
 	}
 	a.toolActivityList(c, rows, running)

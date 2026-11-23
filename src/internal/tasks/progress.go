@@ -40,6 +40,8 @@ type ProgressTool struct {
 	Target    string              `json:"target"`
 	Status    provider.ToolStatus `json:"status"`
 	Arguments json.RawMessage     `json:"arguments,omitempty"`
+	Summary   string              `json:"summary,omitempty"`
+	Error     string              `json:"error,omitempty"`
 }
 
 func progressPath(store *workspace.Store, task, run string) (string, error) {
@@ -151,11 +153,23 @@ func (p *progressRecorder) activity(event provider.ToolActivity) {
 		if event.Status != provider.ToolStarted || len(p.value.Tools) >= 25 {
 			return
 		}
-		// Persist the operation and its status without the raw arguments.
+		target, fields := provider.ToolArgumentsPreview(event.Name, event.Arguments)
+		if target == "" {
+			target = provider.ToolPreviewDefaultTarget(event.Name)
+		}
+		tool := ProgressTool{CallID: id, Name: event.Name, Target: target}
+		if len(fields) > 0 {
+			args := make(map[string]string, len(fields))
+			for _, field := range fields {
+				args[field.Field] = field.Value
+			}
+			tool.Arguments, _ = json.Marshal(args)
+		}
 		index = len(p.value.Tools)
-		p.value.Tools = append(p.value.Tools, ProgressTool{CallID: id, Name: event.Name})
+		p.value.Tools = append(p.value.Tools, tool)
 	}
-	p.value.Tools[index].Status = event.Status
+	tool := &p.value.Tools[index]
+	tool.Status, tool.Summary, tool.Error = event.Status, event.Summary, event.Error
 	p.value.GenerationStatus = ""
 	p.dirty = true
 	p.flushLocked(true)

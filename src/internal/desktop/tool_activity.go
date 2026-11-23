@@ -1,8 +1,6 @@
 package desktop
 
 import (
-	"encoding/json"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -14,80 +12,46 @@ import (
 type toolActivityRow struct {
 	label, target, fallback string
 	icon                    *ui.SVG
-	args                    [][2]string
+	args                    []provider.ToolArgument
+	summary, errText        string
 	status                  provider.ToolStatus
 }
 
 type toolDisplay struct {
-	label, target string
-	icon          *ui.SVG
-	fields        []string
+	label string
+	icon  *ui.SVG
 }
 
 var toolDisplays = map[string]toolDisplay{
-	"get_current_datetime": {"Current date and time", "Computer clock", iconClock, nil},
-	"list_files":           {"List files", "Workspace root", iconContext, []string{"path", "pattern", "offset", "limit"}},
-	"read_file":            {"Read file", "", iconContext, []string{"path", "start_line", "end_line", "start_column"}},
-	"search_files":         {"Search files", "", iconSearch, []string{"query", "path", "mode", "offset", "limit"}},
-	"search_conversations": {"Search conversations", "", iconSearch, []string{"query", "offset", "limit"}},
-	"list_skills":          {"List skills", "Installed workspace skills", iconBook, []string{"query", "offset", "limit"}},
-	"load_skill":           {"Load skill", "", iconBook, []string{"id"}},
-	"search_memory":        {"Search memory", "", iconSearch, []string{"query", "offset", "limit"}},
-	"read_memory":          {"Read memory", "", iconBook, []string{"id"}},
-	"write_memory":         {"Save memory", "", iconEdit, []string{"title", "id", "scope"}},
-	"delete_memory":        {"Delete memory", "", iconTrash, []string{"id"}},
-	"create_article":       {"Create article", "", iconContext, []string{"title", "folder"}},
-	"read_web_page":        {"Read page", "", iconTools, []string{"url", "query", "offset", "limit"}},
-	"web_search":           {"Web search", "", iconTools, []string{"query"}},
-	"run_python":           {"Run Python", "Isolated Python", iconWrench, nil},
-	"write_file":           {"Write file", "", iconEdit, []string{"path"}},
-	"delete_file":          {"Delete file", "", iconTrash, []string{"path"}},
+	"get_current_datetime": {"Current date and time", iconClock},
+	"list_files":           {"List files", iconContext},
+	"read_file":            {"Read file", iconContext},
+	"search_files":         {"Search files", iconSearch},
+	"search_conversations": {"Search conversations", iconSearch},
+	"list_skills":          {"List skills", iconBook},
+	"load_skill":           {"Load skill", iconBook},
+	"search_memory":        {"Search memory", iconSearch},
+	"read_memory":          {"Read memory", iconBook},
+	"write_memory":         {"Save memory", iconEdit},
+	"delete_memory":        {"Delete memory", iconTrash},
+	"create_article":       {"Create article", iconContext},
+	"read_web_page":        {"Read page", iconTools},
+	"web_search":           {"Web search", iconTools},
+	"run_python":           {"Run Python", iconWrench},
+	"write_file":           {"Write file", iconEdit},
+	"delete_file":          {"Delete file", iconTrash},
 }
 
 func displayToolActivity(event provider.ToolActivity) toolActivityRow {
 	display, ok := toolDisplays[event.Name]
 	if !ok {
-		return toolActivityRow{label: strings.ReplaceAll(event.Name, "_", " "), icon: iconWrench, status: event.Status}
+		display = toolDisplay{strings.ReplaceAll(event.Name, "_", " "), iconWrench}
 	}
-	row := toolActivityRow{label: display.label, fallback: display.target, icon: display.icon, status: event.Status}
-	if len(display.fields) == 0 {
-		return row
+	target, args := provider.ToolArgumentsPreview(event.Name, event.Arguments)
+	return toolActivityRow{
+		label: display.label, target: target, fallback: provider.ToolPreviewDefaultTarget(event.Name),
+		icon: display.icon, args: args, status: event.Status, summary: event.Summary, errText: event.Error,
 	}
-	var values map[string]any
-	if json.Unmarshal(event.Arguments, &values) != nil {
-		return row
-	}
-	for i, field := range display.fields {
-		var visible string
-		switch value := values[field].(type) {
-		case string:
-			if field == "url" {
-				value = toolDisplayURL(value)
-			}
-			visible = strings.Join(strings.Fields(value), " ")
-			if chars := []rune(visible); len(chars) > 200 {
-				visible = string(chars[:200]) + "…"
-			}
-		case float64:
-			visible = strconv.FormatFloat(value, 'f', -1, 64)
-		}
-		if visible != "" {
-			row.args = append(row.args, [2]string{strings.ReplaceAll(field, "_", " "), visible})
-			if i == 0 {
-				row.target = visible
-			}
-		}
-	}
-	return row
-}
-
-func toolDisplayURL(value string) string {
-	u, err := url.Parse(value)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return ""
-	}
-	u.User, u.RawQuery, u.Fragment, u.RawFragment, u.ForceQuery = nil, "", "", "", false
-	return u.String()
 }
 
 func (a *app) recordToolActivity(chatID, messageID string, index int, status provider.ToolStatus, row toolActivityRow) {
@@ -102,7 +66,7 @@ func (a *app) recordToolActivity(chatID, messageID string, index int, status pro
 		}
 		activity[messageID] = append(activity[messageID], row)
 	} else if rows := activity[messageID]; index < len(rows) {
-		rows[index].status = status
+		rows[index].status, rows[index].summary, rows[index].errText = status, row.summary, row.errText
 	}
 }
 
@@ -196,7 +160,7 @@ func (a *app) generationActivityText(status string) string {
 func (a *app) toolActivityItem(c *ui.Context, row toolActivityRow) {
 	t, muted := c.Theme(), a.chromeMuted(c)
 	target := row.target
-	if target == "" {
+	if target == "" || target == row.fallback {
 		target = a.t(row.fallback)
 	}
 	status, icon := "Completed", iconCheck
@@ -230,11 +194,18 @@ func (a *app) toolActivityItem(c *ui.Context, row toolActivityRow) {
 				BorderStartWidth(1).BorderColor(t.Border).Children(func() {
 				for _, arg := range row.args {
 					ui.Row(c).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, arg[0]).FontSize(11).Width(80).Shrink(0).TextColor(muted)
-						ui.Text(c, arg[1]).FontSize(11).Grow(1).MinWidth(0)
+						ui.Text(c, strings.ReplaceAll(arg.Field, "_", " ")).FontSize(11).Width(80).Shrink(0).TextColor(muted)
+						ui.Text(c, arg.Value).FontSize(11).Grow(1).MinWidth(0)
 					})
 				}
-				ui.Text(c, a.t(status)).FontSize(11).TextColor(muted)
+				switch {
+				case row.errText != "":
+					ui.Text(c, a.t(row.errText)).FontSize(11).FillWidth().MinWidth(0).TextColor(t.Danger)
+				case row.summary != "":
+					ui.Text(c, a.t(row.summary)).FontSize(11).FillWidth().MinWidth(0).TextColor(muted)
+				default:
+					ui.Text(c, a.t(status)).FontSize(11).TextColor(muted)
+				}
 			})
 		}
 	})

@@ -387,6 +387,11 @@ func TestTaskProgressShowsLiveReportsAndTools(t *testing.T) {
 			if saved == nil || saved.Content != "" || len(saved.Tools) != 1 || tt.HasText("Generating response…") {
 				t.Fatalf("Unexpected saved run progress: %+v", saved)
 			}
+			click("Tool activity")
+			click("Current date and time")
+			if !tt.HasText(saved.Tools[0].Summary) || !strings.HasPrefix(saved.Tools[0].Summary, "Local time: ") {
+				t.Fatalf("Missing saved tool summary: %v", tt.Texts())
+			}
 		})
 	}
 }

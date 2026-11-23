@@ -449,7 +449,7 @@ func (a *app) generate(mode, id string) {
 						messages[0].Content += " When the user asks to create or save an article from the conversation, call create_article with the complete Markdown and use the returned link in the reply."
 					}
 					err = provider.StreamWithTools(ctx, cfg, messages, session, func(event provider.ToolActivity) {
-						var row toolActivityRow
+						row := toolActivityRow{summary: event.Summary, errText: event.Error}
 						if event.Status == provider.ToolStarted {
 							row = displayToolActivity(event)
 						}
