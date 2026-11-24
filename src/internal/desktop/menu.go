@@ -64,6 +64,10 @@ func updateMenuItems(current, next []*mygo.MenuItem) {
 }
 
 func (a *app) menuItems() []*mygo.MenuItem {
+	return a.menuItemsForPlatform(runtime.GOOS)
+}
+
+func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 	ready := !a.navigationBlocked() && !a.modalOpen()
 	if a.recovery.path != "" {
 		ready = !a.workspaceRecoveryBusy() && !a.modalOpen()
@@ -137,11 +141,8 @@ func (a *app) menuItems() []*mygo.MenuItem {
 			}
 		}
 	}
-	appMenu := group("Chatmark", role(mygo.RoleAbout), sep(),
-		item("chatmark.settings", "Settings…", "CmdOrCtrl+Comma", ready, a.openSettings), sep(),
-		role(mygo.RoleServices), sep(), role(mygo.RoleHide), role(mygo.RoleHideOthers), role(mygo.RoleUnhide), sep(),
-		item("chatmark.quit", "Quit Chatmark", "CmdOrCtrl+Q", true, mygo.App.Quit))
-	appMenu.Role = mygo.RoleAppMenu
+	settingsItem := item(settingsShortcut, "Settings…", "CmdOrCtrl+Comma", ready, a.openSettings)
+	quitItem := item("chatmark.quit", "Quit Chatmark", "CmdOrCtrl+Q", true, mygo.App.Quit)
 	windowMenu := group("Window", role(mygo.RoleMinimize), &mygo.MenuItem{Role: mygo.RoleZoom, Label: a.t("Maximize")})
 	windowMenu.Role = mygo.RoleWindow
 	helpMenu := group("Help",
@@ -150,8 +151,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 		item("chatmark.help.instructions", "Open Workspace Instructions", "", ready && workspace, func() { a.openWorkspaceResource("chatmark.md", false) }))
 	helpMenu.Role = mygo.RoleHelp
 
-	return []*mygo.MenuItem{
-		appMenu,
+	menus := []*mygo.MenuItem{
 		group("File",
 			item("chatmark.new-conversation", "New Conversation", "CmdOrCtrl+N", ready && workspace, a.create),
 			item("chatmark.new-folder", "New Folder…", "", ready && workspace, func() { a.beginFolderForm("new-folder", a.activeFolder) }), sep(),
@@ -199,7 +199,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 			item("chatmark.task.toggle", verb(selected != nil && !selected.Task.Enabled, "Resume Schedule", "Pause Schedule"), "", canTask, withTask(func(entry tasks.Entry) { a.updateTask(entry, false) })),
 			item("chatmark.task.remove", "Remove Schedule…", "", canTask, withTask(func(entry tasks.Entry) { a.tasksPage.remove = &entry })), sep(),
 			item("chatmark.task.refresh", "Refresh", "", ready && a.tasksPage != nil, a.refreshTasks),
-			item("chatmark.task.background", a.backgroundScheduleLabel(), "", ready && a.tasksPage != nil && runtime.GOOS == "darwin", a.toggleBackgroundSchedule)),
+			item("chatmark.task.background", a.backgroundScheduleLabel(), "", ready && a.tasksPage != nil && goos == "darwin", a.toggleBackgroundSchedule)),
 		group("View",
 			item("chatmark.view.conversations", "Conversations", "", ready, view(false)),
 			item("chatmark.view.archive", "Archive", "", ready, view(true)),
@@ -211,6 +211,16 @@ func (a *app) menuItems() []*mygo.MenuItem {
 			role(mygo.RoleToggleFullScreen)),
 		windowMenu, helpMenu,
 	}
+	if goos == "darwin" {
+		appMenu := group("Chatmark", role(mygo.RoleAbout), sep(), settingsItem, sep(),
+			role(mygo.RoleServices), sep(), role(mygo.RoleHide), role(mygo.RoleHideOthers), role(mygo.RoleUnhide), sep(), quitItem)
+		appMenu.Role = mygo.RoleAppMenu
+		return append([]*mygo.MenuItem{appMenu}, menus...)
+	}
+	fileMenu, editMenu := menus[0], menus[1]
+	fileMenu.Submenu = append(fileMenu.Submenu, sep(), quitItem)
+	editMenu.Submenu = append(editMenu.Submenu, sep(), settingsItem)
+	return menus
 }
 
 // Tauri stores punctuation with key names, while MyGo takes literal characters.

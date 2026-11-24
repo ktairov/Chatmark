@@ -19,8 +19,9 @@ type shortcutAction struct {
 }
 
 const (
-	composerSubmit  = "chatmark.composer.submit"
-	composerNewline = "chatmark.composer.newline"
+	settingsShortcut = "chatmark.settings"
+	composerSubmit   = "chatmark.composer.submit"
+	composerNewline  = "chatmark.composer.newline"
 )
 
 func isComposerShortcut(id string) bool {

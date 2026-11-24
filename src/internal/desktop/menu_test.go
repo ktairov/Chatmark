@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -20,7 +21,11 @@ func TestSystemMenuMatchesChatmarkGroupsAndChangesWithState(t *testing.T) {
 	for _, item := range menu.Items() {
 		labels = append(labels, item.Label)
 	}
-	if !slices.Equal(labels, []string{"Chatmark", "File", "Edit", "Conversation", "Tasks", "View", "Window", "Help"}) {
+	want := []string{"File", "Edit", "Conversation", "Tasks", "View", "Window", "Help"}
+	if runtime.GOOS == "darwin" {
+		want = append([]string{"Chatmark"}, want...)
+	}
+	if !slices.Equal(labels, want) {
 		t.Fatalf("Unexpected menu groups: %v", labels)
 	}
 	if menu.ItemByID("chatmark.settings").Accelerator != "CmdOrCtrl+," ||
@@ -48,6 +53,72 @@ func TestSystemMenuMatchesChatmarkGroupsAndChangesWithState(t *testing.T) {
 	if mygo.App.Menu() == menu || mygo.App.Menu().ItemByID("workspace:/another/workspace") == nil {
 		t.Fatal("Changing recent workspaces did not update the menu structure")
 	}
+}
+
+func TestSettingsMenuMatchesPlatform(t *testing.T) {
+	for _, platform := range []string{"darwin", "linux", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			a, tt, queue := testApp(t)
+			wantSettings, wantQuit := "Edit", "File"
+			if platform == "darwin" {
+				wantSettings, wantQuit = "Chatmark", "Chatmark"
+			}
+			var settingsItem *mygo.MenuItem
+			var settingsCount, quitCount int
+			for _, group := range a.menuItemsForPlatform(platform) {
+				if platform != "darwin" && group.Role == mygo.RoleAppMenu {
+					t.Fatal("A macOS application menu was installed on another platform")
+				}
+				for _, item := range group.Submenu {
+					switch item.ID {
+					case settingsShortcut:
+						settingsCount++
+						settingsItem = item
+						if group.Label != wantSettings {
+							t.Fatalf("Settings is in %q, want %q", group.Label, wantSettings)
+						}
+					case "chatmark.quit":
+						quitCount++
+						if group.Label != wantQuit {
+							t.Fatalf("Quit is in %q, want %q", group.Label, wantQuit)
+						}
+					}
+				}
+			}
+			if settingsCount != 1 || quitCount != 1 || settingsItem.Disabled || settingsItem.Accelerator != "CmdOrCtrl+," {
+				t.Fatalf("Invalid settings or quit entries: %+v, count %d/%d", settingsItem, settingsCount, quitCount)
+			}
+			settingsItem.Click(settingsItem, nil)
+			pump(t, tt, queue, func() bool { return a.settingsOpen })
+			if a.settingsSection != "General" || mygo.NewMenu(a.menuItemsForPlatform(platform)).ItemByID(settingsShortcut).IsEnabled() {
+				t.Fatal("Settings did not open General or remained enabled while the dialog was open")
+			}
+		})
+	}
+}
+
+func TestSettingsShortcutOpensAndHonorsOverride(t *testing.T) {
+	a, tt, queue := testApp(t)
+	tt.Key(ui.Cmd, ui.KeyComma)
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	a.preferences.Keybindings = map[string]string{settingsShortcut: "CmdOrCtrl+Shift+Comma"}
+	tt.Key(ui.Cmd, ui.KeyComma)
+	if a.busy || a.settingsOpen {
+		t.Fatal("The default shortcut remained active after overriding it")
+	}
+	a.form = &organizationForm{}
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyComma)
+	if a.busy || a.settingsOpen {
+		t.Fatal("The Settings shortcut opened over another dialog")
+	}
+	a.form = nil
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyComma)
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
 }
 
 func TestRecordingShortcutUpdatesNativeMenuAfterSaving(t *testing.T) {

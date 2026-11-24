@@ -624,6 +624,10 @@ func (a *app) view(c *ui.Context) {
 	}
 
 	dialogOpen := a.modalOpen()
+	settingsKey := parseShortcutChord(a.configuredShortcut(settingsShortcut))
+	if !dialogOpen && settingsKey.key != ui.KeyUnknown && c.Shortcut(settingsKey.mods, settingsKey.key) {
+		a.openSettings()
+	}
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {
 		a.win.Close()
 	}
