@@ -2,6 +2,7 @@ package chatgptauth
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,11 +10,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const limit = 2 << 20
+
+var errLockBusy = errors.New("ChatGPT credential lock is busy")
 
 var providerID = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)
 
@@ -62,49 +63,6 @@ func (f authFile) set(id string, account registration) error {
 	return nil
 }
 
-func owner(f *os.File, mode uint32) error {
-	var st unix.Stat_t
-	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
-		return err
-	}
-	if st.Uid != uint32(os.Geteuid()) || uint32(st.Mode)&unix.S_IFMT != mode {
-		return errors.New("ChatGPT credentials require files owned by the current user")
-	}
-	if mode == unix.S_IFREG && (st.Nlink != 1 || uint32(st.Mode)&0077 != 0) {
-		return errors.New("ChatGPT credentials require an owner-only file without hard links")
-	}
-	if mode == unix.S_IFDIR && uint32(st.Mode)&0022 != 0 {
-		return errors.New("ChatGPT credentials require an owner-controlled directory")
-	}
-	return nil
-}
-
-func privateDir(path string) error {
-	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
-		return err
-	}
-	fd, err := unix.Open(path, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
-	return owner(f, unix.S_IFDIR)
-}
-
-func privateFile(path string, flags int) (*os.File, error) {
-	fd, err := unix.Open(path, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), path)
-	if err := owner(f, unix.S_IFREG); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
 func lock(ctx context.Context, root, id string) (*os.File, error) {
 	if !filepath.IsAbs(root) || id != "" && !providerID.MatchString(id) {
 		return nil, errors.New("Invalid ChatGPT credential location or provider ID")
@@ -122,16 +80,16 @@ func lock(ctx context.Context, root, id string) (*os.File, error) {
 			return nil, err
 		}
 	}
-	f, err := privateFile(filepath.Join(parent, "session.lock"), unix.O_RDWR|unix.O_CREAT)
+	f, err := privateFile(filepath.Join(parent, "session.lock"), os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, err
 	}
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		err := tryLock(f)
 		if err == nil {
 			return f, nil
 		}
-		if !errors.Is(err, unix.EWOULDBLOCK) {
+		if !errors.Is(err, errLockBusy) {
 			_ = f.Close()
 			return nil, err
 		}
@@ -146,7 +104,7 @@ func lock(ctx context.Context, root, id string) (*os.File, error) {
 
 func read(root string) (authFile, error) {
 	value := authFile{Registrations: map[string]json.RawMessage{}}
-	f, err := privateFile(filepath.Join(root, "auth.json"), unix.O_RDONLY)
+	f, err := privateFile(filepath.Join(root, "auth.json"), os.O_RDONLY)
 	if os.IsNotExist(err) {
 		return value, nil
 	}
@@ -166,7 +124,7 @@ func read(root string) (authFile, error) {
 }
 
 func write(root string, value authFile) error {
-	f, err := os.CreateTemp(root, ".chatgpt-auth-*")
+	f, err := privateFile(filepath.Join(root, ".chatgpt-auth-"+rand.Text()), os.O_RDWR|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return err
 	}
@@ -179,7 +137,7 @@ func write(root string, value authFile) error {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(root, "auth.json"))
+	return replaceAuthFile(f.Name(), filepath.Join(root, "auth.json"))
 }
 
 func readAccount(ctx context.Context, root, id string) (authFile, registration, error) {

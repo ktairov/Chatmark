@@ -20,7 +20,7 @@ Identity, permission to use plan inference, catalog visibility and a successful 
 
 ## Credentials and sessions
 
-OAuth registrations, host/account identity and access/refresh/ID tokens live in `auth.json` beside Tauri's canonical application settings file, outside workspace, exports and browser localStorage. On macOS this is normally `~/Library/Application Support/com.chatmark.desktop/auth.json`. Unix permissions are `0600` for the file and `0700` for the settings directory; this is not encryption. Windows-specific ACL enforcement is not implemented.
+OAuth registrations, host/account identity and access/refresh/ID tokens live in `auth.json` beside the application settings file, outside workspaces, exports and browser localStorage. On macOS this is normally `~/Library/Application Support/com.chatmark.desktop/auth.json`. On Windows Go uses Windows ACLs to restrict credential files to the current user, SYSTEM and local administrators. Go rejects credential paths with symlinks or reparse points, files with hard links, and existing files that grant access to other principals. On macOS and Linux the file uses owner-only Unix permissions. These controls restrict filesystem access. The file contents are plaintext.
 
 Atomic replacement and a cross-process lock protect concurrent desktop/task refresh. Symlink/hard-link, owner, size and malformed-file checks reject unsafe credential access. Secret token material is not sent to the WebView or logged. Keychain migration/cleanup code is removed; existing Keychain entries are not touched.
 
