@@ -253,18 +253,22 @@ func (a *app) restoreSummary(id string) {
 	}, func() { delete(a.undo, key); a.selectedMessages = nil })
 }
 
-func (a *app) contextRecovery(c *ui.Context) {
-	file := *a.file
-	if file.Document.Meta.ParentID != nil {
-		if a.actionButton(c, a.t("Open branch source"), "").Disabled(a.navigationBlocked()).Clicked() {
-			href := "chatmark://conversation/" + *file.Document.Meta.ParentID
-			if file.Document.Meta.ForkID != nil {
-				href += "#" + *file.Document.Meta.ForkID
-			}
-			a.followLink(href)
-		}
+func (a *app) branchSourceView(c *ui.Context) {
+	meta := a.file.Document.Meta
+	if meta.ParentID == nil {
+		return
 	}
+	href := "chatmark://conversation/" + *meta.ParentID
+	message := a.t("unknown")
+	if meta.ForkID != nil && *meta.ForkID != "" {
+		message = *meta.ForkID
+		href += "#" + message
+	}
+	tip := strings.ReplaceAll(a.t("Forked at message {value0}"), "{value0}", message)
+	a.conversationSourceLink(c, a.t("Parent conversation"), tip, href)
+}
 
+func (a *app) contextRecovery(c *ui.Context) {
 	if a.pendingCompact != nil {
 		ui.Text(c, a.t("Summary is in memory; originals were not changed.")).TextColor(c.Theme().Warning)
 		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {

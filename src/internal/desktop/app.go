@@ -523,7 +523,7 @@ func (a *app) view(c *ui.Context) {
 					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
 						a.systemDisclosure(c)
 						ui.Box(c).Height(13).Shrink(0)
-						if !a.contextOpen && (a.pendingCompact != nil || a.file.Document.Meta.ParentID != nil) {
+						if !a.contextOpen && a.pendingCompact != nil {
 							a.contextRecovery(c)
 						}
 

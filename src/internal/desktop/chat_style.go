@@ -377,6 +377,7 @@ func (a *app) systemDisclosure(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(4, 3, 0).Children(func() {
 		a.articleSourceView(c)
+		a.branchSourceView(c)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			arrow := iconChevronRight
 			if a.systemOpen {
@@ -411,6 +412,22 @@ func (a *app) systemDisclosure(c *ui.Context) {
 				BorderColor(t.Border).FontSize(13).Radius(9).Margin(6, 0, 0)
 		}
 	})
+}
+
+func (a *app) conversationSourceLink(c *ui.Context, label, tip, href string) {
+	ink := a.chromeMuted(c)
+	button := ui.ButtonBase(c).Label(label).Tooltip(tip).AlignSelf(ui.Start).AlignItems(ui.Center).
+		Height(27).Gap(4).MinWidth(0).Disabled(a.navigationBlocked())
+	if button.Hovered() {
+		ink = c.Theme().Accent
+	}
+	button.Children(func() {
+		ui.Icon(c, iconBranch).Size(17, 17).Shrink(0).TextColor(ink)
+		ui.Text(c, label).FontSize(12).TextColor(ink).SingleLine().MinWidth(0).Ellipsis("…")
+	})
+	if button.Clicked() {
+		a.followLink(href)
+	}
 }
 
 func (a *app) renameDialog(c *ui.Context) {

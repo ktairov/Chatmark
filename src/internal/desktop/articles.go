@@ -55,15 +55,8 @@ func (a *app) articleSourceView(c *ui.Context) {
 	if reference == nil {
 		return
 	}
-	label, ink := a.t("Source conversation"), a.chromeMuted(c)
-	button := ui.ButtonBase(c).Label(label).AlignSelf(ui.Start).AlignItems(ui.Center).
-		Height(27).Gap(4).MinWidth(0).Disabled(a.navigationBlocked()).Children(func() {
-		ui.Icon(c, iconBranch).Size(17, 17).Shrink(0).TextColor(ink)
-		ui.Text(c, label).FontSize(12).TextColor(ink).SingleLine().MinWidth(0).Ellipsis("…")
-	})
-	if button.Clicked() {
-		a.followLink("chatmark://conversation/" + reference.ConversationID + "#" + reference.MessageID)
-	}
+	a.conversationSourceLink(c, a.t("Source conversation"), "",
+		"chatmark://conversation/"+reference.ConversationID+"#"+reference.MessageID)
 }
 
 func (a *app) exportArticle(path string) {

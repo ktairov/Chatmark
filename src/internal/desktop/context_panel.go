@@ -100,7 +100,7 @@ func (a *app) contextPanel(c *ui.Context) {
 				}, nil)
 			}
 		})
-		if a.pendingCompact != nil || doc.Meta.ParentID != nil {
+		if a.pendingCompact != nil {
 			ui.Column(c).FillWidth().Padding(8, 14).Gap(6).Children(func() { a.contextRecovery(c) })
 		}
 		a.contextItems(c, doc, disabled)

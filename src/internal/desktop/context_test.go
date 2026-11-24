@@ -129,7 +129,18 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	if a.file.Document.Meta.ID == parentID || len(a.file.Document.Messages) != 1 || !strings.Contains(a.file.Path, "chat-br") {
 		t.Fatal("Branch did not open independent prefix")
 	}
-	if err := tt.Click("Open branch source"); err != nil {
+	source, hasSource := tt.Find("Parent conversation")
+	prompt, hasPrompt := tt.Find("System prompt")
+	if !hasSource || !hasPrompt || source.H != 27 || source.W > 220 || source.X != prompt.X || source.Y+source.H != prompt.Y {
+		t.Fatalf("Unexpected branch metadata layout: source %+v, prompt %+v", source, prompt)
+	}
+	if err := tt.Click("Context"); err != nil {
+		t.Fatal(err)
+	}
+	if _, visible := tt.Find("Parent conversation"); !visible {
+		t.Fatal("Opening Context hid the branch source link")
+	}
+	if err := tt.Click("Parent conversation"); err != nil {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
