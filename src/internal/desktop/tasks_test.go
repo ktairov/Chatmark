@@ -97,10 +97,40 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	clickScheduleField(t, tt, "Interval (minutes)")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("90")
+	// A scheduler worker can update the same conversation while the editor is open.
+	worker, err := workspace.Open(a.store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := worker.Read(a.tasksPage.selectedTask().Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	externalMessage := conversation.NewMessage("assistant", "A report saved while editing")
+	externalRun := conversation.TaskRun{ID: conversation.ID(), TaskID: a.tasksPage.selectedTask().Task.ID,
+		StartedAt: conversation.Now(), FinishedAt: conversation.String(conversation.Now()), Status: "completed"}
+	externalMessage.TaskID, externalMessage.RunID = externalRun.TaskID, externalRun.ID
+	if _, err := worker.Mutate(current, func(d conversation.Document) (conversation.Document, error) {
+		d, err := d.Append(externalMessage)
+		if err != nil {
+			return d, err
+		}
+		return d.WithTaskRun(externalRun)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.MarkRead(worker, current.Path, externalRun.TaskID, externalRun.ID); err != nil {
+		t.Fatal(err)
+	}
 	click("Save schedule")
 	settle()
-	if interval := a.tasksPage.selectedTask().Task.Schedule.IntervalMinutes; interval == nil || *interval != 90 {
-		t.Fatalf("Editing did not persist the new interval: %+v", interval)
+	if interval := a.tasksPage.selectedTask().Task.Schedule.IntervalMinutes; interval == nil || *interval != 90 || a.tasksPage.draft != nil {
+		t.Fatalf("Editing did not persist the new interval: %+v, %s", interval, a.status)
+	}
+	if len(a.file.Document.Messages) != 1 || a.file.Document.Messages[0].ID != externalMessage.ID ||
+		len(a.file.Document.TaskRuns) != 1 || a.file.Document.TaskRuns[0].ID != externalRun.ID ||
+		settings.Value(a.tasksPage.selectedTask().Task.SeenRunID) != externalRun.ID {
+		t.Fatal("Saving the schedule discarded a report or its read marker")
 	}
 	click("Task actions · " + a.tasksPage.selectedTask().Task.Name)
 	if !tt.HasText("Delete task…") {
@@ -109,7 +139,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	click("Run now")
 	settle()
 	entry := a.tasksPage.entries[0]
-	if entry.Last == nil || entry.Last.Status != "completed" || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "Scheduled report" {
+	if entry.Last == nil || entry.Last.Status != "completed" || len(a.file.Document.Messages) != 3 || a.file.Document.Messages[2].Content != "Scheduled report" {
 		t.Fatalf("Unexpected report: %+v, %s", entry.Last, a.status)
 	}
 	pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })

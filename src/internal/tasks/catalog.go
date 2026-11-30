@@ -15,6 +15,7 @@ import (
 )
 
 var taskID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var errScheduleChanged = errors.New("This schedule changed on disk. Reopen the editor to review the latest settings.")
 
 const MaxContextReferences = 20
 
@@ -188,9 +189,23 @@ func Save(store *workspace.Store, file workspace.File, task conversation.Task) (
 		return file, err
 	}
 	defer lease.Close()
-	return lease.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+	original := taskDefinition(file.Document, task.ID)
+	current := file
+	if !file.IsDraft() {
+		// Reports and read markers can advance the chat revision while the editor
+		// is open. Apply the schedule to the latest document under the lease.
+		current, err = store.Read(file.Path)
+		if err != nil {
+			return file, err
+		}
+	}
+	return lease.Mutate(current, func(d conversation.Document) (conversation.Document, error) {
 		if d.Meta.Encrypted || d.Meta.Archived {
 			return d, errors.New("Only active unencrypted conversations can be scheduled")
+		}
+		old := taskDefinition(d, task.ID)
+		if (original == nil) != (old == nil) || (original != nil && original.UpdatedAt != old.UpdatedAt) {
+			return d, errScheduleChanged
 		}
 		now := conversation.Now()
 		task.Name, task.Prompt = strings.TrimSpace(task.Name), strings.TrimSpace(task.Prompt)
@@ -225,19 +240,26 @@ func Save(store *workspace.Store, file workspace.File, task conversation.Task) (
 			}
 			task.SourceMessageIDs = &ids
 		}
-		var old *conversation.Task
-		for _, item := range ForDocument(d) {
-			if item.Task.ID == task.ID {
-				old = &item.Task
-				task.SeenRunID = old.SeenRunID
-				break
-			}
+		if old != nil {
+			task.SeenRunID = old.SeenRunID
 		}
 		if task.Enabled && (old == nil || !old.Enabled || !sameSchedule(old.Schedule, task.Schedule)) {
 			task.ScheduledAfter = &now
 		}
 		return d.WithTask(task.ID, &task)
 	})
+}
+
+func taskDefinition(d conversation.Document, id string) *conversation.Task {
+	if id != "" {
+		for _, node := range d.Meta.Tasks {
+			var task conversation.Task
+			if node.Decode(&task) == nil && task.ID == id {
+				return &task
+			}
+		}
+	}
+	return nil
 }
 
 func Remove(store *workspace.Store, file workspace.File, id string) (workspace.File, error) {

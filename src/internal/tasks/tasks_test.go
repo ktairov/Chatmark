@@ -317,6 +317,26 @@ func fixture(t *testing.T, baseURL, mode string) (*workspace.Store, workspace.Fi
 	return store, file, prefs, task
 }
 
+func TestSaveProtectsConcurrentlyEditedOrDeletedSchedule(t *testing.T) {
+	store, original, _, draft := fixture(t, "", "report")
+	newer := draft
+	newer.Schedule.IntervalMinutes = new(45)
+	current, err := Save(store, original, newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Schedule.IntervalMinutes = new(30)
+	if _, err := Save(store, original, draft); !errors.Is(err, errScheduleChanged) {
+		t.Fatalf("A stale editor could overwrite a changed schedule: %v", err)
+	}
+	if _, err := Remove(store, current, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Save(store, current, newer); !errors.Is(err, errScheduleChanged) {
+		t.Fatalf("A stale editor could recreate a deleted schedule: %v", err)
+	}
+}
+
 func TestStopTargetsTheActiveRun(t *testing.T) {
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
