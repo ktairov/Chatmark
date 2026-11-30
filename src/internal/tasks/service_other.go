@@ -2,7 +2,7 @@
 
 package tasks
 
-const serviceUnavailable, serviceEnabled = -1, 1
+const serviceUnavailable, serviceEnabled, serviceRequiresApproval = -1, 1, 2
 
 func bundledSchedulerStatus() int               { return serviceUnavailable }
 func updateBundledScheduler(enabled bool) error { return nil }

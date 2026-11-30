@@ -56,6 +56,7 @@ type app struct {
 	sidebarHidden, contextOpen, toolboxOpen, systemOpen bool
 	palette                                             map[string]string
 	tasksPage                                           *taskPage
+	syncTaskRegistration                                func(config, workspace string) error
 	taskMonitor                                         taskMonitor
 	recovery                                            workspaceRecovery
 	modelProfiles                                       map[modelProfileKey]*modelProfileView
@@ -138,6 +139,7 @@ func Run(root string) error {
 	if err != nil {
 		return err
 	}
+	a.syncTaskRegistration = tasks.SyncRegistration
 	mygo.App.WhenReady(func() {
 		if a.configPath != "" && a.state.Workspaces != nil {
 			a.stateWriter = settings.NewStateWriter(filepath.Join(filepath.Dir(a.configPath), "native-state.json"))

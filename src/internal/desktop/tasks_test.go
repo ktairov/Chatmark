@@ -36,6 +36,18 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.config.ID = "test"
+	var registrations []bool
+	store, config := a.store, a.configPath
+	a.syncTaskRegistration = func(path, root string) error {
+		if path != config || root != store.Root {
+			return fmt.Errorf("Unexpected scheduler location: %q %q", path, root)
+		}
+		entries, err := tasks.Catalog(store)
+		if err == nil && len(entries) == 1 {
+			registrations = append(registrations, entries[0].Task.Enabled)
+		}
+		return err
+	}
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -69,6 +81,9 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	if schedule.Frequency != "interval" || schedule.IntervalMinutes == nil || *schedule.IntervalMinutes != 60 {
 		t.Fatalf("Unexpected interval schedule: %+v", schedule)
 	}
+	click("Edit schedule")
+	click("Save schedule")
+	settle()
 	click("Task actions · " + a.tasksPage.selectedTask().Task.Name)
 	if !tt.HasText("Delete task…") {
 		t.Fatal("Task actions menu did not open")
@@ -95,6 +110,9 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	settle()
 	if a.tasksPage.entries[0].Task.Enabled {
 		t.Fatal("Task was not paused")
+	}
+	if !slices.Equal(registrations, []bool{true, true, false}) {
+		t.Fatalf("Creating, editing and pausing did not synchronize the saved schedules: %v", registrations)
 	}
 	pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })
 	click("Open conversation")

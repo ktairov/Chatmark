@@ -54,10 +54,18 @@ func (a *app) refreshTasks() {
 }
 
 func (a *app) taskOperation(work func() error, done func()) {
+	a.performTaskOperation(work, done, nil)
+}
+
+func (a *app) scheduleOperation(work func() error, done func()) {
+	a.performTaskOperation(work, done, a.syncTaskRegistration)
+}
+
+func (a *app) performTaskOperation(work func() error, done func(), syncRegistration func(string, string) error) {
 	if a.tasksPage == nil || a.busy {
 		return
 	}
-	page, store := a.tasksPage, a.store
+	page, store, config := a.tasksPage, a.store, a.configPath
 	active, activeID := "", ""
 	if a.file != nil {
 		active, activeID = a.file.Path, a.file.Document.Meta.ID
@@ -65,6 +73,10 @@ func (a *app) taskOperation(work func() error, done func()) {
 	a.busy = true
 	go func() {
 		failure := work()
+		var registrationErr error
+		if failure == nil && syncRegistration != nil {
+			registrationErr = syncRegistration(config, store.Root)
+		}
 		entries, err := tasks.Catalog(store)
 		chats, listErr := store.ListAll()
 		registered := tasks.Registered()
@@ -94,6 +106,9 @@ func (a *app) taskOperation(work func() error, done func()) {
 				}
 			case err != nil:
 				a.reportProblem(err.Error())
+			case registrationErr != nil:
+				msg := strings.ReplaceAll(a.t("Schedule saved. Background scheduling: {value0}"), "{value0}", a.t(registrationErr.Error()))
+				a.reportProblem(msg)
 			default:
 				a.status = "Scheduled tasks"
 			}
@@ -159,7 +174,7 @@ func (a *app) saveTaskDraft() {
 		task.Schedule.IntervalMinutes = &value
 		task.Schedule.Days = nil
 	}
-	a.taskOperation(func() error {
+	a.scheduleOperation(func() error {
 		_, err := tasks.Save(store, draft.file, task)
 		return err
 	}, func() {
@@ -170,7 +185,7 @@ func (a *app) saveTaskDraft() {
 
 func (a *app) updateTask(entry tasks.Entry, remove bool) {
 	store, page := a.store, a.tasksPage
-	a.taskOperation(func() error {
+	a.scheduleOperation(func() error {
 		file, err := store.Read(entry.Path)
 		if err != nil {
 			return err

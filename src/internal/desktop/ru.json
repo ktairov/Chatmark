@@ -410,6 +410,7 @@
   "Save": "Сохранить",
   "Save memory": "Сохранить запись памяти",
   "Save schedule": "Сохранить расписание",
+  "Schedule saved. Background scheduling: {value0}": "Расписание сохранено. Фоновый запуск: {value0}",
   "Save settings": "Сохранить настройки",
   "Save settings first, then reopen this connection to sign in.": "Сначала сохраните настройки, затем снова откройте подключение для входа.",
   "Save the message without running the model": "Сохранить сообщение без запуска модели",

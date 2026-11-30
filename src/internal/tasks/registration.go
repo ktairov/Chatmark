@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"chatmark/internal/workspace"
 )
 
 const launchLabel = "com.chatmark.go-preview.scheduler"
@@ -79,6 +81,56 @@ func SetRegistration(config string, enabled bool) error {
 		return errors.Join(updateBundledScheduler(false), setLegacyRegistration(config, false))
 	}
 	return enableBundledRegistration()
+}
+
+// SyncRegistration keeps the shared agent installed while an enabled schedule
+// exists in any known workspace.
+func SyncRegistration(config, currentWorkspace string) error {
+	if runtime.GOOS != "darwin" || config == "" {
+		return nil
+	}
+	needed, err := registrationNeeded(config, currentWorkspace)
+	if err != nil {
+		return err
+	}
+	if !needed && !Registered() && bundledSchedulerStatus() != serviceRequiresApproval {
+		return nil
+	}
+	return SetRegistration(config, needed)
+}
+
+func registrationNeeded(config, currentWorkspace string) (bool, error) {
+	roots, err := schedulerWorkspaces(config)
+	if err != nil {
+		return false, err
+	}
+	visited := map[string]bool{}
+	var problems []error
+	for _, root := range append([]string{currentWorkspace}, roots...) {
+		if root == "" || visited[root] {
+			continue
+		}
+		visited[root] = true
+		store, err := workspace.Open(root)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("Open workspace %s: %w", root, err))
+			continue
+		}
+		entries, err := Catalog(store)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		for _, entry := range entries {
+			if entry.Err != nil {
+				problems = append(problems, entry.Err)
+			} else if entry.Task.Enabled {
+				return true, nil
+			}
+		}
+	}
+	// An unavailable workspace may still have schedules. Leave registration alone.
+	return false, errors.Join(problems...)
 }
 
 func bundledConfig(config string) bool {

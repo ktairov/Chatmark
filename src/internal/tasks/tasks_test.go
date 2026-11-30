@@ -389,6 +389,32 @@ func TestRegistrationEscapesPathsAndInvokesHeadlessTick(t *testing.T) {
 	}
 }
 
+func TestRegistrationTracksEnabledSchedulesAcrossWorkspaces(t *testing.T) {
+	store, file, prefs, task := fixture(t, "http://127.0.0.1:1", "report")
+	other, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "settings.json")
+	prefs.WorkspaceRoots = []string{store.Root}
+	if _, err := settings.Save(config, prefs); err != nil {
+		t.Fatal(err)
+	}
+	if needed, err := registrationNeeded(config, other.Root); err != nil || !needed {
+		t.Fatalf("An enabled schedule in a different workspace was missed: %v, %v", needed, err)
+	}
+	task.Enabled = false
+	if _, err := Save(store, file, task); err != nil {
+		t.Fatal(err)
+	}
+	if needed, err := registrationNeeded(config, other.Root); err != nil || needed {
+		t.Fatalf("A paused schedule kept registration needed: %v, %v", needed, err)
+	}
+	if _, err := registrationNeeded(config, filepath.Join(other.Root, "disconnected")); err == nil {
+		t.Fatal("A missing workspace was treated as empty")
+	}
+}
+
 func TestDispatchIncludesBusyConversationAndSkipsTaskAlreadyRunning(t *testing.T) {
 	store, _, _, first := fixture(t, "http://127.0.0.1:1", "report")
 	file, err := store.Create("Second conversation")

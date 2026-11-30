@@ -30,20 +30,14 @@ func Tick(ctx context.Context, config, onlyWorkspace string) error {
 	if err != nil {
 		return err
 	}
-	prefs, err := settings.Load(config)
-	if err != nil {
-		return err
-	}
 	roots := []string{onlyWorkspace}
 	if onlyWorkspace == "" {
-		state, err := settings.LoadState(filepath.Join(filepath.Dir(config), "native-state.json"))
+		roots, err = schedulerWorkspaces(config)
 		if err != nil {
 			return err
 		}
-		roots = append(slices.Clone(prefs.WorkspaceRoots), prefs.WorkspaceRoot, state.Workspace)
-		for path := range state.Workspaces {
-			roots = append(roots, path)
-		}
+	} else if _, err := settings.Load(config); err != nil {
+		return err
 	}
 	var problems []error
 	visited := map[string]bool{}
@@ -72,6 +66,22 @@ func Tick(ctx context.Context, config, onlyWorkspace string) error {
 		}))
 	}
 	return errors.Join(problems...)
+}
+
+func schedulerWorkspaces(config string) ([]string, error) {
+	prefs, err := settings.Load(config)
+	if err != nil {
+		return nil, err
+	}
+	state, err := settings.LoadState(filepath.Join(filepath.Dir(config), "native-state.json"))
+	if err != nil {
+		return nil, err
+	}
+	roots := append(slices.Clone(prefs.WorkspaceRoots), prefs.WorkspaceRoot, state.Workspace)
+	for path := range state.Workspaces {
+		roots = append(roots, path)
+	}
+	return roots, nil
 }
 
 func dispatchWorkspace(ctx context.Context, store *workspace.Store, now time.Time, start func(string, time.Time) error) error {
