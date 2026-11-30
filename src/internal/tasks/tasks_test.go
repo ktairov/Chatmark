@@ -213,9 +213,26 @@ func TestConversationQueueCanBeStoppedAndLaterRunCanProceed(t *testing.T) {
 }
 
 func TestTaskHistorySavesToolDetailsWithoutToolPayloads(t *testing.T) {
+	for _, kind := range []string{"openai", "ollama"} {
+		t.Run(kind, func(t *testing.T) { testTaskHistorySavesToolDetails(t, kind) })
+	}
+}
+
+func testTaskHistorySavesToolDetails(t *testing.T, kind string) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 1 {
+		first := calls.Add(1) == 1
+		if kind == "ollama" {
+			if first {
+				fmt.Fprintln(w, `{"message":{"tool_calls":[{"id":"first","function":{"index":0,"name":"read_file","arguments":{"path":"fixture.txt","start_line":1,"content":"private argument"}}}]},"done":false}`)
+				fmt.Fprintln(w, `{"message":{"tool_calls":[{"id":"second","function":{"index":0,"name":"read_file","arguments":{"path":"missing.txt"}}}]},"done":false}`)
+				fmt.Fprintln(w, `{"done":true}`)
+			} else {
+				fmt.Fprintln(w, `{"message":{"content":"Report"},"done":true}`)
+			}
+			return
+		}
+		if first {
 			fmt.Fprintln(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"first","function":{"name":"read_file","arguments":"{\"path\":\"fixture.txt\",\"start_line\":1,\"content\":\"private argument\"}"}},{"index":1,"id":"second","function":{"name":"read_file","arguments":"{\"path\":\"missing.txt\"}"}}]},"finish_reason":"tool_calls"}]}`)
 			fmt.Fprint(w, "\ndata: [DONE]\n\n")
 			return
@@ -224,6 +241,7 @@ func TestTaskHistorySavesToolDetailsWithoutToolPayloads(t *testing.T) {
 	}))
 	defer server.Close()
 	store, file, prefs, task := fixture(t, server.URL, "report")
+	prefs.Providers[0].Kind = kind
 	task.FilesEnabled = true
 	if _, err := Save(store, file, task); err != nil {
 		t.Fatal(err)
@@ -233,11 +251,15 @@ func TestTaskHistorySavesToolDetailsWithoutToolPayloads(t *testing.T) {
 	}
 	run, err := Run(context.Background(), store, prefs, "", task.ID, time.Time{})
 	if err != nil || run.Status != "completed" {
-		t.Fatalf("Task failed: %+v, %v", run, err)
+		t.Fatalf("Task status %q: %s (%v)", run.Status, settings.Value(run.Error), err)
 	}
 	saved, err := store.Read(file.Path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	messages := saved.Document.Messages
+	if last := messages[len(messages)-1]; last.RunID != run.ID || last.Content != "Report" || calls.Load() != 2 {
+		t.Fatalf("Tool results did not lead to a saved report: %+v", last)
 	}
 	history, err := History(store, saved.Document, task.ID)
 	if err != nil || len(history) != 1 {

@@ -95,9 +95,13 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 	}
 	for position, w := range in {
 		index := position
-		if w.Index != nil {
+		if ollama {
+			// Native Ollama sends complete calls in successive chunks. Array
+			// positions can repeat across chunks, so append in arrival order.
+			index = len(r.calls)
+		} else if w.Index != nil {
 			index = *w.Index
-		} else if !ollama && len(r.calls) > 0 && len(in) == 1 && w.ID != "" {
+		} else if len(r.calls) > 0 && len(in) == 1 && w.ID != "" {
 			return errors.New("Provider omitted the tool call index")
 		}
 		if index < 0 || index >= maxToolCalls {
@@ -112,9 +116,6 @@ func (r *toolRound) accept(in []wireCall, ollama bool) error {
 		}
 		raw := w.Function.Arguments
 		if ollama {
-			if w.Function.Name != "" && next.Name != "" {
-				return errors.New("Duplicate Ollama tool call index")
-			}
 			next.Name = w.Function.Name
 			next.Arguments = string(raw)
 		} else {
