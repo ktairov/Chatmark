@@ -278,12 +278,12 @@ func (a *app) taskSidebarMenu(c *ui.Context, anchor ui.Element, entry tasks.Entr
 	open := true
 	ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
 		popupSurface(c, panel)
-		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).Width(150).Radius(8).Role(ui.RoleMenu).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .2))
+		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).Width(190).
+			Role(ui.RoleMenu).Label(a.t("Task actions"))
 		ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {
 			disabled := a.busy || entry.Err != nil || entry.Last != nil && entry.Last.FinishedAt == nil
-			action := func(label string, danger bool, run func()) {
-				if menuButton(c, a.t(label), nil, danger).Height(20).FontSize(14).Disabled(disabled).Clicked() {
+			action := func(label string, icon *ui.SVG, danger bool, run func()) {
+				if menuButton(c, a.t(label), icon, danger).FontSize(14).Disabled(disabled).Clicked() {
 					open = false
 					key := taskKey(entry.Path, entry.Task.ID)
 					if page.selectedKey != key {
@@ -293,14 +293,15 @@ func (a *app) taskSidebarMenu(c *ui.Context, anchor ui.Element, entry tasks.Entr
 					run()
 				}
 			}
-			action("Run now", false, func() { a.runTask(entry) })
-			action("Schedule…", false, func() { a.taskDraftFor(&entry) })
-			pause := "Resume"
+			action("Run now", iconPlay, false, func() { a.runTask(entry) })
+			action("Schedule…", iconEdit, false, func() { a.taskDraftFor(&entry) })
+			pause, icon := "Resume", iconCalendarCheck
 			if entry.Task.Enabled {
-				pause = "Pause"
+				pause, icon = "Pause", iconPause
 			}
-			action(pause, false, func() { a.updateTask(entry, false) })
-			action("Delete task…", true, func() { page.remove = &entry })
+			action(pause, icon, false, func() { a.updateTask(entry, false) })
+			menuDivider(c)
+			action("Delete task…", iconTrash, true, func() { page.remove = &entry })
 		})
 	})
 	if !open {
