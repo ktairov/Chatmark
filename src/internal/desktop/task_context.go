@@ -12,10 +12,8 @@ import (
 
 func (a *app) taskRunContext(c *ui.Context, draft *taskDraft, disabled bool) {
 	task := &draft.task
-	ui.Column(c).FillWidth().Padding(12).Gap(8).Radius(8).Border(1, c.Theme().Border).Children(func() {
-		ui.Text(c, a.t("Run context")).FontWeight(650)
-		ui.Text(c, a.t("Each run uses this instruction, the system prompt and selected context. Later task reports are not included automatically.")).
-			FontSize(12).TextColor(c.Theme().TextMuted)
+	a.taskFieldset(c, "Run context", func() {
+		a.taskFormNote(c, "Each run uses this instruction, the system prompt and selected context. Later task reports are not included automatically.")
 		original := task.SourceMessageIDs == nil || len(*task.SourceMessageIDs) > 0
 		if ui.Checkbox(c, &original, a.t("Include original discussion (up to 32,000 characters)")).Disabled(disabled).Changed() {
 			task.SourceMessageIDs = nil
@@ -29,11 +27,13 @@ func (a *app) taskRunContext(c *ui.Context, draft *taskDraft, disabled bool) {
 		}
 
 		label := a.t("Add a conversation or message")
-		formLabel(c, label)
-		c.Key("task-context-reference")
-		input := textControl(c, label, &draft.referenceText).FillWidth().Disabled(disabled).
-			Placeholder(a.t("Type @ to choose context"))
-		a.taskReferencePicker(c, draft, input, disabled)
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			taskFieldLabel(c, label)
+			c.Key("task-context-reference")
+			input := textAreaControl(c, label, &draft.referenceText, 42).MinHeight(0).Disabled(disabled).
+				Placeholder(a.t("Type @ to choose context"))
+			a.taskReferencePicker(c, draft, input, disabled)
+		})
 
 		for i, node := range task.ContextReferences {
 			var reference workspace.Attachment

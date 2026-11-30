@@ -157,22 +157,13 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 func (a *app) saveTaskDraft() {
 	draft, store, page := a.tasksPage.draft, a.store, a.tasksPage
 	task := draft.task
-	if issue := a.taskExecutionIssue(draft); issue != "" {
+	if issue := a.taskFormIssue(draft); issue != "" {
 		draft.errorText = issue
 		return
 	}
+	task.Schedule, _ = draft.schedule()
 	if task.ID == "" {
 		task.ID, task.CreatedAt = conversation.ID(), conversation.Now()
-	}
-	task.Schedule.IntervalMinutes = nil
-	if task.Schedule.Frequency == "interval" {
-		value, err := strconv.Atoi(strings.TrimSpace(draft.interval))
-		if err != nil {
-			draft.errorText = "Choose a whole-minute interval from 1 to 525600"
-			return
-		}
-		task.Schedule.IntervalMinutes = &value
-		task.Schedule.Days = nil
 	}
 	a.scheduleOperation(func() error {
 		_, err := tasks.Save(store, draft.file, task)
@@ -496,18 +487,15 @@ func (a *app) taskRemoveDialog(c *ui.Context) {
 func (a *app) taskDialog(c *ui.Context) {
 	page := a.tasksPage
 	draft := page.draft
-	title := "Schedule task"
-	if draft.task.ID != "" {
-		title = "Edit schedule"
-	}
 	cancel := func() { page.draft = nil }
-	a.dialog(c, a.t(title), 620, 680, a.busy, cancel, func() {
-		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			dialogBody(c, func() {
-				if draft.errorText != "" {
-					ui.Text(c, a.t(draft.errorText)).TextColor(c.Theme().Danger)
-				}
+	_, height := c.Size()
+	a.dialog(c, a.t("Schedule task"), 620, height*.65+110, a.busy, cancel, func() {
+		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().PaddingEnd(scrollbarGutter(c)).Children(func() {
+			ui.Column(c).FillWidth().Padding(20, max(0, 20-scrollbarGutter(c)), 20, 20).Gap(16).Children(func() {
 				a.taskForm(c, draft)
+				if draft.errorText != "" {
+					ui.Text(c, a.t(draft.errorText)).FillWidth().TextColor(c.Theme().Danger)
+				}
 			})
 		})
 		dialogFooter(c, func() {
@@ -518,24 +506,50 @@ func (a *app) taskDialog(c *ui.Context) {
 			if a.busy {
 				label = "Saving…"
 			}
-			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy || a.taskExecutionIssue(draft) != "").Clicked() {
+			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy || a.taskFormIssue(draft) != "").Clicked() {
 				a.saveTaskDraft()
 			}
 		})
 	})
 }
 
+func (draft *taskDraft) schedule() (conversation.Schedule, error) {
+	schedule := draft.task.Schedule
+	schedule.IntervalMinutes = nil
+	if schedule.Frequency == "interval" {
+		value, err := strconv.Atoi(strings.TrimSpace(draft.interval))
+		if err != nil {
+			return schedule, fmt.Errorf("Choose a whole-minute interval from 1 to 525600")
+		}
+		schedule.IntervalMinutes, schedule.Days = &value, nil
+	}
+	return schedule, tasks.ValidateSchedule(schedule)
+}
+
+func (a *app) taskFormIssue(draft *taskDraft) string {
+	if strings.TrimSpace(draft.task.Name) == "" || strings.TrimSpace(draft.task.Prompt) == "" {
+		return "Task name, instruction, provider and model are required"
+	}
+	if _, err := draft.schedule(); err != nil {
+		return err.Error()
+	}
+	return a.taskExecutionIssue(draft)
+}
+
 func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 	task, disabled := &draft.task, a.busy
-	field(c, a.t("Task name"), &task.Name, disabled, false)
+	taskInput(c, a.t("Name"), &task.Name, disabled)
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		formLabel(c, a.t("Task instruction"))
+		taskFieldLabel(c, a.t("Prompt"))
 		c.Key("task-instruction")
-		textAreaControl(c, a.t("Task instruction"), &task.Prompt, 110).Disabled(disabled)
+		textAreaControl(c, a.t("Prompt"), &task.Prompt, 110).Disabled(disabled)
 	})
 	previousMode := task.ResultMode
-	choice(c, a.t("Result mode"), &task.ResultMode, []string{"report", "monitor"}, disabled, func(value string) string {
-		return a.t(map[string]string{"report": "Report — save every result", "monitor": "Monitoring — save significant changes only"}[value])
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		taskFieldLabel(c, a.t("Result mode"))
+		namedSelect(c, a.t("Task result mode"), &task.ResultMode, []string{"report", "monitor"}, disabled, func(value string) string {
+			return a.t(map[string]string{"report": "Report — save every result", "monitor": "Monitoring — save significant changes only"}[value])
+		}).FillWidth().Height(36).Radius(8)
 	})
 	if task.ResultMode == "monitor" {
 		if previousMode != task.ResultMode {
@@ -544,31 +558,88 @@ func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
 		ui.Text(c, a.t("The first run establishes a baseline. Later runs compare findings with the last successful report; unchanged runs are recorded in history without adding messages.")).FontSize(12).TextColor(c.Theme().TextMuted)
 	}
 	a.taskRunContext(c, draft, disabled)
-	ui.Row(c).FillWidth().Gap(12).Children(func() {
-		choice(c, a.t("Frequency"), &task.Schedule.Frequency, []string{"daily", "weekly", "interval"}, disabled, func(value string) string {
-			return a.t(map[string]string{"daily": "Daily", "weekly": "Weekly", "interval": "Every N minutes"}[value])
+	ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Children(func() {
+			label := a.t("Repeat")
+			taskFieldLabel(c, label)
+			namedSelect(c, label, &task.Schedule.Frequency, []string{"daily", "weekly", "interval"}, disabled, func(value string) string {
+				return a.t(map[string]string{"daily": "Daily", "weekly": "Weekly", "interval": "Every N minutes"}[value])
+			}).FillWidth().Height(36).Radius(8)
 		})
-		if task.Schedule.Frequency == "interval" {
-			field(c, a.t("Interval (minutes)"), &draft.interval, disabled, false)
-		} else {
-			field(c, a.t("Time (HH:MM)"), &task.Schedule.Time, disabled, false)
-		}
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
+			if task.Schedule.Frequency == "interval" {
+				taskInput(c, a.t("Interval (minutes)"), &draft.interval, disabled)
+			} else {
+				taskInput(c, a.t("Local time"), &task.Schedule.Time, disabled).Placeholder("HH:MM")
+			}
+		})
 	})
+	if task.Schedule.Frequency == "interval" {
+		a.taskFormNote(c, "Minimum interval: 1 minute. Frequent runs can incur provider and search API charges.")
+	}
 	if task.Schedule.Frequency == "weekly" {
-		ui.Row(c).FillWidth().Gap(8).Wrap().Padding(8).Radius(6).Border(1, c.Theme().Border).Children(func() {
-			for day := 0; day <= 6; day++ {
-				set := slices.Contains(task.Schedule.Days, day)
-				if ui.Checkbox(c, &set, a.t(time.Weekday(day).String())).Disabled(disabled).Changed() {
-					if set {
-						task.Schedule.Days = append(slices.Clone(task.Schedule.Days), day)
-						slices.Sort(task.Schedule.Days)
-					} else {
-						task.Schedule.Days = slices.DeleteFunc(slices.Clone(task.Schedule.Days), func(n int) bool { return n == day })
+		a.taskFieldset(c, "Days", func() {
+			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+				for day, label := range []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"} {
+					set := slices.Contains(task.Schedule.Days, day)
+					if ui.Checkbox(c, &set, a.t(label)).Disabled(disabled).Changed() {
+						if set {
+							task.Schedule.Days = append(slices.Clone(task.Schedule.Days), day)
+							slices.Sort(task.Schedule.Days)
+						} else {
+							task.Schedule.Days = slices.DeleteFunc(slices.Clone(task.Schedule.Days), func(n int) bool { return n == day })
+						}
 					}
 				}
-			}
+			})
 		})
 	}
 	ui.Checkbox(c, &task.Enabled, a.t("Enable schedule")).Disabled(disabled)
 	a.taskExecution(c, draft, disabled)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		providerName, modelName := task.ProviderID, task.Model
+		for _, p := range a.preferences.Providers {
+			if p.ID == task.ProviderID {
+				providerName, modelName = p.Name, a.catalogModelName(p, task.Model)
+				break
+			}
+		}
+		if providerName != "" && modelName != "" {
+			ui.Text(c, providerName+" · "+modelName).FontSize(12).Bold().TextColor(c.Theme().TextMuted)
+		}
+		a.taskFormNote(c, "Settings belong to this task; changing the destination’s model does not change future runs.")
+		if runtime.GOOS == "darwin" {
+			a.taskFormNote(c, "Runs in the background, even with Chatmark closed.")
+		}
+		a.taskFormNote(c, "External providers receive the selected task context.")
+	})
+}
+
+func taskFieldLabel(c *ui.Context, label string) {
+	ui.Text(c, label).FontSize(14)
+}
+
+func taskInput(c *ui.Context, label string, value *string, disabled bool) ui.Element {
+	var input ui.Element
+	ui.Column(c).MinWidth(0).FillWidth().Gap(6).Children(func() {
+		taskFieldLabel(c, label)
+		c.Key(label)
+		input = textControl(c, label, value).FillWidth().Height(36).Radius(8).FontSize(14).Disabled(disabled)
+	})
+	return input
+}
+
+func (a *app) taskFieldset(c *ui.Context, label string, contents func()) {
+	theme := c.Theme()
+	ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Margin(8, 0, 0).Padding(24, 12, 12).Gap(12).
+			Radius(8).Border(1, theme.Border).Children(contents)
+		ui.Row(c).Absolute().Top(0).Left(12).Padding(0, 4).Background(theme.Background).Children(func() {
+			taskFieldLabel(c, a.t(label))
+		})
+	})
+}
+
+func (a *app) taskFormNote(c *ui.Context, label string) {
+	ui.Text(c, a.t(label)).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
 }

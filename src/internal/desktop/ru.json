@@ -410,6 +410,8 @@
   "Save": "Сохранить",
   "Save memory": "Сохранить запись памяти",
   "Save schedule": "Сохранить расписание",
+  "Minimum interval: 1 minute. Frequent runs can incur provider and search API charges.": "Минимальный интервал — 1 минута. Частые запуски могут повлечь расходы на API провайдера и поисковой службы.",
+  "External providers receive the selected task context.": "Внешние провайдеры получают выбранный контекст задачи.",
   "Schedule saved. Background scheduling: {value0}": "Расписание сохранено. Фоновый запуск: {value0}",
   "Save settings": "Сохранить настройки",
   "Save settings first, then reopen this connection to sign in.": "Сначала сохраните настройки, затем снова откройте подключение для входа.",

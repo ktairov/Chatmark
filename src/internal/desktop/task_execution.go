@@ -86,9 +86,8 @@ func (a *app) taskExecution(c *ui.Context, draft *taskDraft, disabled bool) {
 			}
 		}
 	}
-	ui.Column(c).FillWidth().Padding(12).Gap(10).Radius(8).Border(1, c.Theme().Border).Children(func() {
-		ui.Text(c, a.t("Execution")).FontWeight(650)
-		formLabel(c, a.t("Model"))
+	a.taskFieldset(c, "Execution", func() {
+		taskFieldLabel(c, a.t("Model"))
 		c.Key("task-model")
 		if valueSelect(c, a.t("Task model"), &current, options, disabled, func(option modelChoice) string {
 			if label, ok := labels[option]; ok {
@@ -109,7 +108,7 @@ func (a *app) taskExecution(c *ui.Context, draft *taskDraft, disabled bool) {
 			a.inspectModel(cfg, false, false)
 			modes = provider.ThinkingChoices(a.discoveredThinking(cfg))
 		}
-		formLabel(c, a.t("Thinking"))
+		taskFieldLabel(c, a.t("Thinking"))
 		c.Key("task-thinking")
 		if namedSelect(c, a.t("Task thinking mode"), &mode, modes, disabled, a.thinkingLabel).FillWidth().Changed() {
 			task.ThinkingMode, draft.errorText = settings.Ptr(mode), ""

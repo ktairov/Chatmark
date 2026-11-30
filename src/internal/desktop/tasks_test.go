@@ -19,7 +19,17 @@ import (
 	"chatmark/internal/settings"
 	"chatmark/internal/tasks"
 	"chatmark/internal/workspace"
+	"github.com/egoist/mygo/ui"
 )
+
+func clickScheduleField(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	bounds, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("Schedule field %q is not visible", label)
+	}
+	tt.ClickAt(bounds.X+12, bounds.Y+bounds.H+20)
+}
 
 func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,9 +71,10 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	click("Scheduled tasks")
 	settle()
 	click("Schedule current conversation")
-	click("Task instruction")
+	clickScheduleField(t, tt, "Prompt")
 	tt.Type("Give a report")
-	click("Frequency")
+	tt.Scroll(700, 470, 0, 200)
+	clickScheduleField(t, tt, "Repeat")
 	click("Every N minutes")
 	if !tt.HasText("Interval (minutes)") {
 		t.Fatal("The interval field did not replace the calendar time")
@@ -82,8 +93,15 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 		t.Fatalf("Unexpected interval schedule: %+v", schedule)
 	}
 	click("Edit schedule")
+	tt.Scroll(700, 470, 0, 200)
+	clickScheduleField(t, tt, "Interval (minutes)")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("90")
 	click("Save schedule")
 	settle()
+	if interval := a.tasksPage.selectedTask().Task.Schedule.IntervalMinutes; interval == nil || *interval != 90 {
+		t.Fatalf("Editing did not persist the new interval: %+v", interval)
+	}
 	click("Task actions · " + a.tasksPage.selectedTask().Task.Name)
 	if !tt.HasText("Delete task…") {
 		t.Fatal("Task actions menu did not open")
@@ -168,19 +186,21 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	click("Scheduled tasks")
 	settle()
 	click("Schedule current conversation")
-	click("Task instruction")
+	clickScheduleField(t, tt, "Prompt")
 	tt.Type("Check the source")
 	click(originalLabel)
 	click(lastLabel)
-	click(referenceLabel)
+	clickScheduleField(t, tt, referenceLabel)
 	tt.Type("@Reference")
 	click("Reference source")
-	click(referenceLabel)
+	clickScheduleField(t, tt, referenceLabel)
 	tt.Type("@Reference")
 	click("Show messages in Reference source")
 	pump(t, tt, queue, func() bool { return !a.tasksPage.draft.references.loading })
 	click("user: Selected source text")
+	tt.Scroll(700, 470, 0, 90)
 	click("Remove Reference source")
+	pump(t, tt, queue, func() bool { return a.taskExecutionIssue(a.tasksPage.draft) == "" })
 	click("Save schedule")
 	settle()
 	entry := a.tasksPage.selectedTask()
@@ -216,6 +236,7 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	click("Edit schedule")
 	click(originalLabel)
 	click(lastLabel)
+	tt.Scroll(700, 470, 0, 90)
 	click("Remove " + target.Name)
 	click("Save schedule")
 	settle()
