@@ -138,11 +138,8 @@ func Parse(raw string) (Document, error) {
 	if err != nil {
 		return d, err
 	}
-	if err = yaml.Unmarshal([]byte(header), &d.Meta); err != nil {
+	if d.Meta, err = decodeMeta([]byte(header)); err != nil {
 		return d, err
-	}
-	if d.Meta.Version != 1 || d.Meta.ID == "" {
-		return d, errors.New("Unsupported Chatmark version or missing ID")
 	}
 	if d.Meta.Encrypted {
 		d.ReadOnly = "Encrypted conversation is locked"

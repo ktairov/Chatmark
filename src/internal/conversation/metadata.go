@@ -1,9 +1,12 @@
 package conversation
 
 import (
+	"bufio"
 	"errors"
+	"io"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,6 +21,47 @@ type MetadataPatch struct {
 
 func Bool(v bool) *bool       { return &v }
 func String(v string) *string { return &v }
+
+// ReadMeta reads the Chatmark frontmatter without scanning the message body.
+func ReadMeta(source io.Reader) (Meta, error) {
+	reader := bufio.NewReader(source)
+	var opening [4]byte
+	if _, err := io.ReadFull(reader, opening[:]); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return Meta{}, err
+	}
+	if string(opening[:]) != "---\n" {
+		return Meta{}, errors.New("Expected UTF-8 Chatmark YAML frontmatter")
+	}
+	var header strings.Builder
+	for {
+		line, err := reader.ReadString('\n')
+		if errors.Is(err, io.EOF) {
+			return Meta{}, errors.New("Unclosed frontmatter")
+		}
+		if err != nil {
+			return Meta{}, err
+		}
+		if line == "---\n" {
+			text := header.String()
+			if !utf8.ValidString(text) {
+				return Meta{}, errors.New("Expected UTF-8 Chatmark YAML frontmatter")
+			}
+			return decodeMeta([]byte(text))
+		}
+		header.WriteString(line)
+	}
+}
+
+func decodeMeta(header []byte) (Meta, error) {
+	var meta Meta
+	if err := yaml.Unmarshal(header, &meta); err != nil {
+		return meta, err
+	}
+	if meta.Version != 1 || meta.ID == "" {
+		return meta, errors.New("Unsupported Chatmark version or missing ID")
+	}
+	return meta, nil
+}
 
 func (d Document) withHeader(fields map[string]any, remove ...string) (Document, error) {
 	header, body, err := split(d.Raw)

@@ -99,11 +99,12 @@ func MarkRead(store *workspace.Store, path, id, runID string) error {
 }
 
 func Catalog(store *workspace.Store) ([]Entry, error) {
-	chats, err := store.List()
+	chats, err := store.ListMetadata()
 	if err != nil && len(chats) == 0 {
 		return nil, err
 	}
 	var entries []Entry
+	var unreadable []error
 	seen := map[string]int{}
 	for _, chat := range chats {
 		if chat.Encrypted {
@@ -114,7 +115,8 @@ func Catalog(store *workspace.Store) ([]Entry, error) {
 		}
 		file, err := store.Read(chat.Path)
 		if err != nil {
-			return nil, err
+			unreadable = append(unreadable, fmt.Errorf("%s: %w", chat.Path, err))
+			continue
 		}
 		for _, entry := range ForDocument(file.Document) {
 			entry.Path = chat.Path
@@ -150,6 +152,9 @@ func Catalog(store *workspace.Store) ([]Entry, error) {
 			}
 			entries = append(entries, entry)
 		}
+	}
+	if len(chats) == len(unreadable) {
+		return nil, errors.Join(err, errors.Join(unreadable...))
 	}
 	return entries, nil
 }

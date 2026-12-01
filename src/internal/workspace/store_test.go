@@ -66,6 +66,35 @@ func TestSymlinksAndHiddenDirectories(t *testing.T) {
 	}
 }
 
+func TestListMetadataSkipsMessageBodies(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := store.Create("Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(file, conversation.NewMessage("user", "Searchable message")); err != nil {
+		t.Fatal(err)
+	}
+	broken, err := store.Create("Broken body")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Root, broken.Path), []byte(broken.Document.Raw+"<!-- chatmark:message {invalid} -->\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := store.ListMetadata()
+	if err != nil || len(metadata) != 2 || metadata[0].Text != "" || metadata[1].Text != "" {
+		t.Fatalf("Expected both headers without loading either body: %+v, %v", metadata, err)
+	}
+	indexed, err := store.List()
+	if err == nil || len(indexed) != 1 || indexed[0].ID != file.Document.Meta.ID || !Matches(indexed[0], "searchable message") {
+		t.Fatalf("Expected body validation and full-text search: %+v, %v", indexed, err)
+	}
+}
+
 func TestExternalChangeDoesNotLoseData(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	f, _ := s.Create("Original")

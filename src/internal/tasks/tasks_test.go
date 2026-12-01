@@ -359,6 +359,32 @@ func TestSaveProtectsConcurrentlyEditedOrDeletedSchedule(t *testing.T) {
 	}
 }
 
+func TestCatalogSkipsUnreadableTaskOwnerWhenOtherChatsAreReadable(t *testing.T) {
+	store, file, _, task := fixture(t, "", "report")
+	broken, err := store.Create("Broken task owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.ID = ""
+	broken, err = Save(store, broken, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Root, broken.Path), []byte(broken.Document.Raw+"<!-- chatmark:message {invalid} -->\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Catalog(store)
+	if err != nil || len(entries) != 1 || entries[0].Path != file.Path || entries[0].Err != nil {
+		t.Fatalf("Damaged chat blocked a readable schedule: %+v, %v", entries, err)
+	}
+	if err := os.Remove(filepath.Join(store.Root, file.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Catalog(store); err == nil {
+		t.Fatal("Expected an error with no readable chats")
+	}
+}
+
 func TestStopTargetsTheActiveRun(t *testing.T) {
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

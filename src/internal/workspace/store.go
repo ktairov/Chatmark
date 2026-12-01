@@ -120,9 +120,13 @@ func (s *Store) safe(path string) (string, error) {
 }
 
 // List returns active conversations; ListAll also includes the flat archive.
-func (s *Store) List() ([]Entry, error)    { return s.list(false) }
-func (s *Store) ListAll() ([]Entry, error) { return s.list(true) }
-func (s *Store) list(archive bool) ([]Entry, error) {
+func (s *Store) List() ([]Entry, error)    { return s.list(false, true) }
+func (s *Store) ListAll() ([]Entry, error) { return s.list(true, true) }
+
+// ListMetadata returns active conversations without loading their message bodies.
+func (s *Store) ListMetadata() ([]Entry, error) { return s.list(false, false) }
+
+func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 	if err := s.CheckRoot(); err != nil {
 		return nil, err
 	}
@@ -134,12 +138,19 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 			problems = append(problems, err)
 			return
 		}
-		f, err := s.Read(rel)
+		var doc conversation.Document
+		if includeText {
+			var file File
+			file, err = s.Read(rel)
+			doc = file.Document
+		} else {
+			doc.Meta, err = s.readMeta(rel)
+		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", rel, err))
 			return
 		}
-		m := f.Document.Meta
+		m := doc.Meta
 		if !archive && m.Archived {
 			return
 		}
@@ -151,8 +162,8 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 			}
 		}
 		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
-		if !m.Encrypted {
-			for _, message := range f.Document.Messages {
+		if includeText && !m.Encrypted {
+			for _, message := range doc.Messages {
 				if message.State == "" || message.State == "active" {
 					e.Text += message.Content + "\n"
 				}
@@ -204,6 +215,19 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 		return entries[i].Updated > entries[j].Updated
 	})
 	return entries, errors.Join(problems...)
+}
+
+func (s *Store) readMeta(path string) (conversation.Meta, error) {
+	full, err := s.safe(path)
+	if err != nil {
+		return conversation.Meta{}, err
+	}
+	file, err := os.Open(full)
+	if err != nil {
+		return conversation.Meta{}, err
+	}
+	defer file.Close()
+	return conversation.ReadMeta(file)
 }
 
 func (s *Store) Read(path string) (File, error) {
