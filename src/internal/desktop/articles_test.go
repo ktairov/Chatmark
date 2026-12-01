@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -138,16 +139,21 @@ func TestToolsCreateAndShowLinkedArticleDuringReply(t *testing.T) {
 			continue
 		}
 		articleCount++
-		if source.ConversationID != a.file.Document.Meta.ID || source.MessageID != response.ID || entry.Folder != "Articles" {
+		if source.ConversationID != a.file.Document.Meta.ID || source.MessageID != response.ID || entry.Folder != "Articles" ||
+			!strings.HasPrefix(filepath.Base(entry.Path), "analysis_λ-or") {
 			t.Fatalf("Article provenance: %+v", entry)
 		}
 		file, err := a.store.Read(entry.Path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := a.store.ExportArticle(file, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
+		exportDir := t.TempDir()
+		result, err := a.store.ExportArticle(file, exportDir)
+		if err != nil || filepath.Base(result) != "analysis_λ.md" {
+			t.Fatalf("Unexpected export path %q: %v", result, err)
+		}
+		if next, err := a.store.ExportArticle(file, exportDir); err != nil || filepath.Base(next) != "analysis_λ_2.md" {
+			t.Fatalf("Unexpected name for repeated export %q: %v", next, err)
 		}
 		data, err := os.ReadFile(result)
 		if err != nil || string(data) != content {

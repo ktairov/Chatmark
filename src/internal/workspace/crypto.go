@@ -73,7 +73,7 @@ func (s *Store) Reload(file File) (File, error) {
 
 func (s *Store) saveView(disk, view File, d conversation.Document) (File, error) {
 	if !view.IsUnlocked() {
-		return s.replace(disk, d)
+		return s.saveDocument(disk, d)
 	}
 	if d.Raw == view.Document.Raw {
 		return view, nil
@@ -82,7 +82,7 @@ func (s *Store) saveView(disk, view File, d conversation.Document) (File, error)
 	if err != nil {
 		return view, err
 	}
-	saved, err := s.replace(disk, sealed)
+	saved, err := s.saveDocument(disk, sealed)
 	if err != nil {
 		return view, err
 	}

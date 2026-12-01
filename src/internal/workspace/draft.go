@@ -2,10 +2,8 @@ package workspace
 
 import (
 	"crypto/sha256"
-	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"chatmark/internal/conversation"
 )
@@ -27,8 +25,8 @@ func (s *Store) NewDraft(title, folder string) (File, error) {
 			return File{}, err
 		}
 	}
-	path := filepath.Join(filepath.FromSlash(folder), "chat-or"+strings.ReplaceAll(doc.Meta.ID, "-", "")+".md")
-	if _, err := s.safe(path); err != nil {
+	path, err := s.conversationPath(filepath.FromSlash(folder), doc.Meta, "")
+	if err != nil {
 		return File{}, err
 	}
 	return File{Path: path, Document: doc, draft: true}, nil
@@ -44,28 +42,25 @@ func (s *Store) publishDraft(file File, doc conversation.Document) (File, error)
 			return file, err
 		}
 	}
-	full, err := s.safe(file.Path)
+	path, err := s.conversationPath(filepath.Dir(file.Path), doc.Meta, "")
 	if err != nil {
 		return file, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(full), ".chatmark-create-*")
+	full, err := s.safe(path)
 	if err != nil {
 		return file, err
 	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.WriteString(doc.Raw)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if err := errors.Join(err, tmp.Close()); err != nil {
+	tmp, err := stageDocument(full, doc.Raw, 0600)
+	if err != nil {
 		return file, err
 	}
-	if _, err := s.safe(file.Path); err != nil {
+	defer os.Remove(tmp)
+	if _, err := s.safe(path); err != nil {
 		return file, err
 	}
 	// Publishing with a hard link is atomic and fails if the reserved name exists.
-	if err := os.Link(tmp.Name(), full); err != nil {
+	if err := os.Link(tmp, full); err != nil {
 		return file, err
 	}
-	return File{Path: file.Path, Document: doc, revision: sha256.Sum256([]byte(doc.Raw))}, nil
+	return File{Path: path, Document: doc, revision: sha256.Sum256([]byte(doc.Raw))}, nil
 }

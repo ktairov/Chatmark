@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -86,6 +87,17 @@ func (s *Store) Organize(file File, p conversation.MetadataPatch) (File, error) 
 	return s.mutate(file, true, func(d conversation.Document) (conversation.Document, error) { return d.Metadata(p) })
 }
 
+func (s *Store) saveDocument(file File, d conversation.Document) (File, error) {
+	if file.IsDraft() || file.Document.Meta.Title == d.Meta.Title || d.Meta.Archived {
+		return s.replace(file, d)
+	}
+	destination, err := s.conversationPath(filepath.Dir(file.Path), d.Meta, file.Path)
+	if err != nil {
+		return file, err
+	}
+	return s.relocate(file, d, destination)
+}
+
 func (s *Store) Move(file File, folder string) (File, error) {
 	unlock, err := s.lockIfScheduled(file)
 	if err != nil {
@@ -104,22 +116,26 @@ func (s *Store) Move(file File, folder string) (File, error) {
 	if current.Document.Meta.Archived {
 		return file, errors.New("Restore the conversation before moving it")
 	}
-	destination := filepath.Join(filepath.FromSlash(folder), filepath.Base(file.Path))
 	d, err := current.Document.Metadata(conversation.MetadataPatch{Folder: &folder})
 	if err != nil {
 		return file, err
 	}
 	if current.IsDraft() {
-		if destination == current.Path {
+		if filepath.Dir(current.Path) == filepath.Clean(filepath.FromSlash(folder)) {
 			return current, nil
 		}
-		saved, err := s.publishDraft(File{Path: destination, Document: current.Document, draft: true}, d)
+		current.Path = filepath.Join(filepath.FromSlash(folder), filepath.Base(current.Path))
+		saved, err := s.publishDraft(current, d)
 		if err != nil {
 			return file, err
 		}
 		return saved, nil
 	}
-	return s.relocate(current, d, destination, false)
+	destination, err := s.conversationPath(filepath.FromSlash(folder), d.Meta, current.Path)
+	if err != nil {
+		return file, err
+	}
+	return s.relocate(current, d, destination)
 }
 
 func (s *Store) SetArchived(file File, archived bool) (File, error) {
@@ -158,13 +174,16 @@ func (s *Store) SetArchived(file File, archived bool) (File, error) {
 	if archived {
 		parent = filepath.FromSlash(".chatmark/archive")
 	}
-	destination := filepath.Join(parent, filepath.Base(file.Path))
-	return s.relocate(current, d, destination, true)
+	destination, err := s.conversationPath(parent, d.Meta, current.Path)
+	if err != nil {
+		return file, err
+	}
+	return s.relocate(current, d, destination)
 }
 
 // relocate preserves the source on failed writes. Like the original storage
 // layer, it assumes a single external writer during a checked filesystem move.
-func (s *Store) relocate(file File, d conversation.Document, destination string, unique bool) (File, error) {
+func (s *Store) relocate(file File, d conversation.Document, destination string) (File, error) {
 	source, err := s.safe(file.Path)
 	if err != nil {
 		return file, err
@@ -176,32 +195,31 @@ func (s *Store) relocate(file File, d conversation.Document, destination string,
 	if source == target {
 		return s.replace(file, d)
 	}
-	if _, err := os.Lstat(target); err == nil {
-		if !unique {
-			return file, errors.New("A file with this name already exists in the destination")
-		}
-		destination = strings.TrimSuffix(destination, filepath.Ext(destination)) + "-" + conversation.ID() + ".md"
-		target, err = s.safe(destination)
-		if err != nil {
-			return file, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	info, err := os.Stat(source)
+	if err != nil {
 		return file, err
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return file, err
 	}
-	if err := os.Rename(source, target); err != nil {
+	tmp, err := stageDocument(target, d.Raw, info.Mode().Perm())
+	if err != nil {
 		return file, err
 	}
-	moved := file
-	moved.Path = destination
-	saved, err := s.replace(moved, d)
-	if err != nil {
-		rollback := os.Rename(target, source)
-		return file, errors.Join(err, rollback)
+	defer os.Remove(tmp)
+	if _, err := s.check(file); err != nil {
+		return file, err
 	}
-	return saved, nil
+	if _, err := s.safe(destination); err != nil {
+		return file, err
+	}
+	if err := os.Link(tmp, target); err != nil {
+		return file, err
+	}
+	if err := os.Remove(source); err != nil {
+		return file, errors.Join(err, os.Remove(target))
+	}
+	return File{Path: destination, Document: d, revision: sha256.Sum256([]byte(d.Raw))}, nil
 }
 
 func remap(folder, from, to string) (string, bool) {

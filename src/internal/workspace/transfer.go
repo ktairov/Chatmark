@@ -123,7 +123,10 @@ func (s *Store) Import(source string) (File, error) {
 			return File{}, err
 		}
 	}
-	path := filepath.Join(parent, "import-"+conversation.ID()+".md")
+	path, err := s.conversationPath(parent, d.Meta, "")
+	if err != nil {
+		return File{}, err
+	}
 	target, err := s.safe(path)
 	if err != nil {
 		return File{}, err

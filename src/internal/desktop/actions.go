@@ -67,10 +67,21 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 				if a.undo == nil {
 					a.undo = map[string]undoChange{}
 				}
-				a.undo[key] = undoChange{file.Document, saved.Document}
+				savedKey := generationKey(store, saved.Path)
+				if key != savedKey {
+					delete(a.undo, key)
+					if draft, ok := a.drafts[key]; ok {
+						a.drafts[savedKey] = draft
+						delete(a.drafts, key)
+					}
+				}
+				a.undo[savedKey] = undoChange{file.Document, saved.Document}
 				a.file, a.entries = &saved, entries
 				if done != nil {
 					done()
+				}
+				if key != savedKey {
+					a.persistSession()
 				}
 			}
 			a.result("Changes saved", errors.Join(err, listErr))
@@ -127,10 +138,9 @@ func (a *app) undoLast() {
 	if !ok {
 		return
 	}
-	key := a.key()
 	a.mutate(func(d conversation.Document) (conversation.Document, error) {
 		return d.Undo(change.before, change.after)
-	}, func() { delete(a.undo, key) })
+	}, func() { delete(a.undo, a.key()) })
 }
 
 func responseIdentity(cfg provider.Config) string {
@@ -318,6 +328,7 @@ func (a *app) generate(mode, id string) {
 		}
 		initialReply := reply
 		activityChatID := saved.Document.Meta.ID
+		savedKey := generationKey(store, saved.Path)
 		a.update(func() {
 			a.file = &saved
 			if sending {
@@ -343,13 +354,13 @@ func (a *app) generate(mode, id string) {
 				if a.undo == nil {
 					a.undo = map[string]undoChange{}
 				}
-				a.undo[key] = undoChange{file.Document, saved.Document}
+				a.undo[savedKey] = undoChange{file.Document, saved.Document}
 			}
 			if a.generations == nil {
 				a.generations = map[string]*chatGeneration{}
 			}
 			generation.file, generation.live, generation.status = saved, &initialReply, "Receiving response…"
-			a.generations[key], a.activeGeneration = generation, generation
+			a.generations[savedKey], a.activeGeneration = generation, generation
 			delete(a.toolActivities[activityChatID], initialReply.ID)
 			a.live, a.status = &initialReply, "Receiving response…"
 		})
@@ -476,7 +487,7 @@ func (a *app) generate(mode, id string) {
 		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.generationEntries(store, saved.Path, entries, listErr)
-			if a.completeGeneration(store, key, generation, final, saved, reply, saveErr) {
+			if a.completeGeneration(store, savedKey, generation, final, saved, reply, saveErr) {
 				a.result("Response saved", errors.Join(err, saveErr, listErr))
 			}
 		})

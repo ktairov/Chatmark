@@ -76,10 +76,18 @@ func TestTwoConversationsCanStreamIndependently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := a.file.Path
+	draft, err := a.store.NewDraft("New conversation", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &draft
 	a.draft = "Question A"
 	a.send()
 	pump(t, tt, queue, func() bool { return a.activeGeneration != nil })
+	initial := a.file.Path
+	if initial == draft.Path || a.generations[a.key()] != a.activeGeneration {
+		t.Fatal("The first response is not tracked under the published conversation path")
+	}
 	if err := tt.Click("Second conversation"); err != nil {
 		t.Fatal(err)
 	}

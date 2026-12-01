@@ -324,26 +324,33 @@ func (s *Store) replace(file File, d conversation.Document) (File, error) {
 	if err != nil {
 		return file, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(full), ".chatmark-save-*")
+	tmp, err := stageDocument(full, d.Raw, info.Mode().Perm())
 	if err != nil {
 		return file, err
 	}
-	defer os.Remove(tmp.Name())
-	if err = tmp.Chmod(info.Mode().Perm()); err == nil {
-		_, err = tmp.WriteString(d.Raw)
+	defer os.Remove(tmp)
+	if _, err = s.safe(file.Path); err != nil {
+		return file, err
+	}
+	if err = os.Rename(tmp, full); err != nil {
+		return file, err
+	}
+	return File{Path: file.Path, Document: d, revision: sha256.Sum256([]byte(d.Raw))}, nil
+}
+
+func stageDocument(path, raw string, mode fs.FileMode) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".chatmark-save-*")
+	if err != nil {
+		return "", err
+	}
+	if err = tmp.Chmod(mode); err == nil {
+		_, err = tmp.WriteString(raw)
 	}
 	if err == nil {
 		err = tmp.Sync()
 	}
-	err = errors.Join(err, tmp.Close())
-	if err != nil {
-		return file, err
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return "", errors.Join(err, os.Remove(tmp.Name()))
 	}
-	if _, err = s.safe(file.Path); err != nil {
-		return file, err
-	}
-	if err = os.Rename(tmp.Name(), full); err != nil {
-		return file, err
-	}
-	return File{Path: file.Path, Document: d, revision: sha256.Sum256([]byte(d.Raw))}, nil
+	return tmp.Name(), nil
 }

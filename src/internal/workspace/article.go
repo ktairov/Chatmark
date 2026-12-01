@@ -80,7 +80,10 @@ func (s *Store) CreateArticle(ctx context.Context, source File, responseID, titl
 	if err != nil {
 		return Article{}, err
 	}
-	relative := filepath.Join(filepath.FromSlash(targetFolder), "article-or"+strings.ReplaceAll(id, "-", "")+".md")
+	relative, err := s.conversationPath(filepath.FromSlash(targetFolder), d.Meta, "")
+	if err != nil {
+		return Article{}, err
+	}
 	if _, err := s.safe(relative); err != nil {
 		return Article{}, err
 	}
@@ -147,7 +150,21 @@ func (s *Store) ExportArticle(file File, directory string) (string, error) {
 	if filepath.IsLocal(relative) {
 		return "", errors.New("Choose an export directory outside the workspace")
 	}
-	target := filepath.Join(directory, "article-"+conversation.ID()+".md")
 	data := []byte(strings.Join(blocks, "\n\n") + "\n")
+	stem := filenameSlug(current.Document.Meta.Title)
+	if stem == "" {
+		stem = "article"
+	}
+	for index := 1; index < 10000; index++ {
+		name := stem
+		if index > 1 {
+			name = fmt.Sprintf("%s_%d", stem, index)
+		}
+		target := filepath.Join(directory, name+".md")
+		if err := exclusiveFile(target, data); !errors.Is(err, os.ErrExist) {
+			return target, err
+		}
+	}
+	target := filepath.Join(directory, filenameID(conversation.ID())+"_"+stem+".md")
 	return target, exclusiveFile(target, data)
 }

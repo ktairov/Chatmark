@@ -129,7 +129,7 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	}
 	a.branchAt(u.ID)
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if a.file.Document.Meta.ID == parentID || len(a.file.Document.Messages) != 1 || !strings.Contains(a.file.Path, "chat-br") {
+	if a.file.Document.Meta.ID == parentID || len(a.file.Document.Messages) != 1 || !strings.HasPrefix(filepath.Base(a.file.Path), "branch_point-br") {
 		t.Fatal("Branch did not open independent prefix")
 	}
 	source, hasSource := tt.Find("Parent conversation")

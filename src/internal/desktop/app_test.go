@@ -264,8 +264,13 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 		t.Fatal("Rename dialog is missing the saving label")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if a.file.Document.Meta.Title != "Renamed λ" {
-		t.Fatal("Title not saved")
+	if a.file.Document.Meta.Title != "Renamed λ" || !strings.HasPrefix(a.file.Path, "renamed_λ-or") {
+		t.Fatal("The title and file name were not both saved")
+	}
+	a.undoLast()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Meta.Title != f.Document.Meta.Title || a.file.Path != f.Path || a.canUndoCurrent() {
+		t.Fatal("Undo did not restore the title and file name")
 	}
 	if err := tt.Click("Edit"); err != nil {
 		t.Fatal(err)

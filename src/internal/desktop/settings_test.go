@@ -225,12 +225,13 @@ func TestNewConversationUsesSavedDefaultAndModelMetadata(t *testing.T) {
 	a.draft = "First message in the new chat"
 	a.generate("send-only", "")
 	pump(t, tt, queue, func() bool { return !a.busy })
-	saved, err := a.store.Read(draft.Path)
+	saved, err := a.store.Read(a.file.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.file.IsDraft() || saved.Document.Meta.ID != draft.Document.Meta.ID ||
 		saved.Document.Meta.Folder != "Research" || saved.Document.Meta.Title != "First message in the new chat" ||
+		!strings.HasPrefix(filepath.Base(saved.Path), "first_messag-or") || saved.Path == draft.Path ||
 		len(saved.Document.Messages) != 1 || len(a.entries) != 2 {
 		t.Fatalf("First send did not publish the draft: %+v", saved.Document.Meta)
 	}
