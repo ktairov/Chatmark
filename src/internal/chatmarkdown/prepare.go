@@ -28,29 +28,40 @@ func Prepare(source string) string {
 		out.WriteString(normalizeMath(source[last:]))
 		source = out.String()
 	}
-	if !strings.Contains(source, "<") {
+	if !strings.Contains(source, "<") && !strings.Contains(source, "--") {
 		return source
 	}
-	return prepareInlineHTML(source)
+	return prepareInlines(source)
 }
 
 var tableListTag = regexp.MustCompile(`(?i)^<(/?)(ul|li)\s*>$`)
 
 // Like the Tauri view, display inline <br> mentions in prose and use <br>
 // for line breaks inside tables. Translate legacy lists in table cells, too.
-func prepareInlineHTML(source string) string {
+func prepareInlines(source string) string {
 	doc := parser.Parse(source)
 	var out strings.Builder
 	last := 0
 	for i := 1; i < doc.Len(); i++ {
 		inTable := doc.Block(i).Kind == parser.TableCell
 		bullet := false
-		for _, inline := range doc.Inlines(i) {
-			if inline.Kind != parser.HTML || inline.Start < last || inline.End > len(source) {
+		linkEnd := 0
+		for index, inline := range doc.Inlines(i) {
+			if inline.Kind == parser.Link || inline.Kind == parser.Image {
+				linkEnd = max(linkEnd, inline.Next)
+			}
+			if inline.Start < last || inline.End > len(source) || inline.End <= inline.Start {
 				continue
 			}
 			var replace string
-			if inTable {
+			switch {
+			case inline.Kind == parser.Text && index >= linkEnd:
+				original := source[inline.Start:inline.End]
+				replace = typographicDashes(original)
+				if replace == original {
+					continue
+				}
+			case inline.Kind == parser.HTML && inTable:
 				tag := tableListTag.FindStringSubmatch(inline.Text)
 				if tag == nil {
 					continue
@@ -62,11 +73,13 @@ func prepareInlineHTML(source string) string {
 					}
 					bullet = true
 				}
-			} else {
+			case inline.Kind == parser.HTML:
 				if breakPattern.FindString(inline.Text) != inline.Text || inline.Text == "" {
 					continue
 				}
 				replace = "&lt;" + inline.Text[1:len(inline.Text)-1] + "&gt;"
+			default:
+				continue
 			}
 			out.WriteString(source[last:inline.Start])
 			out.WriteString(replace)

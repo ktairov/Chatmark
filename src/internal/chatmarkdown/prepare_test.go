@@ -48,6 +48,27 @@ func TestPrepareOnlyTreatsInlineBreakTagsAsBreaksInTables(t *testing.T) {
 	}
 }
 
+func TestPrepareAppliesTypographicDashesToProse(t *testing.T) {
+	tests := []struct{ source, want string }{
+		{"# Реформы 1990--х годов", "# Реформы 1990-х годов"},
+		{"1990--2000, **a---b** and (a -- b).", "1990–2000, **a—b** and (a – b)."},
+		{"Already – and —, &ndash; and &mdash;; A -- B.", "Already – and —, &ndash; and &mdash;; A – B."},
+		{"Say \\--- literally, or use --help; A --- B.", "Say \\--- literally, or use --help; A — B."},
+		{"Plain ---- stays put.", "Plain ---- stays put."},
+		{"First --- line\nSecond -- line\n\n---\n\nHeading\n---\n", "First — line\nSecond – line\n\n---\n\nHeading\n---\n"},
+		{"| A | B |\n| --- | :---: |\n| 1--2 | First<br>Second --- conclusion |", "| A | B |\n| --- | :---: |\n| 1–2 | First<br>Second — conclusion |"},
+		{"`a--b` and $a---b$ and x --- y\n\n```sh\ncommand --help\n```", "`a--b` and \\(a---b\\) and x — y\n\n```sh\ncommand --help\n```"},
+		{"[a--b](https://example.test/a---b), https://example.test/a--b, <https://example.test/a---b>, a--b@example.test, a -- b.",
+			"[a--b](https://example.test/a---b), https://example.test/a--b, <https://example.test/a---b>, a--b@example.test, a – b."},
+		{"[a--b]\n\n[a--b]: https://example.test/a--b", "[a--b]\n\n[a--b]: https://example.test/a--b"},
+	}
+	for _, tt := range tests {
+		if got := Prepare(tt.source); got != tt.want {
+			t.Errorf("Prepare(%q) = %q, want %q", tt.source, got, tt.want)
+		}
+	}
+}
+
 func TestPreparePreservesRustExampleAndTableFormatting(t *testing.T) {
 	code := "let source = r#\"\n# Example\n```rust\nfn main() {}\n```\n\"#;\n"
 	source := "```rust\n" + code + "```\n\n" +
