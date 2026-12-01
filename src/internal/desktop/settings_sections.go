@@ -94,7 +94,7 @@ func (a *app) settingsAction(c *ui.Context, label string, glyph *ui.SVG, disable
 	})
 }
 
-func (a *app) toolsSettings(c *ui.Context, disabled bool) {
+func (a *app) toolsSettings(c *ui.Context, braveKey string, disabled bool) {
 	t := c.Theme()
 	a.settingsHint(c, "Give the model access to tools only when you enable them in a chat.")
 	ui.Divider(c)
@@ -130,12 +130,11 @@ func (a *app) toolsSettings(c *ui.Context, disabled bool) {
 	})
 	a.settingsHint(c, "Current date and time are available whenever tools are enabled. Tool results are sent to the selected model.")
 	ui.Divider(c)
-	a.braveSearchSettings(c, disabled)
+	a.braveSearchSettings(c, braveKey, disabled)
 }
 
-func (a *app) braveSearchSettings(c *ui.Context, disabled bool) {
+func (a *app) braveSearchSettings(c *ui.Context, savedKey string, disabled bool) {
 	t := c.Theme()
-	savedKey := a.settingsDraft.BraveSearchKey
 	status, statusColor, statusBackground, statusBorder := "No key saved", a.chromeMuted(c), a.paletteColor("code", t.Surface), t.Border
 	switch {
 	case a.settingsBraveRemove:

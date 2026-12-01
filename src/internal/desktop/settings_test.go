@@ -108,6 +108,11 @@ func TestBraveSearchSettingsReplaceAndRemoveKey(t *testing.T) {
 	if !tt.HasText("••••1234") || !tt.HasText("Replace API key") || tt.HasText(prefs.BraveSearchKey) {
 		t.Fatal("The saved key should appear only as a masked hint")
 	}
+	click("Close")
+	if a.settingsOpen || a.settingsDraft != nil {
+		t.Fatal("Closing Tools did not dismiss Settings")
+	}
+	reopen()
 	click("Remove key")
 	if !tt.HasText("Removal pending") || !tt.HasText("The saved key will be removed when you save settings.") {
 		t.Fatal("Remove key did not show the pending removal")

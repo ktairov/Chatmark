@@ -298,7 +298,7 @@ func (a *app) settingsView(c *ui.Context) {
 					case "Providers":
 						a.providerSettings(c, draft, disabled)
 					case "Tools":
-						a.toolsSettings(c, disabled)
+						a.toolsSettings(c, draft.BraveSearchKey, disabled)
 					case "Compact":
 						a.compactSettings(c, &draft.CompactPrompt, disabled)
 					default:
