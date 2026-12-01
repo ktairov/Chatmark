@@ -163,11 +163,7 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 		}
 		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
 		if includeText && !m.Encrypted {
-			for _, message := range doc.Messages {
-				if message.State == "" || message.State == "active" {
-					e.Text += message.Content + "\n"
-				}
-			}
+			e.Text = searchableText(doc.Messages)
 		}
 		entries = append(entries, e)
 	}
@@ -215,6 +211,24 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 		return entries[i].Updated > entries[j].Updated
 	})
 	return entries, errors.Join(problems...)
+}
+
+func searchableText(messages []conversation.Message) string {
+	var size int
+	for _, message := range messages {
+		if message.State == "" || message.State == "active" {
+			size += len(message.Content) + 1
+		}
+	}
+	var text strings.Builder
+	text.Grow(size)
+	for _, message := range messages {
+		if message.State == "" || message.State == "active" {
+			text.WriteString(message.Content)
+			text.WriteByte('\n')
+		}
+	}
+	return text.String()
 }
 
 func (s *Store) readMeta(path string) (conversation.Meta, error) {
