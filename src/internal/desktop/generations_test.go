@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"chatmark/internal/provider"
 )
@@ -14,6 +15,10 @@ import (
 func TestChatSelectionKeepsCurrentFrameUntilLatestReadCompletes(t *testing.T) {
 	a, tt, queue := testApp(t)
 	first, err := a.store.Create("First destination")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := a.store.Create("Intermediate destination")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,10 +35,20 @@ func TestChatSelectionKeepsCurrentFrameUntilLatestReadCompletes(t *testing.T) {
 	tt.Frame()
 	previous := bytes.Clone(tt.Image().Pix)
 	a.open(first.Path)
+	a.open(skipped.Path)
 	a.open(latest.Path)
 	tt.Frame()
 	if a.file != current || a.busy || !bytes.Equal(previous, tt.Image().Pix) {
 		t.Fatal("Reading a chat changed the current frame")
+	}
+	select {
+	case finish := <-queue:
+		finish()
+	case <-time.After(5 * time.Second):
+		t.Fatal("Timed out waiting for the first read")
+	}
+	if a.file != current || a.openingChat == nil || a.openingChat.path != latest.Path || !a.readingChat {
+		t.Fatal("The first read should only start loading the latest selection")
 	}
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Path != latest.Path || a.drafts[generationKey(a.store, current.Path)] != "Unsent text" {

@@ -35,6 +35,7 @@ type app struct {
 	toolActivities                           map[string]map[string][]toolActivityRow
 	activeGeneration                         *chatGeneration
 	openingChat                              *chatOpen
+	readingChat                              bool
 	providerQuery, providerManualModel       string
 	settingsResources                        *settingsResources
 	shortcutEditing, shortcutSearch          string
@@ -322,8 +323,9 @@ func (a *app) refresh() {
 }
 
 type chatOpen struct {
-	key, origin string
-	tasksPage   *taskPage
+	store             *workspace.Store
+	path, key, origin string
+	tasksPage         *taskPage
 }
 
 func (a *app) open(path string) {
@@ -339,17 +341,32 @@ func (a *app) open(path string) {
 	if key == origin && a.tasksPage == nil && a.file.Document.Meta.Archived == a.showArchive {
 		return
 	}
-	request := &chatOpen{key: key, origin: origin, tasksPage: a.tasksPage}
-	a.openingChat = request
+	a.openingChat = &chatOpen{store: s, path: path, key: key, origin: origin, tasksPage: a.tasksPage}
+	a.readOpeningChat()
+}
+
+func (a *app) readOpeningChat() {
+	request := a.openingChat
+	if request == nil || a.readingChat {
+		return
+	}
+	if !a.canOpenChat(request) {
+		a.clearOpeningChat()
+		return
+	}
+	// Finish the current read before loading the latest selection. Intermediate
+	// clicks only replace the pending path, so their documents never get parsed.
+	a.readingChat = true
 	go func() {
-		f, err := s.Read(path)
+		f, err := request.store.Read(request.path)
 		a.update(func() {
+			a.readingChat = false
 			if a.openingChat != request {
+				a.readOpeningChat()
 				return
 			}
 			defer a.clearOpeningChat()
-			if a.store != s || a.key() != request.origin || a.tasksPage != request.tasksPage ||
-				a.chatNavigationBlocked() || a.protectedDraftBlocksNavigation() {
+			if !a.canOpenChat(request) {
 				return
 			}
 			if err != nil {
@@ -368,12 +385,17 @@ func (a *app) open(path string) {
 			if !a.showArchive {
 				a.activeFolder = folderFor(f.Path)
 			}
-			a.draft = a.drafts[key]
+			a.draft = a.drafts[request.key]
 			a.rememberWorkspace()
-			a.result("Opened "+path, nil)
+			a.result("Opened "+request.path, nil)
 			a.attachGeneration()
 		})
 	}()
+}
+
+func (a *app) canOpenChat(request *chatOpen) bool {
+	return a.store == request.store && a.key() == request.origin && a.tasksPage == request.tasksPage &&
+		!a.chatNavigationBlocked() && !a.protectedDraftBlocksNavigation()
 }
 func (a *app) create() {
 	if a.protectedDraftBlocksNavigation() {
