@@ -88,7 +88,6 @@ func (a *app) loadTaskHistory() {
 
 func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
 	task, t := entry.Task, c.Theme()
-	a.refreshTaskProgress(c, entry)
 	history := a.tasksPage.history
 	if history != nil && history.key != taskKey(entry.Path, task.ID) {
 		history = nil

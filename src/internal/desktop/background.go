@@ -39,6 +39,7 @@ func (a *app) pollBackground(now time.Time) {
 	if !m.polling && !now.Before(m.next) && !a.busy {
 		a.pollTasks(now)
 	}
+	a.pollTaskProgress(now)
 }
 
 // Keep timers and bookkeeping off the rendering path. Only a result that

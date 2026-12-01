@@ -407,6 +407,10 @@ func TestTaskProgressShowsLiveReportsAndTools(t *testing.T) {
 			}
 			click("Scheduled tasks")
 			pump(t, tt, queue, func() bool { return a.tasksPage.history != nil && !a.tasksPage.history.loading })
+			tt.Advance(2 * time.Second)
+			if a.tasksPage.live != nil {
+				t.Fatal("Rendering the task page started a progress poll")
+			}
 			entry := a.tasksPage.selectedTask()
 			id := entry.Task.ID
 			result := make(chan error, 1)
@@ -419,11 +423,14 @@ func TestTaskProgressShowsLiveReportsAndTools(t *testing.T) {
 					result <- err
 				}()
 			}
+			now := time.Now()
 			waitForView := func(done func() bool) {
 				t.Helper()
 				deadline := time.After(5 * time.Second)
 				for !done() {
 					tt.Advance(time.Second)
+					now = now.Add(time.Second)
+					a.pollTaskProgress(now)
 					select {
 					case fn := <-queue:
 						fn()
