@@ -27,19 +27,6 @@ type recoveryText struct {
 	protected      bool
 }
 
-func (a *app) monitorWorkspace(c *ui.Context) {
-	if a.win == nil || a.store == nil || a.recovery.path != "" {
-		return
-	}
-	now := c.Now()
-	if a.recovery.checking != a.store && !now.Before(a.recovery.next) {
-		a.checkWorkspace(now)
-	}
-	if a.recovery.checking != a.store {
-		c.After(max(time.Second, a.recovery.next.Sub(now)))
-	}
-}
-
 func (a *app) checkWorkspace(now time.Time) {
 	store := a.store
 	if store == nil || a.recovery.path != "" || a.recovery.checking == store {
@@ -55,12 +42,12 @@ func (a *app) checkWorkspace(now time.Time) {
 				_ = directory.Close()
 			}
 		}
-		a.update(func() {
+		a.updateFromMonitor(func() bool {
 			if a.recovery.checking == store {
 				a.recovery.checking = nil
 			}
 			if a.store != store || a.recovery.path != "" {
-				return
+				return false
 			}
 			a.recovery.next = now.Add(3 * time.Second)
 			if err != nil {
@@ -70,6 +57,7 @@ func (a *app) checkWorkspace(now time.Time) {
 				a.tasksPage, a.form, a.password, a.treeMenu = nil, nil, nil, nil
 				a.editingID, a.editDraft, a.renaming, a.titleDraft = "", "", false, ""
 			}
+			return err != nil
 		})
 	}()
 }

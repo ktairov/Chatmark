@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"reflect"
 	"time"
 
 	"chatmark/internal/tasks"
@@ -16,19 +17,10 @@ type taskMonitor struct {
 	notice   *tasks.Entry
 }
 
-func (a *app) backgroundTasks(c *ui.Context) {
+func (a *app) taskNotice(c *ui.Context) {
 	m := &a.taskMonitor
 	if m.store != a.store {
-		*m = taskMonitor{store: a.store}
-	}
-	if a.win != nil && a.store != nil {
-		now := c.Now()
-		if !m.polling && !now.Before(m.next) && !a.busy {
-			a.pollTasks(now)
-		}
-		if !m.polling {
-			c.After(max(time.Second, m.next.Sub(now)))
-		}
+		return
 	}
 	if notice := m.notice; notice != nil {
 		ui.Overlay(c, func() {
@@ -71,22 +63,23 @@ func (a *app) pollTasks(now time.Time) {
 			}
 		}
 		registered := page != nil && tasks.Registered()
-		a.update(func() {
+		a.updateFromMonitor(func() bool {
 			if a.store != store || m.store != store {
-				return
+				return false
 			}
 			m.polling, m.next = false, now.Add(15*time.Second)
 			if err != nil || a.busy || a.recovery.path != "" {
-				return
+				return false
 			}
+			oldNotice := m.notice
 			next := make(map[string]string, len(entries))
+			selected := a.tasksPage.selectedTask()
 			for _, entry := range entries {
 				key := taskKey(entry.Path, entry.Task.ID)
 				next[key] = entry.UnreadRun
 				if entry.Last != nil && entry.Last.FinishedAt == nil {
 					m.next = now.Add(2 * time.Second)
 				}
-				selected := a.tasksPage.selectedTask()
 				if entry.UnreadRun != "" && entry.UnreadRun != m.previous[key] &&
 					(selected == nil || taskKey(selected.Path, selected.Task.ID) != key) {
 					m.notice = &entry
@@ -96,23 +89,29 @@ func (a *app) pollTasks(now time.Time) {
 			if notice := m.notice; notice != nil && next[taskKey(notice.Path, notice.Task.ID)] == "" {
 				m.notice = nil
 			}
+			changed := m.notice != oldNotice
 			if refreshed != nil && a.file == active && a.editingID == "" && !a.renaming && a.pendingCompact == nil && len(a.pending) == 0 {
+				changed = true
 				a.file = refreshed
 				if len(rows) > 0 {
 					a.entries = rows
 				}
 			}
 			if page == nil || page != a.tasksPage {
-				return
+				return changed
 			}
 			old := page.selectedTask()
-			page.entries, page.registered = entries, registered
-			selected := page.selectedTask()
+			if registered != page.registered || !reflect.DeepEqual(page.entries, entries) {
+				page.entries, page.registered = entries, registered
+				changed = true
+			}
+			selected = page.selectedTask()
 			if taskHistoryChanged(old, selected) {
 				a.loadTaskHistory()
 			} else if page.history != nil && !page.history.loading && page.history.err == nil {
 				a.markViewedTask()
 			}
+			return changed || a.busy
 		})
 	}()
 }

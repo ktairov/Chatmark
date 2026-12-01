@@ -140,11 +140,14 @@ func Run(root string) error {
 		return err
 	}
 	a.syncTaskRegistration = tasks.SyncRegistration
+	stopMonitors := make(chan struct{})
 	mygo.App.WhenReady(func() {
 		if a.configPath != "" && a.state.Workspaces != nil {
 			a.stateWriter = settings.NewStateWriter(filepath.Join(filepath.Dir(a.configPath), "native-state.json"))
 		}
 		a.setupWindow()
+		a.pollBackground(time.Now())
+		go a.monitorBackground(stopMonitors)
 		a.menu()
 		a.refreshOllamaCatalogs(time.Now())
 		if a.configPath != "" {
@@ -160,6 +163,7 @@ func Run(root string) error {
 		}
 	})
 	mygo.App.OnQuit(func() {
+		close(stopMonitors)
 		if a.stateWriter != nil {
 			if err := a.stateWriter.Close(); err != nil {
 				fmt.Fprintln(os.Stderr, "Navigation:", err)
@@ -172,16 +176,20 @@ func Run(root string) error {
 func (a *app) update(fn func()) {
 	update := func() {
 		fn()
-		if a.protectHidden && (a.cleanProtected || a.file != nil && a.file.IsUnlocked()) {
-			a.discardHiddenProtectedView()
-			a.cleanProtected = a.busy
-		}
+		a.protectAfterUpdate()
 	}
 	if a.dispatch != nil {
 		a.dispatch(update)
 		return
 	}
 	a.win.Update(update)
+}
+
+func (a *app) protectAfterUpdate() {
+	if a.protectHidden && (a.cleanProtected || a.file != nil && a.file.IsUnlocked()) {
+		a.discardHiddenProtectedView()
+		a.cleanProtected = a.busy
+	}
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
 func (a *app) navigationBlocked() bool {
@@ -482,7 +490,6 @@ func (a *app) reloadPending() {
 
 func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
-	a.monitorWorkspace(c)
 	if a.recovery.path != "" {
 		a.workspaceRecoveryView(c)
 		return
@@ -620,7 +627,7 @@ func (a *app) view(c *ui.Context) {
 		a.problem = ""
 	}
 	a.errorToasts(c)
-	a.backgroundTasks(c)
+	a.taskNotice(c)
 	if len(a.recovery.items) > 0 {
 		a.recoveredTextNotice(c)
 	}
