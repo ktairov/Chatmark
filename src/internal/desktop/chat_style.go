@@ -131,11 +131,19 @@ func (a *app) inlineMessageEditor(c *ui.Context) {
 	_, height := c.Size()
 	disabled := a.blocked()
 	ui.Column(c).Key("edit").FillWidth().MinWidth(0).Margin(3, 0, 0).Gap(7).Children(func() {
-		ui.TextAreaBase(c, &a.editDraft).Label(a.t("Edit message")).AutoFocus().FocusRing(false).
-			FillWidth().MinWidth(0).MinHeight(48).Lines(1, max(1, int(height/line))).
-			Font(reading.Font).FontSize(reading.FontSize).FixedLineHeight(line).TextColor(t.Text).
-			Padding(11, 12, 9).Radius(9).Border(1, t.Accent).Background(a.paletteColor("code", t.Surface)).
-			Shadow(0, 0, 0, 2, t.Accent.Alpha(.12)).Disabled(disabled)
+		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+			input := ui.TextAreaBase(c, &a.editDraft).Label(a.t("Edit message")).AutoFocus().FocusRing(false).
+				FillWidth().MinWidth(0).MinHeight(minChatEditorHeight).
+				Font(reading.Font).FontSize(reading.FontSize).FixedLineHeight(line).TextColor(t.Text).
+				Padding(11, 12, 9).PaddingEnd(22).Radius(9).Border(1, t.Accent).Background(a.paletteColor("code", t.Surface)).
+				Shadow(0, 0, 0, 2, t.Accent.Alpha(.12)).Disabled(disabled)
+			if a.state.MessageEditorHeight > 0 {
+				input.Height(chatEditorHeight(c, a.state.MessageEditorHeight, minChatEditorHeight))
+			} else {
+				input.Lines(1, max(1, int(height/line)))
+			}
+			a.chatEditorGrip(c, input, &a.state.MessageEditorHeight, false, disabled)
+		})
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, a.t("Markdown · ⌘ Enter to save")).FontSize(10).TextColor(a.chromeMuted(c)).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
@@ -271,6 +279,7 @@ func (a *app) composer(c *ui.Context, key string) {
 				ui.Spacer(c)
 				a.sendControls(c, disabled)
 			})
+			a.chatEditorGrip(c, input, &a.state.ComposerHeight, true, disabled)
 		})
 		hint := ""
 		if len(ids) == 1 {

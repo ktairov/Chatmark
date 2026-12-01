@@ -14,11 +14,13 @@ type Navigation struct {
 	Model    string `json:"model"`
 }
 type State struct {
-	SidebarWidth  float32                    `json:"sidebar_width,omitempty"`
-	SidebarHidden bool                       `json:"sidebar_hidden,omitempty"`
-	Tools         map[string]map[string]bool `json:"tools,omitempty"`
-	Workspace     string                     `json:"workspace"`
-	Workspaces    map[string]Navigation      `json:"workspaces"`
+	ComposerHeight      float32                    `json:"composer_height,omitempty"`
+	MessageEditorHeight float32                    `json:"message_editor_height,omitempty"`
+	SidebarWidth        float32                    `json:"sidebar_width,omitempty"`
+	SidebarHidden       bool                       `json:"sidebar_hidden,omitempty"`
+	Tools               map[string]map[string]bool `json:"tools,omitempty"`
+	Workspace           string                     `json:"workspace"`
+	Workspaces          map[string]Navigation      `json:"workspaces"`
 }
 
 func LoadState(path string) (State, error) {

@@ -67,7 +67,7 @@ func (a *app) resizeSidebar(c *ui.Context, divider ui.Element, width, windowWidt
 		delta = -delta
 	}
 	if next := clampSidebarWidth(width+delta, windowWidth); next != width {
-		a.sidebarWidth, a.sidebarWidthChanged = next, c.Now()
+		a.sidebarWidth, a.layoutChanged = next, c.Now()
 		c.Invalidate()
 	}
 	color := theme.Border

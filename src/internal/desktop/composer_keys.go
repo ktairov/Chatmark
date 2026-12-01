@@ -38,7 +38,7 @@ func parseShortcutChord(binding string) shortcutChord {
 
 func (a *app) composerInput(c *ui.Context, disabled bool) ui.Element {
 	input := ui.TextAreaBase(c, &a.draft).Label(a.t("Message")).Placeholder(a.t("Message the model…")).
-		Height(63).Padding(6, 6).FillWidth().Disabled(disabled)
+		Height(chatEditorHeight(c, a.state.ComposerHeight, 63)).Padding(6, 6).FillWidth().Disabled(disabled)
 	if disabled || a.modalOpen() {
 		return input
 	}

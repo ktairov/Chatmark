@@ -44,7 +44,7 @@ type app struct {
 	treeMenu                                            *treeMenuState
 	treeMenuFocus                                       string
 	problem                                             string
-	sidebarWidthChanged                                 time.Time
+	layoutChanged                                       time.Time
 	sidebarWidth                                        float32
 	workspaceManager                                    *workspaceManager
 	chatsCollapsed, pinnedCollapsed                     bool
@@ -564,11 +564,11 @@ func (a *app) view(c *ui.Context) {
 		})
 	}
 	a.workspaceLayout(c, windowWidth, main)
-	if !a.sidebarWidthChanged.IsZero() {
-		if remaining := 250*time.Millisecond - c.Now().Sub(a.sidebarWidthChanged); remaining > 0 {
+	if !a.layoutChanged.IsZero() {
+		if remaining := 250*time.Millisecond - c.Now().Sub(a.layoutChanged); remaining > 0 {
 			c.After(remaining)
 		} else {
-			a.sidebarWidthChanged = time.Time{}
+			a.layoutChanged = time.Time{}
 			a.persistSession()
 		}
 	}
