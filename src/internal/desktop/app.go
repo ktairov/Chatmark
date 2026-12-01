@@ -114,7 +114,7 @@ type app struct {
 	activeFolder     string
 	showArchive      bool
 	tagFilter        string
-	expanded         map[string]*bool
+	expanded         map[string]bool
 	form             *organizationForm
 	trash            func(string) error
 	revealMessage    string

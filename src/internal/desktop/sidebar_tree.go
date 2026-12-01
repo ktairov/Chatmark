@@ -11,25 +11,68 @@ import (
 
 type sidebarTree struct {
 	folders  map[string][]string
-	chats    map[string][]workspace.Entry
-	branches map[string][]workspace.Entry
+	chats    map[string][]*workspace.Entry
+	branches map[string][]*workspace.Entry
 }
 
-func (a *app) sidebarTree(c *ui.Context) {
-	t := c.Theme()
-	if a.tasksPage != nil {
-		for _, entry := range a.tasksPage.entries {
-			a.sidebarTaskRow(c, entry)
-		}
-		if !a.busy && len(a.tasksPage.entries) == 0 {
-			a.sidebarEmpty(c, "No scheduled tasks")
-		}
-		return
+type sidebarRowKind uint8
+
+const (
+	sidebarChat sidebarRowKind = iota
+	sidebarFolder
+	sidebarPinned
+	sidebarChats
+	sidebarPlaceholder
+)
+
+type sidebarRow struct {
+	kind          sidebarRowKind
+	key           string
+	label         string
+	depth         int
+	entry, parent *workspace.Entry
+	hasChildren   bool
+}
+
+func (a *app) sidebarTasks(c *ui.Context) {
+	for _, entry := range a.tasksPage.entries {
+		a.sidebarTaskRow(c, entry)
 	}
-	var pinned, chats []workspace.Entry
+	if !a.busy && len(a.tasksPage.entries) == 0 {
+		a.sidebarEmpty(c, "No scheduled tasks")
+	}
+}
+
+func (a *app) sidebarTree(c *ui.Context, inset float32) {
+	rows := a.sidebarRows()
+	key := ""
+	if a.store != nil {
+		key = a.store.Root
+	}
+	c.Key("sidebar-tree:" + key)
+	panel := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
+	state := ui.Local(panel, "list", func() ui.ListState { return ui.ListState{} })
+	state.Key = func(i int) any { return rows[i].key }
+	panel.Children(func() {
+		ui.List(c, state, len(rows)).Grow(1).FillWidth().MinHeight(0).PaddingStart(inset).
+			PaddingEnd(scrollbarTrackWidth(c)).Gap(2).Rows(func(row ui.ListRow) {
+			item := rows[row.Index]
+			if item.depth == 0 {
+				a.renderSidebarRow(row.Context, item)
+				return
+			}
+			a.indentedSidebarRow(row.Context, item)
+		})
+	})
+}
+
+func (a *app) sidebarRows() []sidebarRow {
+	var pinned []*workspace.Entry
+	chats := make([]*workspace.Entry, 0, len(a.entries))
 	filtered := strings.TrimSpace(a.query) != "" || a.tagFilter != ""
-	for _, entry := range a.entries {
-		if !a.entryMatches(entry) {
+	for i := range a.entries {
+		entry := &a.entries[i]
+		if !a.entryMatches(*entry) {
 			continue
 		}
 		if !a.showArchive && entry.Pinned && !filtered {
@@ -40,42 +83,70 @@ func (a *app) sidebarTree(c *ui.Context) {
 	}
 	a.sortSidebarEntries(pinned)
 	a.sortSidebarEntries(chats)
-	if len(pinned) > 0 {
-		root := a.sidebarRoot(c, "pinned-root", a.t("Pinned"), iconPin, !a.pinnedCollapsed, false)
-		if root.Clicked() {
-			a.pinnedCollapsed = !a.pinnedCollapsed
-		}
-		if !a.pinnedCollapsed {
-			for _, entry := range pinned {
-				a.chatRow(c, entry, nil, nil)
-			}
-		}
-	}
 	tree := makeSidebarTree(chats, a.folders, a.showArchive || filtered)
 	if !a.showArchive && !filtered {
 		a.revealSidebarSelection(tree)
-		root := a.sidebarRoot(c, "root-folder", a.t("Chats"), iconFolderOpen, !a.chatsCollapsed, a.activeFolder == "").Label(a.t("Workspace root"))
+	}
+	rows := make([]sidebarRow, 0, len(pinned)+len(chats)+3)
+	if len(pinned) > 0 {
+		rows = append(rows, sidebarRow{kind: sidebarPinned, key: "pinned-root"})
+		if !a.pinnedCollapsed {
+			rows = a.appendSidebarChats(rows, pinned, nil, nil, 0)
+		}
+	}
+	if !a.showArchive && !filtered {
+		rows = append(rows, sidebarRow{kind: sidebarChats, key: "root-folder"})
+		if a.chatsCollapsed {
+			return rows
+		}
+	}
+	rows = a.appendSidebarFolder(rows, tree, "", 0)
+	if len(chats) == 0 && len(pinned) == 0 && len(tree.folders[""]) == 0 {
+		label := "Create your first conversation"
+		switch {
+		case filtered:
+			label = "Nothing found"
+		case a.showArchive:
+			label = "Archive is empty"
+		}
+		rows = append(rows, sidebarRow{kind: sidebarPlaceholder, key: "empty", label: label})
+	}
+	return rows
+}
+
+func (a *app) renderSidebarRow(c *ui.Context, row sidebarRow) {
+	switch row.kind {
+	case sidebarPinned:
+		if a.sidebarRoot(c, row.key, a.t("Pinned"), iconPin, !a.pinnedCollapsed, false).Clicked() {
+			a.pinnedCollapsed = !a.pinnedCollapsed
+			c.Invalidate()
+		}
+	case sidebarChats:
+		root := a.sidebarRoot(c, row.key, a.t("Chats"), iconFolderOpen, !a.chatsCollapsed, a.activeFolder == "").Label(a.t("Workspace root"))
 		if root.Clicked() {
 			a.activeFolder = ""
 			a.chatsCollapsed = !a.chatsCollapsed
+			c.Invalidate()
 		}
-		a.dropFolder(root, "", t.Accent)
+		a.dropFolder(root, "", c.Theme().Accent)
 		a.folderMenu(root, "")
-		if a.chatsCollapsed {
-			return
-		}
+	case sidebarFolder:
+		a.sidebarFolderRow(c, row.label, row.hasChildren)
+	case sidebarChat:
+		a.chatRow(c, *row.entry, row.hasChildren, row.parent)
+	case sidebarPlaceholder:
+		a.sidebarEmpty(c, row.label)
 	}
-	a.renderSidebarTree(c, tree, "")
-	if len(chats) == 0 && len(pinned) == 0 && len(tree.folders[""]) == 0 {
-		switch {
-		case filtered:
-			a.sidebarEmpty(c, "Nothing found")
-		case a.showArchive:
-			a.sidebarEmpty(c, "Archive is empty")
-		default:
-			a.sidebarEmpty(c, "Create your first conversation")
+}
+
+func (a *app) indentedSidebarRow(c *ui.Context, row sidebarRow) {
+	const indent = 19
+	ui.Row(c).FillWidth().PaddingStart(float32(row.depth * indent)).Children(func() {
+		for i := 0; i < row.depth; i++ {
+			ui.Box(c).Absolute().Left(float32(14 + i*indent)).Top(0).Bottom(-2).Width(1).Background(c.Theme().Border)
 		}
-	}
+		a.renderSidebarRow(c, row)
+	})
 }
 
 // Reveal a conversation opened through history, a link or workspace restore.
@@ -90,12 +161,11 @@ func (a *app) revealSidebarSelection(tree sidebarTree) {
 	}
 	a.chatsCollapsed = false
 	if a.expanded == nil {
-		a.expanded = map[string]*bool{}
+		a.expanded = map[string]bool{}
 	}
 	folder := folderFor(a.file.Path)
 	for folder != "" {
-		open := true
-		a.expanded[folder] = &open
+		a.expanded[folder] = true
 		folder = folderFor(folder)
 	}
 	parentByChild := map[string]string{}
@@ -116,11 +186,11 @@ func (a *app) sidebarEmpty(c *ui.Context, label string) {
 	ui.Text(c, a.t(label)).FillWidth().TextAlign(ui.Center).FontSize(12).TextColor(c.Theme().TextMuted).Padding(24, 10)
 }
 
-func (a *app) sortSidebarEntries(entries []workspace.Entry) {
+func (a *app) sortSidebarEntries(entries []*workspace.Entry) {
 	if a.sidebarSort == "" || a.sidebarSort == "Updated" {
 		return
 	}
-	slices.SortStableFunc(entries, func(x, y workspace.Entry) int {
+	slices.SortStableFunc(entries, func(x, y *workspace.Entry) int {
 		if a.sidebarSort == "Title" {
 			return strings.Compare(strings.ToLower(x.Title), strings.ToLower(y.Title))
 		}
@@ -129,13 +199,13 @@ func (a *app) sortSidebarEntries(entries []workspace.Entry) {
 }
 
 // Nest branches only when both messages' conversations appear in the same folder.
-func makeSidebarTree(entries []workspace.Entry, folders []string, flat bool) sidebarTree {
-	tree := sidebarTree{map[string][]string{}, map[string][]workspace.Entry{}, map[string][]workspace.Entry{}}
-	byID := map[string]workspace.Entry{}
-	for _, entry := range entries {
-		byID[entry.ID] = entry
-	}
+func makeSidebarTree(entries []*workspace.Entry, folders []string, flat bool) sidebarTree {
+	tree := sidebarTree{map[string][]string{}, map[string][]*workspace.Entry{}, map[string][]*workspace.Entry{}}
+	byID := map[string]*workspace.Entry{}
 	if !flat {
+		for _, entry := range entries {
+			byID[entry.ID] = entry
+		}
 		for _, folder := range folders {
 			parent := folderFor(folder)
 			tree.folders[parent] = append(tree.folders[parent], folder)
@@ -158,69 +228,76 @@ func makeSidebarTree(entries []workspace.Entry, folders []string, flat bool) sid
 	return tree
 }
 
-func branchCycle(entries map[string]workspace.Entry, id string) bool {
+func branchCycle(entries map[string]*workspace.Entry, id string) bool {
 	seen := map[string]bool{}
 	for id != "" {
 		if seen[id] {
 			return true
 		}
 		seen[id] = true
-		parent := entries[id].ParentID
-		if parent == nil {
+		entry := entries[id]
+		if entry == nil || entry.ParentID == nil {
 			return false
 		}
-		id = *parent
+		id = *entry.ParentID
 	}
 	return false
 }
 
-func (a *app) renderSidebarTree(c *ui.Context, tree sidebarTree, folder string) {
+func (a *app) appendSidebarFolder(rows []sidebarRow, tree sidebarTree, folder string, depth int) []sidebarRow {
 	for _, path := range tree.folders[folder] {
-		if a.expanded == nil {
-			a.expanded = map[string]*bool{}
-		}
-		open := a.expanded[path]
-		if open == nil {
-			initial := false
-			open = &initial
-			a.expanded[path] = open
-		}
 		hasChildren := len(tree.folders[path])+len(tree.chats[path]) > 0
-		row := a.sidebarTreeRow(c, "folder:"+path, a.t("Folder")+" "+path, a.activeFolder == path, true, a.navigationBlocked()).
-			Padding(0, 8, 0, 2).Gap(6).Drag(fileDrag{Path: path, Folder: true})
-		if hasChildren {
-			row.Expanded(*open)
-		}
-		row.Children(func() {
-			if hasChildren {
-				if a.sidebarDisclosure(c, a.t("Folder")+" "+path, *open).Disabled(a.navigationBlocked()).Clicked() {
-					*open = !*open
-				}
-			} else {
-				ui.Box(c).Width(22)
-			}
-			ink := a.sidebarFolderInk(c, row, a.activeFolder == path)
-			size := a.sidebarFontSize()
-			ui.Icon(c, iconFolderClosed).Size(size, size).TextColor(ink)
-			ui.Text(c, filepath.Base(path)).FontSize(size).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
-		})
-		if row.Clicked() {
-			a.activeFolder = path
-		}
-		a.folderMenu(row, path)
-		a.dropFolder(row, path, c.Theme().Accent)
-		if hasChildren && *open {
-			sidebarIndent(c, func() { a.renderSidebarTree(c, tree, path) })
+		rows = append(rows, sidebarRow{kind: sidebarFolder, key: "folder:" + path, label: path, depth: depth, hasChildren: hasChildren})
+		if hasChildren && a.expanded[path] {
+			rows = a.appendSidebarFolder(rows, tree, path, depth+1)
 		}
 	}
-	for _, entry := range tree.chats[folder] {
-		a.chatRow(c, entry, tree.branches, nil)
-	}
+	return a.appendSidebarChats(rows, tree.chats[folder], tree.branches, nil, depth)
 }
 
-func sidebarIndent(c *ui.Context, children func()) {
-	ui.Column(c).AlignSelf(ui.Stretch).Margin(0, 0, 0, 14).Padding(0, 0, 0, 4).Gap(2).
-		BorderStartWidth(1).BorderColor(c.Theme().Border).Children(children)
+func (a *app) appendSidebarChats(rows []sidebarRow, entries []*workspace.Entry, branches map[string][]*workspace.Entry, parent *workspace.Entry, depth int) []sidebarRow {
+	for _, entry := range entries {
+		children := branches[entry.ID]
+		rows = append(rows, sidebarRow{
+			kind: sidebarChat, key: "chat:" + entry.Path, depth: depth, entry: entry, parent: parent, hasChildren: len(children) > 0,
+		})
+		if len(children) > 0 && a.branchExpanded[entry.ID] {
+			rows = a.appendSidebarChats(rows, children, branches, entry, depth+1)
+		}
+	}
+	return rows
+}
+
+func (a *app) sidebarFolderRow(c *ui.Context, path string, hasChildren bool) {
+	open := a.expanded[path]
+	label := a.t("Folder") + " " + path
+	row := a.sidebarTreeRow(c, "folder:"+path, label, a.activeFolder == path, true, a.navigationBlocked()).
+		Padding(0, 8, 0, 2).Gap(6).Drag(fileDrag{Path: path, Folder: true})
+	if hasChildren {
+		row.Expanded(open)
+	}
+	row.Children(func() {
+		if hasChildren {
+			if a.sidebarDisclosure(c, label, open).Disabled(a.navigationBlocked()).Clicked() {
+				if a.expanded == nil {
+					a.expanded = map[string]bool{}
+				}
+				a.expanded[path] = !open
+				c.Invalidate()
+			}
+		} else {
+			ui.Box(c).Width(22)
+		}
+		ink := a.sidebarFolderInk(c, row, a.activeFolder == path)
+		size := a.sidebarFontSize()
+		ui.Icon(c, iconFolderClosed).Size(size, size).TextColor(ink)
+		ui.Text(c, filepath.Base(path)).FontSize(size).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
+	})
+	if row.Clicked() {
+		a.activeFolder = path
+	}
+	a.folderMenu(row, path)
+	a.dropFolder(row, path, c.Theme().Accent)
 }
 
 func (a *app) sidebarTreeRow(c *ui.Context, key, label string, active, folder, disabled bool) ui.Element {
@@ -276,7 +353,7 @@ func (a *app) sidebarDisclosure(c *ui.Context, label string, open bool) ui.Eleme
 	return button.Children(func() { ui.Icon(c, chevron).Size(14, 14).TextColor(a.chromeMuted(c)) })
 }
 
-func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]workspace.Entry, parent *workspace.Entry) {
+func (a *app) chatRow(c *ui.Context, e workspace.Entry, hasChildren bool, parent *workspace.Entry) {
 	label := e.Title
 	if e.Encrypted {
 		label = a.t("[Locked] ") + label
@@ -285,22 +362,22 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 		label = "★ " + label
 	}
 	active := a.file != nil && a.file.Document.Meta.ID == e.ID
-	children := branches[e.ID]
 	open := a.branchExpanded[e.ID]
 	row := a.sidebarTreeRow(c, "chat:"+e.Path, label, active, false, a.chatNavigationBlocked()).Tooltip(e.Path)
 	if parent != nil {
 		row.Height(49)
 	}
-	if len(children) > 0 {
+	if hasChildren {
 		row.Expanded(open)
 	}
 	row.Children(func() {
-		if len(children) > 0 {
+		if hasChildren {
 			if a.sidebarDisclosure(c, e.Title, open).Disabled(a.navigationBlocked()).Clicked() {
 				if a.branchExpanded == nil {
 					a.branchExpanded = map[string]bool{}
 				}
 				a.branchExpanded[e.ID] = !open
+				c.Invalidate()
 			}
 		} else {
 			ui.Box(c).Width(18)
@@ -341,11 +418,4 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, branches map[string][]wo
 		a.open(e.Path)
 	}
 	a.chatTreeMenu(row, e)
-	if len(children) > 0 && open {
-		sidebarIndent(c, func() {
-			for _, child := range children {
-				a.chatRow(c, child, branches, &e)
-			}
-		})
-	}
 }

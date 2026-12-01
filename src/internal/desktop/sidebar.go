@@ -71,15 +71,13 @@ func (a *app) sidebar(c *ui.Context) {
 			a.tagFilter = ""
 		}
 
-		tree := ui.Scroll(c).Grow(1).FillWidth().MinHeight(0)
 		if a.tasksPage != nil {
-			tree.MarginX(inset).PaddingEnd(scrollbarGutter(c))
+			ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).MarginX(inset).PaddingEnd(scrollbarGutter(c)).Children(func() {
+				ui.Column(c).FillWidth().Gap(2).Children(func() { a.sidebarTasks(c) })
+			})
 		} else {
-			tree.PaddingStart(inset).PaddingEnd(scrollbarTrackWidth(c))
+			a.sidebarTree(c, inset)
 		}
-		tree.Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() { a.sidebarTree(c) })
-		})
 		if a.tasksPage == nil {
 			ui.Column(c).FillWidth().Padding(0, inset).Children(func() {
 				ui.Column(c).FillWidth().Padding(6, 0).Gap(3).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(func() {

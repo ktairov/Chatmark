@@ -98,6 +98,32 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	}
 }
 
+func TestSidebarBuildsVisibleRowsAndOpensChatsAfterScrolling(t *testing.T) {
+	a, tt, queue := testApp(t)
+	file := *a.file
+	a.file = nil
+	for i := range 200 {
+		title := fmt.Sprintf("Fixture chat %03d", i)
+		a.entries = append(a.entries, workspace.Entry{ID: title, Path: title + ".md", Title: title})
+	}
+	a.entries = append(a.entries, workspace.Entry{ID: file.Document.Meta.ID, Path: file.Path, Title: file.Document.Meta.Title})
+	tt.Frame()
+	if !tt.HasText("Fixture chat 000") || tt.HasText(file.Document.Meta.Title) {
+		t.Fatal("The chat list did not initially build just the visible rows")
+	}
+	tt.Scroll(150, 450, 0, 10000)
+	if !tt.HasText(file.Document.Meta.Title) || tt.HasText("Fixture chat 000") {
+		t.Fatal("Scrolling did not reveal the off-screen chat")
+	}
+	if err := tt.Click(file.Document.Meta.Title); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
+	if a.file == nil || a.file.Document.Meta.ID != file.Document.Meta.ID {
+		t.Fatal("The revealed row did not open its conversation")
+	}
+}
+
 func TestChatTreeUsesTheSpaceBesideTheSidebarScrollbar(t *testing.T) {
 	a, tt, _ := testApp(t)
 	for i := range 32 {
@@ -149,7 +175,7 @@ func TestManageTagsButtonFitsInTheSidebar(t *testing.T) {
 
 func TestSidebarBranchTreeRecoversCyclesAndCrossFolderReferences(t *testing.T) {
 	root, child, cycleA, cycleB := "root", "child", "a", "b"
-	entries := []workspace.Entry{
+	entries := []*workspace.Entry{
 		{ID: root, Folder: "Notes"},
 		{ID: child, ParentID: &root, Folder: "Notes"},
 		{ID: "elsewhere", ParentID: &root},
