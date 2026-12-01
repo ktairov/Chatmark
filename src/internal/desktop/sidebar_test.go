@@ -61,12 +61,17 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	}
 
 	start := a.sidebarWidth
-	tt.Press(start, 350)
+	tt.Press(start+2, 350)
 	tt.Move(550, 350)
 	tt.Move(620, 350)
 	tt.Release(620, 350)
 	if a.sidebarWidth < 600 || a.sidebarWidth > maxSidebarWidth {
 		t.Fatalf("Dragging the divider did not widen the sidebar past the old limit: %.0f → %.0f", start, a.sidebarWidth)
+	}
+	dragged := a.sidebarWidth
+	tt.Key(0, ui.KeyLeft)
+	if a.sidebarWidth >= dragged {
+		t.Fatal("The focused divider could not be resized with the keyboard")
 	}
 	preferred := a.sidebarWidth
 	tt.SetSize(900, 800)
@@ -121,6 +126,37 @@ func TestSidebarBuildsVisibleRowsAndOpensChatsAfterScrolling(t *testing.T) {
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file == nil || a.file.Document.Meta.ID != file.Document.Meta.ID {
 		t.Fatal("The revealed row did not open its conversation")
+	}
+}
+
+func TestSidebarToggleKeepsConversationToolbarFocusAndPosition(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.sidebarWidth = defaultSidebarWidth
+	tt.SetSize(1440, 800)
+	if err := tt.Click("Context"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.contextOpen {
+		t.Fatal("Context did not open")
+	}
+	context, ok := tt.Find("Context")
+	if !ok {
+		t.Fatal("Context button is missing")
+	}
+	a.sidebarHidden = true
+	tt.Frame()
+	if got, ok := tt.Find("Context"); !ok || got != context {
+		t.Fatalf("Context button moved when the sidebar was hidden: %+v -> %+v", context, got)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if a.contextOpen {
+		t.Fatal("Hiding the sidebar lost keyboard focus on the toolbar")
+	}
+	if err := tt.Click("Show sidebar"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := tt.Find("Context"); !ok || got != context {
+		t.Fatalf("Context button moved when the sidebar was shown: %+v -> %+v", context, got)
 	}
 }
 

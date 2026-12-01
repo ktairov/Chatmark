@@ -500,8 +500,9 @@ func (a *app) view(c *ui.Context) {
 		a.sidebarWidth = defaultSidebarWidth
 	}
 	locked := a.file != nil && a.file.IsProtected() && !a.file.IsUnlocked()
+	contextDocked := a.contextPanelDocked(windowWidth)
 	main := func() {
-		column := ui.Column(c).Grow(1).FillHeight().MinWidth(0)
+		column := ui.Column(c).Key("workspace-content").Grow(1).FillHeight().MinWidth(0).Clip()
 		if a.tasksPage != nil || a.file == nil {
 			column.Padding(0, 0, 8).Gap(7)
 		}
@@ -554,7 +555,7 @@ func (a *app) view(c *ui.Context) {
 						a.composer(c, documentKey)
 
 					})
-					if a.contextOpen && a.contextPanelDocked(windowWidth) {
+					if a.contextOpen && contextDocked {
 						a.contextPanel(c)
 					}
 				})
@@ -562,17 +563,7 @@ func (a *app) view(c *ui.Context) {
 			}
 		})
 	}
-	if a.sidebarHidden {
-		main()
-	} else {
-		visibleWidth := clampSidebarWidth(a.sidebarWidth, windowWidth)
-		draggedWidth := visibleWidth
-		if ui.Split(c, &draggedWidth, func() { a.sidebar(c) }, main).Fill().Changed() {
-			if width := clampSidebarWidth(draggedWidth, windowWidth); width != visibleWidth {
-				a.sidebarWidth, a.sidebarWidthChanged = width, c.Now()
-			}
-		}
-	}
+	a.workspaceLayout(c, windowWidth, main)
 	if !a.sidebarWidthChanged.IsZero() {
 		if remaining := 250*time.Millisecond - c.Now().Sub(a.sidebarWidthChanged); remaining > 0 {
 			c.After(remaining)
@@ -581,7 +572,7 @@ func (a *app) view(c *ui.Context) {
 			a.persistSession()
 		}
 	}
-	if a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && !a.contextPanelDocked(windowWidth) {
+	if a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && !contextDocked {
 		c.Key("context-drawer")
 		ui.Overlay(c, func() {
 			drawer := ui.Column(c).Absolute().Right(0).Top(54).Bottom(0).Width(contextPanelWidth).

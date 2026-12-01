@@ -165,6 +165,7 @@
   "Dismiss error": "Закрыть ошибку",
   "Dismiss export notification": "Закрыть уведомление об экспорте",
   "Dismiss task notification": "Закрыть уведомление о задаче",
+  "Divider": "Разделитель",
   "Done": "Готово",
   "Each run uses this instruction and the destination’s system prompt, not its accumulated messages.": "Каждый запуск использует эту инструкцию и системный промпт разговора назначения, без накопленных сообщений.",
   "Earlier history changed": "Ранняя история изменена",
