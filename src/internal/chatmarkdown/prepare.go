@@ -28,7 +28,7 @@ func Prepare(source string) string {
 		out.WriteString(normalizeMath(source[last:]))
 		source = out.String()
 	}
-	if !strings.Contains(source, "<") && !strings.Contains(source, "--") {
+	if !strings.Contains(source, "<") && !mayContainDashRun(source) {
 		return source
 	}
 	return prepareInlines(source)

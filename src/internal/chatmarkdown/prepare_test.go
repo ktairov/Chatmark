@@ -51,6 +51,9 @@ func TestPrepareOnlyTreatsInlineBreakTagsAsBreaksInTables(t *testing.T) {
 func TestPrepareAppliesTypographicDashesToProse(t *testing.T) {
 	tests := []struct{ source, want string }{
 		{"# Реформы 1990--х годов", "# Реформы 1990-х годов"},
+		{"### Как могла выглядеть «правильная» программа реформ 1990\u2011\u2011х годов", "### Как могла выглядеть «правильная» программа реформ 1990\u2011х годов"},
+		{"1990-\u2011х, 1990\u2010\u2010Х и 1990\u2011х", "1990\u2011х, 1990\u2010Х и 1990\u2011х"},
+		{"Keep a\u2011\u2011b and `1990\u2011\u2011х`.", "Keep a\u2011\u2011b and `1990\u2011\u2011х`."},
 		{"1990--2000, **a---b** and (a -- b).", "1990–2000, **a—b** and (a – b)."},
 		{"Already – and —, &ndash; and &mdash;; A -- B.", "Already – and —, &ndash; and &mdash;; A – B."},
 		{"Say \\--- literally, or use --help; A --- B.", "Say \\--- literally, or use --help; A — B."},
