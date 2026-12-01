@@ -364,10 +364,6 @@ func (a *app) chatHeader(c *ui.Context) {
 		if context.Clicked() {
 			a.contextOpen = !a.contextOpen
 		}
-
-		if a.sidebarHidden {
-			a.settingsButton(c)
-		}
 	})
 }
 
