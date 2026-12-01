@@ -88,6 +88,17 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	if a.tasksPage.draft != nil || len(a.tasksPage.entries) != 1 {
 		t.Fatalf("Task was not saved: %s", a.status)
 	}
+	click("Hide sidebar")
+	if _, ok := tt.Find("Settings"); ok {
+		t.Fatal("The task toolbar showed Settings with the sidebar hidden")
+	}
+	if _, ok := tt.Find("Edit schedule"); !ok {
+		t.Fatal("The task toolbar lost its schedule actions with the sidebar hidden")
+	}
+	click("Show sidebar")
+	if _, ok := tt.Find("Settings"); !ok {
+		t.Fatal("Settings is missing from the sidebar")
+	}
 	schedule := a.tasksPage.selectedTask().Task.Schedule
 	if schedule.Frequency != "interval" || schedule.IntervalMinutes == nil || *schedule.IntervalMinutes != 60 {
 		t.Fatalf("Unexpected interval schedule: %+v", schedule)

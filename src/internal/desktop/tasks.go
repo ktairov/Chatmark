@@ -355,9 +355,6 @@ func (a *app) taskPageView(c *ui.Context) {
 				a.tasksPage = nil
 			}
 		}
-		if a.sidebarHidden {
-			a.settingsButton(c)
-		}
 	})
 	if a.tasksPage == nil {
 		return
