@@ -37,14 +37,41 @@ func (a *app) branchAt(id string) {
 
 func (a *app) createBranch(id, password string) {
 	file := *a.file
+	a.openConversationCopy("branch", func(s *workspace.Store) (workspace.File, error) {
+		return s.BranchProtected(file, id, password)
+	})
+}
+
+func (a *app) cloneConversation() {
+	if a.navigationBlocked() || a.file == nil || a.file.IsDraft() || a.file.Document.ReadOnly != "" {
+		return
+	}
+	if a.file.IsUnlocked() {
+		if !a.protectedDraftBlocksNavigation() {
+			a.password = &passwordForm{operation: "clone"}
+		}
+		return
+	}
+	a.createClone("")
+}
+
+func (a *app) createClone(password string) {
+	file := *a.file
+	title := strings.ReplaceAll(a.t("{value0} (Clone)"), "{value0}", file.Document.Meta.Title)
+	a.openConversationCopy("clone", func(s *workspace.Store) (workspace.File, error) {
+		return s.CloneConversation(file, title, password)
+	})
+}
+
+func (a *app) openConversationCopy(operation string, create func(*workspace.Store) (workspace.File, error)) {
 	a.workspaceAction(func(s *workspace.Store) (string, error) {
-		branch, err := s.BranchProtected(file, id, password)
+		file, err := create(s)
 		if err != nil {
 			return "", err
 		}
-		return branch.Document.Meta.ID, nil
+		return file.Document.Meta.ID, nil
 	}, func() {
-		if a.password != nil && a.password.operation == "branch" {
+		if a.password != nil && a.password.operation == operation {
 			a.password = nil
 		}
 		a.selectedMessages = nil

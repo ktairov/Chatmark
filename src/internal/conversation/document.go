@@ -163,13 +163,7 @@ func Parse(raw string) (Document, error) {
 	}
 	_, first, _ := marker(body, start)
 	prefix := body[:first]
-	runPrefix := prefix
-	for _, tag := range []string{"<!-- chatmark:system -->", "<!-- chatmark:context "} {
-		if i := strings.Index(runPrefix, tag); i >= 0 {
-			runPrefix = runPrefix[:i]
-		}
-	}
-	for line := range strings.SplitSeq(runPrefix, "\n") {
+	for line := range strings.SplitSeq(taskRunPrefix(prefix), "\n") {
 		if body, ok := strings.CutPrefix(line, taskRunStart); ok {
 			var run TaskRun
 			data, valid := strings.CutSuffix(strings.TrimSuffix(body, "\r"), " -->")
@@ -221,6 +215,15 @@ func Parse(raw string) (Document, error) {
 		body = body[next:]
 	}
 	return d, nil
+}
+
+func taskRunPrefix(prefix string) string {
+	for _, tag := range []string{"<!-- chatmark:system -->", "<!-- chatmark:context "} {
+		if i := strings.Index(prefix, tag); i >= 0 {
+			prefix = prefix[:i]
+		}
+	}
+	return prefix
 }
 
 // marker only accepts a marker at the start of a line.

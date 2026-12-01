@@ -15,6 +15,18 @@ func (s *Store) Branch(file File, messageID string) (File, error) {
 }
 
 func (s *Store) BranchProtected(file File, messageID, password string) (File, error) {
+	return s.copyConversation(file, password, "chat-br", "Unlock the source and set a password for the branch", func(d conversation.Document) (conversation.Document, error) {
+		return d.Branch(messageID)
+	})
+}
+
+func (s *Store) CloneConversation(file File, title, password string) (File, error) {
+	return s.copyConversation(file, password, "chat-or", "Unlock the source and set a password for the clone", func(d conversation.Document) (conversation.Document, error) {
+		return d.Clone(title)
+	})
+}
+
+func (s *Store) copyConversation(file File, password, prefix, passwordError string, copyDocument func(conversation.Document) (conversation.Document, error)) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.check(file)
@@ -24,14 +36,14 @@ func (s *Store) BranchProtected(file File, messageID, password string) (File, er
 	protected := current.IsProtected()
 	if protected {
 		if !file.IsUnlocked() || password == "" {
-			return File{}, errors.New("Unlock the source and set a password for the branch")
+			return File{}, errors.New(passwordError)
 		}
 		current, err = unlockWith(current, file.key)
 		if err != nil {
 			return File{}, err
 		}
 	}
-	d, err := current.Document.Branch(messageID)
+	d, err := copyDocument(current.Document)
 	if err != nil {
 		return File{}, err
 	}
@@ -88,7 +100,12 @@ func (s *Store) BranchProtected(file File, messageID, password string) (File, er
 				mapped[a.Path] = target
 				a.Path = target
 			}
-			m.Attachments[i], err = json.Marshal(a)
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				return File{}, err
+			}
+			fields["path"], _ = json.Marshal(a.Path)
+			m.Attachments[i], err = json.Marshal(fields)
 			if err != nil {
 				return File{}, err
 			}
@@ -115,7 +132,7 @@ func (s *Store) BranchProtected(file File, messageID, password string) (File, er
 			return File{}, err
 		}
 	}
-	path := filepath.Join(filepath.FromSlash(folder), "chat-br"+strings.ReplaceAll(d.Meta.ID, "-", "")+".md")
+	path := filepath.Join(filepath.FromSlash(folder), prefix+strings.ReplaceAll(d.Meta.ID, "-", "")+".md")
 	full, err := s.safe(path)
 	if err != nil {
 		return File{}, err

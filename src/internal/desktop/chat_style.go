@@ -207,6 +207,9 @@ func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Mess
 		if a.messageAction(c, a.t("Branch"), iconBranch).Disabled(disabled).Clicked() {
 			a.branchAt(m.ID)
 		}
+		if a.messageAction(c, a.t("Clone"), iconCopy).Disabled(disabled || a.file.IsDraft()).Clicked() {
+			a.cloneConversation()
+		}
 		if a.messageAction(c, a.t("Delete"), iconTrash).Disabled(disabled).Clicked() {
 			a.mutate(func(d conversation.Document) (conversation.Document, error) {
 				return d.DeleteMessage(m.ID)

@@ -110,6 +110,8 @@ func (a *app) passwordView(c *ui.Context) {
 		title, action = "Export decrypted copy", "Confirm"
 	case "branch":
 		title, action, pending = "Create branch", "Create branch", "Creating…"
+	case "clone":
+		title, action, pending = "Clone conversation", "Clone", "Creating…"
 	}
 	cancel := func() { a.password = nil }
 	a.dialog(c, a.t(title), 460, 0, a.busy, cancel, func() {
@@ -120,10 +122,10 @@ func (a *app) passwordView(c *ui.Context) {
 			if f.operation == "export" {
 				ui.Text(c, a.t("The exported Markdown and copied attachments will be readable without a password."))
 			} else {
-				if f.operation != "protect" && f.operation != "branch" {
+				if f.operation != "protect" && f.operation != "branch" && f.operation != "clone" {
 					a.formInput(c, "current-password", a.t("Current password"), &f.current).Password().Disabled(a.busy)
 				}
-				if f.operation == "protect" || f.operation == "change" || f.operation == "branch" {
+				if f.operation == "protect" || f.operation == "change" || f.operation == "branch" || f.operation == "clone" {
 					a.formInput(c, "new-password", a.t("New password"), &f.next).Password().Disabled(a.busy)
 					a.formInput(c, "confirm-password", a.t("Confirm password"), &f.confirm).Password().Disabled(a.busy)
 				}
@@ -154,12 +156,16 @@ func (a *app) applyPassword() {
 		a.exportChat(true)
 		return
 	}
-	if (f.operation == "protect" || f.operation == "change" || f.operation == "branch") && (f.next == "" || f.next != f.confirm) {
+	if (f.operation == "protect" || f.operation == "change" || f.operation == "branch" || f.operation == "clone") && (f.next == "" || f.next != f.confirm) {
 		a.status = "Passwords must match and cannot be empty"
 		return
 	}
 	if f.operation == "branch" {
 		a.createBranch(f.messageID, f.next)
+		return
+	}
+	if f.operation == "clone" {
+		a.createClone(f.next)
 		return
 	}
 	if f.operation != "unlock" && f.operation != "protect" {

@@ -73,6 +73,27 @@ func TestProtectionAttachmentsBranchAndTransfer(t *testing.T) {
 	if err != nil || string(data) != "Attachment secret λ" {
 		t.Fatalf("Branch asset: %q %v", data, err)
 	}
+	clone, err := store.CloneConversation(file, "Protection test (Clone)", "clone λ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !clone.IsProtected() || strings.Contains(clone.Document.Raw, "Encrypted reply") {
+		t.Fatal("Saved clone exposed protected content")
+	}
+	clone, err = store.Unlock(clone, "clone λ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(clone.Document.Messages) != 2 || clone.Document.Messages[1].Content != "Encrypted reply" {
+		t.Fatal("Protected clone did not retain the complete history")
+	}
+	if err := json.Unmarshal(clone.Document.Messages[0].Attachments[0], &copied); err != nil {
+		t.Fatal(err)
+	}
+	data, err = store.ReadAttachment(clone, copied)
+	if err != nil || attachment.Path == copied.Path || string(data) != "Attachment secret λ" {
+		t.Fatalf("Protected clone asset: %q %v", data, err)
+	}
 	file, err = store.ChangePassword(file, "password λ", "new password")
 	if err != nil {
 		t.Fatal(err)

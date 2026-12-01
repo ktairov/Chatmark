@@ -70,6 +70,9 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 	action(pin, iconPin, false, meta.Archived, func() {
 		a.changeMetadata(file, conversation.MetadataPatch{Pinned: conversation.Bool(!meta.Pinned)})
 	})
+	if !file.IsDraft() && file.Document.ReadOnly == "" {
+		action("Clone conversation", iconCopy, false, false, a.cloneConversation)
+	}
 	if !file.IsProtected() && !meta.Archived && file.Document.ReadOnly == "" {
 		action("Schedule task…", iconClock, false, false, a.scheduleCurrentConversation)
 	}

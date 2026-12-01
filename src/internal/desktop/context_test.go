@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/provider"
+	"chatmark/internal/tasks"
+	"chatmark/internal/workspace"
 )
 
 func TestNativeCompactControlsRestoreSources(t *testing.T) {
@@ -146,6 +149,82 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file.Document.Meta.ID != parentID {
 		t.Fatal("Branch source link failed")
+	}
+}
+
+func TestCloneConversationOpensFullIndependentCopy(t *testing.T) {
+	a, tt, queue := testApp(t)
+	user := conversation.NewMessage("user", "Original question")
+	attachmentPath := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(attachmentPath, []byte("Attachment notes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := a.store.AppendWithAttachments(*a.file, user, []string{attachmentPath}, true, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err = tasks.Save(a.store, file, conversation.Task{
+		Name: "Report", Prompt: "Summarize", ProviderID: "test", Model: "test", Enabled: true,
+		Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := tasks.ForDocument(file.Document)[0].Task
+	run := conversation.TaskRun{ID: conversation.ID(), TaskID: task.ID, Status: "completed", StartedAt: conversation.Now(), FinishedAt: conversation.String(conversation.Now())}
+	report := conversation.NewMessage("assistant", "Saved task result")
+	report.TaskID, report.RunID = task.ID, run.ID
+	file, err = a.store.Mutate(file, func(d conversation.Document) (conversation.Document, error) {
+		d, err := d.Append(report)
+		if err != nil {
+			return d, err
+		}
+		d, err = d.ToggleContext(user.ID)
+		if err != nil {
+			return d, err
+		}
+		return d.WithTaskRun(run)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	if err := tt.Click("Clone"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	copy := *a.file
+	doc := copy.Document
+	if doc.Meta.ID == file.Document.Meta.ID || doc.Meta.ParentID != nil || doc.Meta.Title != file.Document.Meta.Title+" (Clone)" ||
+		len(doc.Messages) != 2 || doc.Messages[1].Content != report.Content ||
+		len(doc.Context.Excluded) != 1 || doc.Context.Excluded[0] != user.ID {
+		t.Fatal("Clone did not preserve the complete conversation and context")
+	}
+	entries := tasks.ForDocument(doc)
+	if len(entries) != 1 || entries[0].Err != nil || entries[0].Task.Enabled || entries[0].Task.ID == task.ID ||
+		entries[0].Last == nil || entries[0].Last.ID != run.ID || doc.Messages[1].TaskID != entries[0].Task.ID {
+		t.Fatalf("Clone did not retain the paused schedule and its history: %+v", entries)
+	}
+	var source, cloned workspace.Attachment
+	if err := json.Unmarshal(file.Document.Messages[0].Attachments[0], &source); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(doc.Messages[0].Attachments[0], &cloned); err != nil {
+		t.Fatal(err)
+	}
+	data, err := a.store.ReadAttachment(copy, cloned)
+	if err != nil || source.Path == cloned.Path || string(data) != "Attachment notes" {
+		t.Fatalf("Clone does not own its attachment: %q, %v", data, err)
+	}
+	if _, err := a.store.Mutate(copy, func(d conversation.Document) (conversation.Document, error) {
+		return d.Edit(user.ID, "Experimental question")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original, err := a.store.Read(file.Path)
+	if err != nil || original.Document.Raw != file.Document.Raw {
+		t.Fatalf("Editing the clone changed the original: %v", err)
 	}
 }
 
