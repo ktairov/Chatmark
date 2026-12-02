@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"chatmark/internal/settings"
@@ -69,10 +70,15 @@ func (s *windowStateStore) save(w *mygo.Window) error {
 func (a *app) setupWindow() {
 	state := &windowStateStore{path: filepath.Join(filepath.Dir(a.configPath), "native-window-state.json")}
 	mygo.App.SetWindowStateStore(state)
-	a.win = mygo.NewWindow(mygo.WindowOptions{
+	options := mygo.WindowOptions{
 		Title: "Chatmark", Width: 1120, Height: 800,
 		MinWidth: 800, MinHeight: 600, StateKey: mainWindowKey, Content: ui.View(a.view),
-	})
+	}
+	if runtime.GOOS == "darwin" {
+		options.TitleBarStyle = mygo.TitleBarHidden
+		options.TrafficLightPosition = &mygo.Point{X: 12, Y: 23}
+	}
+	a.win = mygo.NewWindow(options)
 	record := func() { state.record(a.win) }
 	a.win.OnFocus(func() { a.checkWorkspace(time.Now()) })
 	record()

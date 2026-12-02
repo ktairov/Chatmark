@@ -331,7 +331,7 @@ func (a *app) taskNextRun(entry tasks.Entry) string {
 func (a *app) taskPageView(c *ui.Context) {
 	page, t := a.tasksPage, c.Theme()
 	entry := page.selectedTask()
-	ui.Row(c).Height(workspaceToolbarHeight).FillWidth().Padding(0, 10).AlignItems(ui.Center).Gap(5).Shrink(0).
+	a.workspaceToolbar(c).Gap(5).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		a.sidebarToggle(c)
 		title := a.t("Scheduled tasks")

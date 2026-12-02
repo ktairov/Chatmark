@@ -20,6 +20,24 @@ const (
 	workspaceToolbarHeight   = 44
 )
 
+func toolbarHeight(c *ui.Context) float32 {
+	return max(workspaceToolbarHeight, c.TitleBar().Height-2*workspaceInset)
+}
+
+func (a *app) workspaceToolbar(c *ui.Context) ui.Element {
+	bar := c.TitleBar()
+	left, right := float32(10), float32(10)
+	if a.sidebarHidden {
+		left = max(left, bar.Left+8-workspaceInset)
+	}
+	right = max(right, bar.Right+8-workspaceInset)
+	row := ui.Row(c).FillWidth().Height(toolbarHeight(c)).Shrink(0).Padding(0, right, 0, left).AlignItems(ui.Center)
+	if bar.Height > 0 {
+		row.DragWindow()
+	}
+	return row
+}
+
 func clampSidebarWidth(width, window float32) float32 {
 	available := window - sidebarDividerWidth - 2*workspaceInset - minConversationPaneWidth
 	return min(max(minSidebarWidth, width), max(minSidebarWidth, min(maxSidebarWidth, available)))
@@ -90,10 +108,16 @@ func (a *app) sidebarFontSize() float32 {
 
 func (a *app) sidebar(c *ui.Context) {
 	const inset = 10
-	ui.Column(c).Fill().Padding(8, 0).Gap(7).FontSize(a.sidebarFontSize()).
+	ui.Column(c).Fill().Padding(workspaceInset, 0).Gap(7).FontSize(a.sidebarFontSize()).
 		Background(c.Theme().Surface).Children(func() {
 		ui.Column(c).FillWidth().Padding(0, inset).Gap(7).Children(func() {
-			ui.Row(c).FillWidth().Padding(0, 5).AlignItems(ui.Center).Gap(3).MinHeight(workspaceToolbarHeight).Children(func() {
+			bar := c.TitleBar()
+			header := ui.Row(c).FillWidth().Padding(0, 5, 0, max(5, bar.Left+8-inset)).
+				AlignItems(ui.Center).Gap(3).MinHeight(toolbarHeight(c))
+			if bar.Height > 0 {
+				header.DragWindow()
+			}
+			header.Children(func() {
 				if iconButton(c, a.t("Settings"), iconSettings).Disabled(a.navigationBlocked()).Clicked() {
 					a.openSettings()
 				}

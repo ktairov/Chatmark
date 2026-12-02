@@ -5,7 +5,45 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
+
+func TestWorkspaceToolbarClearsNativeWindowControls(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.sidebarWidth = minSidebarWidth
+	tt.SetSize(800, 600)
+	bar := ui.TitleBar{Height: 58, Left: 72, Right: 80}
+	tt.SetTitleBar(bar)
+	check := func(label string, edge float32) {
+		t.Helper()
+		rect, ok := tt.Find(label)
+		if !ok || rect.X < edge || rect.Y >= bar.Height {
+			t.Fatalf("%s is outside the usable title bar: %+v", label, rect)
+		}
+	}
+	check("Settings", bar.Left)
+	if err := tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if !a.settingsOpen {
+		t.Fatal("The toolbar did not deliver the click to Settings")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if err := tt.Click("Hide sidebar"); err != nil {
+		t.Fatal(err)
+	}
+	check("Show sidebar", bar.Left)
+	context, ok := tt.Find("Context")
+	if !ok || context.X+context.W > 800-bar.Right {
+		t.Fatalf("Context overlaps the right window controls: %+v", context)
+	}
+	tt.SetTitleBar(ui.TitleBar{})
+	withoutControls, ok := tt.Find("Show sidebar")
+	if !ok || withoutControls.X >= bar.Left {
+		t.Fatalf("The toolbar reserved space for hidden window controls: %+v", withoutControls)
+	}
+}
 
 func TestWindowStateStoreKeepsRecentlyObservedBounds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "window-state.json")

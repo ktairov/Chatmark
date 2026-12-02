@@ -343,7 +343,7 @@ func (a *app) sidebarToggle(c *ui.Context) {
 func (a *app) chatHeader(c *ui.Context) {
 	t := c.Theme()
 	file := *a.file
-	ui.Row(c).FillWidth().Height(workspaceToolbarHeight).Padding(0, 10).AlignItems(ui.Center).
+	a.workspaceToolbar(c).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(3).Children(func() {
 		a.sidebarToggle(c)
 		ui.Text(c, file.Document.Meta.Title).FontWeight(650).FontSize(14).Margin(0, 10).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
