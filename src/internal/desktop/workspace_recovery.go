@@ -124,7 +124,8 @@ func (a *app) clearUnavailableWorkspace() {
 	a.historyRowIDs = nil
 	a.releaseHistory()
 	a.file, a.store, a.live, a.activeGeneration, a.openingChat = nil, nil, nil, nil, nil
-	a.entries, a.folders, a.pending, a.pendingCompact, a.pendingAttachments = nil, nil, nil, nil, nil
+	a.setEntries(nil)
+	a.folders, a.pending, a.pendingCompact, a.pendingAttachments = nil, nil, nil, nil
 	a.generations, a.toolActivities, a.assetPreview = nil, nil, nil
 	a.cancel, a.draft, a.selectedMessages, a.showHidden = nil, "", nil, false
 	a.recovery.path, a.recovery.checking, a.recovery.next = "", nil, time.Time{}
@@ -171,7 +172,8 @@ func (a *app) reopenWorkspaceLocation(root, name string) {
 			a.clearUnavailableWorkspace()
 			a.workspaceManager, a.tasksPage = nil, nil
 			a.workspaceOptions = roots
-			a.store, a.entries, a.file, a.folders = store, rows, selected, folders
+			a.store, a.file, a.folders = store, selected, folders
+			a.setEntries(rows)
 			a.expanded, a.branchExpanded = nil, nil
 			a.activeFolder, a.showArchive, a.tagFilter = "", false, ""
 			if selected != nil {

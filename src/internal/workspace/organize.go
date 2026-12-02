@@ -496,7 +496,7 @@ func Matches(e Entry, query string) bool {
 	if e.Encrypted {
 		return false
 	}
-	return strings.Contains(strings.ToLower(e.Text), needle) || slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.Contains(strings.ToLower(tag), needle) })
+	return strings.Contains(e.searchText, needle) || slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.Contains(strings.ToLower(tag), needle) })
 }
 
 func (s *Store) RemoveTag(tag string) error {

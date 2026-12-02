@@ -78,7 +78,8 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 					}
 				}
 				a.undo[savedKey] = undo
-				a.file, a.entries = &saved, entries
+				a.file = &saved
+				a.setEntries(entries)
 				if done != nil {
 					done()
 				}

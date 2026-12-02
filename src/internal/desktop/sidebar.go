@@ -197,6 +197,6 @@ func (a *app) sidebar(c *ui.Context) {
 	})
 }
 
-func (a *app) entryMatches(e workspace.Entry) bool {
-	return e.Archived == a.showArchive && workspace.Matches(e, a.query) && (a.tagFilter == "" || slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.EqualFold(tag, a.tagFilter) }))
+func (a *app) entryMatchesFilters(e workspace.Entry) bool {
+	return e.Archived == a.showArchive && (a.tagFilter == "" || slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.EqualFold(tag, a.tagFilter) }))
 }

@@ -180,7 +180,7 @@ func (a *app) compactSelected() {
 		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.busy, a.cancel, a.live = false, nil, nil
-			a.entries = entries
+			a.setEntries(entries)
 			if saveErr != nil {
 				if !errors.Is(saveErr, context.Canceled) && !errors.Is(saveErr, context.DeadlineExceeded) {
 					a.pendingCompact = &compactSave{file, ids, summary}
@@ -233,7 +233,7 @@ func (a *app) savePendingCompact(reload bool) {
 		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.busy = false
-			a.entries = entries
+			a.setEntries(entries)
 			if err == nil {
 				a.file = &file
 				if !reload {

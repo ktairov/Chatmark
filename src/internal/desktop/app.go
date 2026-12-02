@@ -67,6 +67,7 @@ type app struct {
 	win                                                 *mygo.Window
 	store                                               *workspace.Store
 	entries                                             []workspace.Entry
+	sidebarSearchCache                                  sidebarSearchCache
 	file                                                *workspace.File
 	contextEstimateFile                                 weak.Pointer[workspace.File]
 	contextEstimateTokens                               uint64
@@ -274,7 +275,8 @@ func (a *app) openWorkspaceLocation(root, name string) {
 				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
 				a.selectedMessages, a.showHidden = nil, false
 				a.keepDraft()
-				a.store, a.entries, a.file = s, entries, file
+				a.store, a.file = s, file
+				a.setEntries(entries)
 				a.toolActivities = nil
 				a.assetPreview = nil
 				a.restoreDraft()
@@ -307,7 +309,8 @@ func (a *app) refresh() {
 		folders, folderErr := s.Folders()
 		a.update(func() {
 			a.busy = false
-			a.entries, a.folders = entries, folders
+			a.folders = folders
+			a.setEntries(entries)
 			a.result("Chat list refreshed", errors.Join(err, folderErr))
 		})
 	}()

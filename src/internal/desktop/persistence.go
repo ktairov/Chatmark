@@ -38,7 +38,8 @@ func loadApp(root string) (*app, error) {
 	if root != "" {
 		s, entries, file, loadErr := loadWorkspace(root, a.state.Workspaces)
 		if s != nil {
-			a.store, a.entries, a.file = s, entries, file
+			a.store, a.file = s, file
+			a.setEntries(entries)
 			a.folders, _ = s.Folders()
 			if file != nil {
 				a.showArchive = file.Document.Meta.Archived

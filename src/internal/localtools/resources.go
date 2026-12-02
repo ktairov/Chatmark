@@ -81,16 +81,7 @@ func (s *Session) conversations(ctx context.Context, a args) (any, error) {
 		if err != nil {
 			return nil
 		}
-		e := workspace.Entry{Title: d.Meta.Title, Tags: d.Meta.Tags, Encrypted: d.Meta.Encrypted}
-		if !e.Encrypted {
-			var contents strings.Builder
-			for _, m := range d.Messages {
-				if m.State == "" || m.State == "active" {
-					contents.WriteString(m.Content + "\n")
-				}
-			}
-			e.Text = contents.String()
-		}
+		e := (workspace.File{Path: name, Document: d}).ListingEntry()
 		if workspace.Matches(e, a.Query) {
 			results = append(results, hit{d.Meta.ID, clip(d.Meta.Title, 160), name, "chatmark://conversation/" + d.Meta.ID, d.Meta.Archived})
 		}

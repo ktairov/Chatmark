@@ -93,7 +93,8 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 					delete(a.undo, oldKey)
 				}
 			}
-			a.entries, a.folders, a.file = entries, folders, selected
+			a.folders, a.file = folders, selected
+			a.setEntries(entries)
 			a.assetPreview = nil
 			a.restoreDraft()
 			if selected != nil {

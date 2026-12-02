@@ -301,3 +301,23 @@ func TestChatTreeMenuDismissesAndOpensRename(t *testing.T) {
 		t.Fatal("Cancel did not dismiss the rename dialog")
 	}
 }
+
+func TestSidebarSearchRefreshesAfterEntryChanges(t *testing.T) {
+	a, _, _ := testApp(t)
+	a.query = "наЙти"
+	entry := workspace.Entry{Path: "a.md", Title: "НАЙТИ"}
+	a.setEntries([]workspace.Entry{entry})
+	if !a.sidebarSearchMatches()[0] {
+		t.Fatal("Missing initial match")
+	}
+	entry.Title = "Different title"
+	a.updateChatEntry(a.store, entry)
+	if a.sidebarSearchMatches()[0] {
+		t.Fatal("Search retained a stale match after saving")
+	}
+	entry.Title = "Найти"
+	a.setEntries([]workspace.Entry{entry})
+	if !a.sidebarSearchMatches()[0] {
+		t.Fatal("Search did not refresh after reloading the workspace")
+	}
+}

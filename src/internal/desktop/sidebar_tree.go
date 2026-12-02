@@ -66,13 +66,40 @@ func (a *app) sidebarTree(c *ui.Context, inset float32) {
 	})
 }
 
+type sidebarSearchCache struct {
+	query   string
+	matches []bool
+}
+
+func (a *app) setEntries(entries []workspace.Entry) {
+	a.entries = entries
+	a.sidebarSearchCache = sidebarSearchCache{}
+}
+
+func (a *app) sidebarSearchMatches() []bool {
+	query := strings.ToLower(strings.TrimSpace(a.query))
+	if query == "" {
+		return nil
+	}
+	cache := &a.sidebarSearchCache
+	if cache.query != query || len(cache.matches) != len(a.entries) {
+		cache.matches = slices.Grow(cache.matches[:0], len(a.entries))
+		for _, entry := range a.entries {
+			cache.matches = append(cache.matches, workspace.Matches(entry, query))
+		}
+		cache.query = query
+	}
+	return cache.matches
+}
+
 func (a *app) sidebarRows() []sidebarRow {
 	var pinned []*workspace.Entry
 	chats := make([]*workspace.Entry, 0, len(a.entries))
 	filtered := strings.TrimSpace(a.query) != "" || a.tagFilter != ""
+	matches := a.sidebarSearchMatches()
 	for i := range a.entries {
 		entry := &a.entries[i]
-		if !a.entryMatches(*entry) {
+		if (matches != nil && !matches[i]) || !a.entryMatchesFilters(*entry) {
 			continue
 		}
 		if !a.showArchive && entry.Pinned && !filtered {

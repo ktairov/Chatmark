@@ -81,6 +81,7 @@ func (a *app) updateChatEntry(store *workspace.Store, entry workspace.Entry) {
 	if store != a.store {
 		return
 	}
+	a.sidebarSearchCache = sidebarSearchCache{}
 	index := slices.IndexFunc(a.entries, func(row workspace.Entry) bool { return row.Path == entry.Path })
 	if index < 0 {
 		a.entries = append(a.entries, entry)

@@ -94,7 +94,7 @@ func (a *app) pollTasks(now time.Time) {
 				changed = true
 				a.file = refreshed
 				if len(rows) > 0 {
-					a.entries = rows
+					a.setEntries(rows)
 				}
 			}
 			if page == nil || page != a.tasksPage {

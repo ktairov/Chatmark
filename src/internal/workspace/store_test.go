@@ -86,7 +86,7 @@ func TestListMetadataSkipsMessageBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	metadata, err := store.ListMetadata()
-	if err != nil || len(metadata) != 2 || metadata[0].Text != "" || metadata[1].Text != "" {
+	if err != nil || len(metadata) != 2 || metadata[0].searchText != "" || metadata[1].searchText != "" {
 		t.Fatalf("Expected both headers without loading either body: %+v, %v", metadata, err)
 	}
 	indexed, err := store.List()

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"chatmark/internal/conversation"
 )
@@ -27,7 +28,7 @@ type Entry struct {
 	Archived, Pinned                  bool
 	Folder                            string
 	Tags                              []string
-	Text                              string
+	searchText                        string
 	ArticleSource                     *conversation.ArticleSource
 }
 type File struct {
@@ -217,7 +218,7 @@ func listingEntry(rel string, doc conversation.Document, includeText bool) Entry
 	}
 	e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
 	if includeText && !m.Encrypted {
-		e.Text = searchableText(doc.Messages)
+		e.searchText = searchableText(doc.Messages)
 	}
 	return e
 }
@@ -233,7 +234,9 @@ func searchableText(messages []conversation.Message) string {
 	text.Grow(size)
 	for _, message := range messages {
 		if message.State == "" || message.State == "active" {
-			text.WriteString(message.Content)
+			for _, r := range message.Content {
+				text.WriteRune(unicode.ToLower(r))
+			}
 			text.WriteByte('\n')
 		}
 	}

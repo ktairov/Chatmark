@@ -90,7 +90,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 			a.busy, a.cancel, page.running = false, nil, false
 			page.entries, page.registered = entries, registered
 			if listErr == nil || len(chats) > 0 {
-				a.entries = chats
+				a.setEntries(chats)
 			}
 			if refreshed != nil && a.store == store && a.file != nil && a.file.Path == active {
 				a.file = refreshed

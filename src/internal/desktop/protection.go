@@ -196,7 +196,7 @@ func (a *app) applyPassword() {
 				delete(a.drafts, a.key())
 				a.assetPreview = nil
 				a.file = &next
-				a.entries = entries
+				a.setEntries(entries)
 			}
 			a.result("Protection updated", errors.Join(err, listErr))
 		})
