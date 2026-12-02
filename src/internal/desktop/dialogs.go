@@ -17,7 +17,7 @@ func (a *app) dialogWithAppearance(c *ui.Context, title string, width, height fl
 		backdrop.Background(ui.Hex("#1e2523aa"))
 		t := c.Theme()
 		border := t.Border.Mix(t.Background, .35)
-		panel.Label(title).Width(min(width, windowWidth-48)).MaxHeight(windowHeight-48).Radius(12).Border(1, border).
+		panel.Label(title).Width(min(width, windowWidth-48)).MaxHeight(windowHeight-48).Radius(15).Border(1, border).
 			Background(t.Background).Shadow(0, 22, 80, 0, ui.RGBA(0, 0, 0, .4)).Clip()
 		if style != nil {
 			style(backdrop, panel)
@@ -26,9 +26,9 @@ func (a *app) dialogWithAppearance(c *ui.Context, title string, width, height fl
 			panel.Height(min(height, windowHeight-48))
 		}
 		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(0, 20).AlignItems(ui.Center).
+			ui.Row(c).FillWidth().Height(46).Shrink(0).Padding(0, 16).AlignItems(ui.Center).
 				BorderWidth(0, 0, 1).BorderColor(border).Children(func() {
-				ui.Text(c, title).FontSize(17).Bold().Grow(1)
+				ui.Text(c, title).FontSize(15).FontWeight(650).Grow(1)
 				if iconButton(c, a.t("Close"), iconClose).Disabled(disabled).Clicked() {
 					dismiss()
 				}

@@ -331,7 +331,7 @@ func (a *app) taskNextRun(entry tasks.Entry) string {
 func (a *app) taskPageView(c *ui.Context) {
 	page, t := a.tasksPage, c.Theme()
 	entry := page.selectedTask()
-	ui.Row(c).Height(54).FillWidth().Padding(0, 14).AlignItems(ui.Center).Gap(10).Shrink(0).
+	ui.Row(c).Height(workspaceToolbarHeight).FillWidth().Padding(0, 10).AlignItems(ui.Center).Gap(5).Shrink(0).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		a.sidebarToggle(c)
 		title := a.t("Scheduled tasks")
@@ -339,7 +339,7 @@ func (a *app) taskPageView(c *ui.Context) {
 			title = entry.Task.Name
 			a.taskStatusIcon(c, *entry)
 		}
-		ui.Text(c, title).FontSize(16).FontWeight(650).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+		ui.Text(c, title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 		if page.running {
 			if iconButton(c, a.t("Stop"), iconStop).Clicked() && a.cancel != nil {
 				a.cancel()

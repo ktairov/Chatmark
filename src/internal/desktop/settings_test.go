@@ -283,7 +283,7 @@ func TestAppearanceKeepsFollowingSystemChanges(t *testing.T) {
 		t.Helper()
 		tt.Frame()
 		want := ui.Hex(expected)
-		r, g, b, _ := tt.Image().At(1119, 799).RGBA()
+		r, g, b, _ := tt.Image().At(1119-workspaceInset-16, 799-workspaceInset-16).RGBA()
 		if uint8(r>>8) != want.R || uint8(g>>8) != want.G || uint8(b>>8) != want.B {
 			t.Fatalf("Theme background = #%02x%02x%02x, want %s", r>>8, g>>8, b>>8, expected)
 		}

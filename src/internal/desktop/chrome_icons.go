@@ -88,11 +88,5 @@ func (a *app) composerIcon(c *ui.Context, label string, glyph *ui.SVG, size floa
 }
 
 func (a *app) headerControl(c *ui.Context, label string, icon *ui.SVG, disabled bool) ui.Element {
-	t := c.Theme()
-	button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(32, 32).Shrink(0).Radius(8).
-		AlignItems(ui.Center).Justify(ui.Center).Border(1, t.Border).Background(t.Surface).Disabled(disabled)
-	if button.Hovered() {
-		button.Background(t.SurfaceHover)
-	}
-	return button.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(t.Text) })
+	return iconButton(c, label, icon).Shrink(0).Disabled(disabled)
 }

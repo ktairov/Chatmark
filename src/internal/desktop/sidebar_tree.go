@@ -302,14 +302,17 @@ func (a *app) sidebarFolderRow(c *ui.Context, path string, hasChildren bool) {
 
 func (a *app) sidebarTreeRow(c *ui.Context, key, label string, active, folder, disabled bool) ui.Element {
 	t := c.Theme()
-	row := ui.ButtonBase(c).Key(key).Label(label).FillWidth().Height(36).Padding(0, 8, 0, 4).Gap(4).
-		Radius(7).Justify(ui.Start).AlignItems(ui.Center).Disabled(disabled)
+	row := ui.ButtonBase(c).Key(key).Label(label).FillWidth().Height(33).Padding(0, 8, 0, 4).Gap(4).
+		Radius(8).Justify(ui.Start).AlignItems(ui.Center).Disabled(disabled)
 	if active {
 		bg := a.paletteColor("selected", t.Selection)
 		if folder {
 			bg = t.SurfaceHover
 		}
 		row.Background(bg)
+		if !folder {
+			row.Border(1, t.Border)
+		}
 	} else if row.Hovered() {
 		row.Background(t.SurfaceHover)
 	}
@@ -317,12 +320,13 @@ func (a *app) sidebarTreeRow(c *ui.Context, key, label string, active, folder, d
 }
 
 func (a *app) sidebarRoot(c *ui.Context, key, label string, icon *ui.SVG, open, selected bool) ui.Element {
-	row := a.sidebarTreeRow(c, key, label, selected, true, a.navigationBlocked()).Expanded(open)
+	row := a.sidebarTreeRow(c, key, label, false, true, a.navigationBlocked()).Expanded(open)
+	row.Height(26)
 	row.Padding(0, 9).Gap(6).Children(func() {
 		ink := a.sidebarFolderInk(c, row, selected)
-		size := a.sidebarFontSize()
+		size := max(11, a.sidebarFontSize()-1)
 		ui.Icon(c, icon).Size(size, size).TextColor(ink)
-		ui.Text(c, label).FontSize(size).TextColor(ink)
+		ui.Text(c, label).FontSize(size).FontWeight(650).TextColor(ink)
 		ui.Spacer(c)
 		chevron := iconChevronRight
 		if open {

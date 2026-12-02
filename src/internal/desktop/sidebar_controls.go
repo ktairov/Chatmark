@@ -11,8 +11,8 @@ import (
 
 func (a *app) sidebarSearch(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Height(36).MarginX(2).Padding(0, 9).Gap(7).AlignItems(ui.Center).
-		Radius(8).Border(1, t.Border).Background(a.paletteColor("code", t.Background)).
+	ui.Row(c).FillWidth().Height(33).MarginX(2).Padding(0, 9).Gap(7).AlignItems(ui.Center).
+		Radius(9).Border(1, t.Border).Background(a.paletteColor("code", t.Background)).
 		Children(func() {
 			ui.Icon(c, iconSearch).Size(17, 17).TextColor(a.chromeMuted(c))
 			c.Key("search")
@@ -34,8 +34,7 @@ func (a *app) sidebarSearch(c *ui.Context) {
 
 func (a *app) sidebarTabs(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).Gap(4).Wrap().FillWidth().Margin(6, 2, 4).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
+	ui.Row(c).Gap(3).Wrap().FillWidth().Margin(3, 2, 2).AlignItems(ui.Center).Children(func() {
 		for i, label := range []string{"Conversations", "Archive", "Tasks"} {
 			active := a.tasksPage == nil && a.showArchive == (i == 1)
 			if i == 2 {
@@ -47,10 +46,10 @@ func (a *app) sidebarTabs(c *ui.Context) {
 				accessibleName = a.t("Scheduled tasks")
 			}
 			button := ui.ButtonBase(c).Key("sidebar-tab:"+label).Label(accessibleName).
-				Height(33).Padding(0, 7).Radius(0).AlignItems(ui.Center).Disabled(a.navigationBlocked() || i == 2 && a.store == nil)
+				Height(26).Padding(0, 8).Radius(7).AlignItems(ui.Center).Disabled(a.navigationBlocked() || i == 2 && a.store == nil)
 			ink := a.chromeMuted(c)
 			if active {
-				button.BorderWidth(0, 0, 2).BorderColor(t.Accent)
+				button.Background(a.paletteColor("selected", t.Selection))
 				ink = t.Text
 			} else if button.Hovered() {
 				button.Background(t.SurfaceHover)

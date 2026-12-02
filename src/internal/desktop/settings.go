@@ -198,40 +198,41 @@ func (a *app) settingsView(c *ui.Context) {
 	a.dialog(c, a.t("Settings"), 1100, 850, disabled, close, func() {
 		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Background(c.Theme().Surface).Children(func() {
 			ui.Scroll(c).Width(180).Shrink(0).FillHeight().Background(c.Theme().Surface).
-				BorderEndWidth(1).BorderColor(c.Theme().Border).Children(func() {
-				ui.Column(c).FillWidth().Padding(12).Gap(2).Children(func() {
-					for _, item := range []struct {
-						name string
-						icon *ui.SVG
-					}{
-						{"General", iconFolderOpen}, {"Language", iconLanguage}, {"Appearance", iconType}, {"Keybindings", iconKeyboard},
-						{"Themes", iconPalette}, {"Providers", assistantAvatar}, {"Skills", iconBook}, {"Tools", iconSettings},
-						{"Memory", iconContext}, {"Compact", summaryAvatar},
-					} {
-						t := c.Theme()
-						selected := a.settingsSection == item.name
-						button := ui.ButtonBase(c).Key("settings:"+item.name).Label(a.t(item.name)).
-							FillWidth().Height(38).Padding(0, 10).Gap(8).Justify(ui.Start).AlignItems(ui.Center).Radius(7).Disabled(disabled)
-						ink := t.TextMuted
-						if selected {
-							button.Background(t.Selection)
-							ink = t.Accent
-						} else if button.Hovered() {
-							button.Background(t.SurfaceHover)
+				Children(func() {
+					ui.Column(c).FillWidth().Padding(12).Gap(2).Children(func() {
+						for _, item := range []struct {
+							name string
+							icon *ui.SVG
+						}{
+							{"General", iconFolderOpen}, {"Language", iconLanguage}, {"Appearance", iconType}, {"Keybindings", iconKeyboard},
+							{"Themes", iconPalette}, {"Providers", assistantAvatar}, {"Skills", iconBook}, {"Tools", iconSettings},
+							{"Memory", iconContext}, {"Compact", summaryAvatar},
+						} {
+							t := c.Theme()
+							selected := a.settingsSection == item.name
+							button := ui.ButtonBase(c).Key("settings:"+item.name).Label(a.t(item.name)).
+								FillWidth().Height(34).Padding(0, 10).Gap(8).Justify(ui.Start).AlignItems(ui.Center).Radius(8).Disabled(disabled)
+							ink := t.TextMuted
+							if selected {
+								button.Background(t.Selection)
+								ink = t.Accent
+							} else if button.Hovered() {
+								button.Background(t.SurfaceHover)
+							}
+							button.Children(func() {
+								ui.Icon(c, item.icon).Size(17, 17).TextColor(ink)
+								ui.Text(c, a.t(item.name)).FontSize(13).TextColor(ink).SingleLine()
+							})
+							if button.Clicked() && a.settingsSection != item.name {
+								a.settingsSection, a.settingsError = item.name, ""
+								a.loadSettingsResources(item.name)
+							}
 						}
-						button.Children(func() {
-							ui.Icon(c, item.icon).Size(17, 17).TextColor(ink)
-							ui.Text(c, a.t(item.name)).FontSize(13).TextColor(ink).SingleLine()
-						})
-						if button.Clicked() && a.settingsSection != item.name {
-							a.settingsSection, a.settingsError = item.name, ""
-							a.loadSettingsResources(item.name)
-						}
-					}
+					})
 				})
-			})
 			c.Key("settings-section:" + a.settingsSection)
-			ui.Scroll(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
+			ui.Scroll(c).Grow(1).AlignSelf(ui.Stretch).MinWidth(0).Margin(workspaceInset, workspaceInset, workspaceInset, 0).
+				Radius(10).Border(1, c.Theme().Border).Background(c.Theme().Background).Clip().Children(func() {
 				padding := float32(20)
 				if a.settingsSection == "Compact" || a.settingsSection == "Skills" {
 					padding = 24
@@ -380,7 +381,6 @@ func (a *app) settingsRow(c *ui.Context, label, description string, controls fun
 
 func (a *app) appearanceSettings(c *ui.Context, draft *settings.Settings, disabled bool) {
 	t := c.Theme()
-	a.settingsHint(c, "Fonts and dimensions adapted from Plainmark.")
 	a.settingsRow(c, "Color mode", "", func() {
 		ui.Row(c).Padding(2).Radius(7).Border(1, t.Border).Background(t.Background).
 			Role(ui.RoleRadioGroup).Label(a.t("Color mode")).Children(func() {

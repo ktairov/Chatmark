@@ -2,10 +2,9 @@ package desktop
 
 import "github.com/egoist/mygo/ui"
 
-// Form dimensions and surface colors follow Plainmark's native controls.
 func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 	t := c.Theme()
-	button := ui.ButtonBase(c).Label(label).Height(36).Padding(0, 12).Radius(6).AlignItems(ui.Center).Justify(ui.Center).
+	button := ui.ButtonBase(c).Label(label).Height(36).Padding(0, 12).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
 		Border(1, t.Border).Background(t.Background).TextColor(t.Text).FontSize(16)
 	switch kind {
 	case "primary":
@@ -55,10 +54,9 @@ func (a *app) formInput(c *ui.Context, key, label string, value *string) ui.Elem
 	return input
 }
 
-// popupSurface follows Plainmark's menu styling while MyGo handles placement.
 func popupSurface(c *ui.Context, panel ui.Element) {
 	t := c.Theme()
-	panel.Margin(5, 0, 0, 0).Padding(5).Radius(9).Background(t.Surface).
+	panel.Margin(5, 0, 0, 0).Padding(5).Radius(11).Background(t.Surface).
 		Border(1, t.Border).Shadow(0, 10, 32, 0, ui.RGBA(0, 0, 0, .24))
 }
 
@@ -77,7 +75,7 @@ func valueSelect[T comparable](c *ui.Context, label string, value *T, options []
 	t := c.Theme()
 	selectParts := ui.SelectBase(c, value)
 	button := selectParts.Trigger.Label(label).Height(38).MinWidth(0).Padding(0, 9).Gap(8).
-		Radius(6).Border(1, formBorder(c)).Background(t.Surface).AlignItems(ui.Center).
+		Radius(8).Border(1, formBorder(c)).Background(t.Surface).AlignItems(ui.Center).
 		Disabled(disabled || len(options) == 0)
 	if button.Hovered() {
 		button.Background(t.Surface.Mix(t.Text, .05))
@@ -116,7 +114,7 @@ func selectList[T comparable](c *ui.Context, parts ui.SelectParts[T], value T, o
 	t := c.Theme()
 	parts.Popup(func(panel ui.Element) {
 		popupSurface(c, panel)
-		panel.MinWidth(max(width, parts.Trigger.Bounds().W)).Radius(8).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, .14))
+		panel.MinWidth(max(width, parts.Trigger.Bounds().W)).Shadow(0, 8, 28, 0, ui.RGBA(0, 0, 0, .14))
 		const visibleOptions = 7
 		scroll := ui.Scroll(c).FillWidth().Height(float32(min(len(options), visibleOptions) * 32))
 		if len(options) > visibleOptions {
@@ -153,13 +151,13 @@ func formBorder(c *ui.Context) ui.Color {
 
 func textControl(c *ui.Context, label string, value *string) ui.Element {
 	t := c.Theme()
-	return ui.TextInput(c, value).Label(label).Height(38).Padding(9).Radius(6).
+	return ui.TextInput(c, value).Label(label).Height(38).Padding(9).Radius(8).
 		Border(1, formBorder(c)).Background(t.Surface).TextColor(t.Text).FontSize(16)
 }
 
 func textAreaControl(c *ui.Context, label string, value *string, height float32) ui.Element {
 	t := c.Theme()
-	return ui.TextArea(c, value).Label(label).Height(height).FillWidth().Padding(9).Radius(6).
+	return ui.TextArea(c, value).Label(label).Height(height).FillWidth().Padding(9).Radius(8).
 		Border(1, formBorder(c)).Background(t.Surface).TextColor(t.Text).FontSize(14)
 }
 

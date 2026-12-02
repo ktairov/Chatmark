@@ -114,7 +114,7 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 	ui.Row(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Gap(historyAvatarGap).Padding(6, historyRowPadding).
 		Radius(10).Background(compactBackground(t, a.selectedMessages[m.ID])).Children(func() {
 		ui.Column(c).Width(historyAvatarWidth).AlignItems(ui.Center).Gap(5).AlignSelf(ui.Stretch).Children(func() {
-			ui.Row(c).Size(30, 30).Radius(9).Border(1, t.Border).Background(background).AlignItems(ui.Center).Justify(ui.Center).
+			ui.Row(c).Size(30, 30).Radius(10).Background(background).AlignItems(ui.Center).Justify(ui.Center).
 				Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) })
 			if !last {
 				ui.Column(c).Width(1).Grow(1).Background(t.Border)
@@ -255,8 +255,8 @@ func (a *app) composer(c *ui.Context, key string) {
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
 	ids := a.compactIDs()
 	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, 49).Gap(5).Children(func() {
-		panel := ui.Column(c).FillWidth().Gap(2).Padding(7, 8).Radius(13).Border(1, t.Border).
-			Background(t.Surface).Shadow(0, 8, 30, 0, ui.RGBA(3, 8, 20, .11))
+		panel := ui.Column(c).FillWidth().Gap(3).Padding(8, 9).Radius(12).Border(1, t.Border).
+			Background(t.Surface)
 		if panel.FocusWithin() {
 			panel.BorderColor(t.Accent)
 		}
@@ -343,7 +343,8 @@ func (a *app) sidebarToggle(c *ui.Context) {
 func (a *app) chatHeader(c *ui.Context) {
 	t := c.Theme()
 	file := *a.file
-	ui.Row(c).FillWidth().Height(54).Padding(0, 14).AlignItems(ui.Center).BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(5).Children(func() {
+	ui.Row(c).FillWidth().Height(workspaceToolbarHeight).Padding(0, 10).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(3).Children(func() {
 		a.sidebarToggle(c)
 		ui.Text(c, file.Document.Meta.Title).FontWeight(650).FontSize(14).Margin(0, 10).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		for _, tag := range file.Document.Meta.Tags {
@@ -363,8 +364,11 @@ func (a *app) chatHeader(c *ui.Context) {
 			a.toolboxOpen = !a.toolboxOpen
 		}
 		a.conversationMenu(c, more)
-		context := ui.ButtonBase(c).Label(a.t("Context")).Expanded(a.contextOpen).Height(32).Padding(0, 8).Gap(5).Radius(8).
-			AlignItems(ui.Center).Border(1, t.Border).Background(t.Surface)
+		context := ui.ButtonBase(c).Label(a.t("Context")).Expanded(a.contextOpen).Height(29).Padding(0, 8).Gap(5).Radius(8).
+			AlignItems(ui.Center)
+		if a.contextOpen || context.Hovered() {
+			context.Background(t.SurfaceHover)
+		}
 		context.Children(func() {
 			ui.Icon(c, iconContext).Size(15, 15).TextColor(t.TextMuted)
 			ui.Text(c, a.t("Context")).FontSize(12)

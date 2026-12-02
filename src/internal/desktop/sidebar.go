@@ -15,23 +15,26 @@ const (
 	maxSidebarWidth          = 640
 	minConversationPaneWidth = 360
 	sidebarDividerWidth      = 1
+	workspaceInset           = 7
+	workspaceRadius          = 13
+	workspaceToolbarHeight   = 44
 )
 
 func clampSidebarWidth(width, window float32) float32 {
-	available := window - sidebarDividerWidth - minConversationPaneWidth
+	available := window - sidebarDividerWidth - 2*workspaceInset - minConversationPaneWidth
 	return min(max(minSidebarWidth, width), max(minSidebarWidth, min(maxSidebarWidth, available)))
 }
 
 func (a *app) conversationPaneWidth(window float32) float32 {
 	if a.sidebarHidden {
-		return window
+		return window - 2*workspaceInset
 	}
-	return window - clampSidebarWidth(a.sidebarWidth, window) - sidebarDividerWidth
+	return window - clampSidebarWidth(a.sidebarWidth, window) - sidebarDividerWidth - 2*workspaceInset
 }
 
 func (a *app) workspaceLayout(c *ui.Context, windowWidth float32, main func()) {
 	visible := !a.sidebarHidden
-	ui.Row(c).Fill().Children(func() {
+	ui.Row(c).Fill().Background(c.Theme().Surface).Children(func() {
 		var divider ui.Element
 		width := clampSidebarWidth(a.sidebarWidth, windowWidth)
 		if visible {
@@ -70,7 +73,7 @@ func (a *app) resizeSidebar(c *ui.Context, divider ui.Element, width, windowWidt
 		a.sidebarWidth, a.layoutChanged = next, c.Now()
 		c.Invalidate()
 	}
-	color := theme.Border
+	color := ui.Transparent
 	if held || grip.Hovered() {
 		color = theme.Accent
 	}
@@ -90,14 +93,11 @@ func (a *app) sidebar(c *ui.Context) {
 	ui.Column(c).Fill().Padding(8, 0).Gap(7).FontSize(a.sidebarFontSize()).
 		Background(c.Theme().Surface).Children(func() {
 		ui.Column(c).FillWidth().Padding(0, inset).Gap(7).Children(func() {
-			ui.Row(c).FillWidth().Padding(0, 4).AlignItems(ui.Center).Gap(6).MinHeight(53).Children(func() {
-				if iconButton(c, a.t("Settings"), iconSettings).Border(1, c.Theme().Border).Disabled(a.navigationBlocked()).Clicked() {
+			ui.Row(c).FillWidth().Padding(0, 5).AlignItems(ui.Center).Gap(3).MinHeight(workspaceToolbarHeight).Children(func() {
+				if iconButton(c, a.t("Settings"), iconSettings).Disabled(a.navigationBlocked()).Clicked() {
 					a.openSettings()
 				}
-				ui.Column(c).MinWidth(0).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "Chatmark").FontWeight(700).FontSize(15)
-					ui.Text(c, a.t("Local conversations")).TextColor(c.Theme().TextMuted).FontSize(11).SingleLine()
-				})
+				ui.Text(c, "Chatmark").FontWeight(650).FontSize(14).SingleLine().MinWidth(0).Grow(1)
 				if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
 					a.beginFolderForm("new-folder", a.activeFolder)
 				}

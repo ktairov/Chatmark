@@ -524,7 +524,9 @@ func (a *app) view(c *ui.Context) {
 	locked := a.file != nil && a.file.IsProtected() && !a.file.IsUnlocked()
 	contextDocked := a.contextPanelDocked(windowWidth)
 	main := func() {
-		column := ui.Column(c).Key("workspace-content").Grow(1).FillHeight().MinWidth(0).Clip()
+		column := ui.Column(c).Key("workspace-content").Grow(1).AlignSelf(ui.Stretch).MinWidth(0).
+			Margin(workspaceInset).
+			Radius(workspaceRadius).Border(1, t.Border).Background(t.Background).Clip()
 		if a.tasksPage != nil || a.file == nil {
 			column.Padding(0, 0, 8).Gap(7)
 		}
@@ -538,7 +540,7 @@ func (a *app) view(c *ui.Context) {
 				return
 			}
 			if a.file == nil {
-				ui.Row(c).Height(54).Padding(0, 14).AlignItems(ui.Center).FillWidth().Children(func() {
+				ui.Row(c).Height(workspaceToolbarHeight).Padding(0, 12).AlignItems(ui.Center).FillWidth().Children(func() {
 					a.sidebarToggle(c)
 					ui.Spacer(c)
 					if a.sidebarHidden {
@@ -597,7 +599,8 @@ func (a *app) view(c *ui.Context) {
 	if a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && !contextDocked {
 		c.Key("context-drawer")
 		ui.Overlay(c, func() {
-			drawer := ui.Column(c).Absolute().Right(0).Top(54).Bottom(0).Width(contextPanelWidth).
+			drawer := ui.Column(c).Absolute().Right(workspaceInset+1).Top(workspaceInset+workspaceToolbarHeight).
+				Bottom(workspaceInset+1).Width(contextPanelWidth).
 				Shadow(-15, 0, 35, 0, ui.RGBA(0, 0, 0, .18))
 			if drawer.OverlayShortcut(0, ui.KeyEscape) {
 				a.contextOpen = false

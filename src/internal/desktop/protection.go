@@ -29,7 +29,7 @@ func (a *app) hasDraft() bool {
 func (a *app) lockedConversation(c *ui.Context) {
 	t := c.Theme()
 	muted := a.chromeMuted(c)
-	ui.Row(c).FillWidth().Height(54).Shrink(0).Padding(0, 14).Gap(10).AlignItems(ui.Center).
+	ui.Row(c).FillWidth().Height(workspaceToolbarHeight).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		a.sidebarToggle(c)
 		ui.Text(c, a.file.Document.Meta.Title).FontSize(14).Bold().Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
