@@ -10,7 +10,14 @@ import (
 )
 
 func (s *Store) Import(source string) (File, error) {
-	data, err := readAsset(source)
+	info, err := os.Lstat(source)
+	if err != nil {
+		return File{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return File{}, errors.New("Import source must be a regular file")
+	}
+	data, err := os.ReadFile(source)
 	if err != nil {
 		return File{}, err
 	}

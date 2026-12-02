@@ -60,3 +60,43 @@ func TestImportPausesTasksPreservesHistoryAndRejectsDuplicateIDs(t *testing.T) {
 		t.Fatalf("Duplicate import changed the workspace: %+v, %v", entries, err)
 	}
 }
+
+func TestExportedConversationLargerThanAttachmentLimitCanBeImported(t *testing.T) {
+	source, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := source.Create("Large conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := strings.Repeat("x", 1<<20)
+	messages := make([]conversation.Message, 33)
+	for i := range messages {
+		messages[i] = conversation.NewMessage("assistant", chunk)
+	}
+	file, err = source.Append(file, messages...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := source.Export(file, t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := destination.Import(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Document.Meta.ID != file.Document.Meta.ID || len(imported.Document.Messages) != len(messages) {
+		t.Fatal("Import did not restore the conversation ID and all messages")
+	}
+	for i, message := range imported.Document.Messages {
+		if message.ID != messages[i].ID || message.Content != chunk {
+			t.Fatalf("Import changed message %d", i)
+		}
+	}
+}
