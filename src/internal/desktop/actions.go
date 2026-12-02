@@ -321,11 +321,7 @@ func (a *app) generate(mode, id string) {
 			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
 			return
 		}
-		var addedEntries []workspace.Entry
-		var addedListErr error
-		if saveOnly || file.IsDraft() {
-			addedEntries, addedListErr = store.ListAll()
-		}
+		entry := saved.ListingEntry()
 		initialReply := reply
 		activityChatID := saved.Document.Meta.ID
 		savedKey := generationKey(store, saved.Path)
@@ -336,15 +332,13 @@ func (a *app) generate(mode, id string) {
 				a.pendingAttachments = nil
 				delete(a.drafts, key)
 			}
-			if saveOnly || file.IsDraft() {
-				a.generationEntries(store, saved.Path, addedEntries, addedListErr)
-			}
+			a.updateChatEntry(store, entry)
 			if file.IsDraft() {
 				a.persistSession()
 			}
 			if saveOnly {
 				a.busy = false
-				a.result("Message saved", addedListErr)
+				a.result("Message saved", nil)
 				return
 			}
 			if skillSelection != nil {
@@ -431,12 +425,18 @@ func (a *app) generate(mode, id string) {
 					session.ArticleWriter = func(ctx context.Context, title, content string, folder *string) (any, error) {
 						article, err := store.CreateArticle(ctx, saved, initialReply.ID, title, content, folder, responseIdentity(cfg), cfg.Model)
 						if err == nil {
-							entries, listErr := store.ListAll()
+							file, readErr := store.Read(filepath.FromSlash(article.Path))
+							var entry workspace.Entry
+							if readErr == nil {
+								entry = file.ListingEntry()
+							}
 							a.update(func() {
 								if a.store != store {
 									return
 								}
-								a.generationEntries(store, article.Path, entries, listErr)
+								if readErr == nil {
+									a.updateChatEntry(store, entry)
+								}
 								for folder := article.Folder; folder != ""; folder = folderFor(folder) {
 									if !slices.Contains(a.folders, folder) {
 										a.folders = append(a.folders, folder)
@@ -490,11 +490,16 @@ func (a *app) generate(mode, id string) {
 			lease.Close()
 			lease = nil
 		}
-		entries, listErr := store.ListAll()
+		var finalEntry workspace.Entry
+		if saveErr == nil {
+			finalEntry = final.ListingEntry()
+		}
 		a.update(func() {
-			a.generationEntries(store, saved.Path, entries, listErr)
+			if saveErr == nil {
+				a.updateChatEntry(store, finalEntry)
+			}
 			if a.completeGeneration(store, savedKey, generation, final, saved, reply, saveErr) {
-				a.result("Response saved", errors.Join(err, saveErr, listErr))
+				a.result("Response saved", errors.Join(err, saveErr))
 			}
 		})
 	}()

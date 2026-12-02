@@ -475,9 +475,14 @@ func (a *app) retry() {
 				break
 			}
 		}
+		var entry workspace.Entry
+		if err == nil {
+			entry = saved.ListingEntry()
+		}
 		a.update(func() {
 			a.busy = false
 			if err == nil {
+				a.updateChatEntry(store, entry)
 				a.file = &saved
 				a.pending = nil
 			}

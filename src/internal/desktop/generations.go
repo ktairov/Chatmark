@@ -77,24 +77,26 @@ func (a *app) cancelGenerations() {
 	}
 }
 
-func (a *app) generationEntries(store *workspace.Store, path string, rows []workspace.Entry, listErr error) {
-	if store != a.store || listErr != nil && len(rows) == 0 {
+func (a *app) updateChatEntry(store *workspace.Store, entry workspace.Entry) {
+	if store != a.store {
 		return
 	}
-	// Lists from independent writes can finish in either order. Updating this
-	// conversation and adding any new entries keeps another reply's newer row.
-	indices := make(map[string]int, len(a.entries))
-	for i, entry := range a.entries {
-		indices[entry.Path] = i
-	}
-	for _, row := range rows {
-		if i, ok := indices[row.Path]; !ok {
-			a.entries = append(a.entries, row)
-		} else if row.Path == path || row.Updated > a.entries[i].Updated {
-			a.entries[i] = row
-		}
+	index := slices.IndexFunc(a.entries, func(row workspace.Entry) bool { return row.Path == entry.Path })
+	if index < 0 {
+		a.entries = append(a.entries, entry)
+	} else {
+		a.entries[index] = entry
 	}
 	slices.SortStableFunc(a.entries, func(first, second workspace.Entry) int {
+		if first.Pinned != second.Pinned {
+			if first.Pinned {
+				return -1
+			}
+			return 1
+		}
+		if first.Updated == second.Updated {
+			return strings.Compare(first.Path, second.Path)
+		}
 		return strings.Compare(second.Updated, first.Updated)
 	})
 }

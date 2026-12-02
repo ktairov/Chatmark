@@ -56,6 +56,10 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	defer s.Close()
 	a, tt, queue := testApp(t)
 	a.config.BaseURL = s.URL
+	// An unrelated malformed document should not affect saving this reply.
+	if err := os.WriteFile(filepath.Join(a.store.Root, "unrelated.md"), []byte("Invalid chat"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := tt.Click("Message"); err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +73,9 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.status != "Response saved" || len(a.file.Document.Messages) != 2 || a.draft != "" {
 		t.Fatalf("Send: %s %+v", a.status, a.file)
+	}
+	if len(a.entries) != 1 || !strings.Contains(a.entries[0].Text, "Ответ **Markdown** λ") {
+		t.Fatal("Saved reply was not indexed for search")
 	}
 	f, err := a.store.Read(a.file.Path)
 	if err != nil || f.Document.Messages[1].Content != "Ответ **Markdown** λ" {

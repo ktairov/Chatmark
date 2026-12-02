@@ -150,22 +150,10 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 			problems = append(problems, fmt.Errorf("%s: %w", rel, err))
 			return
 		}
-		m := doc.Meta
-		if !archive && m.Archived {
+		if !archive && doc.Meta.Archived {
 			return
 		}
-		folder := m.Folder
-		if !m.Archived {
-			folder = filepath.ToSlash(filepath.Dir(rel))
-			if folder == "." {
-				folder = ""
-			}
-		}
-		e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
-		if includeText && !m.Encrypted {
-			e.Text = searchableText(doc.Messages)
-		}
-		entries = append(entries, e)
+		entries = append(entries, listingEntry(rel, doc, includeText))
 	}
 	err := filepath.WalkDir(s.Root, func(path string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -211,6 +199,27 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 		return entries[i].Updated > entries[j].Updated
 	})
 	return entries, errors.Join(problems...)
+}
+
+// ListingEntry builds the sidebar and search entry for a saved conversation.
+func (f File) ListingEntry() Entry {
+	return listingEntry(f.Path, f.Document, true)
+}
+
+func listingEntry(rel string, doc conversation.Document, includeText bool) Entry {
+	m := doc.Meta
+	folder := m.Folder
+	if !m.Archived {
+		folder = filepath.ToSlash(filepath.Dir(rel))
+		if folder == "." {
+			folder = ""
+		}
+	}
+	e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
+	if includeText && !m.Encrypted {
+		e.Text = searchableText(doc.Messages)
+	}
+	return e
 }
 
 func searchableText(messages []conversation.Message) string {

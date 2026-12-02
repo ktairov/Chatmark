@@ -227,6 +227,7 @@ func TestNewConversationUsesSavedDefaultAndModelMetadata(t *testing.T) {
 	if _, err := a.store.Read(draft.Path); !os.IsNotExist(err) {
 		t.Fatalf("Draft has an on-disk file: %v", err)
 	}
+	a.entries = entries
 	a.draft = "First message in the new chat"
 	a.generate("send-only", "")
 	pump(t, tt, queue, func() bool { return !a.busy })
