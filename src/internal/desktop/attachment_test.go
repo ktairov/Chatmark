@@ -83,3 +83,62 @@ func TestComposerPastesImageWithOrWithoutText(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachmentOnlyDraftSurvivesChatSwitch(t *testing.T) {
+	for _, published := range []bool{false, true} {
+		name := "unpublished"
+		if published {
+			name = "published"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt, queue := testApp(t)
+			other, err := a.store.Create("Other chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !published {
+				a.create()
+				pump(t, tt, queue, func() bool { return !a.busy })
+			}
+			original := *a.file
+			path := filepath.Join(t.TempDir(), "notes.txt")
+			if err := os.WriteFile(path, []byte("Original contents"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			attachment, err := workspace.PrepareAttachment(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.addPendingAttachment(attachment)
+			a.open(other.Path)
+			pump(t, tt, queue, func() bool { return a.openingChat == nil })
+			if a.file.Path != other.Path || a.hasDraft() || a.canClose() {
+				t.Fatal("The pending attachment should belong only to the original conversation")
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if published {
+				a.open(original.Path)
+				pump(t, tt, queue, func() bool { return a.openingChat == nil })
+			} else {
+				a.create()
+				tt.Frame()
+			}
+			if a.file.Document.Meta.ID != original.Document.Meta.ID || len(a.pendingAttachments) != 1 || !tt.HasText("file: notes.txt") {
+				t.Fatal("Returning to the original conversation did not restore its attachment")
+			}
+			a.generate("send-only", "")
+			pump(t, tt, queue, func() bool { return !a.busy })
+			msg := a.file.Document.Messages[0]
+			var stored workspace.Attachment
+			if len(msg.Attachments) != 1 || json.Unmarshal(msg.Attachments[0], &stored) != nil {
+				t.Fatalf("Unexpected message attachments: %v", msg.Attachments)
+			}
+			data, err := a.store.ReadAttachment(*a.file, stored)
+			if err != nil || string(data) != "Original contents" || !a.canClose() {
+				t.Fatalf("The original attachment was not saved or the draft was not cleared: %q, %v", data, err)
+			}
+		})
+	}
+}

@@ -51,7 +51,7 @@ func TestChatSelectionKeepsCurrentFrameUntilLatestReadCompletes(t *testing.T) {
 		t.Fatal("The first read should only start loading the latest selection")
 	}
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
-	if a.file.Path != latest.Path || a.drafts[generationKey(a.store, current.Path)] != "Unsent text" {
+	if a.file.Path != latest.Path || a.drafts[generationKey(a.store, current.Path)].text != "Unsent text" {
 		t.Fatal("Selection did not open the latest destination and keep the previous draft")
 	}
 }

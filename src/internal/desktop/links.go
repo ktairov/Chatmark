@@ -177,9 +177,8 @@ func (a *app) openLinkTarget(link conversationLink) {
 				return
 			}
 			a.file = &f
-			a.pendingAttachments = nil
 			a.assetPreview = nil
-			a.draft = a.drafts[a.key()]
+			a.restoreDraft()
 			a.showArchive = f.Document.Meta.Archived
 			if !a.showArchive {
 				a.activeFolder = folderFor(f.Path)

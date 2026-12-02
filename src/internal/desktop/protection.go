@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/workspace"
@@ -21,10 +20,6 @@ import (
 )
 
 type passwordForm struct{ operation, current, next, confirm, messageID string }
-
-func (a *app) hasDraft() bool {
-	return strings.TrimSpace(a.draft) != "" || len(a.pendingAttachments) > 0
-}
 
 func (a *app) lockedConversation(c *ui.Context) {
 	t := c.Theme()

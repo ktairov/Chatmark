@@ -29,7 +29,7 @@ func testApp(t *testing.T) (*app, *ui.Tester, chan func()) {
 		t.Fatal(err)
 	}
 	queue := make(chan func(), 256)
-	a := &app{store: s, file: &f, drafts: map[string]string{}, dispatch: func(fn func()) { queue <- fn }, config: provider.Config{Kind: "openai", Model: "test-model"}}
+	a := &app{store: s, file: &f, drafts: map[string]composerDraft{}, dispatch: func(fn func()) { queue <- fn }, config: provider.Config{Kind: "openai", Model: "test-model"}}
 	tt := ui.NewTester(a.view, 1120, 800)
 	tt.Frame()
 	return a, tt, queue

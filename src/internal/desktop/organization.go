@@ -43,6 +43,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 		return
 	}
 	a.keepDraft()
+	previous := a.file
 	store, oldEntries, id := a.store, slices.Clone(a.entries), ""
 	if a.file != nil {
 		id = a.file.Document.Meta.ID
@@ -57,7 +58,9 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 		entries, listErr := store.ListAll()
 		folders, folderErr := store.Folders()
 		var selected *workspace.File
-		if id != "" {
+		if focus == "" && previous != nil && previous.IsDraft() {
+			selected = previous
+		} else if id != "" {
 			for _, entry := range entries {
 				if entry.ID == id {
 					f, readErr := store.Read(entry.Path)
@@ -91,11 +94,9 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 				}
 			}
 			a.entries, a.folders, a.file = entries, folders, selected
-			a.pendingAttachments = nil
 			a.assetPreview = nil
-			a.draft = ""
+			a.restoreDraft()
 			if selected != nil {
-				a.draft = a.drafts[a.key()]
 				a.showArchive = selected.Document.Meta.Archived
 				if !a.showArchive {
 					a.activeFolder = folderFor(selected.Path)
@@ -184,6 +185,7 @@ func (a *app) applyOrganizationForm() {
 		return
 	}
 	if f.operation == "discard-draft" {
+		delete(a.drafts, a.key())
 		a.form, a.file = nil, nil
 		a.draft, a.pendingAttachments, a.selectedMessages = "", nil, nil
 		a.status = "Draft discarded"

@@ -71,7 +71,7 @@ type app struct {
 	contextEstimateTokens                               uint64
 	config                                              provider.Config
 	draft, query, status                                string
-	drafts                                              map[string]string
+	drafts                                              map[string]composerDraft
 	busy                                                bool
 	cancel                                              context.CancelFunc
 	live                                                *conversation.Message
@@ -208,7 +208,7 @@ func (a *app) canClose() bool {
 		if path == active {
 			continue
 		}
-		if strings.TrimSpace(draft) != "" {
+		if draft.hasContent() {
 			return false
 		}
 	}
@@ -271,13 +271,10 @@ func (a *app) openWorkspaceLocation(root, name string) {
 				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
 				a.selectedMessages, a.showHidden = nil, false
 				a.keepDraft()
-				a.store, a.entries, a.file, a.draft = s, entries, file, ""
+				a.store, a.entries, a.file = s, entries, file
 				a.toolActivities = nil
-				a.pendingAttachments = nil
 				a.assetPreview = nil
-				if file != nil {
-					a.draft = a.drafts[filepath.Join(s.Root, file.Path)]
-				}
+				a.restoreDraft()
 				a.restoreSelection()
 				a.rememberWorkspace()
 			}
@@ -286,15 +283,6 @@ func (a *app) openWorkspaceLocation(root, name string) {
 	}()
 }
 
-func (a *app) keepDraft() {
-	if a.file != nil && a.file.IsUnlocked() {
-		a.clearProtectedView()
-		return
-	}
-	if a.file != nil && !a.file.IsDraft() {
-		a.drafts[filepath.Join(a.store.Root, a.file.Path)] = a.draft
-	}
-}
 func (a *app) reportProblem(message string) {
 	a.status, a.problem = message, message
 }
@@ -377,7 +365,6 @@ func (a *app) readOpeningChat() {
 			a.detachGeneration()
 			a.tasksPage = nil
 			a.file = &f
-			a.pendingAttachments = nil
 			a.assetPreview = nil
 			a.selectChatModel()
 			a.showArchive = f.Document.Meta.Archived
@@ -385,7 +372,7 @@ func (a *app) readOpeningChat() {
 			if !a.showArchive {
 				a.activeFolder = folderFor(f.Path)
 			}
-			a.draft = a.drafts[request.key]
+			a.restoreDraft()
 			a.rememberWorkspace()
 			a.result("Opened "+request.path, nil)
 			a.attachGeneration()
@@ -406,6 +393,20 @@ func (a *app) create() {
 	}
 	a.keepDraft()
 	a.detachGeneration()
+	folder := a.activeFolder
+	if a.showArchive {
+		folder = ""
+	}
+	for key, draft := range a.drafts {
+		if draft.file != nil && key == generationKey(a.store, draft.file.Path) {
+			a.file = draft.file
+			a.restoreDraft()
+			a.selectChatModel()
+			a.finishDraftOpen(folderFor(draft.file.Path))
+			a.status = "Conversation draft"
+			return
+		}
+	}
 	a.busy = true
 	s := a.store
 	cfg := a.config
@@ -416,10 +417,6 @@ func (a *app) create() {
 	}
 	a.config = previous
 	title := a.t("New conversation")
-	folder := a.activeFolder
-	if a.showArchive {
-		folder = ""
-	}
 	go func() {
 		f, err := s.NewDraft(title, folder)
 		if err == nil {
@@ -441,14 +438,9 @@ func (a *app) create() {
 			if err == nil {
 				a.file = &f
 				a.setToolsEnabled(true)
-				a.pendingAttachments = nil
-				a.assetPreview = nil
 				a.config = cfg
-				a.selectedMessages, a.showHidden = nil, false
-				a.showArchive, a.query, a.tagFilter = false, "", ""
-				a.draft = ""
-				a.activeFolder = folder
-				a.rememberWorkspace()
+				a.restoreDraft()
+				a.finishDraftOpen(folder)
 			}
 			a.result("Conversation draft", err)
 			if err != nil {
@@ -456,6 +448,14 @@ func (a *app) create() {
 			}
 		})
 	}()
+}
+
+func (a *app) finishDraftOpen(folder string) {
+	a.tasksPage, a.assetPreview = nil, nil
+	a.selectedMessages, a.showHidden = nil, false
+	a.showArchive, a.query, a.tagFilter = false, "", ""
+	a.activeFolder = folder
+	a.rememberWorkspace()
 }
 
 func (a *app) send() { a.generate("send", "") }

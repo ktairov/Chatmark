@@ -98,7 +98,7 @@ func (a *app) captureWorkspaceText() {
 	for path, draft := range a.drafts {
 		rel, err := filepath.Rel(root, path)
 		if err == nil && filepath.IsLocal(rel) && (a.file == nil || rel != a.file.Path) {
-			add(path+":draft", rel+" · "+a.t("Message draft"), draft, false)
+			add(path+":draft", rel+" · "+a.t("Message draft"), draft.text, false)
 		}
 	}
 	for _, generation := range a.generations {
@@ -140,7 +140,7 @@ func (a *app) reopenWorkspaceLocation(root, name string) {
 	if nav == nil {
 		nav = map[string]settings.Navigation{}
 	}
-	previous, draft, previousStore := a.file, a.draft, a.store
+	previous, draft, previousStore := a.file, a.currentDraft(), a.store
 	roots := slices.Clone(a.workspaceRoots())
 	if previous != nil && !previous.IsDraft() {
 		nav[a.recovery.path] = settings.Navigation{ChatID: previous.Document.Meta.ID, ChatPath: previous.Path, Provider: a.config.ID, Model: a.config.Model}
@@ -177,7 +177,7 @@ func (a *app) reopenWorkspaceLocation(root, name string) {
 				a.activeFolder = folderFor(selected.Path)
 			}
 			if restoreDraft {
-				a.draft = draft
+				a.draft, a.pendingAttachments = draft.text, draft.attachments
 			}
 			a.restoreSelection()
 			a.rememberWorkspace()
