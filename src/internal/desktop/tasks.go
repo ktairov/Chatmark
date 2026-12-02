@@ -339,7 +339,9 @@ func (a *app) taskPageView(c *ui.Context) {
 			title = entry.Task.Name
 			a.taskStatusIcon(c, *entry)
 		}
-		ui.Text(c, title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
+		a.workspaceTitleArea(c).Children(func() {
+			ui.Text(c, title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").MinWidth(0)
+		})
 		if page.running {
 			if iconButton(c, a.t("Stop"), iconStop).Clicked() && a.cancel != nil {
 				a.cancel()

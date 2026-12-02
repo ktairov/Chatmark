@@ -516,7 +516,7 @@ func (a *app) view(c *ui.Context) {
 		a.workspaceRecoveryView(c)
 		bar := c.TitleBar()
 		if bar.Height > 0 {
-			ui.Box(c).Absolute().Top(0).Left(bar.Left).Right(bar.Right).Height(bar.Height).DragWindow()
+			dragTitleBar(ui.Box(c).Absolute().Top(0).Left(bar.Left).Right(bar.Right).Height(bar.Height), a.toggleWindowSize)
 		}
 		return
 	}
@@ -546,7 +546,7 @@ func (a *app) view(c *ui.Context) {
 			if a.file == nil {
 				a.workspaceToolbar(c).Children(func() {
 					a.sidebarToggle(c)
-					ui.Spacer(c)
+					a.workspaceTitleArea(c)
 					if a.sidebarHidden {
 						a.settingsButton(c)
 					}

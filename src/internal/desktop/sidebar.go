@@ -38,6 +38,14 @@ func (a *app) workspaceToolbar(c *ui.Context) ui.Element {
 	return row
 }
 
+func (a *app) workspaceTitleArea(c *ui.Context) ui.Element {
+	area := ui.Row(c).Grow(1).MinWidth(0).AlignSelf(ui.Stretch).AlignItems(ui.Center)
+	if c.TitleBar().Height > 0 {
+		dragTitleBar(area, a.toggleWindowSize)
+	}
+	return area
+}
+
 func clampSidebarWidth(width, window float32) float32 {
 	available := window - 2*workspaceInset - minConversationPaneWidth
 	return min(max(minSidebarWidth, width), max(minSidebarWidth, min(maxSidebarWidth, available)))
@@ -61,6 +69,9 @@ func (a *app) workspaceLayout(c *ui.Context, windowWidth float32, main func()) {
 		main()
 		if visible {
 			a.resizeSidebar(c, width, windowWidth)
+		}
+		if bar := c.TitleBar(); bar.Height > 0 {
+			dragTitleBar(ui.Box(c).Absolute().Top(0).Left(bar.Left).Right(bar.Right).Height(workspaceInset), a.toggleWindowSize)
 		}
 	})
 }
@@ -114,7 +125,9 @@ func (a *app) sidebar(c *ui.Context) {
 				if iconButton(c, a.t("Settings"), iconSettings).Disabled(a.navigationBlocked()).Clicked() {
 					a.openSettings()
 				}
-				ui.Text(c, "Chatmark").FontWeight(650).FontSize(14).SingleLine().MinWidth(0).Grow(1)
+				a.workspaceTitleArea(c).Children(func() {
+					ui.Text(c, "Chatmark").FontWeight(650).FontSize(14).SingleLine().MinWidth(0).Ellipsis("…")
+				})
 				if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
 					a.beginFolderForm("new-folder", a.activeFolder)
 				}

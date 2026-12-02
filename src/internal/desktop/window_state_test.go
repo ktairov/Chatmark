@@ -3,10 +3,41 @@ package desktop
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestTitleBarDoubleClickOnlyResizesFromTheTitle(t *testing.T) {
+	var resizes, actions int
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).FillWidth().Height(44).Children(func() {
+			area := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center)
+			dragTitleBar(area, func() { resizes++ })
+			area.Children(func() { ui.Text(c, "Conversation") })
+			if ui.Button(c, "Settings").Width(100).FillHeight().Clicked() {
+				actions++
+			}
+		})
+	}, 600, 400)
+	tt.Frame()
+	tt.ClickAt(250, 22)
+	if resizes != 0 {
+		t.Fatal("A single click resized the window")
+	}
+	tt.Advance(100 * time.Millisecond)
+	tt.ClickAt(250, 22)
+	if resizes != 1 {
+		t.Fatalf("Double-click on the title resized the window %d times", resizes)
+	}
+	tt.ClickAt(550, 22)
+	tt.Advance(100 * time.Millisecond)
+	tt.ClickAt(550, 22)
+	if resizes != 1 || actions != 2 {
+		t.Fatalf("Button clicks resized the window or missed the button: resizes=%d, actions=%d", resizes, actions)
+	}
+}
 
 func TestWorkspaceToolbarClearsNativeWindowControls(t *testing.T) {
 	a, tt, queue := testApp(t)

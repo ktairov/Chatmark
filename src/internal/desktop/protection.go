@@ -32,7 +32,9 @@ func (a *app) lockedConversation(c *ui.Context) {
 	a.workspaceToolbar(c).Gap(6).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		a.sidebarToggle(c)
-		ui.Text(c, a.file.Document.Meta.Title).FontSize(14).Bold().Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		a.workspaceTitleArea(c).Children(func() {
+			ui.Text(c, a.file.Document.Meta.Title).FontSize(14).Bold().MinWidth(0).SingleLine().Ellipsis("…")
+		})
 		glyph := iconMoon
 		if t.Dark {
 			glyph = iconSun

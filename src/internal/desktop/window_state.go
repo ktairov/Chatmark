@@ -15,6 +15,23 @@ import (
 
 const mainWindowKey = "main"
 
+// Keep native window dragging and handle double-clicks only in non-button regions.
+func dragTitleBar(area ui.Element, onDoubleClick func()) {
+	area.DragWindow().HandleInput(func(event ui.InputEvent) bool {
+		if event.Kind != ui.InputPointerDown || event.Button != 0 || event.Clicks != 2 {
+			return false
+		}
+		onDoubleClick()
+		return true
+	})
+}
+
+func (a *app) toggleWindowSize() {
+	if a.win != nil && !a.win.IsFullScreen() {
+		a.win.ToggleMaximize()
+	}
+}
+
 type windowStateStore struct {
 	path string
 	last mygo.WindowState
