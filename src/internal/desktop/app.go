@@ -81,7 +81,9 @@ type app struct {
 	mathRenderer                                        *mathrender.Renderer
 	mathInitialized                                     bool
 	dispatch                                            func(func())
-	histories                                           map[string]*ui.ListState
+	historyAnchors                                      map[string]string
+	historyList                                         *ui.ListState
+	historyKey                                          string
 	historyRowIDs                                       []string
 	editingID, editDraft                                string
 	renaming                                            bool
@@ -517,6 +519,9 @@ func (a *app) reloadPending() {
 
 func (a *app) view(c *ui.Context) {
 	a.applyAppearance(c)
+	if a.tasksPage != nil || a.file == nil || a.recovery.path != "" {
+		a.releaseHistory()
+	}
 	if a.recovery.path != "" {
 		a.workspaceRecoveryView(c)
 		bar := c.TitleBar()

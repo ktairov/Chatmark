@@ -25,6 +25,7 @@ func (a *app) discardHiddenProtectedView() {
 		return
 	}
 	a.historyRowIDs = nil
+	a.releaseHistory()
 	id, key := a.file.Document.Meta.ID, a.key()
 	if a.file.IsUnlocked() {
 		if a.cancel != nil && (a.tasksPage == nil || !a.tasksPage.running) {

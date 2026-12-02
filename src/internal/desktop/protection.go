@@ -78,6 +78,7 @@ func (a *app) lockChat() {
 
 func (a *app) clearProtectedView() {
 	a.historyRowIDs = nil
+	a.releaseHistory()
 	if a.file != nil {
 		delete(a.toolActivities, a.file.Document.Meta.ID)
 	}

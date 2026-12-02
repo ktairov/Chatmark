@@ -27,16 +27,18 @@ func (a *app) historyView(c *ui.Context) {
 			messages = visible
 		}
 	}
-	if a.histories == nil {
-		a.histories = map[string]*ui.ListState{}
-	}
 	key := a.store.Root + "\x00" + a.file.Document.Meta.ID
-	list := a.histories[key]
-	if list == nil {
-		list = &ui.ListState{FollowEnd: true}
-		list.Key = a.historyRowKey
-		a.histories[key] = list
+	if key != a.historyKey {
+		a.releaseHistory()
+		a.historyKey = key
+		a.historyList = &ui.ListState{FollowEnd: true, Key: a.historyRowKey}
+		if anchor := a.historyAnchors[key]; anchor != "" {
+			if i := slices.IndexFunc(messages, func(m conversation.Message) bool { return m.ID == anchor }); i >= 0 {
+				a.historyList.ScrollTo(i, ui.Start)
+			}
+		}
 	}
+	list := a.historyList
 	// The list states outlive the rendered history. Keep IDs for their keys
 	// without retaining message content in the key callback.
 	a.historyRowIDs = a.historyRowIDs[:0]
@@ -52,6 +54,22 @@ func (a *app) historyView(c *ui.Context) {
 	ui.List(c, list, len(messages)).
 		Grow(1).FillWidth().MinHeight(0).Padding(0, scrollbarGutter(c)).Gap(8).
 		Rows(func(row ui.ListRow) { a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1) })
+}
+
+// Save only the scroll anchor. MyGo's list state retains its last row builder.
+func (a *app) releaseHistory() {
+	if a.historyList == nil {
+		return
+	}
+	first, last := a.historyList.Visible()
+	delete(a.historyAnchors, a.historyKey)
+	if !a.historyList.AtEnd() && last >= first && first >= 0 && first < len(a.historyRowIDs) {
+		if a.historyAnchors == nil {
+			a.historyAnchors = make(map[string]string)
+		}
+		a.historyAnchors[a.historyKey] = a.historyRowIDs[first]
+	}
+	a.historyKey, a.historyList, a.historyRowIDs = "", nil, nil
 }
 
 func (a *app) historyRowKey(index int) any {

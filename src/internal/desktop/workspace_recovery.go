@@ -122,6 +122,7 @@ func (a *app) captureWorkspaceText() {
 func (a *app) clearUnavailableWorkspace() {
 	a.captureWorkspaceText()
 	a.historyRowIDs = nil
+	a.releaseHistory()
 	a.file, a.store, a.live, a.activeGeneration, a.openingChat = nil, nil, nil, nil, nil
 	a.entries, a.folders, a.pending, a.pendingCompact, a.pendingAttachments = nil, nil, nil, nil, nil
 	a.generations, a.toolActivities, a.assetPreview = nil, nil, nil
