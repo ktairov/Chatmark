@@ -8,12 +8,25 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+// Preview reuses the Markdown parses across successive versions of a preview.
+type Preview struct {
+	math, inlines *parser.Document
+}
+
 // Prepare only changes the preview. Edits, exports and the message copy button
 // still use the original bytes.
 func Prepare(source string) string {
+	var preview Preview
+	return preview.Prepare(source)
+}
+
+func (p *Preview) Prepare(source string) string {
 	source = repairRustFences(source)
 	if strings.Contains(source, "$") {
-		doc := parser.New(parser.Default &^ parser.ExtMath)
+		if p.math == nil {
+			p.math = parser.New(parser.Default &^ parser.ExtMath)
+		}
+		doc := p.math
 		doc.Set(source)
 		last := 0
 		var out strings.Builder
@@ -27,19 +40,26 @@ func Prepare(source string) string {
 		}
 		out.WriteString(normalizeMath(source[last:]))
 		source = out.String()
+	} else {
+		p.math = nil
 	}
 	if !strings.Contains(source, "<") && !mayContainDashRun(source) {
+		p.inlines = nil
 		return source
 	}
-	return prepareInlines(source)
+	if p.inlines == nil {
+		p.inlines = parser.New(parser.Default)
+	}
+	p.inlines.Set(source)
+	return prepareInlines(p.inlines)
 }
 
 var tableListTag = regexp.MustCompile(`(?i)^<(/?)(ul|li)\s*>$`)
 
 // Like the Tauri view, display inline <br> mentions in prose and use <br>
 // for line breaks inside tables. Translate legacy lists in table cells, too.
-func prepareInlines(source string) string {
-	doc := parser.Parse(source)
+func prepareInlines(doc *parser.Document) string {
+	source := doc.Source()
 	var out strings.Builder
 	last := 0
 	for i := 1; i < doc.Len(); i++ {

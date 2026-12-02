@@ -108,16 +108,20 @@ type previewText struct {
 	original, rendered string
 	listMarkerDigits   int
 	listDocument       *parser.Document
+	preparation        chatmarkdown.Preview
 }
 
 func messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options, tableWidth float32) {
 	cached := ui.Local(card, previewText{}, func() previewText { return previewText{} })
 	if cached.original != source {
 		cached.original = source
-		cached.rendered = linkifyConversations(chatmarkdown.Prepare(source))
+		cached.rendered = linkifyConversations(cached.preparation.Prepare(source))
 		cached.updateListMarkers(options.Extensions, streaming)
 	} else if !streaming && cached.listDocument != nil {
 		cached.updateListMarkers(options.Extensions, false)
+	}
+	if !streaming {
+		cached.preparation = chatmarkdown.Preview{}
 	}
 	if cached.listMarkerDigits > 0 && options.Theme != nil {
 		theme := *options.Theme

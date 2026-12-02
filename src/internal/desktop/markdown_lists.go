@@ -11,7 +11,7 @@ import (
 
 func (p *previewText) updateListMarkers(extensions parser.Extensions, streaming bool) {
 	p.listMarkerDigits = 0
-	if !strings.ContainsAny(p.rendered, ".)") {
+	if !mayHaveOrderedList(p.rendered) {
 		p.listDocument = nil
 		return
 	}
@@ -30,6 +30,16 @@ func (p *previewText) updateListMarkers(extensions parser.Extensions, streaming 
 	} else {
 		p.listDocument = nil
 	}
+}
+
+// A CommonMark ordered marker has an ASCII digit before its delimiter.
+func mayHaveOrderedList(source string) bool {
+	for i := 1; i < len(source); i++ {
+		if (source[i] == '.' || source[i] == ')') && source[i-1] >= '0' && source[i-1] <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func orderedListDigits(doc *parser.Document) int {

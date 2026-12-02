@@ -19,10 +19,16 @@ type conversationLink struct{ ID, Path, Message string }
 // Link inline-code references emitted by models without changing fenced code
 // samples or nesting links inside an existing Markdown link.
 func linkifyConversations(source string) string {
+	if !strings.Contains(source, "`") {
+		return source
+	}
 	var output strings.Builder
+	offset, copied := 0, 0
 	fence := byte(0)
 	width := 0
-	for _, line := range strings.SplitAfter(source, "\n") {
+	for line := range strings.SplitAfterSeq(source, "\n") {
+		lineStart := offset
+		offset += len(line)
 		trim := strings.TrimLeft(line, " ")
 		if len(line)-len(trim) <= 3 && len(trim) >= 3 && (trim[0] == '`' || trim[0] == '~') {
 			n := 0
@@ -35,18 +41,15 @@ func linkifyConversations(source string) string {
 				} else if fence == trim[0] && n >= width && strings.TrimSpace(trim[n:]) == "" {
 					fence = 0
 				}
-				output.WriteString(line)
 				continue
 			}
 		}
 		if fence != 0 {
-			output.WriteString(line)
 			continue
 		}
 		depth := 0
 		for i := 0; i < len(line); {
 			if line[i] == '\\' && i+1 < len(line) {
-				output.WriteString(line[i : i+2])
 				i += 2
 				continue
 			}
@@ -67,20 +70,25 @@ func linkifyConversations(source string) string {
 					end += i + n
 					candidate := line[i+n : end]
 					span := line[i : end+n]
-					if _, err := parseConversationLink(candidate); err == nil && depth == 0 {
-						u, _ := url.Parse(candidate)
-						output.WriteString("[" + span + "](" + u.String() + ")")
-					} else {
-						output.WriteString(span)
+					if depth == 0 && strings.ContainsAny(candidate, ".:%") {
+						if _, err := parseConversationLink(candidate); err == nil {
+							u, _ := url.Parse(candidate)
+							output.WriteString(source[copied : lineStart+i])
+							output.WriteString("[" + span + "](" + u.String() + ")")
+							copied = lineStart + end + n
+						}
 					}
 					i = end + n
 					continue
 				}
 			}
-			output.WriteByte(line[i])
 			i++
 		}
 	}
+	if copied == 0 {
+		return source
+	}
+	output.WriteString(source[copied:])
 	return output.String()
 }
 

@@ -97,3 +97,24 @@ func TestPreparePreservesRustExampleAndTableFormatting(t *testing.T) {
 		t.Fatalf("Expected one code block and one table, got %d and %d", codes, tables)
 	}
 }
+
+func TestPreviewMatchesFreshPreparationAsMarkdownChanges(t *testing.T) {
+	var preview Preview
+	base := "The price is $15 and the formula is $x^2$. The period is 1990--х.\n\n"
+	table := "| A | B |\n| --- | --- |\n| a | one<br>two |\n\n"
+	last := "[a -- b][ref] and `keep -- literal`\n\n"
+	for _, source := range []string{
+		base,
+		base + table[:len(table)-6],
+		base + table,
+		base + table + last,
+		base + table + last + "[ref]: https://example.com\n",
+		base + table,
+		"Replacement without formatting.",
+		table,
+	} {
+		if got, want := preview.Prepare(source), Prepare(source); got != want {
+			t.Fatalf("Preview mismatch for %q\ngot  %q\nwant %q", source, got, want)
+		}
+	}
+}
