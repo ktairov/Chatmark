@@ -154,11 +154,7 @@ func (a *app) workspaceDialog(c *ui.Context) {
 				if a.dialogActionButton(c, a.t("Back"), "").Disabled(disabled).Clicked() {
 					manager.creating = false
 				}
-				label := "Create Workspace"
-				if a.busy {
-					label = "Creating…"
-				}
-				if a.dialogActionButton(c, a.t(label), "primary").
+				if a.dialogActionButton(c, a.t("Create Workspace"), "primary").
 					Disabled(disabled || strings.TrimSpace(manager.parent) == "" || strings.TrimSpace(manager.name) == "").Clicked() {
 					a.openWorkspaceLocation(manager.parent, strings.TrimSpace(manager.name))
 				}

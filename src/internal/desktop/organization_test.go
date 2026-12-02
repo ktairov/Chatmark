@@ -159,11 +159,12 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	a.setChatForm("move-chat", *a.file)
 	a.form.value = "Target"
 	tt.Frame()
+	confirm, found := tt.Find("Confirm")
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Saving…") {
-		t.Fatal("The move conversation dialog did not show its pending action")
+	if pending, ok := tt.Find("Confirm"); !found || !a.busy || !ok || pending != confirm {
+		t.Fatal("The move confirmation changed while saving")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.draft != "Unsent draft" || !strings.HasPrefix(a.file.Path, "Target") {
@@ -181,11 +182,12 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(a.store.Root, a.file.Path)); err != nil {
 		t.Fatal("Opening confirmation deleted chat")
 	}
+	trashButton, found := tt.Find("Move to Trash")
 	if err := tt.Click("Move to Trash"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Moving…") {
-		t.Fatal("The trash dialog did not show its pending action")
+	if pending, ok := tt.Find("Move to Trash"); !found || !a.busy || !ok || pending != trashButton {
+		t.Fatal("The trash confirmation changed while moving the conversation")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file != nil || a.draft != "" {

@@ -100,20 +100,20 @@ func (a *app) passwordView(c *ui.Context) {
 	if f == nil {
 		return
 	}
-	title, action, pending := "Change password", "Save", ""
+	title, action := "Change password", "Save"
 	switch f.operation {
 	case "unlock":
-		title, action, pending = "Unlock conversation", "Unlock", "Unlocking…"
+		title, action = "Unlock conversation", "Unlock"
 	case "protect":
-		title, action, pending = "Encrypt conversation", "Encrypt", "Encrypting…"
+		title, action = "Encrypt conversation", "Encrypt"
 	case "remove":
 		title, action = "Remove password", "Remove encryption"
 	case "export":
 		title, action = "Export decrypted copy", "Confirm"
 	case "branch":
-		title, action, pending = "Create branch", "Create branch", "Creating…"
+		title, action = "Create branch", "Create branch"
 	case "clone":
-		title, action, pending = "Clone conversation", "Clone", "Creating…"
+		title, action = "Clone conversation", "Clone"
 	}
 	cancel := func() { a.password = nil }
 	a.dialog(c, a.t(title), 460, 0, a.busy, cancel, func() {
@@ -137,11 +137,7 @@ func (a *app) passwordView(c *ui.Context) {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			label := action
-			if a.busy && pending != "" {
-				label = pending
-			}
-			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t(action), "primary").Disabled(a.busy).Clicked() {
 				a.applyPassword()
 			}
 		})

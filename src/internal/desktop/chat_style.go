@@ -151,11 +151,7 @@ func (a *app) inlineMessageEditor(c *ui.Context) {
 				FontSize(11).Padding(0, 10).Radius(7).Disabled(disabled).Clicked() {
 				a.editingID, a.editDraft = "", ""
 			}
-			label := "Save"
-			if a.busy {
-				label = "Saving…"
-			}
-			if a.dialogActionButton(c, a.t(label), "primary").Label(a.t("Save edit")).Height(27).
+			if a.dialogActionButton(c, a.t("Save"), "primary").Label(a.t("Save edit")).Height(27).
 				FontSize(11).Padding(0, 11).Disabled(disabled).Clicked() {
 				a.saveEdit()
 			}
@@ -461,11 +457,7 @@ func (a *app) renameConversationFooter(c *ui.Context, dismiss, submit func()) {
 		if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 			dismiss()
 		}
-		label := "Confirm"
-		if a.busy {
-			label = "Saving…"
-		}
-		if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy).Clicked() {
+		if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(a.busy).Clicked() {
 			submit()
 		}
 	})

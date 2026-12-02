@@ -106,7 +106,11 @@ func TestWorkspaceManagerCreatesAndForgetsFolders(t *testing.T) {
 	tt.Type("Research")
 	click("Back")
 	click("Create Workspace…")
+	create, found := tt.Find("Create Workspace")
 	click("Create Workspace")
+	if pending, ok := tt.Find("Create Workspace"); !found || !a.busy || !ok || pending != create {
+		t.Fatal("The workspace confirmation changed while creating the workspace")
+	}
 	settle()
 	created := filepath.Join(parent, "Research")
 	if a.workspaceManager != nil || a.store.Root != created || !slices.Contains(a.workspaceRoots(), current) {

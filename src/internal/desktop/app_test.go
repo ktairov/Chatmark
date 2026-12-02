@@ -257,11 +257,12 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	}
 	tt.Command("selectAll")
 	tt.Type("Renamed λ")
+	confirm, found := tt.Find("Confirm")
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Saving…") {
-		t.Fatal("Rename dialog is missing the saving label")
+	if pending, ok := tt.Find("Confirm"); !found || !a.busy || !ok || pending != confirm {
+		t.Fatal("The rename confirmation changed while saving")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file.Document.Meta.Title != "Renamed λ" || !strings.HasPrefix(a.file.Path, "renamed_λ-or") {
@@ -280,8 +281,12 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	}
 	tt.Command("selectAll")
 	tt.Type("Edited λ")
+	save, found := tt.Find("Save edit")
 	if err := tt.Click("Save edit"); err != nil {
 		t.Fatal(err)
+	}
+	if pending, ok := tt.Find("Save edit"); !found || !a.busy || !ok || pending != save {
+		t.Fatal("The inline save action changed while editing the message")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file.Document.Messages[0].Content != "Edited λ" {

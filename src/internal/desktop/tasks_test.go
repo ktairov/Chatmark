@@ -80,9 +80,10 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 		t.Fatal("The interval field did not replace the calendar time")
 	}
 	pump(t, tt, queue, func() bool { return a.taskExecutionIssue(a.tasksPage.draft) == "" })
+	save, found := tt.Find("Save schedule")
 	click("Save schedule")
-	if !tt.HasText("Saving…") {
-		t.Fatal("The schedule dialog did not show its pending action")
+	if pending, ok := tt.Find("Save schedule"); !found || !a.busy || !ok || pending != save {
+		t.Fatal("The schedule confirmation changed while saving")
 	}
 	settle()
 	if a.tasksPage.draft != nil || len(a.tasksPage.entries) != 1 {

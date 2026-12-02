@@ -502,11 +502,7 @@ func (a *app) taskDialog(c *ui.Context) {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			label := "Save schedule"
-			if a.busy {
-				label = "Saving…"
-			}
-			if a.dialogActionButton(c, a.t(label), "primary").Disabled(a.busy || a.taskFormIssue(draft) != "").Clicked() {
+			if a.dialogActionButton(c, a.t("Save schedule"), "primary").Disabled(a.busy || a.taskFormIssue(draft) != "").Clicked() {
 				a.saveTaskDraft()
 			}
 		})

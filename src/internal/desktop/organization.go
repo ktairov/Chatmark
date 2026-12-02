@@ -337,18 +337,12 @@ func (a *app) organizationFormView(c *ui.Context) {
 			switch {
 			case f.operation == "rename-folder" || f.operation == "move-chat":
 				apply = "Confirm"
-				if a.busy {
-					apply = "Saving…"
-				}
 			case f.operation == "tags":
 				apply = "Save"
 			case f.operation == "discard-draft":
 				apply, style = "Discard", "danger"
 			case strings.HasPrefix(f.operation, "trash"):
 				apply, style = "Move to Trash", "danger"
-				if a.busy {
-					apply = "Moving…"
-				}
 			case f.operation == "delete-tag":
 				apply, style = "Delete", "danger"
 			}

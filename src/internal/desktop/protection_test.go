@@ -36,11 +36,12 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	if !tt.HasText("Unlock conversation") || !tt.HasText("Unlock") {
 		t.Fatal("The unlock dialog is missing its title or action")
 	}
+	unlock, found := tt.Find("Unlock")
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if !tt.HasText("Unlocking…") {
-		t.Fatal("The unlock dialog did not show its pending action")
+	if pending, ok := tt.Find("Unlock"); !found || !a.busy || !ok || pending != unlock {
+		t.Fatal("The unlock confirmation changed during the operation")
 	}
 	pump(t, tt, q, func() bool { return !a.busy })
 	if !a.file.IsUnlocked() {
