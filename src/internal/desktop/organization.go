@@ -30,12 +30,16 @@ func folderFor(path string) string {
 	return folder
 }
 
-func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {
+func (a *app) canOrganizeWorkspace() bool {
 	if len(a.generations) > 0 {
 		a.reportProblem("Finish or stop active replies before organizing the workspace.")
-		return
+		return false
 	}
-	if a.protectedDraftBlocksNavigation() || a.blocked() || a.store == nil {
+	return !a.protectedDraftBlocksNavigation() && !a.blocked() && a.store != nil
+}
+
+func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {
+	if !a.canOrganizeWorkspace() {
 		return
 	}
 	a.keepDraft()
@@ -175,6 +179,10 @@ func (a *app) applyOrganizationForm() {
 		return
 	}
 	f := *a.form
+	if f.operation == "new-folder" {
+		a.createWorkspaceFolder(a.form)
+		return
+	}
 	if f.operation == "discard-draft" {
 		a.form, a.file = nil, nil
 		a.draft, a.pendingAttachments, a.selectedMessages = "", nil, nil
@@ -188,11 +196,6 @@ func (a *app) applyOrganizationForm() {
 	a.workspaceAction(func(s *workspace.Store) (string, error) {
 		var err error
 		switch f.operation {
-		case "new-folder":
-			if strings.ContainsAny(f.value, "/\\") || strings.TrimSpace(f.value) == "" {
-				return "", errors.New("Invalid folder name")
-			}
-			err = s.CreateFolder(filepath.ToSlash(filepath.Join(f.path, strings.TrimSpace(f.value))))
 		case "rename-folder":
 			if strings.ContainsAny(f.value, "/\\") || strings.TrimSpace(f.value) == "" {
 				return "", errors.New("Invalid folder name")
@@ -218,9 +221,74 @@ func (a *app) applyOrganizationForm() {
 	}, nil)
 }
 
+func (a *app) createWorkspaceFolder(form *organizationForm) {
+	if !a.canOrganizeWorkspace() {
+		return
+	}
+	name := strings.TrimSpace(form.value)
+	if name == "" || strings.ContainsAny(name, "/\\") || workspace.ValidateFolder(name) != nil {
+		form.errorText = "Invalid folder name"
+		return
+	}
+	path := filepath.ToSlash(filepath.Join(form.path, name))
+	store := a.store
+	form.errorText = ""
+	a.busy = true
+	go func() {
+		err := store.CreateFolder(path)
+		a.update(func() {
+			a.busy = false
+			if a.store != store || a.form != form {
+				return
+			}
+			if err != nil {
+				form.errorText = err.Error()
+				return
+			}
+			if index, exists := slices.BinarySearch(a.folders, path); !exists {
+				a.folders = slices.Insert(a.folders, index, path)
+			}
+			a.form = nil
+			a.result("Changes saved", nil)
+		})
+	}()
+}
+
+func (a *app) newFolderDialog(c *ui.Context, form *organizationForm) {
+	dismiss := func() { a.form = nil }
+	submit := false
+	a.dialog(c, a.t("New folder"), 460, 0, a.busy, dismiss, func() {
+		dialogBody(c, func() {
+			if form.errorText != "" {
+				ui.Text(c, a.t(form.errorText)).TextColor(c.Theme().Danger)
+			}
+			submit = a.formInput(c, "folder-name", a.t("Folder name"), &form.value).AutoFocus().ReadOnly(a.busy).Submitted()
+		})
+		dialogFooter(c, func() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+				dismiss()
+			}
+			if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(strings.TrimSpace(form.value) == "").Clicked() {
+				submit = true
+			}
+		})
+	})
+	if submit && a.form == form && !a.blocked() && strings.TrimSpace(form.value) != "" {
+		previousError := form.errorText
+		a.applyOrganizationForm()
+		if form.errorText != previousError {
+			c.Invalidate()
+		}
+	}
+}
+
 func (a *app) organizationFormView(c *ui.Context) {
 	f := a.form
-	label := map[string]string{"new-folder": "New folder", "rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere", "discard-draft": "Discard conversation?"}[f.operation]
+	if f.operation == "new-folder" {
+		a.newFolderDialog(c, f)
+		return
+	}
+	label := map[string]string{"rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere", "discard-draft": "Discard conversation?"}[f.operation]
 	cancel := func() { a.form = nil }
 	a.dialog(c, a.t(label), 460, 0, a.busy, cancel, func() {
 		dialogBody(c, func() {
@@ -267,11 +335,6 @@ func (a *app) organizationFormView(c *ui.Context) {
 			}
 			apply, style := "Apply", "primary"
 			switch {
-			case f.operation == "new-folder":
-				apply = "Confirm"
-				if a.busy {
-					apply = "Creating…"
-				}
 			case f.operation == "rename-folder" || f.operation == "move-chat":
 				apply = "Confirm"
 				if a.busy {

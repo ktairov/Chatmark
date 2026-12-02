@@ -903,6 +903,7 @@
   "Provider base URL must be an HTTP(S) endpoint without credentials, query or fragment": "URL провайдера должен использовать HTTP(S), без логина, параметров запроса и фрагмента",
   "Move folder": "Переместить папку",
   "Move folder to Trash": "Переместить папку в корзину",
+  "Folder name": "Название папки",
   "Folder name or tags": "Название папки или теги",
   "Destination folder": "Папка назначения",
   "Folder": "Папка",

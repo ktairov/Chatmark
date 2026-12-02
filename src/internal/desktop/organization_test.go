@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"chatmark/internal/conversation"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
@@ -16,24 +17,56 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.file = &f
+	current := a.file
+	a.draft = "Unsent draft"
 	a.refresh()
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if err := tt.Click("New folder"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Folder name or tags"); err != nil {
+	tt.Key(0, ui.KeyEnter)
+	if a.busy || a.form == nil {
+		t.Fatal("Submitting an empty name should keep the dialog open")
+	}
+	tt.Type("bad/name")
+	tt.Key(0, ui.KeyEnter)
+	if !tt.HasText("Invalid folder name") {
+		t.Fatal("The form did not show the validation error")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Research")
+	if _, ok := tt.Find("Confirm"); !ok {
+		t.Fatal("The new folder dialog did not show its confirm action")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if !a.busy {
+		t.Fatal("Enter did not start folder creation")
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.folders) != 1 || a.folders[0] != "Research" || a.form != nil {
+		t.Fatal("Folder creation failed")
+	}
+	if a.file != current || a.draft != "Unsent draft" {
+		t.Fatal("Creating a folder reloaded the conversation or discarded its draft")
+	}
+	a.activeFolder = "Research"
+	if err := tt.Click("New folder"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Type("Research")
+	tt.Type("Notes")
+	confirm, ok := tt.Find("Confirm")
+	if !ok {
+		t.Fatal("The new folder dialog did not show its confirm action")
+	}
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("Creating…") {
-		t.Fatal("The new folder dialog did not show its pending action")
+	if got, ok := tt.Find("Confirm"); !a.busy || !ok || got != confirm {
+		t.Fatal("Clicking Confirm changed the button while creating the folder")
 	}
 	pump(t, tt, queue, func() bool { return !a.busy })
-	if len(a.folders) != 1 || a.folders[0] != "Research" {
-		t.Fatal("Folder creation failed")
+	if _, err := os.Stat(filepath.Join(a.store.Root, "Research", "Notes")); err != nil {
+		t.Fatalf("Clicking Confirm did not create the nested folder: %v", err)
 	}
 	if err := tt.Click("Edit Tags"); err != nil {
 		t.Fatal(err)
