@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"weak"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/localtools"
@@ -67,7 +68,7 @@ type app struct {
 	store                                               *workspace.Store
 	entries                                             []workspace.Entry
 	file                                                *workspace.File
-	contextEstimateFile                                 *workspace.File
+	contextEstimateFile                                 weak.Pointer[workspace.File]
 	contextEstimateTokens                               uint64
 	config                                              provider.Config
 	draft, query, status                                string

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"chatmark/internal/conversation"
 	"github.com/egoist/mygo/ui"
@@ -178,4 +180,34 @@ func TestHidingAnOrdinaryChatKeepsItsDraftAndGeneration(t *testing.T) {
 	if a.draft != "Ordinary draft" || ctx.Err() != nil {
 		t.Fatal("The privacy lock modified an unprotected conversation")
 	}
+}
+
+func TestLockReleasesDecryptedHistoryAndEstimate(t *testing.T) {
+	a, tt, _ := testApp(t)
+	file, err := a.store.Append(*a.file, conversation.NewMessage("user", "Private content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := a.store.Protect(file, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlocked, err := a.store.Unlock(sealed, "fixture password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &unlocked
+	tt.Frame()
+	a.contextEstimate()
+	message := weak.Make(&unlocked.Document.Messages[0])
+	a.lockHiddenProtectedView()
+	for range 4 {
+		tt.Frame()
+	}
+	runtime.GC()
+	if message.Value() != nil {
+		t.Fatal("Locked history retained a decrypted message")
+	}
+	runtime.KeepAlive(tt)
+	runtime.KeepAlive(a)
 }

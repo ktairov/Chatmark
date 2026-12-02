@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"weak"
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/settings"
@@ -18,7 +19,7 @@ func (a *app) toggleContextMessage(id string) {
 
 func (a *app) contextEstimate() uint64 {
 	// The active file is replaced when persisted messages or their context change.
-	if a.contextEstimateFile == a.file {
+	if a.contextEstimateFile.Value() == a.file {
 		return a.contextEstimateTokens
 	}
 	doc := a.file.Document
@@ -32,7 +33,7 @@ func (a *app) contextEstimate() uint64 {
 		}
 		count += utf16Length(m.Content)
 	}
-	a.contextEstimateFile = a.file
+	a.contextEstimateFile = weak.Make(a.file)
 	a.contextEstimateTokens = uint64((count + 3) / 4)
 	return a.contextEstimateTokens
 }
