@@ -92,9 +92,10 @@ func CompactQualityIssue(source, summary string) string {
 }
 
 type CompactEvent struct {
-	Delta  Delta
-	Reset  bool
-	Status string
+	Content, Reasoning string
+	TokensPerSecond    *float64
+	Reset              bool
+	Status             string
 }
 
 // GenerateCompact never writes the conversation. Failed/cancelled/truncated
@@ -121,10 +122,13 @@ func GenerateCompact(ctx context.Context, cfg Config, store *workspace.Store, fi
 		}
 		var rate GenerationRate
 		var attemptCosts Costs
+		var content, reasoning strings.Builder
+		var lastUpdate time.Time
 		err := Stream(ctx, cfg, messages, func(delta Delta) {
-			rate.Observe(delta, time.Now())
-			summary.Content = delta.ApplyContent(summary.Content)
-			summary.Reasoning += delta.Reasoning
+			now := time.Now()
+			rate.Observe(delta, now)
+			delta.AppendContent(&content)
+			reasoning.WriteString(delta.Reasoning)
 			if delta.Usage.Input != nil {
 				summary.InputTokens = delta.Usage.Input
 			}
@@ -134,10 +138,17 @@ func GenerateCompact(ctx context.Context, cfg Config, store *workspace.Store, fi
 			if delta.Costs.Reported != nil {
 				attemptCosts = delta.Costs
 			}
-			if emit != nil {
-				emit(CompactEvent{Delta: delta})
+			if emit == nil || delta.Status == "" && !delta.ClearStatus && delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
+				return
 			}
+			lastUpdate = now
+			status := delta.Status
+			if status == "" && (delta.ClearStatus || delta.Content != "" || delta.Reasoning != "") {
+				status = "Compacting selected messages…"
+			}
+			emit(CompactEvent{Content: content.String(), Reasoning: reasoning.String(), TokensPerSecond: rate.Estimate(now), Status: status})
 		})
+		summary.Content, summary.Reasoning = content.String(), reasoning.String()
 		summary.TokensPerSecond = rate.Final(time.Now())
 		if err != nil {
 			return summary, err

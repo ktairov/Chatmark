@@ -317,6 +317,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	droppedContent := 0
 	var rate provider.GenerationRate
 	var costs provider.Costs
+	var content, reasoning strings.Builder
 	emit := func(d provider.Delta) {
 		if d.Costs.Reported != nil {
 			costs = d.Costs
@@ -325,18 +326,20 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 			skipped := min(d.TrimContent, droppedContent)
 			droppedContent -= skipped
 			d.TrimContent -= skipped
-			reply.Content = d.ApplyContent(reply.Content)
+			d.AppendContent(&content)
+			reply.Content = content.String()
 			preview.update(d, reply)
 			return
 		}
-		if limitReached || len(d.Content)+len(d.Reasoning)+len(reply.Content)+len(reply.Reasoning) > 512<<10 {
+		if limitReached || len(d.Content)+len(d.Reasoning)+content.Len()+reasoning.Len() > 512<<10 {
 			limitReached = true
 			droppedContent += len(d.Content)
 			cancel()
 			return
 		}
-		reply.Content += d.Content
-		reply.Reasoning += d.Reasoning
+		d.AppendContent(&content)
+		reasoning.WriteString(d.Reasoning)
+		reply.Content, reply.Reasoning = content.String(), reasoning.String()
 		preview.update(d, reply)
 		rate.Observe(d, time.Now())
 		if d.Usage.Input != nil {

@@ -144,32 +144,14 @@ func (a *app) compactSelected() {
 	a.live = &initialPreview
 	go func() {
 		defer cancel()
-		lastUpdate := time.Time{}
-		var rate provider.GenerationRate
 		summary, err := provider.GenerateCompact(ctx, cfg, store, file, ids, prompt, func(event provider.CompactEvent) {
-			now := time.Now()
-			if event.Reset {
-				preview.Content, preview.Reasoning = "", ""
-				rate = provider.GenerationRate{}
-			} else {
-				rate.Observe(event.Delta, now)
-				preview.Content = event.Delta.ApplyContent(preview.Content)
-				preview.Reasoning += event.Delta.Reasoning
-			}
-			if !event.Reset && event.Status == "" && event.Delta.Status == "" && !event.Delta.ClearStatus && event.Delta.TrimContent == 0 && now.Sub(lastUpdate) < 30*time.Millisecond {
-				return
-			}
-			lastUpdate = now
-			copy := preview
-			copy.TokensPerSecond = rate.Estimate(now)
+			snapshot := preview
+			snapshot.Content, snapshot.Reasoning = event.Content, event.Reasoning
+			snapshot.TokensPerSecond = event.TokensPerSecond
 			a.update(func() {
-				a.live = &copy
+				a.live = &snapshot
 				if event.Status != "" {
 					a.status = event.Status
-				} else if event.Delta.Status != "" {
-					a.status = event.Delta.Status
-				} else if event.Delta.ClearStatus || event.Delta.Content != "" || event.Delta.Reasoning != "" {
-					a.status = "Compacting selected messages…"
 				}
 			})
 		})
