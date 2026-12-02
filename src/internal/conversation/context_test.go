@@ -18,7 +18,7 @@ func TestContextTogglePreservesQuotedMarkersAndUnknownFields(t *testing.T) {
 	if len(next.Context.Excluded) != 1 || !next.Context.IncludeSystem || !strings.Contains(next.Raw, `"future":{"keep":true}`) || strings.Contains(next.Raw, `"skill_ids":null`) {
 		t.Fatal("Context edit lost fields or changed quoted markers")
 	}
-	undo, err := next.Undo(d, next)
+	undo, err := NewUndoChange(d, next).Apply(next)
 	if err != nil || len(undo.Context.Excluded) != 0 {
 		t.Fatalf("Context undo: %v", err)
 	}

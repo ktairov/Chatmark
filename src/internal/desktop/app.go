@@ -89,7 +89,7 @@ type app struct {
 	editingID, editDraft                                string
 	renaming                                            bool
 	titleDraft                                          string
-	undo                                                map[string]undoChange
+	undo                                                map[string]conversation.UndoChange
 	thinking                                            map[string]bool
 	focusSearch                                         bool
 	preferences                                         settings.Settings

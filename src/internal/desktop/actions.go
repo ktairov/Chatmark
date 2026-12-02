@@ -14,8 +14,6 @@ import (
 	"chatmark/internal/workspace"
 )
 
-type undoChange struct{ before, after conversation.Document }
-
 func (a *app) key() string {
 	if a.file == nil || a.store == nil {
 		return ""
@@ -60,12 +58,16 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 	file, store, key := *a.file, a.store, a.key()
 	go func() {
 		saved, err := store.Mutate(file, change)
+		var undo conversation.UndoChange
+		if err == nil {
+			undo = conversation.NewUndoChange(file.Document, saved.Document)
+		}
 		entries, listErr := store.ListAll()
 		a.update(func() {
 			a.busy = false
 			if err == nil {
 				if a.undo == nil {
-					a.undo = map[string]undoChange{}
+					a.undo = map[string]conversation.UndoChange{}
 				}
 				savedKey := generationKey(store, saved.Path)
 				if key != savedKey {
@@ -75,7 +77,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 						delete(a.drafts, key)
 					}
 				}
-				a.undo[savedKey] = undoChange{file.Document, saved.Document}
+				a.undo[savedKey] = undo
 				a.file, a.entries = &saved, entries
 				if done != nil {
 					done()
@@ -138,9 +140,7 @@ func (a *app) undoLast() {
 	if !ok {
 		return
 	}
-	a.mutate(func(d conversation.Document) (conversation.Document, error) {
-		return d.Undo(change.before, change.after)
-	}, func() { delete(a.undo, a.key()) })
+	a.mutate(change.Apply, func() { delete(a.undo, a.key()) })
 }
 
 func responseIdentity(cfg provider.Config) string {
@@ -322,6 +322,10 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 		entry := saved.ListingEntry()
+		var undo conversation.UndoChange
+		if mode == "regenerate" {
+			undo = conversation.NewUndoChange(file.Document, saved.Document)
+		}
 		initialReply := reply
 		activityChatID := saved.Document.Meta.ID
 		savedKey := generationKey(store, saved.Path)
@@ -346,9 +350,9 @@ func (a *app) generate(mode, id string) {
 			}
 			if mode == "regenerate" {
 				if a.undo == nil {
-					a.undo = map[string]undoChange{}
+					a.undo = map[string]conversation.UndoChange{}
 				}
-				a.undo[savedKey] = undoChange{file.Document, saved.Document}
+				a.undo[savedKey] = undo
 			}
 			if a.generations == nil {
 				a.generations = map[string]*chatGeneration{}

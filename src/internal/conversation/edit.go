@@ -239,51 +239,87 @@ func (d Document) DeleteMessage(id string) (Document, error) {
 	return d.Update(nil, changes)
 }
 
-// Undo restores only fields changed by this action, preserving later replies.
-// Any conflicting message change is rejected instead of overwriting new work.
-func (d Document) Undo(before, after Document) (Document, error) {
-	if d.Meta.ID != before.Meta.ID || d.Meta.ID != after.Meta.ID {
+type UndoChange struct {
+	id                          string
+	invalid                     error
+	messages                    []messageChange
+	titleBefore, titleAfter     *string
+	contextBefore, contextAfter *Context
+}
+
+type messageChange struct{ before, after Message }
+
+// NewUndoChange detaches changed message bodies from the full Markdown source.
+func NewUndoChange(before, after Document) UndoChange {
+	change := UndoChange{id: before.Meta.ID}
+	if before.Meta.ID != after.Meta.ID {
+		change.invalid = errors.New("Undo belongs to a different conversation")
+		return change
+	}
+	expected := make(map[string]int, len(after.Messages))
+	for i, m := range after.Messages {
+		expected[m.ID] = i
+	}
+	for _, previous := range before.Messages {
+		i, ok := expected[previous.ID]
+		if !ok {
+			change.invalid = errors.New("Undo message is missing")
+			return change
+		}
+		result := after.Messages[i]
+		if !reflect.DeepEqual(previous, result) {
+			previous.Content = strings.Clone(previous.Content)
+			result.Content = strings.Clone(result.Content)
+			change.messages = append(change.messages, messageChange{previous, result})
+		}
+	}
+	if before.Meta.Title != after.Meta.Title {
+		change.titleBefore, change.titleAfter = String(before.Meta.Title), String(after.Meta.Title)
+	}
+	if !reflect.DeepEqual(before.Context, after.Context) {
+		old, next := before.Context, after.Context
+		change.contextBefore, change.contextAfter = &old, &next
+	}
+	return change
+}
+
+func (change UndoChange) Apply(d Document) (Document, error) {
+	if change.invalid != nil {
+		return d, change.invalid
+	}
+	if d.Meta.ID != change.id {
 		return d, errors.New("Undo belongs to a different conversation")
 	}
-	actual := map[string]Message{}
-	expected := map[string]Message{}
-	for _, m := range d.Messages {
-		actual[m.ID] = m
+	changes := make(map[string]Message, len(change.messages))
+	for _, pair := range change.messages {
+		changes[pair.after.ID] = pair.after
 	}
-	for _, m := range after.Messages {
-		expected[m.ID] = m
+	for _, current := range d.Messages {
+		if expected, ok := changes[current.ID]; ok {
+			if !reflect.DeepEqual(current, expected) {
+				return d, fmt.Errorf("Message %s changed after this action", current.ID)
+			}
+			delete(changes, current.ID)
+		}
 	}
-	changes := map[string]Message{}
-	for _, previous := range before.Messages {
-		result, ok := expected[previous.ID]
-		if !ok {
-			return d, errors.New("Undo message is missing")
-		}
-		if reflect.DeepEqual(previous, result) {
-			continue
-		}
-		current, ok := actual[previous.ID]
-		if !ok || !reflect.DeepEqual(current, result) {
-			return d, fmt.Errorf("Message %s changed after this action", previous.ID)
-		}
-		changes[previous.ID] = previous
+	if len(changes) != 0 {
+		return d, errors.New("Undo message is missing")
 	}
-	var title *string
-	if before.Meta.Title != after.Meta.Title {
-		if d.Meta.Title != after.Meta.Title {
-			return d, errors.New("Title changed after this action")
-		}
-		title = &before.Meta.Title
+	for _, pair := range change.messages {
+		changes[pair.before.ID] = pair.before
 	}
-	next, err := d.Update(title, changes)
+	if change.titleAfter != nil && d.Meta.Title != *change.titleAfter {
+		return d, errors.New("Title changed after this action")
+	}
+	if change.contextAfter != nil && !reflect.DeepEqual(d.Context, *change.contextAfter) {
+		return d, errors.New("Context changed after this action")
+	}
+	next, err := d.Update(change.titleBefore, changes)
 	if err != nil {
 		return d, err
 	}
-	if !reflect.DeepEqual(before.Context, after.Context) {
-		if !reflect.DeepEqual(d.Context, after.Context) {
-			return d, errors.New("Context changed after this action")
-		}
-		return next.WithContext(before.Context)
+	if change.contextBefore != nil {
+		return next.WithContext(*change.contextBefore)
 	}
 	return next, nil
 }

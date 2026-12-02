@@ -19,7 +19,7 @@ func TestEditAndUndoPreserveMetadataAndLaterReplies(t *testing.T) {
 		t.Fatal("Edit lost metadata or inconsistency marker")
 	}
 	later, _ := edited.Append(NewMessage("assistant", "New answer"))
-	undone, err := later.Undo(d, edited)
+	undone, err := NewUndoChange(d, edited).Apply(later)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestEditAndUndoPreserveMetadataAndLaterReplies(t *testing.T) {
 		t.Fatal("Undo removed later messages or failed to restore fields")
 	}
 	conflicting, _ := edited.Edit(u.ID, "Another edit")
-	if _, err := conflicting.Undo(d, edited); err == nil {
+	if _, err := NewUndoChange(d, edited).Apply(conflicting); err == nil {
 		t.Fatal("Undo overwrote subsequent edit")
 	}
 }
