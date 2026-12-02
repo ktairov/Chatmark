@@ -61,7 +61,13 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	}
 
 	start := a.sidebarWidth
-	tt.Press(start+2, 350)
+	tt.Press(start, 350)
+	tt.Move(start+32, 350)
+	tt.Release(start+32, 350)
+	if a.sidebarWidth != start {
+		t.Fatal("Dragging beside the sidebar resized it before reaching the chat border")
+	}
+	tt.Press(start+workspaceInset, 350)
 	tt.Move(550, 350)
 	tt.Move(620, 350)
 	tt.Release(620, 350)
@@ -76,12 +82,12 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	preferred := a.sidebarWidth
 	tt.SetSize(900, 800)
 	divider, ok := tt.Find("Divider")
-	if !ok || divider.X > 539 || a.sidebarWidth != preferred {
+	if !ok || divider.X+divider.W/2 != clampSidebarWidth(preferred, 900)+workspaceInset || a.sidebarWidth != preferred {
 		t.Fatalf("A narrower window did not preserve the chat and its preferred sidebar width: %+v, %.0f", divider, a.sidebarWidth)
 	}
 	tt.SetSize(1120, 800)
 	divider, ok = tt.Find("Divider")
-	if !ok || divider.X != preferred {
+	if !ok || divider.X+divider.W/2 != preferred+workspaceInset {
 		t.Fatalf("The divider did not return to the preferred sidebar width: %+v", divider)
 	}
 	a.contextOpen = true

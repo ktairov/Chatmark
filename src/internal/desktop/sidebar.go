@@ -14,7 +14,7 @@ const (
 	minSidebarWidth          = 240
 	maxSidebarWidth          = 640
 	minConversationPaneWidth = 360
-	sidebarDividerWidth      = 1
+	sidebarResizeGripWidth   = 8
 	workspaceInset           = 7
 	workspaceRadius          = 13
 	workspaceToolbarHeight   = 44
@@ -39,7 +39,7 @@ func (a *app) workspaceToolbar(c *ui.Context) ui.Element {
 }
 
 func clampSidebarWidth(width, window float32) float32 {
-	available := window - sidebarDividerWidth - 2*workspaceInset - minConversationPaneWidth
+	available := window - 2*workspaceInset - minConversationPaneWidth
 	return min(max(minSidebarWidth, width), max(minSidebarWidth, min(maxSidebarWidth, available)))
 }
 
@@ -47,41 +47,39 @@ func (a *app) conversationPaneWidth(window float32) float32 {
 	if a.sidebarHidden {
 		return window - 2*workspaceInset
 	}
-	return window - clampSidebarWidth(a.sidebarWidth, window) - sidebarDividerWidth - 2*workspaceInset
+	return window - clampSidebarWidth(a.sidebarWidth, window) - 2*workspaceInset
 }
 
 func (a *app) workspaceLayout(c *ui.Context, windowWidth float32, main func()) {
 	visible := !a.sidebarHidden
 	ui.Row(c).Fill().Background(c.Theme().Surface).Children(func() {
-		var divider ui.Element
 		width := clampSidebarWidth(a.sidebarWidth, windowWidth)
 		if visible {
 			ui.Column(c).Key("workspace-sidebar").Width(width).FillHeight().Shrink(0).Clip().Children(func() { a.sidebar(c) })
-			maxWidth := clampSidebarWidth(maxSidebarWidth, windowWidth)
-			divider = ui.Box(c).Key("sidebar-divider").Width(sidebarDividerWidth).FillHeight().Shrink(0).
-				Focusable().Role(ui.RoleSplitter).Label(a.t("Divider")).Range(minSidebarWidth, float64(maxWidth), float64(width))
 		}
 		// Keep the conversation in the same part of the tree as the sidebar changes.
 		main()
 		if visible {
-			a.resizeSidebar(c, divider, width, windowWidth)
+			a.resizeSidebar(c, width, windowWidth)
 		}
 	})
 }
 
-func (a *app) resizeSidebar(c *ui.Context, divider ui.Element, width, windowWidth float32) {
+func (a *app) resizeSidebar(c *ui.Context, width, windowWidth float32) {
 	theme := c.Theme()
-	gripWidth := theme.Space(1.5)
-	grip := ui.Box(c).Key("sidebar-resize-grip").Absolute().Start(width - (gripWidth-sidebarDividerWidth)/2).
-		Top(0).Bottom(0).Width(gripWidth).Cursor(ui.CursorResizeEW)
+	maxWidth := clampSidebarWidth(maxSidebarWidth, windowWidth)
+	grip := ui.Box(c).Key("sidebar-resize-grip").Absolute().Start(width+workspaceInset-sidebarResizeGripWidth/2).
+		Top(workspaceInset+workspaceRadius).Bottom(workspaceInset+workspaceRadius).
+		Width(sidebarResizeGripWidth).Cursor(ui.CursorResizeEW).
+		Focusable().Role(ui.RoleSplitter).Label(a.t("Divider")).Range(minSidebarWidth, float64(maxWidth), float64(width))
 	delta, _, held := grip.Dragged()
 	if held {
-		divider.Focus()
+		grip.Focus()
 	}
-	if divider.Shortcut(0, ui.KeyLeft) {
+	if grip.Shortcut(0, ui.KeyLeft) {
 		delta -= theme.Space(2.5)
 	}
-	if divider.Shortcut(0, ui.KeyRight) {
+	if grip.Shortcut(0, ui.KeyRight) {
 		delta += theme.Space(2.5)
 	}
 	if c.Direction() == ui.RightToLeft {
@@ -91,11 +89,6 @@ func (a *app) resizeSidebar(c *ui.Context, divider ui.Element, width, windowWidt
 		a.sidebarWidth, a.layoutChanged = next, c.Now()
 		c.Invalidate()
 	}
-	color := ui.Transparent
-	if held || grip.Hovered() {
-		color = theme.Accent
-	}
-	divider.Background(color)
 }
 
 func (a *app) sidebarFontSize() float32 {
