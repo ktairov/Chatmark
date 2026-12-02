@@ -15,6 +15,22 @@ import (
 	"chatmark/internal/conversation"
 )
 
+func TestAppendContentPreservesPublishedTextAcrossTrims(t *testing.T) {
+	var buffer strings.Builder
+	buffer.WriteString("Earlier reply. ")
+	Delta{Content: "Answer λ"}.AppendContent(&buffer)
+	preview := buffer.String()
+	Delta{Content: " <tool>"}.AppendContent(&buffer)
+	withMarkup := buffer.String()
+	Delta{TrimContent: len(" <tool>"), Content: "."}.AppendContent(&buffer)
+	trimmed := buffer.String()
+	Delta{TrimContent: buffer.Len() + 1, Content: "Replacement"}.AppendContent(&buffer)
+	if preview != "Earlier reply. Answer λ" || withMarkup != "Earlier reply. Answer λ <tool>" ||
+		trimmed != "Earlier reply. Answer λ." || buffer.String() != "Replacement" {
+		t.Fatalf("Unexpected stream snapshots: %q, %q, %q; current text: %q", preview, withMarkup, trimmed, buffer.String())
+	}
+}
+
 func TestProtocols(t *testing.T) {
 	for _, kind := range []string{"openai", "ollama"} {
 		t.Run(kind, func(t *testing.T) {

@@ -61,6 +61,17 @@ func (d Delta) ApplyContent(content string) string {
 	return content[:max(0, len(content)-d.TrimContent)] + d.Content
 }
 
+// AppendContent accumulates deltas without copying the response on each append.
+// Trimming starts a fresh buffer so previously published strings stay immutable.
+func (d Delta) AppendContent(buffer *strings.Builder) {
+	if d.TrimContent > 0 {
+		prefix := buffer.String()[:max(0, buffer.Len()-d.TrimContent)]
+		buffer.Reset()
+		buffer.WriteString(prefix)
+	}
+	buffer.WriteString(d.Content)
+}
+
 func included(d conversation.Document, m conversation.Message) bool {
 	// Legacy tool frames lack a reliable matching call ID. Keep them in
 	// history; only live rounds send paired tool calls and results.

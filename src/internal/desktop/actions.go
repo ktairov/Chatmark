@@ -385,11 +385,14 @@ func (a *app) generate(mode, id string) {
 		}
 		var rate provider.GenerationRate
 		var costs provider.Costs
+		var content, reasoning strings.Builder
+		content.WriteString(reply.Content)
+		reasoning.WriteString(reply.Reasoning)
 		emit := func(delta provider.Delta) {
 			now := time.Now()
 			rate.Observe(delta, now)
-			reply.Content = delta.ApplyContent(reply.Content)
-			reply.Reasoning += delta.Reasoning
+			delta.AppendContent(&content)
+			reasoning.WriteString(delta.Reasoning)
 			if delta.Usage.Input != nil {
 				reply.InputTokens = delta.Usage.Input
 			}
@@ -403,17 +406,18 @@ func (a *app) generate(mode, id string) {
 				return
 			}
 			lastUpdate = now
-			copy := reply
-			copy.TokensPerSecond = rate.Estimate(now)
+			snapshot := reply
+			snapshot.Content, snapshot.Reasoning = content.String(), reasoning.String()
+			snapshot.TokensPerSecond = rate.Estimate(now)
 			a.update(func() {
-				generation.live = &copy
+				generation.live = &snapshot
 				if delta.Status != "" {
 					generation.status = delta.Status
 				} else if delta.ClearStatus || delta.Content != "" || delta.Reasoning != "" {
 					generation.status = "Receiving response…"
 				}
 				if a.activeGeneration == generation {
-					a.live, a.status = &copy, generation.status
+					a.live, a.status = &snapshot, generation.status
 				}
 			})
 		}
@@ -471,7 +475,9 @@ func (a *app) generate(mode, id string) {
 		} else if err == nil {
 			err = provider.Stream(ctx, cfg, messages, emit)
 		}
-		if err == nil && cfg.Kind == "openrouter" && strings.TrimSpace(reply.Content[len(initialReply.Content):]) == "" {
+		reply.Content, reply.Reasoning = content.String(), reasoning.String()
+		if err == nil && cfg.Kind == "openrouter" && (len(reply.Content) <= len(initialReply.Content) ||
+			strings.TrimSpace(reply.Content[len(initialReply.Content):]) == "") {
 			err = errors.New("The model returned no visible answer")
 		}
 		if err != nil {
