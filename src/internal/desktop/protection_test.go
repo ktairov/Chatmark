@@ -14,7 +14,11 @@ import (
 
 func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	a, tt, q := testApp(t)
-	f, err := a.store.Protect(*a.file, "fixture password")
+	file, err := a.store.Append(*a.file, conversation.NewMessage("user", "Private message"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := a.store.Protect(file, "fixture password")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +48,8 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 		t.Fatal("The unlock confirmation changed during the operation")
 	}
 	pump(t, tt, q, func() bool { return !a.busy })
-	if !a.file.IsUnlocked() {
-		t.Fatal(a.status)
+	if !a.file.IsUnlocked() || !tt.HasText("Private message") || len(a.historyRowIDs) != 1 {
+		t.Fatal("Unlock did not restore the message to the history list", a.status)
 	}
 	if err = tt.Click("Lock"); err != nil {
 		t.Fatal(err)
@@ -53,6 +57,9 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	pump(t, tt, q, func() bool { return !a.busy })
 	if a.file.IsUnlocked() || a.file.Document.ReadOnly == "" {
 		t.Fatal("Conversation remained unlocked")
+	}
+	if len(a.historyRowIDs) != 0 {
+		t.Fatal("Manual lock retained the history row IDs")
 	}
 }
 
@@ -71,13 +78,20 @@ func TestHidingAnUnlockedChatDropsDraftAndPreventsLateUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.file = &unlocked
+	tt.Frame()
+	if len(a.historyRowIDs) != 1 || a.historyRowIDs[0] != file.Document.Messages[0].ID || !tt.HasText("Private message") {
+		t.Fatal("The unlocked history did not display the private message")
+	}
 	a.draft, a.editDraft, a.editingID = "Private draft", "Private edit", "message"
 	a.recovery.items = map[string]recoveryText{"ordinary": {content: "Ordinary recovery text"}}
 	a.captureWorkspaceText()
 	a.lockHiddenProtectedView()
+	if len(a.historyRowIDs) != 0 {
+		t.Fatal("Hiding the window retained the history row IDs before the next frame")
+	}
 	tt.Frame()
 	if !a.file.Document.Meta.Encrypted || a.file.IsUnlocked() || len(a.file.Document.Messages) != 0 ||
-		a.draft != "" || a.editDraft != "" || len(a.recovery.items) != 1 || !tt.HasText("Conversation is locked") {
+		a.draft != "" || a.editDraft != "" || len(a.recovery.items) != 1 || !tt.HasText("Conversation is locked") || tt.HasText("Private message") {
 		t.Fatalf("Protected view or recovery text remained visible: %v", tt.Texts())
 	}
 

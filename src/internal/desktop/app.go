@@ -82,7 +82,7 @@ type app struct {
 	mathInitialized                                     bool
 	dispatch                                            func(func())
 	histories                                           map[string]*ui.ListState
-	historyRows                                         []conversation.Message
+	historyRowIDs                                       []string
 	editingID, editDraft                                string
 	renaming                                            bool
 	titleDraft                                          string

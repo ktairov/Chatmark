@@ -34,11 +34,15 @@ func (a *app) historyView(c *ui.Context) {
 	list := a.histories[key]
 	if list == nil {
 		list = &ui.ListState{FollowEnd: true}
-		// Retain scroll anchors, without retaining bodies of previously opened chats.
-		list.Key = func(i int) any { return a.historyRows[i].ID }
+		list.Key = a.historyRowKey
 		a.histories[key] = list
 	}
-	a.historyRows = messages
+	// The list states outlive the rendered history. Keep IDs for their keys
+	// without retaining message content in the key callback.
+	a.historyRowIDs = a.historyRowIDs[:0]
+	for _, message := range messages {
+		a.historyRowIDs = append(a.historyRowIDs, message.ID)
+	}
 	if a.revealMessage != "" {
 		if index := slices.IndexFunc(messages, func(m conversation.Message) bool { return m.ID == a.revealMessage }); index >= 0 {
 			list.ScrollTo(index, ui.Start)
@@ -48,6 +52,14 @@ func (a *app) historyView(c *ui.Context) {
 	ui.List(c, list, len(messages)).
 		Grow(1).FillWidth().MinHeight(0).Padding(0, scrollbarGutter(c)).Gap(8).
 		Rows(func(row ui.ListRow) { a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1) })
+}
+
+func (a *app) historyRowKey(index int) any {
+	if index < 0 || index >= len(a.historyRowIDs) {
+		// A lock can clear the IDs before the current frame is replaced.
+		return index
+	}
+	return a.historyRowIDs[index]
 }
 
 func hiddenMessage(m conversation.Message) bool {
