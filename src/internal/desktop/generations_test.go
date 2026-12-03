@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
+	"chatmark/internal/localtools"
 	"chatmark/internal/provider"
 )
 
@@ -129,5 +132,45 @@ func TestTwoConversationsCanStreamIndependently(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if len(a.generations) != 0 || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "Answer to Question B" {
 		t.Fatal("Foreground response was not saved independently")
+	}
+}
+
+func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
+	a, tt, queue := testApp(t)
+	if err := localtools.InstallWorkspaceSkills(a.store.Root); err != nil {
+		t.Fatal(err)
+	}
+	a.create()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	draft := *a.file
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("Select skills")
+	pump(t, tt, queue, func() bool { return a.chatSkills() != nil && !a.chatSkills().loading })
+	click("Compact")
+	click("Next reply")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if !a.file.IsDraft() || !slices.Equal(a.file.Document.Context.Skills, []string{"compact"}) {
+		t.Fatal("Selecting a conversation skill failed or published an empty conversation")
+	}
+	if _, err := a.store.Read(draft.Path); !os.IsNotExist(err) {
+		t.Fatalf("Unexpected draft file: %v", err)
+	}
+
+	const title = "Первое сообщение с навыком"
+	a.draft = title
+	a.generate("send-only", "")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	saved, err := a.store.Read(a.file.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Document.Meta.Title != title || saved.Document.Meta.ID != draft.Document.Meta.ID ||
+		!slices.Equal(saved.Document.Context.Skills, []string{"compact"}) {
+		t.Fatalf("First message did not save its title and selected skill: %+v", saved.Document)
 	}
 }

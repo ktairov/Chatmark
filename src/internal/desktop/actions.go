@@ -55,12 +55,22 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 	a.busy = true
 	file, store, key := *a.file, a.store, a.key()
 	go func() {
-		saved, err := store.Mutate(file, change)
+		saved := file
+		var err error
+		if file.IsDraft() {
+			saved.Document, err = change(file.Document)
+		} else {
+			saved, err = store.Mutate(file, change)
+		}
 		var undo conversation.UndoChange
 		if err == nil {
 			undo = conversation.NewUndoChange(file.Document, saved.Document)
 		}
-		entries, listErr := store.ListAll()
+		var entries []workspace.Entry
+		var listErr error
+		if !file.IsDraft() {
+			entries, listErr = store.ListAll()
+		}
 		a.update(func() {
 			a.busy = false
 			if err == nil {
@@ -77,7 +87,9 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 				}
 				a.undo[savedKey] = undo
 				a.file = &saved
-				a.setEntries(entries)
+				if !file.IsDraft() {
+					a.setEntries(entries)
+				}
 				if done != nil {
 					done()
 				}
@@ -272,6 +284,7 @@ func (a *app) generate(mode, id string) {
 	}
 	a.status = "Saving message…"
 	generation := &chatGeneration{cancel: cancel}
+	autoTitle := sending && file.IsDraft() && (d.Meta.Title == "New conversation" || d.Meta.Title == russian["New conversation"])
 	go func() {
 		defer cancel()
 		saved := file
@@ -291,7 +304,7 @@ func (a *app) generate(mode, id string) {
 			}()
 			mutate, attach = lease.Mutate, lease.AppendPreparedAttachments
 		}
-		if sending && file.IsDraft() {
+		if autoTitle {
 			title := strings.Join(strings.Fields(user.Content), " ")
 			if title == "" {
 				title = attachments[0].Name()
