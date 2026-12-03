@@ -63,23 +63,30 @@ func (a *app) sidebarTabs(c *ui.Context) {
 				}
 			}
 		}
-		if a.tasksPage != nil {
-			return
-		}
 		ui.Row(c).Grow(1).MinWidth(56).Height(14).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-			mode := a.sidebarSort
-			if mode == "" {
+			sorting, label := &a.sidebarSort, "Sort conversations"
+			if a.tasksPage != nil {
+				sorting, label = &a.state.TaskSort, "Sort tasks"
+			}
+			options := []string{"Updated", "Created", "Title"}
+			mode := *sorting
+			if !slices.Contains(options, mode) {
 				mode = "Updated"
 			}
-			c.Key("sidebar-sort")
+			c.Key(label)
 			picker := ui.SelectBase(c, &mode)
-			picker.Trigger.Label(a.t("Sort conversations")).Gap(2).AlignItems(ui.Center).Children(func() {
+			picker.Trigger.Label(a.t(label)).Gap(2).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.t(mode)).FontSize(10).TextColor(a.chromeMuted(c))
 				ui.Icon(c, iconChevronDown).Size(12, 12).TextColor(a.chromeMuted(c))
 			})
-			selectList(c, picker, mode, []string{"Updated", "Created", "Title"}, a.t, nil, 122)
+			selectList(c, picker, mode, options, a.t, nil, 122)
 			if picker.Trigger.Changed() {
-				a.sidebarSort = mode
+				*sorting = mode
+				if page := a.tasksPage; page != nil {
+					page.rememberSelectedTask()
+					sortTaskEntries(page.entries, mode)
+					a.persistSession()
+				}
 			}
 		})
 	})

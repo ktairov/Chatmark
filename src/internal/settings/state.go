@@ -14,6 +14,7 @@ type Navigation struct {
 	Model    string `json:"model"`
 }
 type State struct {
+	TaskSort            string                     `json:"task_sort,omitempty"`
 	ComposerHeight      float32                    `json:"composer_height,omitempty"`
 	MessageEditorHeight float32                    `json:"message_editor_height,omitempty"`
 	SystemPromptHeight  float32                    `json:"system_prompt_height,omitempty"`

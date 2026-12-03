@@ -101,8 +101,10 @@ func (a *app) pollTasks(now time.Time) {
 				return changed
 			}
 			old := page.selectedTask()
+			sortTaskEntries(entries, a.state.TaskSort)
 			if registered != page.registered || !reflect.DeepEqual(page.entries, entries) {
 				page.entries, page.registered = entries, registered
+				page.rememberSelectedTask()
 				changed = true
 			}
 			selected = page.selectedTask()

@@ -520,3 +520,65 @@ func TestBackgroundTaskRefreshNotifiesAndReloadsOpenChat(t *testing.T) {
 		t.Fatalf("Read status did not survive reload: %+v %v", entries, err)
 	}
 }
+
+func TestTaskSidebarSortKeepsTheSelectedTask(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.sidebarSort = "Created"
+	statePath := filepath.Join(t.TempDir(), "native-state.json")
+	a.stateWriter = settings.NewStateWriter(statePath)
+	defer a.stateWriter.Close()
+	const january = "2026-01-01T10:00:00Z"
+	const february = "2026-02-01T11:00:00+01:00"
+	const march = "2026-03-01T10:00:00Z"
+	alpha := tasks.Entry{Path: "alpha.md", Task: conversation.Task{ID: "alpha", Name: "alpha", CreatedAt: january, UpdatedAt: january},
+		Last: &conversation.TaskRun{StartedAt: march}}
+	zulu := tasks.Entry{Path: "zulu.md", Task: conversation.Task{ID: "zulu", Name: "Zulu", CreatedAt: february, UpdatedAt: february}}
+	chatSort, ok := tt.Find("Sort conversations")
+	if !ok {
+		t.Fatal("Missing conversation sort selector")
+	}
+	a.tasksPage = &taskPage{entries: []tasks.Entry{alpha, zulu}, selectedKey: taskKey(alpha.Path, alpha.Task.ID)}
+	sortTaskEntries(a.tasksPage.entries, a.state.TaskSort)
+	tt.Frame()
+	sortControl, ok := tt.Find("Sort tasks")
+	if !ok || chatSort.Y != sortControl.Y {
+		t.Fatalf("Task sorting was not displayed beside the tabs: %+v", sortControl)
+	}
+
+	check := func(first, second string) {
+		t.Helper()
+		top, foundTop := tt.Find("Task actions · " + first)
+		bottom, foundBottom := tt.Find("Task actions · " + second)
+		if !foundTop || !foundBottom || top.Y >= bottom.Y || a.tasksPage.selectedTask().Task.ID != alpha.Task.ID {
+			t.Fatalf("Expected %q above %q with alpha still selected: %+v, %+v", first, second, top, bottom)
+		}
+	}
+	choose := func(mode string) {
+		t.Helper()
+		if err := tt.Click("Sort tasks"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click(mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("alpha", "Zulu")
+	choose("Created")
+	check("Zulu", "alpha")
+	a.tasksPage.entries[1].Last = &conversation.TaskRun{StartedAt: "2026-04-01T10:00:00Z"}
+	sortTaskEntries(a.tasksPage.entries, a.state.TaskSort)
+	tt.Frame()
+	check("Zulu", "alpha")
+	choose("Title")
+	check("alpha", "Zulu")
+	if a.sidebarSort != "Created" {
+		t.Fatal("Task sort changed the conversation sort")
+	}
+	if err := a.stateWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := settings.LoadState(statePath)
+	if err != nil || saved.TaskSort != "Title" {
+		t.Fatalf("Task sorting preference was not saved: %+v, %v", saved, err)
+	}
+}

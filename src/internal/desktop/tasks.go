@@ -88,7 +88,9 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 		}
 		a.update(func() {
 			a.busy, a.cancel, page.running = false, nil, false
+			sortTaskEntries(entries, a.state.TaskSort)
 			page.entries, page.registered = entries, registered
+			page.rememberSelectedTask()
 			if listErr == nil || len(chats) > 0 {
 				a.setEntries(chats)
 			}
@@ -227,6 +229,46 @@ func (page *taskPage) selectedTask() *tasks.Entry {
 	}
 	index := slices.IndexFunc(page.entries, func(entry tasks.Entry) bool { return taskKey(entry.Path, entry.Task.ID) == page.selectedKey })
 	return &page.entries[max(index, 0)]
+}
+
+func (page *taskPage) rememberSelectedTask() {
+	if selected := page.selectedTask(); selected != nil {
+		page.selectedKey = taskKey(selected.Path, selected.Task.ID)
+	}
+}
+
+func sortTaskEntries(entries []tasks.Entry, mode string) {
+	slices.SortFunc(entries, func(a, b tasks.Entry) int {
+		var order int
+		if mode == "Title" {
+			order = strings.Compare(strings.ToLower(a.Task.Name), strings.ToLower(b.Task.Name))
+		} else {
+			order = taskSortDate(b, mode).Compare(taskSortDate(a, mode))
+		}
+		if order != 0 {
+			return order
+		}
+		if order := strings.Compare(a.Task.ID, b.Task.ID); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+}
+
+func taskSortDate(entry tasks.Entry, mode string) time.Time {
+	date, _ := time.Parse(time.RFC3339Nano, entry.Task.CreatedAt)
+	if mode == "Created" {
+		return date
+	}
+	if updated, _ := time.Parse(time.RFC3339Nano, entry.Task.UpdatedAt); updated.After(date) {
+		date = updated
+	}
+	if entry.Last != nil {
+		if started, _ := time.Parse(time.RFC3339Nano, entry.Last.StartedAt); started.After(date) {
+			date = started
+		}
+	}
+	return date
 }
 
 func (a *app) sidebarTaskRow(c *ui.Context, entry tasks.Entry) {
