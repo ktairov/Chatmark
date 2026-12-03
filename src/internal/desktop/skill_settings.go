@@ -7,6 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	skillListPadding = 6
+	skillListGap     = 3
+	skillRowHeight   = 40
+)
+
 func (a *app) skillSettings(c *ui.Context, disabled bool) {
 	view := a.settingsResources
 	if view == nil {
@@ -29,12 +35,18 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 			layout = ui.Column
 		}
 		layout(c).FillWidth().Grow(1).MinHeight(0).Gap(12).Children(func() {
-			list := ui.Scroll(c).MinHeight(0).PaddingEnd(scrollbarGutter(c)).
+			list := ui.Scroll(c).MinHeight(0).
 				Border(1, t.Border).Radius(8).Background(t.Surface).Clip().Label(a.t("Skill list"))
 			if stacked {
 				list.FillWidth().Height(min(168, height*.22)).Shrink(0)
 			} else {
 				list.WidthPercent(31).MinWidth(165).MaxWidth(270).Shrink(0).AlignSelf(ui.Stretch)
+			}
+			if count := len(view.items); count > 0 {
+				contentHeight := float32(2*(skillListPadding+1) + count*skillRowHeight + (count-1)*skillListGap)
+				if contentHeight > list.Bounds().H && list.Bounds().H > 0 {
+					list.PaddingEnd(max(0, scrollbarTrackWidth(c)-skillListPadding))
+				}
 			}
 			list.Children(func() { a.skillSettingsList(c, view, disabled || view.loading || a.store == nil) })
 
@@ -52,10 +64,10 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 
 func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, disabled bool) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(6).Gap(3).FocusGroup(ui.Vertical).Children(func() {
+	ui.Column(c).FillWidth().Padding(skillListPadding).Gap(skillListGap).FocusGroup(ui.Vertical).Children(func() {
 		for _, skill := range view.items {
-			button := ui.ButtonBase(c).Key(skill.ID).Label(skill.Title).FillWidth().MinWidth(0).MinHeight(40).
-				Padding(7, 9).Gap(7).AlignItems(ui.Center).Radius(6).Justify(ui.Start).Disabled(disabled)
+			button := ui.ButtonBase(c).Key(skill.ID).Label(skill.Title).FillWidth().MinWidth(0).Height(skillRowHeight).
+				Padding(7, 9).AlignItems(ui.Center).Radius(6).Justify(ui.Start).Disabled(disabled)
 			switch {
 			case view.selected == skill.ID:
 				button.Background(t.Selection)
@@ -64,9 +76,6 @@ func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, disabled
 			}
 			button.Children(func() {
 				ui.Text(c, skill.Title).Grow(1).MinWidth(0).FontSize(13).FontWeight(650).SingleLine().Ellipsis("…")
-				if view.selected == skill.ID {
-					ui.Icon(c, iconCheck).Size(13, 13).Shrink(0).TextColor(t.Accent)
-				}
 			})
 			if button.Clicked() {
 				view.selected = skill.ID

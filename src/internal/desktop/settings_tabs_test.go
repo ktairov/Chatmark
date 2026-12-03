@@ -39,6 +39,10 @@ func TestSkillSettingsUsesSeparatePanelsWithoutDefaults(t *testing.T) {
 	if !hasList || !hasPreview || list.H < 350 || preview.X-list.X-list.W < 10 || list.Y != preview.Y || list.H != preview.H {
 		t.Fatalf("Skills did not use two separate panels: list %+v, preview %+v", list, preview)
 	}
+	row, ok := tt.Find("Demo skill")
+	if !ok || row.X-list.X != list.X+list.W-row.X-row.W {
+		t.Fatalf("List without overflow has asymmetric row insets: list %+v, row %+v", list, row)
+	}
 	if _, ok := tt.Find("Default · Demo skill"); ok {
 		t.Fatal("Unexpected default skill control")
 	}
