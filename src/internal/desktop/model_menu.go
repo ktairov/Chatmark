@@ -65,7 +65,7 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		label = current.model
 		for _, connection := range a.preferences.Providers {
 			if connection.ID == current.provider {
-				label = connection.Name + " · " + a.catalogModelName(connection, current.model)
+				label = a.modelChoiceLabel(connection, current.model)
 				break
 			}
 		}
@@ -133,6 +133,10 @@ func (a *app) modelPicker(c *ui.Context, disabled bool) {
 		a.config.Model = current.model
 		a.persistSession()
 	}
+}
+
+func (a *app) modelChoiceLabel(p settings.Provider, id string) string {
+	return p.Name + " · " + a.catalogModelName(p, id)
 }
 
 func (a *app) catalogModelName(connection settings.Provider, id string) string {

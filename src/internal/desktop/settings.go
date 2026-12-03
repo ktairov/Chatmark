@@ -235,9 +235,19 @@ func (a *app) settingsView(c *ui.Context) {
 				a.skillSettings(c, disabled)
 				return
 			}
-			ui.Scroll(c).Grow(1).AlignSelf(ui.Stretch).MinWidth(0).Margin(workspaceInset, workspaceInset, workspaceInset, 0).
+			_, height := c.Size()
+			fillProviders := a.settingsSection == "Providers" && height >= 650
+			section := ui.Scroll
+			if fillProviders {
+				section = ui.Column
+			}
+			section(c).Grow(1).AlignSelf(ui.Stretch).MinWidth(0).MinHeight(0).Margin(workspaceInset, workspaceInset, workspaceInset, 0).
 				Radius(10).Border(1, c.Theme().Border).Background(c.Theme().Background).Clip().Children(func() {
-				ui.Column(c).FillWidth().Padding(18, 20).Gap(10).Children(func() {
+				body := ui.Column(c).FillWidth().Padding(18, 20).Gap(10)
+				if fillProviders {
+					body.Grow(1).MinHeight(0)
+				}
+				body.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650).Grow(1)
 						switch a.settingsSection {
@@ -283,7 +293,7 @@ func (a *app) settingsView(c *ui.Context) {
 						a.themeCards(c, a.t("Night theme"), "dark", &draft.NightTheme, disabled)
 
 					case "Providers":
-						a.providerSettings(c, draft, disabled)
+						a.providerSettings(c, draft, disabled, fillProviders)
 					case "Tools":
 						a.toolsSettings(c, draft.BraveSearchKey, disabled)
 					default:

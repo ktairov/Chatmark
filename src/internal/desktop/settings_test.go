@@ -471,6 +471,7 @@ func TestOpenRouterCatalogNamesSurviveSavingSettings(t *testing.T) {
 		ID: "router", Name: "OpenRouter", Kind: "openrouter", BaseURL: server.URL + "/api/v1",
 		Models: []string{"vendor/example"},
 	}}
+	prefs.DefaultProvider, prefs.DefaultModel = settings.Ptr("router"), settings.Ptr("vendor/example")
 	var err error
 	a.preferences, err = settings.Save(a.configPath, prefs)
 	if err != nil {
@@ -484,7 +485,7 @@ func TestOpenRouterCatalogNamesSurviveSavingSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool { return !a.catalogBusy })
-	if !tt.HasText("Vendor: Example") {
+	if !tt.HasText("Vendor: Example") || !tt.HasText("OpenRouter · Vendor: Example") {
 		t.Fatal("The provider catalog did not show the display name")
 	}
 	if err := tt.Click("Save settings"); err != nil {
@@ -560,6 +561,20 @@ func TestProviderBrowserAddsManualModelAndKeepsSettingsOpen(t *testing.T) {
 	click("Settings")
 	pump(t, tt, queue, func() bool { return a.settingsOpen })
 	click("Providers")
+	catalog, ok := tt.Find("Model catalog")
+	tt.SetSize(1120, 670)
+	shortCatalog, shortOK := tt.Find("Model catalog")
+	if !ok || !shortOK || catalog.H-shortCatalog.H < 120 || shortCatalog.H <= 0 {
+		t.Fatalf("Catalog did not resize with the dialog: tall %+v, short %+v", catalog, shortCatalog)
+	}
+	tt.SetSize(750, 800)
+	narrowCatalog, narrowOK := tt.Find("Model catalog")
+	manual, manualOK := tt.Find("Model ID")
+	footer, footerOK := tt.Find("Save settings")
+	if !narrowOK || !manualOK || !footerOK || narrowCatalog.H <= 0 || manual.Y+manual.H >= footer.Y {
+		t.Fatalf("Provider controls did not fit in the narrow dialog: catalog %+v, input %+v, footer %+v", narrowCatalog, manual, footer)
+	}
+	tt.SetSize(1120, 800)
 	click("Configure")
 	if !a.providerEditorOpen {
 		t.Fatal("Provider editor did not open")

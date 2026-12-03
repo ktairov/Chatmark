@@ -29,49 +29,62 @@ func (a *app) addSettingsProvider() {
 	a.providerEditorOpen, a.providerAdvanced = true, false
 }
 
-func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled bool) {
+func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled, fill bool) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Padding(12).Gap(7).Radius(8).Border(1, t.Border).Children(func() {
 		formLabel(c, a.t("Default model for new conversations"))
 		a.defaultModelSettings(c, draft, disabled)
 	})
-	width, _ := c.Size()
+	width, height := c.Size()
 	stacked := width <= 800
 	layout := ui.Row
 	if stacked {
 		layout = ui.Column
 	}
-	layout(c).FillWidth().Radius(8).Border(1, t.Border).Clip().Children(func() {
-		list := ui.Column(c).Shrink(0).Padding(7).Gap(4).Background(t.Surface).BorderColor(t.Border)
+	panels := layout(c).FillWidth().Radius(8).Border(1, t.Border).Clip().Label(a.t("Provider settings"))
+	if fill {
+		panels.Grow(1).MinHeight(0)
+	}
+	panels.Children(func() {
+		listLayout := ui.Column
+		if fill {
+			listLayout = ui.Scroll
+		}
+		list := listLayout(c).Shrink(0).Background(t.Surface).BorderColor(t.Border)
 		if stacked {
 			list.FillWidth().BorderWidth(0, 0, 1)
+			if fill {
+				list.Height(min(float32(max(1, len(draft.Providers))*53+11), height*.18))
+			}
 		} else {
 			list.Width(178).AlignSelf(ui.Stretch).BorderEndWidth(1)
 		}
 		list.Children(func() {
-			for index, p := range draft.Providers {
-				row := ui.ButtonBase(c).Key(p.ID).Label(p.Name).FillWidth().Height(49).Padding(7).
-					Gap(5).Radius(6).AlignItems(ui.Center).Justify(ui.Start).Disabled(disabled)
-				if index == a.settingsProvider || row.Hovered() {
-					row.Background(t.Selection)
-				}
-				row.Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						ui.Text(c, p.Name).FontSize(12).FontWeight(650).SingleLine().Ellipsis("…")
-						ui.Text(c, fmt.Sprintf("%s · %d %s", providerTypes[p.Kind], len(p.Models), a.t("selected"))).
-							FontSize(10).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+			ui.Column(c).FillWidth().Padding(7).PaddingEnd(9).Gap(4).Children(func() {
+				for index, p := range draft.Providers {
+					row := ui.ButtonBase(c).Key(p.ID).Label(p.Name).FillWidth().Height(49).Padding(7).
+						Gap(5).Radius(6).AlignItems(ui.Center).Justify(ui.Start).Disabled(disabled)
+					if index == a.settingsProvider || row.Hovered() {
+						row.Background(t.Selection)
+					}
+					row.Children(func() {
+						ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+							ui.Text(c, p.Name).FontSize(12).FontWeight(650).SingleLine().Ellipsis("…")
+							ui.Text(c, fmt.Sprintf("%s · %d %s", providerTypes[p.Kind], len(p.Models), a.t("selected"))).
+								FontSize(10).TextColor(t.TextMuted).SingleLine().Ellipsis("…")
+						})
+						ui.Icon(c, iconChevronRight).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 					})
-					ui.Icon(c, iconChevronRight).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
-				})
-				if row.Clicked() && index != a.settingsProvider && a.flushProviderFields() {
-					a.settingsProvider = index
-					a.providerQuery, a.providerManualModel = "", ""
-					a.editProviderFields()
+					if row.Clicked() && index != a.settingsProvider && a.flushProviderFields() {
+						a.settingsProvider = index
+						a.providerQuery, a.providerManualModel = "", ""
+						a.editProviderFields()
+					}
 				}
-			}
-			if len(draft.Providers) == 0 {
-				a.settingsHint(c, "No providers yet. Add one to get started.")
-			}
+				if len(draft.Providers) == 0 {
+					a.settingsHint(c, "No providers yet. Add one to get started.")
+				}
+			})
 		})
 		if a.settingsProvider < len(draft.Providers) {
 			p := &draft.Providers[a.settingsProvider]
@@ -80,10 +93,13 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 			if stacked {
 				details.FillWidth()
 			} else {
-				details.Grow(1)
+				details.Grow(1).AlignSelf(ui.Stretch)
+			}
+			if fill {
+				details.Grow(1).MinHeight(0)
 			}
 			details.Children(func() {
-				a.providerDetails(c, draft, p, disabled)
+				a.providerDetails(c, draft, p, disabled, fill)
 			})
 		}
 	})
@@ -101,7 +117,7 @@ func (a *app) defaultModelSettings(c *ui.Context, draft *settings.Settings, disa
 		for _, model := range models {
 			id := p.ID + "\x00" + model
 			choices = append(choices, id)
-			labels[id] = modelDisplayName(p, model) + " · " + p.Name
+			labels[id] = a.modelChoiceLabel(p, model)
 			if p.ID == settings.Value(draft.DefaultProvider) && model == settings.Value(draft.DefaultModel) {
 				current = id
 			}
@@ -114,7 +130,7 @@ func (a *app) defaultModelSettings(c *ui.Context, draft *settings.Settings, disa
 	}
 }
 
-func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settings.Provider, disabled bool) {
+func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settings.Provider, disabled, fill bool) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(7).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
@@ -152,11 +168,16 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 	matches := slices.DeleteFunc(models, func(model provider.Model) bool {
 		return !strings.Contains(strings.ToLower(model.Name+" "+model.ID), query)
 	})
-	_, height := c.Size()
-	viewportHeight := min(218, max(140, height*.24))
-	catalog := ui.Scroll(c).FillWidth().Height(viewportHeight).BorderWidth(1, 0, 1).BorderColor(t.Border)
+	catalog := ui.Scroll(c).FillWidth().BorderWidth(1, 0, 1).BorderColor(t.Border).Label(a.t("Model catalog"))
+	viewportHeight := float32(170)
+	if fill {
+		catalog.Grow(1).MinHeight(0)
+		viewportHeight = catalog.Bounds().H
+	} else {
+		catalog.Height(viewportHeight)
+	}
 	totalHeight := len(matches)*(rowHeight+rowGap) - rowGap + 2*listPadding + 2
-	if float32(totalHeight) > viewportHeight {
+	if viewportHeight > 0 && float32(totalHeight) > viewportHeight {
 		catalog.PaddingEnd(scrollbarTrackWidth(c))
 	}
 	catalog.Children(func() {
@@ -188,7 +209,6 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			a.providerManualModel = ""
 		}
 	})
-
 }
 
 func providerSettingsModels(p settings.Provider, catalog []provider.Model) []provider.Model {
