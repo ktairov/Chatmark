@@ -182,6 +182,7 @@ func (a *app) saveSkillChange(view *settingsResources, edit *skillEdit) {
 	}, func() {
 		view.selected, view.skillEdit = id, nil
 		a.loadSettingsResources("Skills")
+		a.refreshComposerSkills()
 	})
 }
 

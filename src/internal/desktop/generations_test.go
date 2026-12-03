@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"chatmark/internal/conversation"
 	"chatmark/internal/localtools"
 	"chatmark/internal/provider"
 )
@@ -183,5 +184,30 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 	if saved.Document.Meta.Title != title || saved.Document.Meta.ID != draft.Document.Meta.ID ||
 		!slices.Equal(saved.Document.Context.Skills, []string{"compact"}) {
 		t.Fatalf("First message did not save its title and selected skill: %+v", saved.Document)
+	}
+}
+
+func TestUnavailableConversationSkillCanBeRemoved(t *testing.T) {
+	a, tt, queue := testApp(t)
+	file, err := a.store.Mutate(*a.file, func(doc conversation.Document) (conversation.Document, error) {
+		next := doc.Context
+		next.Skills = []string{"removed"}
+		return doc.WithContext(next)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	pump(t, tt, queue, func() bool { return a.chatSkills() != nil && a.chatSkills().ready })
+	if !tt.HasText("Skill unavailable") {
+		t.Fatal("Saved selection did not identify a missing skill")
+	}
+	if err := tt.Click("Remove skill · removed"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.file.Document.Context.Skills) != 0 {
+		t.Fatal("Missing skill remained selected after removal")
 	}
 }

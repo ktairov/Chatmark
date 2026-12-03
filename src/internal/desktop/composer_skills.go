@@ -18,6 +18,7 @@ const (
 type composerSkills struct {
 	key, query, problem     string
 	visible, loading, focus bool
+	ready, refresh          bool
 	catalog                 []localtools.CatalogItem
 	next                    []string
 }
@@ -45,10 +46,18 @@ func (a *app) openSkillPicker() {
 		a.composerSkills = &composerSkills{key: key}
 	}
 	picker := a.composerSkills
-	picker.visible, picker.focus, picker.query, picker.problem = true, true, "", ""
+	picker.visible, picker.focus, picker.query = true, true, ""
+	if !picker.loading {
+		a.loadComposerSkills(picker)
+	}
+}
+
+func (a *app) loadComposerSkills(picker *composerSkills) {
 	if picker.loading {
+		picker.refresh = true
 		return
 	}
+	picker.problem = ""
 	picker.loading = true
 	root := a.store.Root
 	go func() {
@@ -60,12 +69,31 @@ func (a *app) openSkillPicker() {
 		}
 		a.update(func() {
 			picker.loading = false
-			picker.catalog = catalog
+			picker.catalog, picker.ready = catalog, err == nil
 			if err != nil {
 				picker.problem = err.Error()
 			}
+			if picker.refresh && a.chatSkills() == picker {
+				picker.refresh = false
+				a.loadComposerSkills(picker)
+			}
 		})
 	}()
+}
+
+func (a *app) refreshComposerSkills() {
+	if picker := a.chatSkills(); picker != nil {
+		a.loadComposerSkills(picker)
+	}
+}
+
+func (p *composerSkills) skillLabel(id string) (string, bool) {
+	for _, skill := range p.catalog {
+		if skill.ID == id {
+			return skill.Title, p.ready && skill.Revision == ""
+		}
+	}
+	return id, p.ready
 }
 
 func (a *app) skillPicker(c *ui.Context, disabled bool) {
@@ -176,6 +204,11 @@ func (a *app) chooseComposerSkill(picker *composerSkills, id string) {
 func (a *app) skillChips(c *ui.Context, disabled bool) {
 	permanent := a.file.Document.Context.Skills
 	picker := a.chatSkills()
+	if picker == nil && len(permanent) > 0 {
+		picker = &composerSkills{key: a.composerSkillsKey()}
+		a.composerSkills = picker
+		a.loadComposerSkills(picker)
+	}
 	var next []string
 	if picker != nil {
 		next = picker.next
@@ -188,17 +221,17 @@ func (a *app) skillChips(c *ui.Context, disabled bool) {
 		for _, id := range slices.Concat(permanent, next) {
 			c.Key(id)
 			persistent := slices.Contains(permanent, id)
-			name := id
-			if picker != nil {
-				if i := slices.IndexFunc(picker.catalog, func(item localtools.CatalogItem) bool { return item.ID == id }); i >= 0 {
-					name = picker.catalog[i].Title
-				}
-			}
+			name, unavailable := picker.skillLabel(id)
+
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Height(28).Padding(0, 5, 0, 8).Radius(7).
 				Border(1, t.Border).Background(a.paletteColor("code", t.Surface)).Children(func() {
 				ui.Icon(c, iconBook).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
 				ui.Text(c, name).FontSize(12).MaxWidth(145).SingleLine().Ellipsis("…").Tooltip(name)
-				a.skillScopePicker(c, id, name, persistent, disabled)
+				if unavailable {
+					ui.Text(c, a.t("Skill unavailable")).FontSize(10).TextColor(t.Warning)
+				} else {
+					a.skillScopePicker(c, id, name, persistent, disabled)
+				}
 				if iconButton(c, a.t("Remove skill")+" · "+name, iconClose).Size(17, 17).Disabled(disabled).Clicked() {
 					a.changeComposerSkill(id, persistent, true)
 				}
