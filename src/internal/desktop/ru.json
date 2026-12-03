@@ -106,6 +106,7 @@
   "Context stays on this computer": "Контекст остаётся на этом компьютере",
   "Context window for {value0}": "Окно контекста для {value0}",
   "Context window overrides": "Настройки окна контекста",
+  "The model’s allocated context window is unavailable.": "Размер выделенного окна контекста неизвестен.",
   "Context window: {value0}": "Окно контекста: {value0}",
   "Continue": "Продолжить",
   "Continue reply": "Продолжить ответ",

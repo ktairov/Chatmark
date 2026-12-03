@@ -9,7 +9,6 @@ import (
 	"weak"
 
 	"chatmark/internal/conversation"
-	"chatmark/internal/settings"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -111,15 +110,7 @@ func (a *app) contextUsage(c *ui.Context) {
 	estimate := a.contextEstimate()
 	cfg := a.config
 	limit := uint64(0)
-	if i := slices.IndexFunc(a.preferences.Providers, func(p settings.Provider) bool {
-		return p.ID == cfg.ID
-	}); i >= 0 {
-		limit = a.preferences.Providers[i].ContextWindows[cfg.Model]
-	}
 	source, label := "unknown", a.contextTokenLabel(estimate)
-	if limit > 0 {
-		source = "manual setting"
-	}
 	var profile *modelProfileView
 	if cfg.Kind == "ollama" {
 		profile = a.inspectModel(cfg, true, false)
@@ -150,7 +141,7 @@ func (a *app) contextUsage(c *ui.Context) {
 		})
 		ratio := float64(0)
 		if limit == 0 {
-			ui.Text(c, a.t("Set a context window for this model to see how much of it the conversation uses.")).
+			ui.Text(c, a.t("The model’s allocated context window is unavailable.")).
 				FillWidth().FontSize(11).LineHeight(1.45).TextColor(a.chromeMuted(c))
 		} else {
 			ratio = float64(estimate) / float64(limit)

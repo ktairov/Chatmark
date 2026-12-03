@@ -126,9 +126,9 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 		}
 		task := conversation.Task{Name: a.file.Document.Meta.Title, ProviderID: a.config.ID, Model: a.config.Model,
 			Enabled: true, ResultMode: "report", ThinkingMode: settings.Ptr(a.file.Document.Meta.ThinkingMode), SkillIDs: slices.Clone(a.file.Document.Context.Skills), Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"}}
-		if len(a.preferences.Providers) > 0 && !slices.ContainsFunc(a.preferences.Providers, func(p settings.Provider) bool { return p.ID == task.ProviderID }) {
-			p := a.preferences.Providers[0]
-			task.ProviderID, task.Model = p.ID, settings.Value(p.DefaultModel)
+		if _, configured := a.taskModel(modelChoice{task.ProviderID, task.Model}); !configured {
+			task.ProviderID = settings.Value(a.preferences.DefaultProvider)
+			task.Model = settings.Value(a.preferences.DefaultModel)
 		}
 		a.editTaskDraft(&taskDraft{file: *a.file, task: task, interval: "60"})
 		return

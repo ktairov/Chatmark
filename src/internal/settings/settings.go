@@ -23,9 +23,7 @@ type Provider struct {
 	APIKey         string            `json:"api_key"`
 	Models         []string          `json:"models"`
 	ModelNames     map[string]string `json:"model_names"`
-	DefaultModel   *string           `json:"default_model"`
 	Headers        map[string]string `json:"headers"`
-	ContextWindows map[string]uint64 `json:"context_windows,omitempty"`
 	ThinkingModes  []string          `json:"thinking_modes,omitempty"`
 	TimeoutSeconds uint64            `json:"timeout_seconds"`
 	Local          bool              `json:"local"`
@@ -109,7 +107,18 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*p = Provider(next)
-	return json.Unmarshal(data, &p.extra)
+	if err := json.Unmarshal(data, &p.extra); err != nil {
+		return err
+	}
+	// Older settings could use a provider preference as the only model entry.
+	if len(p.Models) == 0 {
+		var legacy string
+		if raw := p.extra["default_model"]; json.Unmarshal(raw, &legacy) == nil && legacy != "" {
+			p.Models = []string{legacy}
+		}
+	}
+	delete(p.extra, "default_model")
+	return nil
 }
 func (s Settings) MarshalJSON() ([]byte, error) {
 	type plain Settings

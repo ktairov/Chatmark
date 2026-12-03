@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"chatmark/internal/provider"
-	"chatmark/internal/settings"
 )
 
 func TestChatGPTPlanThinkingPickerPersistsModelMode(t *testing.T) {
@@ -85,7 +84,7 @@ func TestOpenRouterUsesDiscoveredThinkingModeInRequest(t *testing.T) {
 	}
 }
 
-func TestOllamaContextShowsAllocatedLimitAndManualFallback(t *testing.T) {
+func TestOllamaContextShowsAllocatedLimitWhenAvailable(t *testing.T) {
 	var loaded atomic.Bool
 	loaded.Store(true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +112,6 @@ func TestOllamaContextShowsAllocatedLimitAndManualFallback(t *testing.T) {
 	defer server.Close()
 	a, tt, queue := testApp(t)
 	a.config = provider.Config{ID: "local", Kind: "ollama", BaseURL: server.URL + "/v1", Model: "fixture"}
-	a.preferences.Providers = []settings.Provider{{ID: "local", ContextWindows: map[string]uint64{"fixture": 8192, "other": 2048}}}
 	a.contextOpen = true
 	tt.Frame()
 	wait := func() {
@@ -131,13 +129,13 @@ func TestOllamaContextShowsAllocatedLimitAndManualFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait()
-	if !tt.HasText("Context window: manual setting") {
-		t.Fatal("The manual limit was not shown when Ollama process metadata was unavailable")
+	if !tt.HasText("Context window: unknown") {
+		t.Fatal("The limit was not marked unknown when Ollama process metadata was unavailable")
 	}
 	a.config.Model = "other"
 	tt.Frame()
 	wait()
-	if !tt.HasText("Model capability: up to 65,536 tokens") || !tt.HasText("0 / 2,048") || tt.HasText("Model capability: up to 262,144 tokens") {
+	if !tt.HasText("Model capability: up to 65,536 tokens") || !tt.HasText("Context window: unknown") || tt.HasText("Model capability: up to 262,144 tokens") {
 		t.Fatalf("Changing models did not replace the displayed limits: %v", tt.Texts())
 	}
 }

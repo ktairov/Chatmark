@@ -61,7 +61,6 @@ type app struct {
 	taskMonitor                                         taskMonitor
 	recovery                                            workspaceRecovery
 	modelProfiles                                       map[modelProfileKey]*modelProfileView
-	contextOverridesOpen                                bool
 	composerSkills                                      *composerSkills
 	win                                                 *mygo.Window
 	store                                               *workspace.Store

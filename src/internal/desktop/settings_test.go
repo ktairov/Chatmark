@@ -380,7 +380,7 @@ func TestComposerModelMenuOffersOnlyModels(t *testing.T) {
 	a, tt, _ := testApp(t)
 	a.preferences = settings.Defaults()
 	a.preferences.Providers = append(a.preferences.Providers, settings.Provider{
-		ID: "review", Name: "Review provider", Kind: "openai", DefaultModel: settings.Ptr("review-model"),
+		ID: "review", Name: "Review provider", Kind: "openai", Models: []string{"review-model"},
 	})
 	a.selectProvider(a.preferences.Providers[0].ID)
 	tt.Frame()
@@ -469,7 +469,7 @@ func TestOpenRouterCatalogNamesSurviveSavingSettings(t *testing.T) {
 	prefs := settings.Defaults()
 	prefs.Providers = []settings.Provider{{
 		ID: "router", Name: "OpenRouter", Kind: "openrouter", BaseURL: server.URL + "/api/v1",
-		Models: []string{"vendor/example"}, DefaultModel: settings.Ptr("vendor/example"),
+		Models: []string{"vendor/example"},
 	}}
 	var err error
 	a.preferences, err = settings.Save(a.configPath, prefs)
@@ -477,6 +477,7 @@ func TestOpenRouterCatalogNamesSurviveSavingSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.selectProvider("router")
+	a.config.Model = "vendor/example"
 	a.openSettingsSection("Providers")
 	pump(t, tt, queue, func() bool { return a.settingsOpen })
 	if err := tt.Click("Refresh model catalog"); err != nil {

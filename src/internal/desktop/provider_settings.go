@@ -3,7 +3,6 @@ package desktop
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"chatmark/internal/conversation"
@@ -32,13 +31,24 @@ func (a *app) addSettingsProvider() {
 
 func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled bool) {
 	t := c.Theme()
-	a.settingsHint(c, "Add a connection, then choose only the models you use.")
-	a.settingsRow(c, "Default model for new conversations", "", func() {
+	ui.Column(c).FillWidth().Padding(12).Gap(7).Radius(8).Border(1, t.Border).Children(func() {
+		formLabel(c, a.t("Default model for new conversations"))
 		a.defaultModelSettings(c, draft, disabled)
 	})
-	ui.Row(c).FillWidth().MinHeight(310).Radius(9).Border(1, t.Border).Clip().Children(func() {
-		ui.Column(c).Width(178).Shrink(0).AlignSelf(ui.Stretch).Padding(7).Gap(4).Background(t.Surface).
-			BorderEndWidth(1).BorderColor(t.Border).Children(func() {
+	width, _ := c.Size()
+	stacked := width <= 800
+	layout := ui.Row
+	if stacked {
+		layout = ui.Column
+	}
+	layout(c).FillWidth().Radius(8).Border(1, t.Border).Clip().Children(func() {
+		list := ui.Column(c).Shrink(0).Padding(7).Gap(4).Background(t.Surface).BorderColor(t.Border)
+		if stacked {
+			list.FillWidth().BorderWidth(0, 0, 1)
+		} else {
+			list.Width(178).AlignSelf(ui.Stretch).BorderEndWidth(1)
+		}
+		list.Children(func() {
 			for index, p := range draft.Providers {
 				row := ui.ButtonBase(c).Key(p.ID).Label(p.Name).FillWidth().Height(49).Padding(7).
 					Gap(5).Radius(6).AlignItems(ui.Center).Justify(ui.Start).Disabled(disabled)
@@ -66,7 +76,13 @@ func (a *app) providerSettings(c *ui.Context, draft *settings.Settings, disabled
 		if a.settingsProvider < len(draft.Providers) {
 			p := &draft.Providers[a.settingsProvider]
 			c.Key(p.ID)
-			ui.Column(c).Grow(1).MinWidth(0).Padding(13).Gap(8).Children(func() {
+			details := ui.Column(c).MinWidth(0).Padding(13).Gap(10)
+			if stacked {
+				details.FillWidth()
+			} else {
+				details.Grow(1)
+			}
+			details.Children(func() {
 				a.providerDetails(c, draft, p, disabled)
 			})
 		}
@@ -91,9 +107,8 @@ func (a *app) defaultModelSettings(c *ui.Context, draft *settings.Settings, disa
 			}
 		}
 	}
-	width, _ := c.Size()
 	c.Key("default-model-choice")
-	if namedSelect(c, a.t("Default model"), &current, choices, disabled, func(id string) string { return labels[id] }).Width(min(470, max(210, width-550))).Changed() {
+	if namedSelect(c, a.t("Default model"), &current, choices, disabled, func(id string) string { return labels[id] }).FillWidth().Changed() {
 		id, model, _ := strings.Cut(current, "\x00")
 		draft.DefaultProvider, draft.DefaultModel = settings.Ptr(id), settings.Ptr(model)
 	}
@@ -142,7 +157,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 	catalog := ui.Scroll(c).FillWidth().Height(viewportHeight).BorderWidth(1, 0, 1).BorderColor(t.Border)
 	totalHeight := len(matches)*(rowHeight+rowGap) - rowGap + 2*listPadding + 2
 	if float32(totalHeight) > viewportHeight {
-		catalog.PaddingEnd(scrollbarGutter(c))
+		catalog.PaddingEnd(scrollbarTrackWidth(c))
 	}
 	catalog.Children(func() {
 		ui.Column(c).FillWidth().Padding(listPadding, 0).Gap(rowGap).Children(func() {
@@ -152,9 +167,6 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 				ui.Row(c).Height(rowHeight).FillWidth().AlignItems(ui.Center).Padding(0, 5).BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 					if ui.Checkbox(c, &selected, model.Name).Grow(1).FontSize(12).Disabled(disabled).Changed() {
 						a.toggleProviderModel(draft, p, model, selected)
-					}
-					if selected {
-						ui.Icon(c, iconCheck).Size(13, 13).TextColor(t.Accent)
 					}
 				})
 			}
@@ -176,20 +188,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 			a.providerManualModel = ""
 		}
 	})
-	if len(p.Models) > 0 {
-		current := settings.Value(p.DefaultModel)
-		c.Key("preferred-model")
-		formLabel(c, a.t("Preferred model for this provider"))
-		if namedSelect(c, a.t("Provider default model"), &current, append([]string{""}, p.Models...), disabled, func(id string) string {
-			if id == "" {
-				return a.t("No preference")
-			}
-			return modelDisplayName(*p, id)
-		}).FillWidth().Changed() {
-			p.DefaultModel = settings.Ptr(current)
-		}
-		a.contextOverrides(c, p, disabled)
-	}
+
 }
 
 func providerSettingsModels(p settings.Provider, catalog []provider.Model) []provider.Model {
@@ -216,38 +215,6 @@ func providerSettingsModels(p settings.Provider, catalog []provider.Model) []pro
 	return models
 }
 
-func (a *app) contextOverrides(c *ui.Context, p *settings.Provider, disabled bool) {
-	button := quietButton(c, a.t("Context window overrides")).Expanded(a.contextOverridesOpen).Disabled(disabled)
-	if button.Clicked() {
-		a.contextOverridesOpen = !a.contextOverridesOpen
-	}
-	if !a.contextOverridesOpen {
-		return
-	}
-	a.settingsHint(c, "Optional fallback when the provider does not report its allocated context. Tokens, not characters.")
-	for _, model := range p.Models {
-		c.Key("context:" + model)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, model).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(model)
-			value := ""
-			if limit := p.ContextWindows[model]; limit > 0 {
-				value = strconv.FormatUint(limit, 10)
-			}
-			label := strings.ReplaceAll(a.t("Context window for {value0}"), "{value0}", model)
-			if textControl(c, label, &value).Width(105).Placeholder(a.t("Unknown")).Disabled(disabled).Changed() {
-				if limit, err := strconv.ParseUint(strings.TrimSpace(value), 10, 53); err == nil && limit > 0 {
-					if p.ContextWindows == nil {
-						p.ContextWindows = map[string]uint64{}
-					}
-					p.ContextWindows[model] = limit
-				} else {
-					delete(p.ContextWindows, model)
-				}
-			}
-		})
-	}
-}
-
 func (a *app) toggleProviderModel(draft *settings.Settings, p *settings.Provider, entry provider.Model, selected bool) {
 	model := entry.ID
 	if selected {
@@ -258,9 +225,6 @@ func (a *app) toggleProviderModel(draft *settings.Settings, p *settings.Provider
 	} else {
 		delete(p.ModelNames, model)
 		p.Models = slices.DeleteFunc(p.Models, func(id string) bool { return id == model })
-		if settings.Value(p.DefaultModel) == model {
-			p.DefaultModel = nil
-		}
 		if settings.Value(draft.DefaultProvider) == p.ID && settings.Value(draft.DefaultModel) == model {
 			draft.DefaultProvider, draft.DefaultModel = nil, nil
 		}

@@ -31,10 +31,14 @@ func TestRustSettingsRoundTripPreservesSecretsAndUnknownFields(t *testing.T) {
 		old, _ := json.Marshal(before[key])
 		next, _ := json.Marshal(after[key])
 		if key == "providers" {
-			// Defaults may be added, but every original provider field must survive.
+			// Preserve compatible provider settings after removing the obsolete preference.
 			var oldProviders, newProviders []map[string]any
 			_ = json.Unmarshal(old, &oldProviders)
 			_ = json.Unmarshal(next, &newProviders)
+			delete(oldProviders[0], "default_model")
+			if _, exists := newProviders[0]["default_model"]; exists {
+				t.Fatal("Obsolete provider-level model preference was exported")
+			}
 			for field, value := range oldProviders[0] {
 				a, _ := json.Marshal(value)
 				b, _ := json.Marshal(newProviders[0][field])
@@ -156,5 +160,15 @@ func TestSettingsCanRemoveStoredBraveKey(t *testing.T) {
 	reopened, err := Load(path)
 	if err != nil || reopened.BraveSearchKey != "" {
 		t.Fatalf("Reload restored the removed key: %v", err)
+	}
+}
+
+func TestProviderLegacyModelRemainsSelectable(t *testing.T) {
+	var p Provider
+	if err := json.Unmarshal([]byte(`{"models":[],"default_model":"legacy"}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Models) != 1 || p.Models[0] != "legacy" {
+		t.Fatalf("Legacy model is unavailable: %v", p.Models)
 	}
 }

@@ -38,10 +38,6 @@ func (a *app) modelGroups() []modelGroup {
 				group.models = append(group.models, provider.Model{ID: id, Name: modelDisplayName(connection, id)})
 			}
 		}
-		if model := settings.Value(connection.DefaultModel); model != "" && len(group.models) == 0 {
-			positions[model] = len(group.models)
-			group.models = append(group.models, provider.Model{ID: model, Name: modelDisplayName(connection, model)})
-		}
 		for _, model := range a.catalogs[connection.ID] {
 			index, exists := positions[model.ID]
 			if !exists {

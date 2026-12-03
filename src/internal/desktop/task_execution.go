@@ -28,16 +28,9 @@ func (a *app) editTaskDraft(draft *taskDraft) {
 	}()
 }
 
-func taskModels(p settings.Provider) []string {
-	if len(p.Models) == 0 && settings.Value(p.DefaultModel) != "" {
-		return []string{*p.DefaultModel}
-	}
-	return p.Models
-}
-
 func (a *app) taskModel(choice modelChoice) (provider.Config, bool) {
 	for _, p := range a.preferences.Providers {
-		if p.ID == choice.provider && provider.Supported(p.Kind) && slices.Contains(taskModels(p), choice.model) {
+		if p.ID == choice.provider && provider.Supported(p.Kind) && slices.Contains(p.Models, choice.model) {
 			cfg := connection(p)
 			cfg.Model = choice.model
 			return cfg, true
@@ -77,7 +70,7 @@ func (a *app) taskExecution(c *ui.Context, draft *taskDraft, disabled bool) {
 	labels := map[modelChoice]string{}
 	for _, p := range a.preferences.Providers {
 		if provider.Supported(p.Kind) {
-			for _, id := range taskModels(p) {
+			for _, id := range p.Models {
 				option := modelChoice{p.ID, id}
 				if _, seen := labels[option]; id != "" && !seen {
 					options = append(options, option)

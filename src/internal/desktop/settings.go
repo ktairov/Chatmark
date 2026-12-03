@@ -175,7 +175,7 @@ func (a *app) fetchSettingsCatalog() {
 					p := &a.settingsDraft.Providers[i]
 					if p.ID == cfg.ID {
 						for _, model := range models {
-							if slices.Contains(p.Models, model.ID) || settings.Value(p.DefaultModel) == model.ID {
+							if slices.Contains(p.Models, model.ID) {
 								rememberModelName(p, model)
 							}
 						}
