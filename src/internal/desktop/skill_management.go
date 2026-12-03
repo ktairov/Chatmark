@@ -124,9 +124,7 @@ func (a *app) skillManagementDialog(c *ui.Context, view *settingsResources) {
 	disabled := a.busy
 	close := func() { view.skillEdit = nil }
 	action := "Save skill"
-	if edit.mode == "Delete skill" {
-		action = "Move to Trash"
-	} else if edit.mode == "Import skill" || edit.mode == "Duplicate skill" {
+	if edit.mode == "Import skill" || edit.mode == "Duplicate skill" {
 		action = edit.mode
 	}
 	a.dialog(c, a.t(edit.mode), 590, 0, disabled, close, func() {
@@ -156,6 +154,12 @@ func (a *app) skillManagementDialog(c *ui.Context, view *settingsResources) {
 				}
 			})
 		})
+		if edit.mode == "Delete skill" {
+			a.destructiveDialogFooter(c, a.t("Move to Trash"), disabled, disabled || strings.TrimSpace(edit.id) == "", close, func() {
+				a.saveSkillChange(view, edit)
+			})
+			return
+		}
 		dialogFooter(c, func() {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(disabled).Clicked() {
 				close()

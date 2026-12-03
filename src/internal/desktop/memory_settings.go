@@ -115,14 +115,9 @@ func (a *app) memoryDeleteDialog(c *ui.Context) {
 		dialogBody(c, func() {
 			ui.Text(c, strings.ReplaceAll(a.t("Permanently delete memory “{value0}”? The source conversation will be kept."), "{value0}", item.Title)).FillWidth()
 		})
-		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Clicked() {
-				close()
-			}
-			if a.dialogActionButton(c, a.t("Delete permanently"), "danger").Clicked() {
-				close()
-				a.saveMemorySettings(view, item, true)
-			}
+		a.destructiveDialogFooter(c, a.t("Delete permanently"), false, false, close, func() {
+			close()
+			a.saveMemorySettings(view, item, true)
 		})
 	})
 }

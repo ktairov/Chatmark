@@ -572,13 +572,8 @@ func (a *app) taskRemoveDialog(c *ui.Context) {
 			ui.Text(c, entry.Task.Name).FontWeight(650)
 			ui.Text(c, a.t("Remove this schedule? Conversation history is kept."))
 		})
-		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
-				cancel()
-			}
-			if a.dialogActionButton(c, a.t("Remove schedule"), "danger").Disabled(a.busy).Clicked() {
-				a.updateTask(entry, true)
-			}
+		a.destructiveDialogFooter(c, a.t("Remove schedule"), a.busy, a.busy, cancel, func() {
+			a.updateTask(entry, true)
 		})
 	})
 }

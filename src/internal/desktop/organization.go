@@ -332,24 +332,28 @@ func (a *app) organizationFormView(c *ui.Context) {
 			a.renameConversationFooter(c, cancel, a.applyOrganizationForm)
 			return
 		}
+		apply, destructive := "Apply", false
+		switch {
+		case f.operation == "rename-folder" || f.operation == "move-chat":
+			apply = "Confirm"
+		case f.operation == "tags":
+			apply = "Save"
+		case f.operation == "discard-draft":
+			apply, destructive = "Discard", true
+		case strings.HasPrefix(f.operation, "trash"):
+			apply, destructive = "Move to Trash", true
+		case f.operation == "delete-tag":
+			apply, destructive = "Delete", true
+		}
+		if destructive {
+			a.destructiveDialogFooter(c, a.t(apply), a.busy, a.busy, cancel, a.applyOrganizationForm)
+			return
+		}
 		dialogFooter(c, func() {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
 				cancel()
 			}
-			apply, style := "Apply", "primary"
-			switch {
-			case f.operation == "rename-folder" || f.operation == "move-chat":
-				apply = "Confirm"
-			case f.operation == "tags":
-				apply = "Save"
-			case f.operation == "discard-draft":
-				apply, style = "Discard", "danger"
-			case strings.HasPrefix(f.operation, "trash"):
-				apply, style = "Move to Trash", "danger"
-			case f.operation == "delete-tag":
-				apply, style = "Delete", "danger"
-			}
-			if a.dialogActionButton(c, a.t(apply), style).Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t(apply), "primary").Disabled(a.busy).Clicked() {
 				a.applyOrganizationForm()
 			}
 		})

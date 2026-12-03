@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"math"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -50,6 +52,21 @@ func dialogFooter(c *ui.Context, contents func()) {
 		Justify(ui.End).Gap(7).BorderWidth(1, 0, 0).BorderColor(c.Theme().Border).Children(contents)
 }
 
+func (a *app) destructiveDialogFooter(c *ui.Context, label string, cancelDisabled, confirmDisabled bool, cancel, confirm func()) {
+	cancelLabel := a.t("Cancel")
+	cancelWidth, _ := c.MeasureText(0, ui.Span{Text: cancelLabel, Size: 14, Weight: 400})
+	confirmWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: 14, Weight: 400})
+	width := float32(math.Ceil(float64(max(cancelWidth, confirmWidth)))) + 26
+	dialogFooter(c, func() {
+		if a.dialogActionButton(c, cancelLabel, "").Width(width).Disabled(cancelDisabled).Clicked() {
+			cancel()
+		}
+		if a.dialogActionButton(c, label, "danger").Width(width).Disabled(confirmDisabled).Clicked() {
+			confirm()
+		}
+	})
+}
+
 func (a *app) quitDialog(c *ui.Context) {
 	stay := func() { a.quitPrompt = false }
 	a.dialog(c, a.t("Quit Chatmark"), 440, 0, false, stay, func() {
@@ -60,27 +77,22 @@ func (a *app) quitDialog(c *ui.Context) {
 				ui.Text(c, a.t("Discard unsaved changes before quitting?"))
 			}
 		})
-		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Clicked() {
-				stay()
-			}
-			busy := a.blocked() || len(a.generations) > 0
+		busy := a.blocked() || len(a.generations) > 0
+		if a.recovery.path != "" {
+			busy = a.workspaceRecoveryBusy()
+		}
+		a.destructiveDialogFooter(c, a.t("Discard drafts and quit"), false, busy, stay, func() {
 			if a.recovery.path != "" {
-				busy = a.workspaceRecoveryBusy()
+				a.clearUnavailableWorkspace()
 			}
-			if a.dialogActionButton(c, a.t("Discard drafts and quit"), "danger").Disabled(busy).Clicked() {
-				if a.recovery.path != "" {
-					a.clearUnavailableWorkspace()
-				}
-				a.recovery.items = nil
-				a.draft = ""
-				a.editingID, a.editDraft, a.renaming = "", "", false
-				a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
-				a.password, a.composerSkills, a.pendingAttachments = nil, nil, nil
-				clear(a.drafts)
-				stay()
-				mygo.App.Quit()
-			}
+			a.recovery.items = nil
+			a.draft = ""
+			a.editingID, a.editDraft, a.renaming = "", "", false
+			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
+			a.password, a.composerSkills, a.pendingAttachments = nil, nil, nil
+			clear(a.drafts)
+			stay()
+			mygo.App.Quit()
 		})
 	})
 }

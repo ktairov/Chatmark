@@ -183,6 +183,10 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 		t.Fatal("Opening confirmation deleted chat")
 	}
 	trashButton, found := tt.Find("Move to Trash")
+	cancelButton, cancelFound := tt.Find("Cancel")
+	if !found || !cancelFound || cancelButton.W != trashButton.W || cancelButton.H != trashButton.H || cancelButton.Y != trashButton.Y {
+		t.Fatalf("Misaligned trash confirmation buttons: Cancel %+v, Move to Trash %+v", cancelButton, trashButton)
+	}
 	if err := tt.Click("Move to Trash"); err != nil {
 		t.Fatal(err)
 	}
