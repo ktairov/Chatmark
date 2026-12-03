@@ -56,7 +56,7 @@ func (s *Session) SkillCatalog(ctx context.Context) ([]CatalogItem, error) {
 		}
 		item, err := s.ReadSkill(entry.Name())
 		if err == nil {
-			items = append(items, CatalogItem{ID: item.ID, Title: item.Title, Description: item.Description, Content: item.Instructions, Revision: item.Revision})
+			items = append(items, CatalogItem{ID: item.ID, Title: clip(item.Title, 100), Description: clip(item.Description, 240), Content: item.Instructions, Revision: item.Revision})
 		} else {
 			items = append(items, CatalogItem{ID: entry.Name(), Title: entry.Name(), Description: err.Error()})
 		}

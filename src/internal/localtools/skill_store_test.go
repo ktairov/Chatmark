@@ -99,3 +99,16 @@ func TestSkillToolsRespectWritePermissionAndDoNotActivate(t *testing.T) {
 		t.Fatalf("Unexpected access in a protected chat: %v", err)
 	}
 }
+
+func TestSkillMarkdownKeepsCustomFrontmatter(t *testing.T) {
+	original := "---\nname: Workshop\ndescription: Check drafts.\ncustom:\n  tags: [drafts]\n---\n\nOriginal instructions."
+	edited, err := SkillMarkdown(original, "Workshop: review", "Check drafts.\nPreserve the examples.", "Revised instructions.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, err := decodeSkill("workshop", edited)
+	if err != nil || skill.Title != "Workshop: review" || skill.Instructions != "Revised instructions." ||
+		!strings.Contains(edited, "tags: [drafts]") {
+		t.Fatalf("Unexpected edited skill: %+v, %v", skill, err)
+	}
+}

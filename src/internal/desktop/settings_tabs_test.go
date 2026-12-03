@@ -81,7 +81,9 @@ func TestSkillSettingsCreatesAndEditsSkill(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.settingsResources.loading })
 	click("New skill")
 	typeInto("Skill ID", "review")
-	typeInto("SKILL.md", "---\nname: Review\ndescription: Check a draft.\n---\n\nReport concrete issues.")
+	typeInto("Skill name", "Review")
+	typeInto("Description", "Check a draft.")
+	typeInto("Markdown instructions", "Report concrete issues.")
 	click("Save skill")
 	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
 	if !tt.HasText("Report concrete issues.") {
@@ -90,7 +92,7 @@ func TestSkillSettingsCreatesAndEditsSkill(t *testing.T) {
 
 	click("Edit skill")
 	pump(t, tt, queue, func() bool { return !a.busy })
-	typeInto("SKILL.md", "---\nname: Draft review\ndescription: Check a draft.\n---\n\nReport concrete issues.")
+	typeInto("Skill name", "Draft review")
 	click("Save skill")
 	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
 	if !tt.HasText("Draft review") || !tt.HasText("Folder ID: review") {

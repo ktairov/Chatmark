@@ -117,7 +117,6 @@ func parseSkill(id, text string) (skill, string, error) {
 	if !ok || decodeYAML(head, &result) != nil || strings.TrimSpace(result.Name) == "" || strings.TrimSpace(result.Description) == "" || strings.TrimSpace(body) == "" {
 		return skill{}, "", errors.New("Invalid SKILL.md")
 	}
-	result.Name, result.Description = clip(result.Name, 100), clip(result.Description, 240)
 	return result, strings.TrimSpace(body), nil
 }
 

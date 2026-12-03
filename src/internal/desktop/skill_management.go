@@ -13,17 +13,17 @@ import (
 )
 
 type skillEdit struct {
-	mode, id, source, markdown, revision, problem string
+	mode, id, source, problem string
+	saved                     localtools.SkillDocument
+	title, description, body  string
 }
-
-const newSkillMarkdown = "---\nname: \ndescription: \n---\n\n"
 
 func (a *app) skillSettingsHeader(c *ui.Context, view *settingsResources, disabled bool) {
 	disabled = disabled || view.loading || a.store == nil || view.skillEdit != nil
 	ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, a.t("Skills")).Grow(1).FontSize(18).FontWeight(650)
 		if a.settingsAction(c, "New skill", iconPlus, disabled).Clicked() {
-			view.skillEdit = &skillEdit{mode: "New skill", markdown: newSkillMarkdown}
+			view.skillEdit = &skillEdit{mode: "New skill"}
 		}
 		if a.settingsAction(c, "Import skill", iconImport, disabled).Clicked() {
 			a.chooseSkillFolder(view, "")
@@ -49,7 +49,10 @@ func (a *app) skillActions(c *ui.Context, view *settingsResources, item localtoo
 				var err error
 				doc, err = s.ReadSkill(item.ID)
 				return err
-			}, func() { edit.markdown, edit.revision = doc.Markdown, doc.Revision })
+			}, func() {
+				edit.saved = doc
+				edit.title, edit.description, edit.body = doc.Title, doc.Description, doc.Instructions
+			})
 		}
 		if a.settingsAction(c, "Duplicate skill", iconCopy, disabled).FontSize(11).Clicked() {
 			view.skillEdit = &skillEdit{mode: "Duplicate skill", id: item.ID + "-copy", source: item.ID}
@@ -58,7 +61,7 @@ func (a *app) skillActions(c *ui.Context, view *settingsResources, item localtoo
 			a.chooseSkillFolder(view, item.ID)
 		}
 		if a.settingsAction(c, "Delete skill", iconTrash, disabled).FontSize(11).Clicked() {
-			view.skillEdit = &skillEdit{mode: "Delete skill", id: item.ID, source: item.Title, revision: item.Revision}
+			view.skillEdit = &skillEdit{mode: "Delete skill", id: item.ID, source: item.Title, saved: localtools.SkillDocument{Revision: item.Revision}}
 		}
 	})
 }
@@ -137,10 +140,16 @@ func (a *app) skillManagementDialog(c *ui.Context, view *settingsResources) {
 					field(c, a.t("Skill ID"), &edit.id, disabled, false)
 					a.settingsHint(c, "Choose a unique folder ID for this skill.")
 				default:
-					field(c, a.t("Skill ID"), &edit.id, disabled || edit.mode == "Edit skill", false)
-					formLabel(c, "SKILL.md")
-					a.settingsHint(c, "Edit the name, description and Markdown instructions.")
-					textAreaControl(c, "SKILL.md", &edit.markdown, 245).Font("monospace").FontSize(13).Disabled(disabled)
+					if edit.mode == "New skill" {
+						field(c, a.t("Skill ID"), &edit.id, disabled, false)
+					} else {
+						a.settingsHint(c, a.t("Folder ID:")+" "+edit.id)
+					}
+					field(c, a.t("Skill name"), &edit.title, disabled, false)
+					field(c, a.t("Description"), &edit.description, disabled, false)
+					label := a.t("Markdown instructions")
+					formLabel(c, label)
+					textAreaControl(c, label, &edit.body, 215).Font("monospace").FontSize(13).Disabled(disabled)
 				}
 				if edit.problem != "" {
 					ui.Text(c, a.t(edit.problem)).FillWidth().FontSize(12).TextColor(c.Theme().Danger)
@@ -151,7 +160,10 @@ func (a *app) skillManagementDialog(c *ui.Context, view *settingsResources) {
 			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(disabled).Clicked() {
 				close()
 			}
-			unavailable := strings.TrimSpace(edit.id) == "" || edit.mode == "Edit skill" && edit.revision == ""
+			unavailable := strings.TrimSpace(edit.id) == "" || edit.mode == "Edit skill" && edit.saved.Revision == ""
+			if edit.mode == "New skill" || edit.mode == "Edit skill" {
+				unavailable = unavailable || strings.TrimSpace(edit.title) == "" || strings.TrimSpace(edit.description) == "" || strings.TrimSpace(edit.body) == ""
+			}
 			if a.dialogActionButton(c, a.t(action), "primary").Disabled(disabled || unavailable).Clicked() {
 				a.saveSkillChange(view, edit)
 			}
@@ -170,13 +182,17 @@ func (a *app) saveSkillChange(view *settingsResources, edit *skillEdit) {
 		ctx := context.Background()
 		switch input.mode {
 		case "Delete skill":
-			return s.TrashSkill(id, input.revision, trash)
+			return s.TrashSkill(id, input.saved.Revision, trash)
 		case "Import skill":
 			return s.ImportSkill(ctx, input.source, id)
 		case "Duplicate skill":
 			return s.DuplicateSkill(ctx, input.source, id)
 		default:
-			_, err := s.SaveSkill(ctx, id, input.markdown, input.revision)
+			markdown, err := localtools.SkillMarkdown(input.saved.Markdown, input.title, input.description, input.body)
+			if err != nil {
+				return err
+			}
+			_, err = s.SaveSkill(ctx, id, markdown, input.saved.Revision)
 			return err
 		}
 	}, func() {

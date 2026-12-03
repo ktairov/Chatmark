@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"chatmark/internal/conversation"
+	"gopkg.in/yaml.v3"
 )
 
 const maxSkillMarkdown = 16 << 10
@@ -40,6 +41,41 @@ func decodeSkill(id, markdown string) (SkillDocument, error) {
 	}
 	return SkillDocument{ID: id, Title: entry.Name, Description: entry.Description, Markdown: markdown,
 		Instructions: instructions, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(markdown)))}, nil
+}
+
+// SkillMarkdown updates the editable fields while keeping other YAML metadata.
+func SkillMarkdown(original, title, description, instructions string) (string, error) {
+	header := yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if original != "" {
+		meta, _, ok := frontmatter(original)
+		var parsed yaml.Node
+		if !ok || decodeYAML(meta, &parsed) != nil || len(parsed.Content) != 1 || parsed.Content[0].Kind != yaml.MappingNode {
+			return "", errors.New("Invalid SKILL.md")
+		}
+		header = *parsed.Content[0]
+	}
+	for _, field := range []struct{ key, value string }{{"name", title}, {"description", description}} {
+		value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: strings.TrimSpace(field.value)}
+		found := false
+		for i := 0; i < len(header.Content); i += 2 {
+			if header.Content[i].Value == field.key {
+				old := header.Content[i+1]
+				value.HeadComment, value.LineComment, value.FootComment = old.HeadComment, old.LineComment, old.FootComment
+				value.Anchor = old.Anchor
+				header.Content[i+1] = value
+				found = true
+				break
+			}
+		}
+		if !found {
+			header.Content = append(header.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: field.key}, value)
+		}
+	}
+	encoded, err := yaml.Marshal(&header)
+	if err != nil {
+		return "", err
+	}
+	return "---\n" + string(encoded) + "---\n\n" + strings.Trim(instructions, "\r\n") + "\n", nil
 }
 
 func (s *Session) ReadSkill(id string) (SkillDocument, error) {
