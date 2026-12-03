@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"chatmark/internal/conversation"
 	"github.com/egoist/mygo/ui"
@@ -229,7 +228,7 @@ func TestNativeMarkdownCopiesCodeAndDisplaysTablesAndFormulas(t *testing.T) {
 	}
 }
 
-func TestMessageCopyShowsTemporaryConfirmation(t *testing.T) {
+func TestMessageCopyHighlightsLikeRegenerate(t *testing.T) {
 	a, tt, _ := testApp(t)
 	const content = "Copy the original **Markdown**."
 	file, err := a.store.Append(*a.file, conversation.NewMessage("assistant", content))
@@ -242,9 +241,19 @@ func TestMessageCopyShowsTemporaryConfirmation(t *testing.T) {
 	if !ok {
 		t.Fatal("Missing message Copy button")
 	}
+	regenerate, ok := tt.Find("Regenerate")
+	if !ok {
+		t.Fatal("Missing Regenerate button")
+	}
+	tt.Move(button.X+button.W/2, button.Y-1)
+	x, y := int(button.X+6), int(button.Y+4)
+	idle := tt.Image().RGBAAt(x, y)
+	tt.Move(regenerate.X+regenerate.W/2, regenerate.Y+regenerate.H/2)
+	hover := tt.Image().RGBAAt(int(regenerate.X+6), int(regenerate.Y+4))
 	tt.Move(button.X+button.W/2, button.Y+button.H/2)
-	x, y := int(button.X+4), int(button.Y+button.H/2)
-	before := tt.Image().RGBAAt(x, y)
+	if actual := tt.Image().RGBAAt(x, y); actual == idle || actual != hover {
+		t.Fatalf("Copy hover color %v, idle %v, Regenerate hover %v", actual, idle, hover)
+	}
 	if err := tt.Click("Copy"); err != nil {
 		t.Fatal(err)
 	}
@@ -254,12 +263,9 @@ func TestMessageCopyShowsTemporaryConfirmation(t *testing.T) {
 	if announcements := tt.Announcements(); len(announcements) == 0 || announcements[len(announcements)-1] != "Copied" {
 		t.Fatalf("Missing copy confirmation announcement: %v", announcements)
 	}
-	if after := tt.Image().RGBAAt(x, y); after == before {
-		t.Fatal("Copy did not change the button background")
-	}
-	tt.Advance(1600 * time.Millisecond)
-	if after := tt.Image().RGBAAt(x, y); after != before {
-		t.Fatalf("Copy button did not return to its original background: got %v, want %v", after, before)
+	tt.Move(button.X+button.W/2, button.Y-1)
+	if actual := tt.Image().RGBAAt(x, y); actual != idle {
+		t.Fatalf("Copy hover did not clear when the pointer left: got %v, want %v", actual, idle)
 	}
 }
 
