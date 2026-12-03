@@ -16,13 +16,13 @@ func chatEditorHeight(c *ui.Context, preferred, fallback float32) float32 {
 	return min(max(preferred, minChatEditorHeight), maxChatEditorHeight(c))
 }
 
-func (a *app) chatEditorGrip(c *ui.Context, input ui.Element, preferred *float32, fromTop, disabled bool) {
+func (a *app) chatEditorGrip(c *ui.Context, input ui.Element, preferred *float32, label string, fromTop, disabled bool) {
 	height := input.Bounds().H
 	grip := ui.Box(c).Key("editor-resize").Absolute().AlignItems(ui.Center).Justify(ui.Center).
 		Focusable().Role(ui.RoleSplitter).Range(float64(minChatEditorHeight), float64(maxChatEditorHeight(c)), float64(height)).Disabled(disabled)
-	label, direction := "Resize message editor", float32(1)
+	direction := float32(1)
 	if fromTop {
-		label, direction = "Resize composer", -1
+		direction = -1
 		grip.Top(0).StartPercent(50).MarginStart(-17).Size(34, 13)
 	} else {
 		grip.Bottom(3).End(5).Size(16, 16)

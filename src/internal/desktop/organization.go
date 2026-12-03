@@ -35,7 +35,7 @@ func (a *app) canOrganizeWorkspace() bool {
 		a.reportProblem("Finish or stop active replies before organizing the workspace.")
 		return false
 	}
-	return !a.protectedDraftBlocksNavigation() && !a.blocked() && a.store != nil
+	return !a.protectedDraftBlocksNavigation() && !a.blocked() && a.systemDraft == nil && a.store != nil
 }
 
 func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {

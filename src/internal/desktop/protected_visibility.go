@@ -46,7 +46,7 @@ func (a *app) discardHiddenProtectedView() {
 	delete(a.drafts, key)
 	delete(a.undo, key)
 	a.draft, a.editingID, a.editDraft, a.titleDraft = "", "", "", ""
-	a.renaming, a.showHidden = false, false
+	a.renaming, a.showHidden, a.systemDraft = false, false, nil
 	a.live, a.pending = nil, nil
 	a.assetPreview, a.previewID = nil, ""
 	a.pendingAttachments, a.composerReferences = nil, nil

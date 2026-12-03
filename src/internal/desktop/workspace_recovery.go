@@ -91,6 +91,9 @@ func (a *app) captureWorkspaceText() {
 		if a.editingID != "" {
 			add(root+id+":edit", title+" · "+a.t("Unsaved message edit"), a.editDraft, protected)
 		}
+		if a.systemDraft != nil {
+			add(root+id+":system", title+" · "+a.t("System prompt"), *a.systemDraft, protected)
+		}
 		if a.renaming {
 			add(root+id+":title", title+" · "+a.t("Rename conversation"), a.titleDraft, protected)
 		}
@@ -125,7 +128,7 @@ func (a *app) clearUnavailableWorkspace() {
 	a.setEntries(nil)
 	a.folders, a.pending, a.pendingAttachments = nil, nil, nil
 	a.generations, a.toolActivities, a.assetPreview = nil, nil, nil
-	a.cancel, a.draft, a.showHidden = nil, "", false
+	a.cancel, a.draft, a.showHidden, a.systemDraft = nil, "", false, nil
 	a.recovery.path, a.recovery.checking, a.recovery.next = "", nil, time.Time{}
 }
 

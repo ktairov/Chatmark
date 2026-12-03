@@ -141,7 +141,7 @@ func (a *app) inlineMessageEditor(c *ui.Context) {
 			} else {
 				input.Lines(1, max(1, int(height/line)))
 			}
-			a.chatEditorGrip(c, input, &a.state.MessageEditorHeight, false, disabled)
+			a.chatEditorGrip(c, input, &a.state.MessageEditorHeight, "Resize message editor", false, disabled)
 		})
 		ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, a.t("Markdown · ⌘ Enter to save")).FontSize(10).TextColor(a.chromeMuted(c)).
@@ -261,7 +261,7 @@ func (a *app) composer(c *ui.Context, key string) {
 				ui.Spacer(c)
 				a.sendControls(c, disabled)
 			})
-			a.chatEditorGrip(c, input, &a.state.ComposerHeight, true, disabled)
+			a.chatEditorGrip(c, input, &a.state.ComposerHeight, "Resize composer", true, disabled)
 		})
 		hint := ""
 		if a.toolsEnabled() {
@@ -340,7 +340,7 @@ func (a *app) systemDisclosure(c *ui.Context) {
 			if a.systemOpen {
 				arrow = iconChevronDown
 			}
-			button := ui.ButtonBase(c).Label(a.t("System prompt")).Expanded(a.systemOpen).Height(28).
+			button := ui.ButtonBase(c).Label(a.t("System prompt")).Expanded(a.systemOpen).Disabled(a.systemDraft != nil).Height(28).
 				AlignSelf(ui.Start).AlignItems(ui.Center).Gap(6).Padding(0, 0).Radius(6)
 			button.Children(func() {
 				ui.Icon(c, arrow).Size(16, 16).TextColor(t.TextMuted)
@@ -362,13 +362,55 @@ func (a *app) systemDisclosure(c *ui.Context) {
 			})
 		})
 		if a.systemOpen {
-			prompt := a.file.Document.System
-			c.Key("conversation-system-prompt")
-			textAreaControl(c, a.t("Instructions applied to this conversation"), &prompt, 76).
-				Placeholder(a.t("Instructions applied to this conversation")).ReadOnly(true).
-				BorderColor(t.Border).FontSize(13).Radius(9).Margin(6, 0, 0)
+			a.systemPromptEditor(c)
 		}
 	})
+}
+
+func (a *app) systemPromptEditor(c *ui.Context) {
+	t := c.Theme()
+	saved := a.file.Document.System
+	prompt := saved
+	if a.systemDraft != nil {
+		prompt = *a.systemDraft
+	}
+	readOnly := a.file.Document.ReadOnly != "" || a.blocked() ||
+		a.systemDraft == nil && a.navigationBlocked()
+	ui.Column(c).Key("system-prompt:" + a.file.Document.Meta.ID).FillWidth().Gap(6).Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
+			label := a.t("Instructions applied to this conversation")
+			height := chatEditorHeight(c, a.state.SystemPromptHeight, 76)
+			input := textAreaControl(c, label, &prompt, height).Placeholder(label).ReadOnly(readOnly).
+				BorderColor(t.Border).FontSize(13).PaddingEnd(22).Radius(9)
+			a.chatEditorGrip(c, input, &a.state.SystemPromptHeight, "Resize system prompt", false, false)
+			if !readOnly && input.Changed() {
+				a.systemDraft = nil
+				if prompt != saved {
+					a.systemDraft = &prompt
+				}
+			}
+		})
+		if a.systemDraft != nil {
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(6).Children(func() {
+				if a.dialogActionButton(c, a.t("Cancel"), "").Height(28).Disabled(a.blocked()).Clicked() {
+					a.systemDraft = nil
+				}
+				if a.dialogActionButton(c, a.t("Save system prompt"), "primary").Height(28).Disabled(readOnly).Clicked() {
+					a.saveSystemPrompt()
+				}
+			})
+		}
+	})
+}
+
+func (a *app) saveSystemPrompt() {
+	if a.systemDraft == nil || a.file == nil || a.file.Document.ReadOnly != "" || a.blocked() {
+		return
+	}
+	prompt := *a.systemDraft
+	a.mutate(func(d conversation.Document) (conversation.Document, error) {
+		return d.WithSystem(prompt)
+	}, func() { a.systemDraft = nil })
 }
 
 func (a *app) conversationSourceLink(c *ui.Context, label, tip, href string) {

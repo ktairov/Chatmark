@@ -16,6 +16,7 @@ type Navigation struct {
 type State struct {
 	ComposerHeight      float32                    `json:"composer_height,omitempty"`
 	MessageEditorHeight float32                    `json:"message_editor_height,omitempty"`
+	SystemPromptHeight  float32                    `json:"system_prompt_height,omitempty"`
 	SidebarWidth        float32                    `json:"sidebar_width,omitempty"`
 	SidebarHidden       bool                       `json:"sidebar_hidden,omitempty"`
 	Tools               map[string]map[string]bool `json:"tools,omitempty"`

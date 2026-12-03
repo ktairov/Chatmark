@@ -68,6 +68,55 @@ func (d Document) WithThinkingMode(mode string) (Document, error) {
 	return d.withHeader(map[string]any{"thinking_mode": mode})
 }
 
+// WithSystem updates the existing Markdown prompt block and leaves message frames intact.
+func (d Document) WithSystem(prompt string) (Document, error) {
+	if d.ReadOnly != "" {
+		return d, errors.New(d.ReadOnly)
+	}
+	prompt = strings.TrimSpace(prompt)
+	if prompt == d.System {
+		return d, nil
+	}
+	if line, _, _ := marker(prompt, start); line != "" ||
+		strings.Contains(prompt, systemEnd) || strings.Contains(prompt, "<!-- chatmark:context ") {
+		return d, errors.New("System prompt contains a reserved Chatmark marker")
+	}
+
+	_, body, err := split(d.Raw)
+	if err != nil {
+		return d, err
+	}
+	_, first, _ := marker(body, start)
+	head, tail := body[:first], body[first:]
+	from, to := len(head), len(head)
+	block := ""
+	if at := strings.Index(head, systemStart); at >= 0 {
+		from = at
+		content := at + len(systemStart)
+		close := strings.Index(head[content:], systemEnd)
+		if close < 0 {
+			return d, errors.New("Unclosed system prompt")
+		}
+		to = content + close + len(systemEnd)
+	} else {
+		_, from, _ = marker(head, "<!-- chatmark:context ")
+		to = from
+		if prompt != "" {
+			block = "\n\n"
+		}
+	}
+	if prompt != "" {
+		block = systemStart + "\n" + prompt + "\n\n" + systemEnd + block
+	}
+	next := d
+	next.Raw = d.Raw[:len(d.Raw)-len(body)] + head[:from] + block + head[to:] + tail
+	updated, err := next.withHeader(map[string]any{})
+	if err != nil {
+		return d, err
+	}
+	return updated, nil
+}
+
 // Update replaces only selected frames. Unknown JSON metadata and all untouched
 // body bytes survive edits, including data added by newer application versions.
 func (d Document) Update(title *string, replacements map[string]Message) (Document, error) {
@@ -244,6 +293,7 @@ type UndoChange struct {
 	invalid                     error
 	messages                    []messageChange
 	titleBefore, titleAfter     *string
+	systemBefore, systemAfter   *string
 	contextBefore, contextAfter *Context
 }
 
@@ -275,6 +325,9 @@ func NewUndoChange(before, after Document) UndoChange {
 	}
 	if before.Meta.Title != after.Meta.Title {
 		change.titleBefore, change.titleAfter = String(before.Meta.Title), String(after.Meta.Title)
+	}
+	if before.System != after.System {
+		change.systemBefore, change.systemAfter = String(strings.Clone(before.System)), String(strings.Clone(after.System))
 	}
 	if !reflect.DeepEqual(before.Context, after.Context) {
 		old, next := before.Context, after.Context
@@ -311,6 +364,9 @@ func (change UndoChange) Apply(d Document) (Document, error) {
 	if change.titleAfter != nil && d.Meta.Title != *change.titleAfter {
 		return d, errors.New("Title changed after this action")
 	}
+	if change.systemAfter != nil && d.System != *change.systemAfter {
+		return d, errors.New("System prompt changed after this action")
+	}
 	if change.contextAfter != nil && !reflect.DeepEqual(d.Context, *change.contextAfter) {
 		return d, errors.New("Context changed after this action")
 	}
@@ -319,7 +375,13 @@ func (change UndoChange) Apply(d Document) (Document, error) {
 		return d, err
 	}
 	if change.contextBefore != nil {
-		return next.WithContext(*change.contextBefore)
+		next, err = next.WithContext(*change.contextBefore)
+		if err != nil {
+			return d, err
+		}
+	}
+	if change.systemBefore != nil {
+		return next.WithSystem(*change.systemBefore)
 	}
 	return next, nil
 }

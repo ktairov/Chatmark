@@ -93,3 +93,70 @@ func TestChatEditorHeightsSurviveRestartAndFitSmallerWindow(t *testing.T) {
 		t.Fatal("Double-clicking the handle did not restore the default composer height")
 	}
 }
+
+func TestSystemPromptEditorSavesAndResizes(t *testing.T) {
+	a, tt, queue := testApp(t)
+	statePath := filepath.Join(t.TempDir(), "native-state.json")
+	a.stateWriter = settings.NewStateWriter(statePath)
+	defer a.stateWriter.Close()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bounds := func(label string) ui.Rect {
+		t.Helper()
+		rect, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("Missing element %q", label)
+		}
+		return rect
+	}
+	const field = "Instructions applied to this conversation"
+	const prompt = "Answer in Russian.\nUse short paragraphs."
+	click("System prompt")
+	initial, grip := bounds(field), bounds("Resize system prompt")
+	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
+	tt.Press(x, y)
+	tt.Move(x, y+45)
+	tt.Move(x, y+90)
+	tt.Release(x, y+90)
+	height := bounds(field).H
+	if height < initial.H+75 || a.state.SystemPromptHeight != height {
+		t.Fatalf("System prompt did not resize: %v to %v", initial.H, height)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if err := a.stateWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := settings.LoadState(statePath)
+	if err != nil || state.SystemPromptHeight != height {
+		t.Fatalf("System prompt height was not persisted: %+v, %v", state, err)
+	}
+	reopened := ui.NewTester((&app{store: a.store, file: a.file, state: state, systemOpen: true}).view, 1120, 800)
+	if restored, ok := reopened.Find(field); !ok || restored.H != height {
+		t.Fatalf("System prompt height was not restored: %+v", restored)
+	}
+	a.stateWriter = nil
+	click(field)
+	tt.Type(prompt)
+	click("Save system prompt")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	file, err := a.store.Read(a.file.Path)
+	if err != nil || file.Document.System != prompt || a.systemDraft != nil {
+		t.Fatalf("System prompt was not saved: %q, %v", file.Document.System, err)
+	}
+
+	click(field)
+	tt.Type("Unsaved text")
+	click("Cancel")
+	if a.systemDraft != nil || a.file.Document.System != prompt {
+		t.Fatal("Cancel changed the saved system prompt")
+	}
+	a.undoLast()
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.System != "" {
+		t.Fatal("Undo did not restore the previous system prompt")
+	}
+}

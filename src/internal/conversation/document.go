@@ -17,6 +17,9 @@ import (
 const start = "<!-- chatmark:message "
 const end = "<!-- /chatmark:message -->"
 
+const systemStart = "<!-- chatmark:system -->"
+const systemEnd = "<!-- /chatmark:system -->"
+
 type Message struct {
 	TaskID          string            `json:"task_id,omitempty"`
 	RunID           string            `json:"run_id,omitempty"`
@@ -170,9 +173,9 @@ func Parse(raw string) (Document, error) {
 			}
 		}
 	}
-	if i := strings.Index(prefix, "<!-- chatmark:system -->"); i >= 0 {
-		s := prefix[i+len("<!-- chatmark:system -->"):]
-		j := strings.Index(s, "<!-- /chatmark:system -->")
+	if i := strings.Index(prefix, systemStart); i >= 0 {
+		s := prefix[i+len(systemStart):]
+		j := strings.Index(s, systemEnd)
 		if j < 0 {
 			return d, errors.New("Unclosed system prompt")
 		}
@@ -216,7 +219,7 @@ func Parse(raw string) (Document, error) {
 }
 
 func taskRunPrefix(prefix string) string {
-	for _, tag := range []string{"<!-- chatmark:system -->", "<!-- chatmark:context "} {
+	for _, tag := range []string{systemStart, "<!-- chatmark:context "} {
 		if i := strings.Index(prefix, tag); i >= 0 {
 			prefix = prefix[:i]
 		}

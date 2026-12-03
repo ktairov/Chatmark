@@ -49,3 +49,27 @@ func TestRenameAndSummaryHistory(t *testing.T) {
 		t.Fatal("Accepted empty title")
 	}
 }
+
+func TestWithSystemPreservesContextAndMessageFrames(t *testing.T) {
+	doc, _ := New("Title")
+	doc, _ = doc.Append(NewMessage("user", "Question"))
+	raw := strings.Replace(doc.Raw, `"role":"user"`, `"future":true,"role":"user"`, 1)
+	doc, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prompt = "Answer in Russian.\nUse short paragraphs."
+	edited, err := doc.WithSystem(prompt)
+	if err != nil || edited.System != prompt ||
+		doc.Raw[doc.frames[0].start:] != edited.Raw[edited.frames[0].start:] ||
+		strings.Index(edited.Raw, systemStart) >= strings.Index(edited.Raw, "<!-- chatmark:context ") {
+		t.Fatalf("Unexpected system prompt edit: %+v, %v", edited, err)
+	}
+	if _, err := edited.WithSystem("Prompt\n<!-- chatmark:message {} -->"); err == nil {
+		t.Fatal("Accepted a prompt that could be parsed as a message frame")
+	}
+	cleared, err := edited.WithSystem("")
+	if err != nil || cleared.System != "" || strings.Contains(cleared.Raw, systemStart) || !cleared.Context.IncludeSystem {
+		t.Fatalf("Clearing the prompt damaged the document: %+v, %v", cleared, err)
+	}
+}

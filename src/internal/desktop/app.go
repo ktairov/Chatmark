@@ -86,6 +86,7 @@ type app struct {
 	historyKey                                          string
 	historyRowIDs                                       []string
 	editingID, editDraft                                string
+	systemDraft                                         *string
 	renaming                                            bool
 	titleDraft                                          string
 	undo                                                map[string]conversation.UndoChange
@@ -194,7 +195,7 @@ func (a *app) protectAfterUpdate() {
 }
 func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
 func (a *app) navigationBlocked() bool {
-	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
+	return a.blocked() || a.editingID != "" || a.systemDraft != nil || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
 func (a *app) canClose() bool {
 	if a.navigationBlocked() || len(a.generations) > 0 || a.hasDraft() || len(a.recovery.items) > 0 {
@@ -656,6 +657,9 @@ func (a *app) view(c *ui.Context) {
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {
 		a.win.Close()
 	}
+	if !dialogOpen && a.systemDraft != nil && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+		a.saveSystemPrompt()
+	}
 	if ((!dialogOpen && a.editingID != "") || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
@@ -682,7 +686,7 @@ func (a *app) view(c *ui.Context) {
 		if a.cancel != nil {
 			a.cancel()
 		} else if !a.busy {
-			a.editingID, a.editDraft, a.renaming = "", "", false
+			a.editingID, a.editDraft, a.renaming, a.systemDraft = "", "", false, nil
 			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 			a.password = nil
 		}
