@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"chatmark/internal/conversation"
 	"github.com/egoist/mygo/ui"
@@ -225,6 +226,40 @@ func TestNativeMarkdownCopiesCodeAndDisplaysTablesAndFormulas(t *testing.T) {
 	}
 	if tt.Clipboard() != code {
 		t.Fatalf("Clipboard changed the example: %q", tt.Clipboard())
+	}
+}
+
+func TestMessageCopyShowsTemporaryConfirmation(t *testing.T) {
+	a, tt, _ := testApp(t)
+	const content = "Copy the original **Markdown**."
+	file, err := a.store.Append(*a.file, conversation.NewMessage("assistant", content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	button, ok := tt.Find("Copy")
+	if !ok {
+		t.Fatal("Missing message Copy button")
+	}
+	tt.Move(button.X+button.W/2, button.Y+button.H/2)
+	x, y := int(button.X+4), int(button.Y+button.H/2)
+	before := tt.Image().RGBAAt(x, y)
+	if err := tt.Click("Copy"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Clipboard() != content {
+		t.Fatalf("Unexpected message clipboard content: %q", tt.Clipboard())
+	}
+	if announcements := tt.Announcements(); len(announcements) == 0 || announcements[len(announcements)-1] != "Copied" {
+		t.Fatalf("Missing copy confirmation announcement: %v", announcements)
+	}
+	if after := tt.Image().RGBAAt(x, y); after == before {
+		t.Fatal("Copy did not change the button background")
+	}
+	tt.Advance(1600 * time.Millisecond)
+	if after := tt.Image().RGBAAt(x, y); after != before {
+		t.Fatalf("Copy button did not return to its original background: got %v, want %v", after, before)
 	}
 }
 

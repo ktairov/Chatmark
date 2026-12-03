@@ -3,9 +3,9 @@ package desktop
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"chatmark/internal/conversation"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -179,12 +179,29 @@ func (a *app) messageFooter(c *ui.Context, card ui.Element, m conversation.Messa
 
 func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Message) {
 	actions := ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(3)
-	if !card.Hovered() && !card.FocusWithin() {
+	copiedUntil := ui.Local(actions, "copied-until", func() time.Time { return time.Time{} })
+	remaining := copiedUntil.Sub(c.Now())
+	copied := remaining > 0
+	if copied {
+		c.After(remaining)
+	}
+	if !card.Hovered() && !card.FocusWithin() && !copied {
 		actions.Opacity(0)
 	}
 	actions.Children(func() {
-		if a.messageAction(c, a.t("Copy"), iconCopy).Key("copy:" + m.ID).Clicked() {
-			mygo.Clipboard.WriteText(m.Content)
+		glyph := iconCopy
+		if copied {
+			glyph = iconCheck
+		}
+		copyButton := a.messageAction(c, a.t("Copy"), glyph).Key("copy:" + m.ID)
+		if copied {
+			copyButton.Background(c.Theme().Selection).Tooltip(a.t("Copied"))
+		}
+		if copyButton.Clicked() {
+			c.WriteClipboard(m.Content)
+			*copiedUntil = c.Now().Add(1500 * time.Millisecond)
+			c.Announce(a.t("Copied"))
+			c.Invalidate()
 		}
 		if a.busy || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived || hiddenMessage(m) {
 			return
