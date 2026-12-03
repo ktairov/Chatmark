@@ -10,6 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	skillNextReply = "Next reply"
+	skillWholeChat = "Whole conversation"
+)
+
 type composerSkills struct {
 	key, query, problem     string
 	visible, loading, focus bool
@@ -189,23 +194,58 @@ func (a *app) skillChips(c *ui.Context, disabled bool) {
 					name = picker.catalog[i].Title
 				}
 			}
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Height(23).Padding(0, 4).Radius(6).
-				Border(1, t.Border).Background(t.Selection).Children(func() {
-				ui.Icon(c, iconBook).Size(13, 13).TextColor(t.TextMuted)
-				ui.Text(c, name).FontSize(11).MaxWidth(125).SingleLine().Ellipsis("…")
-				label, hint := "Next reply", "Use throughout this conversation"
-				if persistent {
-					label, hint = "Conversation", "Use for next reply only"
-				}
-				if quietButton(c, a.t(label)).FontSize(10).Padding(2, 3).Tooltip(a.t(hint)).Disabled(disabled).Clicked() {
-					a.changeComposerSkill(id, persistent, false)
-				}
-				if iconButton(c, a.t("Remove skill")+" · "+name, iconClose).Size(16, 16).Disabled(disabled).Clicked() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Height(28).Padding(0, 5, 0, 8).Radius(7).
+				Border(1, t.Border).Background(a.paletteColor("code", t.Surface)).Children(func() {
+				ui.Icon(c, iconBook).Size(13, 13).Shrink(0).TextColor(t.TextMuted)
+				ui.Text(c, name).FontSize(12).MaxWidth(145).SingleLine().Ellipsis("…").Tooltip(name)
+				a.skillScopePicker(c, id, name, persistent, disabled)
+				if iconButton(c, a.t("Remove skill")+" · "+name, iconClose).Size(17, 17).Disabled(disabled).Clicked() {
 					a.changeComposerSkill(id, persistent, true)
 				}
 			})
 		}
 	})
+}
+
+func (a *app) skillScopePicker(c *ui.Context, id, name string, persistent, disabled bool) {
+	t := c.Theme()
+	scope := skillNextReply
+	if persistent {
+		scope = skillWholeChat
+	}
+	picker := ui.SelectBase(c, &scope)
+	button := picker.Trigger.Label(a.t("Skill scope")+" · "+name).Tooltip(a.t(scope)).
+		Height(21).Padding(0, 5).Gap(3).AlignItems(ui.Center).Radius(4).Disabled(disabled)
+	if persistent {
+		button.Background(t.Selection)
+	} else if button.Hovered() || button.FocusVisible() {
+		button.Background(t.SurfaceHover)
+	}
+	button.Children(func() {
+		ui.Text(c, a.t(scope)).FontSize(10).SingleLine()
+		ui.Icon(c, iconChevronDown).Size(11, 11).TextColor(t.TextMuted)
+	})
+	picker.Popup(func(panel ui.Element) {
+		popupSurface(c, panel)
+		panel.AttachTo(button, ui.AnchorTopLeft, ui.AnchorBottomLeft).Margin(0).Top(-6).Width(184).
+			Label(a.t("Skill scope"))
+		for _, option := range []string{skillNextReply, skillWholeChat} {
+			row := picker.Item(option).Label(a.t(option)).FillWidth().Height(30).Padding(0, 7).
+				Gap(8).AlignItems(ui.Center).Radius(6)
+			if row.Hovered() || row.Highlighted() || option == scope {
+				row.Background(t.SurfaceHover)
+			}
+			row.Children(func() {
+				ui.Text(c, a.t(option)).FontSize(12).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				if option == scope {
+					ui.Icon(c, iconCheck).Size(13, 13).Shrink(0).TextColor(t.Accent)
+				}
+			})
+		}
+	})
+	if button.Changed() && (scope == skillWholeChat) != persistent {
+		a.changeComposerSkill(id, persistent, false)
+	}
 }
 
 func (a *app) changeComposerSkill(id string, persistent, remove bool) {

@@ -152,7 +152,8 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 	click("Select skills")
 	pump(t, tt, queue, func() bool { return a.chatSkills() != nil && !a.chatSkills().loading })
 	click("Compact")
-	click("Next reply")
+	click("Skill scope · Compact")
+	click("Whole conversation")
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if !a.file.IsDraft() || !slices.Equal(a.file.Document.Context.Skills, []string{"compact"}) {
 		t.Fatal("Selecting a conversation skill failed or published an empty conversation")
@@ -160,6 +161,16 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 	if _, err := a.store.Read(draft.Path); !os.IsNotExist(err) {
 		t.Fatalf("Unexpected draft file: %v", err)
 	}
+
+	click("Skill scope · Compact")
+	click("Next reply")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if len(a.file.Document.Context.Skills) != 0 || !slices.Equal(a.chatSkills().next, []string{"compact"}) {
+		t.Fatal("Switching to next reply did not move the skill to the one-shot selection")
+	}
+	click("Skill scope · Compact")
+	click("Whole conversation")
+	pump(t, tt, queue, func() bool { return !a.busy })
 
 	const title = "Первое сообщение с навыком"
 	a.draft = title
