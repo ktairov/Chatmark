@@ -571,3 +571,18 @@ func TestSchedulerDetectsFailedSpawnAndNewExecutableRevision(t *testing.T) {
 		t.Fatalf("Replacing the app left the scheduler revision unchanged: %v", err)
 	}
 }
+
+func TestBundledSchedulerRequiresATeamSignature(t *testing.T) {
+	for _, test := range []struct {
+		signature string
+		want      bool
+	}{
+		{"Signature=adhoc\nTeamIdentifier=not set\n", false},
+		{"TeamIdentifier=\n", false},
+		{"Identifier=com.chatmark.go-preview\nTeamIdentifier=EXAMPLE123\n", true},
+	} {
+		if got := hasSigningTeam([]byte(test.signature)); got != test.want {
+			t.Fatalf("Unexpected eligibility for %q: %v", test.signature, got)
+		}
+	}
+}

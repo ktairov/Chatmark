@@ -45,6 +45,33 @@ const (
 	SchedulerLaunchFailed
 )
 
+const schedulerApprovalMessage = "Allow Chatmark background scheduling in System Settings → Login Items"
+
+var teamSignedScheduler = sync.OnceValue(func() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "/usr/bin/codesign", "-dv", "--verbose=4", executable).CombinedOutput()
+	return err == nil && hasSigningTeam(output)
+})
+
+func hasSigningTeam(output []byte) bool {
+	for line := range bytes.SplitSeq(output, []byte("\n")) {
+		if team, ok := bytes.CutPrefix(line, []byte("TeamIdentifier=")); ok {
+			return len(team) == 10 && bytes.IndexFunc(team, func(r rune) bool {
+				return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+			}) == -1
+		}
+	}
+	return false
+}
+
 func RegistrationState(config string) SchedulerState {
 	registrationLock.Lock()
 	defer registrationLock.Unlock()
@@ -54,10 +81,13 @@ func RegistrationState(config string) SchedulerState {
 		switch {
 		case status == serviceRequiresApproval:
 			return SchedulerApproval
-		case loaded && schedulerSpawnFailed(job) || status == serviceEnabled && !loaded:
-			return SchedulerLaunchFailed
-		case status == serviceEnabled:
+		case status == serviceEnabled && teamSignedScheduler():
+			if !loaded || schedulerSpawnFailed(job) {
+				return SchedulerLaunchFailed
+			}
 			return SchedulerReady
+		case loaded:
+			return SchedulerLaunchFailed
 		}
 	}
 	job, loaded := schedulerJob(launchLabel)
@@ -124,13 +154,34 @@ func registrationXML(executable, config string) []byte {
 func SetRegistration(config string, enabled bool) error {
 	registrationLock.Lock()
 	defer registrationLock.Unlock()
-	if !bundledConfig(config) || bundledSchedulerStatus() == serviceUnavailable {
+	if !bundledConfig(config) {
 		return setLegacyRegistration(config, enabled)
 	}
+	status := bundledSchedulerStatus()
 	if !enabled {
-		return errors.Join(updateBundledScheduler(false, false), setLegacyRegistration(config, false))
+		return errors.Join(disableBundledRegistration(status), setLegacyRegistration(config, false))
 	}
-	return enableBundledRegistration(config)
+	if status == serviceRequiresApproval {
+		return errors.New(schedulerApprovalMessage)
+	}
+	if status != serviceUnavailable && teamSignedScheduler() {
+		return enableBundledRegistration(config)
+	}
+	if err := disableBundledRegistration(status); err != nil {
+		return err
+	}
+	return setLegacyRegistration(config, true)
+}
+
+func disableBundledRegistration(status int) error {
+	if status == serviceUnavailable {
+		return nil
+	}
+	_, loaded := schedulerJob(bundledLabel)
+	if !loaded && status != serviceEnabled && status != serviceRequiresApproval {
+		return nil
+	}
+	return updateBundledScheduler(false, loaded)
 }
 
 // SyncRegistration keeps the shared agent installed while an enabled schedule
@@ -201,39 +252,54 @@ func RefreshRegistration(config, currentWorkspace string) error {
 	registrationLock.Lock()
 	defer registrationLock.Unlock()
 	status := serviceUnavailable
-	if bundledConfig(config) {
+	isDefaultConfig := bundledConfig(config)
+	if isDefaultConfig {
 		status = bundledSchedulerStatus()
-	}
-	if status == serviceUnavailable {
-		job, loaded := schedulerJob(launchLabel)
-		if loaded && !schedulerSpawnFailed(job) {
-			return nil
-		}
-		return installMissingScheduler(config, currentWorkspace, func() error {
-			return setLegacyRegistration(config, true)
-		})
 	}
 	if status == serviceRequiresApproval {
 		return nil
 	}
-	_, loaded := schedulerJob(bundledLabel)
-	if status == serviceEnabled || loaded {
-		return refreshBundledScheduler(config)
+	if status != serviceUnavailable && teamSignedScheduler() {
+		_, loaded := schedulerJob(bundledLabel)
+		if status == serviceEnabled || loaded {
+			return refreshBundledScheduler(config)
+		}
+		if legacyRegistered() {
+			if !legacyRegistrationMatches(config) {
+				return nil
+			}
+			return enableBundledRegistration(config)
+		}
+		return installMissingScheduler(config, currentWorkspace, func() error {
+			return enableBundledRegistration(config)
+		})
 	}
-	if legacyRegistered() {
-		path, _, err := launchAgent()
-		if err != nil {
+	// Local ad-hoc builds can use a per-user LaunchAgent, but are not
+	// eligible for the bundled service's launch constraint.
+	if isDefaultConfig {
+		if err := disableBundledRegistration(status); err != nil {
 			return err
 		}
-		oldConfig, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments.3", "raw", "-o", "-", path).Output()
-		if err != nil || strings.TrimSpace(string(oldConfig)) != config {
+	}
+	if legacyRegistered() {
+		if !legacyRegistrationMatches(config) {
 			return nil
 		}
-		return enableBundledRegistration(config)
+		return setLegacyRegistration(config, true)
 	}
 	return installMissingScheduler(config, currentWorkspace, func() error {
-		return enableBundledRegistration(config)
+		return setLegacyRegistration(config, true)
 	})
+}
+
+func legacyRegistrationMatches(config string) bool {
+	path, _, err := launchAgent()
+	if err != nil {
+		return false
+	}
+	oldConfig, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments.3", "raw", "-o", "-", path).Output()
+	absolute, pathErr := filepath.Abs(config)
+	return err == nil && pathErr == nil && strings.TrimSpace(string(oldConfig)) == absolute
 }
 
 func installMissingScheduler(config, currentWorkspace string, install func() error) error {
@@ -255,7 +321,7 @@ func schedulerRevision(executable string) (string, error) {
 func refreshBundledScheduler(config string) error {
 	status := bundledSchedulerStatus()
 	if status == serviceRequiresApproval {
-		return errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
+		return errors.New(schedulerApprovalMessage)
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -273,7 +339,7 @@ func refreshBundledScheduler(config string) error {
 		return err
 	}
 	if bundledSchedulerStatus() != serviceEnabled {
-		return errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
+		return errors.New(schedulerApprovalMessage)
 	}
 	if string(previous) != revision {
 		return settings.AtomicWrite(marker, []byte(revision))
@@ -313,7 +379,7 @@ func enableBundledRegistration(config string) error {
 		}
 	}
 	if err == nil {
-		err = errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
+		err = errors.New(schedulerApprovalMessage)
 	}
 	if legacyLoaded {
 		err = errors.Join(err, updateBundledScheduler(false, false))

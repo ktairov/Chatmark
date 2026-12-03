@@ -59,18 +59,22 @@ func updateBundledScheduler(enabled, replace bool) error {
 			return 0
 		}
 		if registered || replace {
-			if !objc.Send[bool](service, objc.RegisterName("unregisterAndReturnError:"), uintptr(0)) {
-				// An older build can leave a launchd job that ServiceManagement
-				// cannot associate with the current bundle.
-				if registered {
-					return 1
-				}
-				if _, loaded := schedulerJob(bundledLabel); loaded {
-					_, domain, err := launchAgent()
-					if err != nil || launchctl("bootout", domain+"/"+bundledLabel) != nil {
+			unregistered := objc.Send[bool](service, objc.RegisterName("unregisterAndReturnError:"), uintptr(0))
+			if !unregistered && registered && enabled {
+				return 1
+			}
+			// A stale job can still be present after SMAppService loses its
+			// association with the previous build.
+			if _, loaded := schedulerJob(bundledLabel); loaded {
+				_, domain, err := launchAgent()
+				if err != nil || launchctl("bootout", domain+"/"+bundledLabel) != nil {
+					if _, loaded := schedulerJob(bundledLabel); loaded {
 						return 1
 					}
 				}
+			}
+			if !unregistered && registered && int(service.Send(objc.RegisterName("status"))) == serviceRequiresApproval {
+				return 1
 			}
 		}
 		if !enabled || objc.Send[bool](service, objc.RegisterName("registerAndReturnError:"), uintptr(0)) {
