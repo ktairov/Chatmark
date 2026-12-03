@@ -57,7 +57,7 @@ type toolAction struct {
 
 func actionKey(c call) toolAction {
 	switch c.Name {
-	case "create_article", "write_file", "delete_file", "write_memory", "delete_memory", "run_python":
+	case "create_article", "create_skill", "update_skill", "write_file", "delete_file", "write_memory", "delete_memory", "run_python":
 		var arguments any
 		decoder := json.NewDecoder(strings.NewReader(c.Arguments))
 		decoder.UseNumber()

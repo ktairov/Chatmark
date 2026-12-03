@@ -483,9 +483,12 @@ func (a *app) generate(mode, id string) {
 						if event.Status == provider.ToolStarted {
 							row = displayToolActivity(event)
 						}
-						index, status := event.Index, event.Status
+						index, status, name := event.Index, event.Status, event.Name
 						a.update(func() {
 							a.recordToolActivity(activityChatID, initialReply.ID, index, status, row)
+							if a.store == store && status == provider.ToolCompleted && (name == "create_skill" || name == "update_skill") {
+								a.refreshComposerSkills()
+							}
 						})
 					}, emit)
 				} else if err == nil {

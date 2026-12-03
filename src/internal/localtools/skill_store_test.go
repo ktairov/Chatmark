@@ -1,9 +1,11 @@
 package localtools
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +56,46 @@ func TestSkillManagementSharesRevisionsAndCopiesPackages(t *testing.T) {
 		return nil
 	}); err == nil {
 		t.Fatal("Expected stale removal to fail")
+	}
+}
+
+func TestSkillToolsRespectWritePermissionAndDoNotActivate(t *testing.T) {
+	s, err := Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	call := func(tool string, arguments map[string]string) string {
+		t.Helper()
+		raw, _ := json.Marshal(arguments)
+		result, err := s.Call(t.Context(), tool, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	raw, _ := json.Marshal(map[string]string{"id": "workshop", "markdown": testSkill})
+	if _, err := s.Call(t.Context(), "create_skill", raw); err == nil {
+		t.Fatal("Created a skill without write access")
+	}
+	s.AllowChanges = true
+	call("create_skill", map[string]string{"id": "workshop", "markdown": testSkill})
+	if list := call("list_skills", map[string]string{"query": "workshop"}); !strings.Contains(list, "Workshop") || strings.Contains(list, "Use the template") {
+		t.Fatalf("Unexpected catalog result: %s", list)
+	}
+	var current SkillDocument
+	if err := json.Unmarshal([]byte(call("read_skill", map[string]string{"id": "workshop"})), &current); err != nil || current.Markdown != testSkill {
+		t.Fatalf("Unexpected read result: %+v, %v", current, err)
+	}
+	if len(s.loaded) > 0 {
+		t.Fatal("Reading the skill activated it")
+	}
+	if _, err := s.Call(t.Context(), "update_skill", raw); err == nil {
+		t.Fatal("Updated without a revision")
+	}
+	call("update_skill", map[string]string{"id": "workshop", "markdown": testSkill + "\nUpdated.", "expected_revision": current.Revision})
+	s.Protected = true
+	if _, err := s.Call(t.Context(), "create_skill", raw); err == nil || !strings.Contains(err.Error(), "not authorized") {
+		t.Fatalf("Unexpected access in a protected chat: %v", err)
 	}
 }

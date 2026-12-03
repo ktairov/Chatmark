@@ -14,6 +14,9 @@ var toolArgumentFields = map[string][]string{
 	"read_file":            {"path", "start_line", "end_line", "start_column"},
 	"search_files":         {"query", "path", "mode", "offset", "limit"},
 	"search_conversations": {"query", "offset", "limit"},
+	"read_skill":           {"id"},
+	"create_skill":         {"id"},
+	"update_skill":         {"id"},
 	"list_skills":          {"query", "offset", "limit"},
 	"load_skill":           {"id"},
 	"search_memory":        {"query", "scope", "offset", "limit"},
@@ -154,6 +157,12 @@ func toolResultSummary(name, result string) string {
 			label = "skill"
 		}
 		return fmt.Sprintf("Loaded %s · %d resource files", label, len(data.Resources))
+	case "read_skill":
+		return "Skill read"
+	case "create_skill":
+		return "Skill created"
+	case "update_skill":
+		return "Skill updated"
 	case "read_memory":
 		return "Memory retrieved"
 	case "write_memory":

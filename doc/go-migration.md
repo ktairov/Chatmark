@@ -307,9 +307,20 @@ ask for the file or memory change. File changes are confined to `outputs/`,
 which is stored in `.chatmark/outputs/`. A memory update or deletion requires the current
 revision and respects the entry's workspace or conversation scope.
 
-**Select skills** accepts installed skill folder IDs. The saved selection uses
-Chatmark's existing context metadata. Selected skills can supply guidance even
-with tools disabled. Tools can read package resources for explicitly selected skills during that response. Scripts are never executed.
+**Settings → Skills** searches, previews and edits workspace skill packages.
+Create or edit `SKILL.md`, duplicate a package, import a folder, or export the
+folder together with its resources. The folder ID stays stable when the display
+name changes. **Delete skill** moves the package to the system Trash.
+
+**Select skills** in the composer applies a skill to the next reply or the
+whole conversation. Guidance works with Tools disabled. With Tools enabled,
+explicitly selected skills can expose their package resources for reading.
+
+The model can use `list_skills` and `read_skill` to inspect the workspace
+catalog. `create_skill` and `update_skill` use the same validated storage as
+Settings and require permission to change workspace files. An update checks
+the revision returned by `read_skill`. A saved skill becomes available for
+explicit selection in the composer.
 
 Tool calls run only after the provider completes the call round. Calls and
 results stay in memory. Each response allows up to 25 tool calls and a cumulative tool-result budget.
