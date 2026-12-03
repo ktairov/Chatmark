@@ -4,7 +4,6 @@ package settings
 
 import (
 	"crypto/sha256"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -15,9 +14,6 @@ import (
 	"strings"
 	"sync"
 )
-
-//go:embed compact.md
-var DefaultCompactPrompt string
 
 type Provider struct {
 	ID             string            `json:"id"`
@@ -55,13 +51,12 @@ type Settings struct {
 	DayTheme        string            `json:"day_theme"`
 	NightTheme      string            `json:"night_theme"`
 	BraveSearchKey  string            `json:"brave_search_key,omitempty"`
-	CompactPrompt   string            `json:"compact_prompt"`
 	extra           map[string]json.RawMessage
 	revision        [32]byte
 }
 
 func defaults() Settings {
-	return Settings{CompactPrompt: DefaultCompactPrompt, Language: "system", ColorMode: "system", UIFont: "system", ReadingFont: "system", SidebarFontSize: 13, ContentFontSize: 16, ContentWidth: 860, DayTheme: "ayu", NightTheme: "mariana", WorkspaceRoots: []string{}, Providers: []Provider{NewProvider()}}
+	return Settings{Language: "system", ColorMode: "system", UIFont: "system", ReadingFont: "system", SidebarFontSize: 13, ContentFontSize: 16, ContentWidth: 860, DayTheme: "ayu", NightTheme: "mariana", WorkspaceRoots: []string{}, Providers: []Provider{NewProvider()}}
 }
 func Defaults() Settings { return defaults() }
 func NewProvider() Provider {

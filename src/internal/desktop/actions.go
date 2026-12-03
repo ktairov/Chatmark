@@ -25,7 +25,7 @@ func (a *app) displayedMessages() []conversation.Message {
 	if a.file == nil {
 		return nil
 	}
-	if a.live == nil && len(a.pending) == 0 && a.pendingCompact == nil {
+	if a.live == nil && len(a.pending) == 0 {
 		return a.file.Document.Messages
 	}
 	result := slices.Clone(a.file.Document.Messages)
@@ -44,9 +44,7 @@ func (a *app) displayedMessages() []conversation.Message {
 	for _, m := range a.pending {
 		put(m)
 	}
-	if a.pendingCompact != nil {
-		put(a.pendingCompact.summary)
-	}
+
 	return result
 }
 

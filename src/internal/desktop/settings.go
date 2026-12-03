@@ -206,7 +206,7 @@ func (a *app) settingsView(c *ui.Context) {
 						}{
 							{"General", iconFolderOpen}, {"Language", iconLanguage}, {"Appearance", iconType}, {"Keybindings", iconKeyboard},
 							{"Themes", iconPalette}, {"Providers", assistantAvatar}, {"Skills", iconBook}, {"Tools", iconSettings},
-							{"Memory", iconContext}, {"Compact", summaryAvatar},
+							{"Memory", iconContext},
 						} {
 							t := c.Theme()
 							selected := a.settingsSection == item.name
@@ -234,17 +234,11 @@ func (a *app) settingsView(c *ui.Context) {
 			ui.Scroll(c).Grow(1).AlignSelf(ui.Stretch).MinWidth(0).Margin(workspaceInset, workspaceInset, workspaceInset, 0).
 				Radius(10).Border(1, c.Theme().Border).Background(c.Theme().Background).Clip().Children(func() {
 				padding := float32(20)
-				if a.settingsSection == "Compact" || a.settingsSection == "Skills" {
+				if a.settingsSection == "Skills" {
 					padding = 24
 				}
 				ui.Column(c).FillWidth().Padding(18, padding).Gap(10).Children(func() {
-					if a.settingsSection == "Compact" {
-						a.settingsSectionHeading(c, "Compact", "Global prompt used for future context compaction.", func() {
-							if a.dialogActionButton(c, a.t("Restore default"), "").Height(36).FontSize(12).Padding(0, 10).Disabled(disabled).Clicked() {
-								draft.CompactPrompt = settings.DefaultCompactPrompt
-							}
-						})
-					} else if a.settingsSection == "Skills" {
+					if a.settingsSection == "Skills" {
 						a.settingsSectionHeading(c, "Skills", "Copy a standard SKILL.md folder into this workspace, then refresh the list.", func() {
 							a.resourceHeaderActions(c, disabled)
 						})
@@ -300,8 +294,6 @@ func (a *app) settingsView(c *ui.Context) {
 						a.providerSettings(c, draft, disabled)
 					case "Tools":
 						a.toolsSettings(c, draft.BraveSearchKey, disabled)
-					case "Compact":
-						a.compactSettings(c, &draft.CompactPrompt, disabled)
 					default:
 						a.generalSettings(c, draft, disabled, close)
 					}

@@ -222,7 +222,7 @@ func (a *app) importChat() {
 	a.workspaceAction(func(s *workspace.Store) (string, error) {
 		f, err := s.Import(paths[0])
 		return f.Document.Meta.ID, err
-	}, func() { a.selectedMessages = nil; a.query = ""; a.tagFilter = "" })
+	}, func() { a.query = ""; a.tagFilter = "" })
 }
 
 func (a *app) exportChat(decrypted bool) {

@@ -2,9 +2,6 @@ package desktop
 
 import (
 	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,36 +13,22 @@ import (
 	"chatmark/internal/workspace"
 )
 
-func TestNativeCompactControlsRestoreSources(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Faithful summary λ\"}}]}\n\ndata: [DONE]\n\n")
-	}))
-	defer server.Close()
+func TestLegacyCompactControlsRestoreSources(t *testing.T) {
 	a, tt, queue := testApp(t)
-	a.config.BaseURL = server.URL
 	m := conversation.NewMessage("user", "Original source λ")
 	other := conversation.NewMessage("assistant", "Reply λ")
 	f, err := a.store.Append(*a.file, m, other)
 	if err != nil {
 		t.Fatal(err)
 	}
+	f, err = a.store.Mutate(f, func(d conversation.Document) (conversation.Document, error) {
+		return d.Compact([]string{m.ID, other.ID}, conversation.NewMessage("summary", "Faithful summary λ"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.file = &f
 	tt.Frame()
-	if err := tt.Click("Select for Compact"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.selectedMessages[m.ID] {
-		t.Fatal("Compact action did not select the first endpoint")
-	}
-	a.selectCompactRange(other.ID)
-	tt.Frame()
-	if err := tt.Click("Compact selected"); err != nil {
-		t.Fatal(err)
-	}
-	pump(t, tt, queue, func() bool { return !a.busy })
-	if a.pendingCompact != nil || len(a.file.Document.Messages) != 3 || a.file.Document.Messages[0].Role != "summary" || a.file.Document.Messages[1].State != "compacted" {
-		t.Fatalf("Compact failed: %s", a.status)
-	}
 	context, err := provider.Context(a.file.Document)
 	if err != nil || len(context) != 1 || context[0].Content != "Faithful summary λ" {
 		t.Fatal("Provider context still includes compacted originals")
@@ -56,38 +39,6 @@ func TestNativeCompactControlsRestoreSources(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[0].Content != m.Content || a.file.Document.Messages[0].State != "active" {
 		t.Fatal("Restore range did not restore the original")
-	}
-}
-
-func TestCompactStopAndTruncationDoNotChangeOriginalFile(t *testing.T) {
-	for _, stop := range []bool{false, true} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial summary\"}}]}\n\n")
-			w.(http.Flusher).Flush()
-			if stop {
-				<-r.Context().Done()
-			}
-		}))
-		a, tt, queue := testApp(t)
-		a.config.BaseURL = server.URL
-		m := conversation.NewMessage("user", "Original source λ")
-		f, _ := a.store.Append(*a.file, m)
-		a.file = &f
-		a.selectedMessages = map[string]bool{m.ID: true}
-		original := f.Document.Raw
-		a.compactSelected()
-		if stop {
-			pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content != "" })
-			if err := tt.Click("Stop"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		pump(t, tt, queue, func() bool { return !a.busy })
-		server.Close()
-		data, _ := os.ReadFile(filepath.Join(a.store.Root, f.Path))
-		if string(data) != original || a.pendingCompact != nil {
-			t.Fatal("Failed Compact modified originals")
-		}
 	}
 }
 
@@ -225,27 +176,5 @@ func TestCloneConversationOpensFullIndependentCopy(t *testing.T) {
 	original, err := a.store.Read(file.Path)
 	if err != nil || original.Document.Raw != file.Document.Raw {
 		t.Fatalf("Editing the clone changed the original: %v", err)
-	}
-}
-
-func TestCompactSaveConflictRetainsSummaryAndRejectsChangedSources(t *testing.T) {
-	a, tt, queue := testApp(t)
-	m := conversation.NewMessage("user", "Source")
-	f, _ := a.store.Append(*a.file, m)
-	a.file = &f
-	summary := conversation.NewMessage("summary", "Summary")
-	a.pendingCompact = &compactSave{file: f, ids: []string{m.ID}, summary: summary}
-	external, _ := f.Document.Edit(m.ID, "Externally changed source")
-	if err := os.WriteFile(filepath.Join(a.store.Root, f.Path), []byte(external.Raw), 0600); err != nil {
-		t.Fatal(err)
-	}
-	a.savePendingCompact(true)
-	pump(t, tt, queue, func() bool { return !a.busy })
-	if a.pendingCompact == nil || !strings.Contains(a.status, "source messages changed") {
-		t.Fatal("Accepted summary for different source text")
-	}
-	data, _ := os.ReadFile(filepath.Join(a.store.Root, f.Path))
-	if string(data) != external.Raw {
-		t.Fatal("Conflict overwrote external source")
 	}
 }

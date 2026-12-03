@@ -101,9 +101,7 @@ func (a *app) contextPanel(c *ui.Context) {
 				}, nil)
 			}
 		})
-		if a.pendingCompact != nil {
-			ui.Column(c).FillWidth().Padding(8, 14).Gap(6).Children(func() { a.contextRecovery(c) })
-		}
+
 		a.contextItems(c, doc, disabled)
 	})
 }
@@ -163,7 +161,7 @@ func (a *app) contextUsage(c *ui.Context) {
 				FillWidth().FontSize(11).TextColor(a.chromeMuted(c))
 		}
 		if ratio > .8 {
-			ui.Text(c, a.t("Context is nearing the available window. Select an older continuous range and run Compact.")).
+			ui.Text(c, a.t("Context is nearing the available window. Select the Compact skill to summarize this conversation.")).
 				FillWidth().Padding(8).Radius(7).FontSize(11).TextColor(t.Warning).Background(a.paletteColor("gold-soft", t.Background))
 		}
 	})

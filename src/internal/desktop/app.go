@@ -122,9 +122,7 @@ type app struct {
 	form             *organizationForm
 	trash            func(string) error
 	revealMessage    string
-	selectedMessages map[string]bool
 	showHidden       bool
-	pendingCompact   *compactSave
 	password         *passwordForm
 	protectHidden    bool
 	cleanProtected   bool
@@ -195,7 +193,7 @@ func (a *app) protectAfterUpdate() {
 		a.cleanProtected = a.busy
 	}
 }
-func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 || a.pendingCompact != nil }
+func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
 func (a *app) navigationBlocked() bool {
 	return a.blocked() || a.editingID != "" || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
@@ -272,7 +270,7 @@ func (a *app) openWorkspaceLocation(root, name string) {
 				a.expanded, a.branchExpanded = nil, nil
 				a.chatsCollapsed, a.pinnedCollapsed = false, false
 				a.folders, a.activeFolder, a.showArchive, a.tagFilter = folders, "", false, ""
-				a.selectedMessages, a.showHidden = nil, false
+				a.showHidden = false
 				a.keepDraft()
 				a.store, a.file = s, file
 				a.setEntries(entries)
@@ -373,7 +371,7 @@ func (a *app) readOpeningChat() {
 			a.assetPreview = nil
 			a.selectChatModel()
 			a.showArchive = f.Document.Meta.Archived
-			a.selectedMessages, a.showHidden = nil, false
+			a.showHidden = false
 			if !a.showArchive {
 				a.activeFolder = folderFor(f.Path)
 			}
@@ -446,7 +444,7 @@ func (a *app) create() {
 
 func (a *app) finishDraftOpen(folder string) {
 	a.tasksPage, a.assetPreview = nil, nil
-	a.selectedMessages, a.showHidden = nil, false
+	a.showHidden = false
 	a.showArchive, a.query, a.tagFilter = false, "", ""
 	a.activeFolder = folder
 	a.rememberWorkspace()
@@ -563,9 +561,6 @@ func (a *app) view(c *ui.Context) {
 					ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
 						a.systemDisclosure(c)
 						ui.Box(c).Height(13).Shrink(0)
-						if !a.contextOpen && a.pendingCompact != nil {
-							a.contextRecovery(c)
-						}
 
 						if reason := a.file.Document.ReadOnly; reason != "" {
 							ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
@@ -662,13 +657,11 @@ func (a *app) view(c *ui.Context) {
 	if a.win != nil && c.Shortcut(ui.Cmd, ui.KeyW) {
 		a.win.Close()
 	}
-	if ((!dialogOpen && (a.editingID != "" || len(a.compactIDs()) >= 2)) || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+	if ((!dialogOpen && a.editingID != "") || a.renaming) && c.Shortcut(ui.Cmd, ui.KeyEnter) {
 		if a.editingID != "" {
 			a.saveEdit()
-		} else if a.renaming {
-			a.saveTitle()
 		} else {
-			a.compactSelected()
+			a.saveTitle()
 		}
 	}
 	if !dialogOpen && (a.win == nil && c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {

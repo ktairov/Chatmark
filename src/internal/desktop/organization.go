@@ -188,7 +188,7 @@ func (a *app) applyOrganizationForm() {
 	if f.operation == "discard-draft" {
 		delete(a.drafts, a.key())
 		a.form, a.file = nil, nil
-		a.draft, a.pendingAttachments, a.selectedMessages = "", nil, nil
+		a.draft, a.pendingAttachments = "", nil
 		a.status = "Draft discarded"
 		return
 	}

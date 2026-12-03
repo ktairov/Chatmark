@@ -223,27 +223,14 @@ summaries, or show hidden messages for inspection. These choices use the existin
 context JSON schema, preserve unknown fields, and support guarded Undo. Internal
 message links can reveal hidden originals without changing their state.
 
-Select one continuous range of active, included messages and choose **Compact
-selected**. Compact uses the currently selected provider/model and the configurable
-Compact instructions in Settings. The request presents every selected role as
-transcript data under a dedicated summarization prompt. A generated summary is
-inserted before the original frames; originals retain their content bytes and
-metadata and change state to `compacted`. The summary records source IDs, prompt,
-provider/model and estimated token counts. Hidden originals are not sent in normal
-model context or indexed by text search.
+When a workspace first opens in this version, Chatmark installs **Compact** in
+`.chatmark/skills/compact/SKILL.md`. Select it from **Select skills** and ask
+for a handoff. The next reply summarizes the current context as an ordinary
+assistant message. You can edit or remove the installed skill. New chats start
+without any selected skills.
 
-The original quality checks reject empty handoffs, catastrophic length reduction
-for large inputs and lost meaningful tables. A rejected handoff is retried once;
-failed, cancelled, truncated or twice-rejected generations leave the original
-range unchanged. These checks do not guarantee semantic fidelity. A disk conflict
-keeps the generated summary in memory; retry requires unchanged source messages
-and a fresh revision. The user can copy or discard a pending summary.
-
-**Restore range** removes the active summary and reactivates its saved sources,
-including nested summaries in the proper order. Missing-source graphs are refused
-without dropping the summary. A stopped/failed Compact never leaves half-compacted
-messages on disk. Structural Compact/Restore use Restore range rather than the
-single-edit Undo history.
+For older chats, **Restore range** on a saved summary still reactivates its
+original messages, including nested summaries.
 
 Validation now includes 52 Go test functions (plus protocol/retry subtests), vet,
 race checks, MyGo native-UI vet, and 356 Rust tests. Rust reads the Go-generated
@@ -277,8 +264,7 @@ Use **Attach files** to add images or other files, either copied into the
 workspace or linked by path. Image previews open on request. **Save attachment**
 writes a separate file at a location you choose. Copied images and UTF-8 plain
 text can be sent as model context with compatible models. Linked files stay
-available locally and are never read automatically into a model request. Compact
-uses message text. The preview limits a file and total attachment payload sent
+available locally and are never read automatically into a model request. The preview limits a file and total attachment payload sent
 to the model to 32 MiB and a package of copied attachments to 128 MiB.
 
 **Import conversation** in the File menu accepts Chatmark Markdown plus
@@ -323,9 +309,7 @@ revision and respects the entry's workspace or conversation scope.
 
 **Select skills** accepts installed skill folder IDs. The saved selection uses
 Chatmark's existing context metadata. Selected skills can supply guidance even
-with tools disabled. Dynamic skills grant read access to their own package
-resources during that response. Scripts are never executed. Compact keeps its
-separate summarization request.
+with tools disabled. Tools can read package resources for explicitly selected skills during that response. Scripts are never executed.
 
 Tool calls run only after the provider completes the call round. Calls and
 results stay in memory. Each response allows up to 25 tool calls and a cumulative tool-result budget.

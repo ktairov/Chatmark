@@ -184,7 +184,7 @@ func (a *app) openLinkTarget(link conversationLink) {
 				a.activeFolder = folderFor(f.Path)
 			}
 			a.revealMessage = link.Message
-			a.selectedMessages = nil
+
 			a.showHidden = link.Message != ""
 			a.selectChatModel()
 			a.persistSession()

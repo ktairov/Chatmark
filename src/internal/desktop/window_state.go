@@ -147,7 +147,7 @@ func (a *app) setupWindow() {
 		e.PreventDefault()
 		a.cancelGenerations()
 		a.win.Show()
-		if a.recovery.path != "" || len(a.pending) == 0 && a.pendingCompact == nil {
+		if a.recovery.path != "" || len(a.pending) == 0 {
 			a.quitPrompt = true
 		}
 	})

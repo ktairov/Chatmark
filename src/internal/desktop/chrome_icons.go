@@ -28,7 +28,6 @@ var (
 	iconMore         = chromeIcon(`<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`)
 	iconContext      = chromeIcon(`<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>`)
 	iconAttach       = chromeIcon(`<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>`)
-	iconCompact      = chromeIcon(`<path d="M21 10.66V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12"/><path d="m9 11 3 3L22 4"/>`)
 	iconSparkles     = chromeIcon(`<path d="M9.94 14.34a1 1 0 0 0-.77-.77L4 12.5l5.17-1.07a1 1 0 0 0 .77-.77L11 5.5l1.07 5.16a1 1 0 0 0 .77.77L18 12.5l-5.16 1.07a1 1 0 0 0-.77.77L11 19.5zM19 3v4M17 5h4M5 3v2M4 4h2"/>`)
 	iconSendOnly     = chromeIcon(`<path d="M22 2 7 17m15-15-6.5 20-4-9-9-4L22 2z"/>`)
 	iconSend         = chromeIcon(`<path d="M12 19V5m-6 6 6-6 6 6"/>`)

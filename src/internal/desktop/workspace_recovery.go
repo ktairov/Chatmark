@@ -114,9 +114,7 @@ func (a *app) captureWorkspaceText() {
 	if a.live != nil {
 		add(root+a.live.ID, a.t("Unsaved response"), a.live.Content, protected)
 	}
-	if a.pendingCompact != nil {
-		add(root+a.pendingCompact.summary.ID, a.t("Unsaved summary"), a.pendingCompact.summary.Content, protected)
-	}
+
 }
 
 func (a *app) clearUnavailableWorkspace() {
@@ -125,9 +123,9 @@ func (a *app) clearUnavailableWorkspace() {
 	a.releaseHistory()
 	a.file, a.store, a.live, a.activeGeneration, a.openingChat = nil, nil, nil, nil, nil
 	a.setEntries(nil)
-	a.folders, a.pending, a.pendingCompact, a.pendingAttachments = nil, nil, nil, nil
+	a.folders, a.pending, a.pendingAttachments = nil, nil, nil
 	a.generations, a.toolActivities, a.assetPreview = nil, nil, nil
-	a.cancel, a.draft, a.selectedMessages, a.showHidden = nil, "", nil, false
+	a.cancel, a.draft, a.showHidden = nil, "", false
 	a.recovery.path, a.recovery.checking, a.recovery.next = "", nil, time.Time{}
 }
 

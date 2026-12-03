@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"chatmark/internal/localtools"
 	"chatmark/internal/provider"
 	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
@@ -124,6 +125,7 @@ func loadWorkspace(root string, navigation map[string]settings.Navigation) (*wor
 		return nil, nil, nil, err
 	}
 	entries, listErr := s.ListAll()
+	listErr = errors.Join(listErr, localtools.InstallWorkspaceSkills(s.Root))
 	nav := navigation[s.Root]
 	for _, entry := range entries {
 		if nav.ChatID != "" && entry.ID == nav.ChatID || nav.ChatID == "" && nav.ChatPath != "" && entry.Path == nav.ChatPath {

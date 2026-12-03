@@ -90,7 +90,7 @@ func (a *app) pollTasks(now time.Time) {
 				m.notice = nil
 			}
 			changed := m.notice != oldNotice
-			if refreshed != nil && a.file == active && a.editingID == "" && !a.renaming && a.pendingCompact == nil && len(a.pending) == 0 {
+			if refreshed != nil && a.file == active && a.editingID == "" && !a.renaming && len(a.pending) == 0 {
 				changed = true
 				a.file = refreshed
 				if len(rows) > 0 {

@@ -3,7 +3,6 @@ package desktop
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"chatmark/internal/conversation"
 	"github.com/egoist/mygo"
@@ -112,7 +111,7 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 		icon, background, ink = summaryAvatar, t.Selection, a.paletteColor("heading", t.Warning)
 	}
 	ui.Row(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Gap(historyAvatarGap).Padding(6, historyRowPadding).
-		Radius(10).Background(compactBackground(t, a.selectedMessages[m.ID])).Children(func() {
+		Radius(10).Children(func() {
 		ui.Column(c).Width(historyAvatarWidth).AlignItems(ui.Center).Gap(5).AlignSelf(ui.Stretch).Children(func() {
 			ui.Row(c).Size(30, 30).Radius(10).Background(background).AlignItems(ui.Center).Justify(ui.Center).
 				Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(ink) })
@@ -180,7 +179,7 @@ func (a *app) messageFooter(c *ui.Context, card ui.Element, m conversation.Messa
 
 func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Message) {
 	actions := ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(3)
-	if !card.Hovered() && !card.FocusWithin() && !a.selectedMessages[m.ID] {
+	if !card.Hovered() && !card.FocusWithin() {
 		actions.Opacity(0)
 	}
 	actions.Children(func() {
@@ -191,7 +190,6 @@ func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Mess
 			return
 		}
 		disabled := a.navigationBlocked()
-		a.messageCompactAction(c, m, disabled)
 		if m.Role == "summary" && len(m.SourceIDs) > 0 {
 			if a.messageAction(c, a.t("Restore range"), iconRotateCCW).Disabled(disabled).Clicked() {
 				a.restoreSummary(m.ID)
@@ -217,7 +215,7 @@ func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Mess
 		if a.messageAction(c, a.t("Delete"), iconTrash).Disabled(disabled).Clicked() {
 			a.mutate(func(d conversation.Document) (conversation.Document, error) {
 				return d.DeleteMessage(m.ID)
-			}, func() { a.selectedMessages = nil })
+			}, nil)
 		}
 	})
 }
@@ -236,20 +234,12 @@ func (a *app) messageAction(c *ui.Context, label string, glyph *ui.SVG) ui.Eleme
 	})
 }
 
-func compactBackground(t *ui.Theme, selected bool) ui.Color {
-	if selected {
-		return t.Selection
-	}
-	return ui.Transparent
-}
-
 func (a *app) composer(c *ui.Context, key string) {
 	t := c.Theme()
 	if a.file.Document.Meta.Archived {
 		return
 	}
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
-	ids := a.compactIDs()
 	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, 49).Gap(5).Children(func() {
 		panel := ui.Column(c).FillWidth().Gap(3).Padding(8, 9).Radius(12).Border(1, t.Border).
 			Background(t.Surface)
@@ -257,10 +247,6 @@ func (a *app) composer(c *ui.Context, key string) {
 			panel.BorderColor(t.Accent)
 		}
 		panel.Children(func() {
-			if len(ids) > 0 {
-				a.compactComposer(c, ids, disabled)
-				return
-			}
 			a.skillChips(c, disabled)
 			a.pendingAttachmentChips(c, disabled)
 			c.Key("composer:" + key)
@@ -278,51 +264,12 @@ func (a *app) composer(c *ui.Context, key string) {
 			a.chatEditorGrip(c, input, &a.state.ComposerHeight, true, disabled)
 		})
 		hint := ""
-		if len(ids) == 1 {
-			hint = a.t("Select the last message to compact a range")
-		} else if len(ids) >= 2 {
-			hint = a.t("⌘ Enter to run the selected action")
-		} else if a.toolsEnabled() {
+		if a.toolsEnabled() {
 			hint = a.t("Tools enabled · Results may be sent to the selected model")
 		} else if binding := a.configuredShortcut(composerSubmit); binding != "" {
 			hint = strings.ReplaceAll(a.t("{value0} to run the selected action"), "{value0}", displayShortcut(binding))
 		}
 		ui.Text(c, hint).TextAlign(ui.Center).FillWidth().TextColor(t.TextMuted).FontSize(10).Margin(0, 0, 7)
-	})
-}
-
-func (a *app) compactComposer(c *ui.Context, ids []string, disabled bool) {
-	t := c.Theme()
-	detail := a.t("Choose the other end of the range")
-	if len(ids) > 1 {
-		chars := 0
-		for _, m := range a.file.Document.Messages {
-			if a.selectedMessages[m.ID] {
-				chars += utf8.RuneCountInString(m.Content)
-			}
-		}
-		detail = fmt.Sprintf("%d %s · ~%d %s", len(ids), a.t("messages"), (chars+3)/4, a.t("tokens"))
-	}
-	ui.Column(c).FillWidth().Height(62).Padding(9, 6).Gap(4).Justify(ui.Center).Children(func() {
-		ui.Text(c, a.t("Compact")).FontSize(13).FontWeight(650)
-		ui.Text(c, detail).FontSize(12).TextColor(t.TextMuted)
-	})
-	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		a.modelPicker(c, disabled)
-		ui.Spacer(c)
-		if a.cancel != nil {
-			if a.composerAction(c, a.t("Stop"), iconStop, true).Clicked() {
-				a.cancel()
-			}
-			return
-		}
-		if a.composerAction(c, a.t("Cancel"), nil, false).Disabled(disabled).Clicked() {
-			a.selectedMessages = nil
-		}
-		active := !disabled && len(ids) > 1
-		if a.composerAction(c, a.t("Compact"), iconSparkles, active).Label(a.t("Compact selected")).Disabled(!active).Clicked() {
-			a.compactSelected()
-		}
 	})
 }
 
