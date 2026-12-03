@@ -51,7 +51,10 @@ func (a *app) loadSettingsResources(section string) {
 				return
 			}
 			view.items = items
-			if section == "Memory" && len(items) > 0 && view.selected == "" {
+			if section == "Skills" && !slices.ContainsFunc(items, func(item localtools.CatalogItem) bool { return item.ID == view.selected }) {
+				view.selected = ""
+			}
+			if len(items) > 0 && view.selected == "" {
 				view.selected = items[0].ID
 			}
 		})

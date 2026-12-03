@@ -36,7 +36,7 @@ func TestSkillSettingsUsesSeparatePanelsWithoutDefaults(t *testing.T) {
 	settle()
 	list, hasList := tt.Find("Skill list")
 	preview, hasPreview := tt.Find("Skill preview")
-	if !hasList || !hasPreview || list.H < 350 || preview.X-list.X-list.W < 10 {
+	if !hasList || !hasPreview || list.H < 350 || preview.X-list.X-list.W < 10 || list.Y != preview.Y || list.H != preview.H {
 		t.Fatalf("Skills did not use two separate panels: list %+v, preview %+v", list, preview)
 	}
 	if _, ok := tt.Find("Default · Demo skill"); ok {

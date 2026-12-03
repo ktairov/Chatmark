@@ -231,34 +231,28 @@ func (a *app) settingsView(c *ui.Context) {
 					})
 				})
 			c.Key("settings-section:" + a.settingsSection)
+			if a.settingsSection == "Skills" {
+				a.skillSettings(c, disabled)
+				return
+			}
 			ui.Scroll(c).Grow(1).AlignSelf(ui.Stretch).MinWidth(0).Margin(workspaceInset, workspaceInset, workspaceInset, 0).
 				Radius(10).Border(1, c.Theme().Border).Background(c.Theme().Background).Clip().Children(func() {
-				padding := float32(20)
-				if a.settingsSection == "Skills" {
-					padding = 24
-				}
-				ui.Column(c).FillWidth().Padding(18, padding).Gap(10).Children(func() {
-					if a.settingsSection == "Skills" {
-						a.settingsSectionHeading(c, "Skills", "Copy a standard SKILL.md folder into this workspace, then refresh the list.", func() {
-							a.resourceHeaderActions(c, disabled)
-						})
-					} else {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650).Grow(1)
-							switch a.settingsSection {
-							case "Keybindings":
-								if a.actionButton(c, a.t("Restore defaults"), "").FontSize(13).Disabled(disabled).Clicked() {
-									a.resetShortcuts(draft)
-								}
-							case "Memory":
-								a.resourceHeaderActions(c, disabled)
-							case "Providers":
-								if a.settingsAction(c, "Add provider", iconPlus, disabled).Clicked() {
-									a.addSettingsProvider()
-								}
+				ui.Column(c).FillWidth().Padding(18, 20).Gap(10).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Text(c, a.t(a.settingsSection)).FontSize(18).FontWeight(650).Grow(1)
+						switch a.settingsSection {
+						case "Keybindings":
+							if a.actionButton(c, a.t("Restore defaults"), "").FontSize(13).Disabled(disabled).Clicked() {
+								a.resetShortcuts(draft)
 							}
-						})
-					}
+						case "Memory":
+							a.resourceHeaderActions(c, disabled)
+						case "Providers":
+							if a.settingsAction(c, "Add provider", iconPlus, disabled).Clicked() {
+								a.addSettingsProvider()
+							}
+						}
+					})
 					if a.settingsError != "" {
 						ui.Text(c, a.t(a.settingsError)).TextColor(c.Theme().Danger)
 					}
@@ -279,8 +273,6 @@ func (a *app) settingsView(c *ui.Context) {
 
 					case "Keybindings":
 						a.shortcutSettings(c, disabled)
-					case "Skills":
-						a.skillSettings(c, disabled)
 					case "Memory":
 						a.resourceSettings(c, disabled)
 					case "Themes":
