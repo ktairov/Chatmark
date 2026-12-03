@@ -12,7 +12,6 @@ import (
 type settingsResources struct {
 	section, selected, query, scope string
 	items                           []localtools.CatalogItem
-	defaults                        []string
 	loading                         bool
 	memoryEdit                      *memoryDraft
 	memoryDelete                    *localtools.CatalogItem
@@ -33,15 +32,11 @@ func (a *app) loadSettingsResources(section string) {
 	root := a.store.Root
 	go func() {
 		var items []localtools.CatalogItem
-		var defaults []string
 		session, err := localtools.Open(root, "")
 		if err == nil {
 			defer session.Close()
 			if section == "Skills" {
 				items, err = session.SkillCatalog(context.Background())
-				if err == nil {
-					defaults, err = session.DefaultSkills()
-				}
 			} else {
 				items, err = session.MemoryCatalog(context.Background())
 			}
@@ -55,7 +50,7 @@ func (a *app) loadSettingsResources(section string) {
 				a.settingsError = err.Error()
 				return
 			}
-			view.items, view.defaults = items, defaults
+			view.items = items
 			if section == "Memory" && len(items) > 0 && view.selected == "" {
 				view.selected = items[0].ID
 			}

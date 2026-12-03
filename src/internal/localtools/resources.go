@@ -134,30 +134,6 @@ func (s *Session) directoryEntries(base string) ([]os.DirEntry, error) {
 	return fs.ReadDir(s.root.FS(), base)
 }
 
-func (s *Session) listSkills(ctx context.Context, a args) (any, error) {
-	entries, err := s.directoryEntries(skillBase)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) > 2000 {
-		return nil, errors.New("Skill catalog is too large")
-	}
-	var results []skill
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !entry.IsDir() {
-			continue
-		}
-		item, _, err := s.skill(entry.Name())
-		if err == nil && strings.Contains(strings.ToLower(item.ID+" "+item.Name+" "+item.Description), strings.ToLower(a.Query)) {
-			results = append(results, item)
-		}
-	}
-	return slicePage(results, a, 20), nil
-}
-
 func (s *Session) activate(id, body string) error {
 	if _, ok := s.loaded[id]; ok {
 		return nil
@@ -168,31 +144,6 @@ func (s *Session) activate(id, body string) error {
 	s.loaded[id] = body
 	s.skillBytes += len(body)
 	return nil
-}
-
-func (s *Session) loadSkill(ctx context.Context, id string) (any, error) {
-	_, body, err := s.skill(id)
-	if err != nil {
-		return nil, err
-	}
-	if saved, ok := s.loaded[id]; ok {
-		body = saved
-	}
-	if err := s.activate(id, body); err != nil {
-		return nil, err
-	}
-	base := child(skillBase, id)
-	files := []string{}
-	err = s.walk(ctx, base, func(name string, item fs.DirEntry) error {
-		if !item.IsDir() && item.Type().IsRegular() && len(files) < 32 && len(name) < 300 {
-			files = append(files, name)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"id": id, "base_path": base, "instructions": body, "resources": files}, nil
 }
 
 func (s *Session) skillPath(name string) bool {

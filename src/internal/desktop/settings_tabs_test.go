@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,7 +43,7 @@ func TestCompactSettingsResizesAndRestoresPrompt(t *testing.T) {
 	}
 }
 
-func TestSkillSettingsUsesSeparatePanelsAndRowDefaults(t *testing.T) {
+func TestSkillSettingsUsesSeparatePanelsWithoutDefaults(t *testing.T) {
 	a, tt, queue := testApp(t)
 	skills := filepath.Join(a.store.Root, ".chatmark", "skills")
 	folder := filepath.Join(skills, "demo")
@@ -77,19 +76,8 @@ func TestSkillSettingsUsesSeparatePanelsAndRowDefaults(t *testing.T) {
 	if !hasList || !hasPreview || list.H < 350 || preview.X-list.X-list.W < 10 {
 		t.Fatalf("Skills did not use two separate panels: list %+v, preview %+v", list, preview)
 	}
-	click("Default · Demo skill")
-	settle()
-	if a.settingsResources.selected != "" {
-		t.Fatal("Toggling a default should leave the current preview selected")
-	}
-	click("Default · missing")
-	settle()
-	data, err := os.ReadFile(config)
-	var saved struct {
-		IDs []string `json:"default_skill_ids"`
-	}
-	if err != nil || json.Unmarshal(data, &saved) != nil || len(saved.IDs) != 1 || saved.IDs[0] != "demo" {
-		t.Fatalf("Row controls did not update the saved defaults: %s, %v", data, err)
+	if _, ok := tt.Find("Default · Demo skill"); ok {
+		t.Fatal("Unexpected default skill control")
 	}
 	click("Demo skill")
 	if !tt.HasText("Folder ID: demo") || !tt.HasText("Read the sample.") {

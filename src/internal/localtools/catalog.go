@@ -2,9 +2,9 @@ package localtools
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
-	"io/fs"
+
 	"strings"
 )
 
@@ -89,42 +89,4 @@ func (s *Session) MemoryCatalog(ctx context.Context) ([]CatalogItem, error) {
 		}
 	}
 	return items, nil
-}
-
-const skillConfigPath = skillBase + "/config.json"
-
-type skillConfig struct {
-	DefaultIDs []string `json:"default_skill_ids"`
-}
-
-func (s *Session) DefaultSkills() ([]string, error) {
-	if _, err := s.root.Lstat(skillConfigPath); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	text, err := s.text(skillConfigPath, 4096)
-	if err != nil {
-		return nil, err
-	}
-	var config skillConfig
-	if err := json.Unmarshal([]byte(text), &config); err != nil {
-		return nil, err
-	}
-	if len(config.DefaultIDs) > 8 {
-		return nil, errors.New("Choose at most 8 default skills.")
-	}
-	return config.DefaultIDs, nil
-}
-
-func (s *Session) SaveDefaultSkills(ctx context.Context, ids []string) error {
-	if len(ids) > 8 {
-		return errors.New("Choose at most 8 default skills.")
-	}
-	if ids == nil {
-		ids = []string{}
-	}
-	data, err := json.MarshalIndent(skillConfig{DefaultIDs: ids}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return s.atomicText(ctx, skillConfigPath, string(data)+"\n", false)
 }

@@ -52,7 +52,10 @@ func TestWorkspaceToolsRespectChatAndResourceBoundaries(t *testing.T) {
 	if text, err := call("read_file", `{"path":"chat.md"}`); err != nil || !strings.Contains(text, "public evidence") || strings.Contains(text, "HIDDEN-CHAT") {
 		t.Fatalf("Chat data scope: %s %v", text, err)
 	}
-	if text, err := call("load_skill", `{"id":"demo"}`); err != nil || !strings.Contains(text, "Instructions λ") {
+	if _, err := call("load_skill", `{"id":"demo"}`); err == nil {
+		t.Fatal("Unselected skill loaded")
+	}
+	if text, err := s.Guidance([]string{"demo"}); err != nil || !strings.Contains(text, "Instructions λ") {
 		t.Fatalf("Skill load: %s %v", text, err)
 	}
 	if text, err := call("read_file", `{"path":".chatmark/skills/demo/references/example.md"}`); err != nil || !strings.Contains(text, "resource evidence") {

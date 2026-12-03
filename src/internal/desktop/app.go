@@ -14,7 +14,6 @@ import (
 	"weak"
 
 	"chatmark/internal/conversation"
-	"chatmark/internal/localtools"
 	"chatmark/internal/mathrender"
 	"chatmark/internal/provider"
 	"chatmark/internal/settings"
@@ -426,18 +425,7 @@ func (a *app) create() {
 	go func() {
 		f, err := s.NewDraft(title, folder)
 		if err == nil {
-			if session, openErr := localtools.Open(s.Root, ""); openErr == nil {
-				skills, _ := session.DefaultSkills()
-				_ = session.Close()
-				if len(skills) > 0 {
-					ctx := f.Document.Context
-					ctx.Skills = skills
-					f.Document, err = f.Document.WithContext(ctx)
-				}
-			}
-			if err == nil {
-				f.Document, err = f.Document.WithModel(responseIdentity(cfg), cfg.Model)
-			}
+			f.Document, err = f.Document.WithModel(responseIdentity(cfg), cfg.Model)
 		}
 		a.update(func() {
 			a.busy = false

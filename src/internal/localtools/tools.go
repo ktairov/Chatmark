@@ -53,8 +53,6 @@ func (s *Session) Definitions() []provider.Tool {
 		define("read_file", "Read a UTF-8 text file, PDF or resource of a loaded skill. Returns numbered lines and a continuation position.", `{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"start_column":{"type":"integer"}}`, "path"),
 		define("search_files", "Rank workspace text and PDFs with BM25, or use literal phrase search. Returns source line ranges.", `{"query":{"type":"string"},"path":{"type":"string"},"mode":{"type":"string","enum":["bm25","literal"]},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("search_conversations", "Find active and archived chats by title, tags or visible message text. Returns links. Search tag:name for an exact tag.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
-		define("list_skills", "Find installed skills by name, ID or description. Returns metadata only.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`),
-		define("load_skill", "Load guidance from an installed skill by exact ID and identify its resource paths. Never execute scripts.", `{"id":{"type":"string"}}`, "id"),
 		define("search_memory", "Rank saved workspace or current-chat memory by title, tag and text using BM25. Results contain entry IDs.", `{"query":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}`, "query"),
 		define("read_memory", "Read a saved memory entry by ID if it belongs to the workspace or current chat.", `{"id":{"type":"string"}}`, "id"),
 	}
@@ -149,10 +147,6 @@ func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (s
 		value, err = s.search(ctx, a)
 	case "search_conversations":
 		value, err = s.conversations(ctx, a)
-	case "list_skills":
-		value, err = s.listSkills(ctx, a)
-	case "load_skill":
-		value, err = s.loadSkill(ctx, a.ID)
 	case "create_article":
 		if s.ArticleWriter == nil {
 			return "", errors.New("Article creation is unavailable")

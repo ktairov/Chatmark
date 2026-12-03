@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"slices"
 
 	"chatmark/internal/localtools"
@@ -19,12 +18,6 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 	if width <= 760 {
 		layout = ui.Column
 	}
-	var missing []string
-	for _, id := range view.defaults {
-		if !slices.ContainsFunc(view.items, func(item localtools.CatalogItem) bool { return item.ID == id }) {
-			missing = append(missing, id)
-		}
-	}
 	layout(c).FillWidth().Gap(12).Children(func() {
 		list := ui.Scroll(c).MinHeight(350).MaxHeight(470).MinWidth(180).
 			Border(1, t.Border).Radius(8).Clip().Label(a.t("Skill list"))
@@ -38,15 +31,15 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 			list.WidthPercent(35).Shrink(0)
 			preview.Grow(1)
 		}
-		if len(view.items)+len(missing) > 11 {
+		if len(view.items) > 11 {
 			list.PaddingEnd(scrollbarGutter(c))
 		}
-		list.Children(func() { a.skillSettingsList(c, view, missing, disabled || view.loading || a.store == nil) })
+		list.Children(func() { a.skillSettingsList(c, view, disabled || view.loading || a.store == nil) })
 		preview.Children(func() { a.skillSettingsPreview(c, view) })
 	})
 }
 
-func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, missing []string, disabled bool) {
+func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, disabled bool) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Padding(5).Gap(3).Children(func() {
 		for _, skill := range view.items {
@@ -66,30 +59,13 @@ func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, missing 
 				if button.Clicked() {
 					view.selected = skill.ID
 				}
-				a.skillDefaultControl(c, view, skill.ID, skill.Title, disabled || skill.Content == "")
 			})
 		}
-		for _, id := range missing {
-			ui.Row(c).Key(id).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, id+" "+a.t("· missing")).FontSize(11).TextColor(t.Danger).Padding(8).
-					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				a.skillDefaultControl(c, view, id, id, disabled)
-			})
-		}
-		if len(view.items) == 0 && len(missing) == 0 {
+		if len(view.items) == 0 {
 			ui.Text(c, a.t("No skills yet. Open the folder in Finder to add one.")).
 				FillWidth().Margin(11, 0).FontSize(11).TextColor(a.chromeMuted(c))
 		}
 	})
-}
-
-func (a *app) skillDefaultControl(c *ui.Context, view *settingsResources, id, title string, disabled bool) {
-	chosen := slices.Contains(view.defaults, id)
-	label := a.t("Default")
-	if ui.Checkbox(c, &chosen, label).Label(label + " · " + title).Gap(3).FontSize(10).Shrink(0).
-		TextColor(a.chromeMuted(c)).Disabled(disabled).Tooltip(a.t("Use by default in new conversations")).Changed() {
-		a.changeDefaultSkill(view, id, chosen)
-	}
 }
 
 func (a *app) skillSettingsPreview(c *ui.Context, view *settingsResources) {
@@ -105,41 +81,10 @@ func (a *app) skillSettingsPreview(c *ui.Context, view *settingsResources) {
 		ui.Text(c, skill.Title).FontSize(14).FontWeight(650)
 		ui.Text(c, skill.Description).FillWidth().FontSize(11).TextColor(muted)
 		ui.Text(c, a.t("Folder ID:")+" "+skill.ID).FillWidth().FontSize(11).TextColor(muted)
-		ui.Text(c, a.t("Enable Tools to read referenced files or let the model discover and load skills. Scripts are not executed automatically.")).
+		ui.Text(c, a.t("Select this skill in the chat to use its instructions. Enable Tools to read referenced files.")).
 			FillWidth().FontSize(11).TextColor(muted)
 		if skill.Content != "" {
 			ui.Text(c, skill.Content).FillWidth().Font("monospace").FontSize(12).FixedLineHeight(18).Selectable()
 		}
 	})
-}
-
-func (a *app) changeDefaultSkill(view *settingsResources, id string, enabled bool) {
-	ids := slices.Clone(view.defaults)
-	if enabled {
-		ids = append(ids, id)
-	} else {
-		ids = slices.DeleteFunc(ids, func(current string) bool { return current == id })
-	}
-	root := a.store.Root
-	view.loading = true
-	go func() {
-		session, err := localtools.Open(root, "")
-		if err == nil {
-			defer session.Close()
-			err = session.SaveDefaultSkills(context.Background(), ids)
-		}
-		a.update(func() {
-			view.loading = false
-			if err == nil {
-				view.defaults = ids
-			}
-			if !a.settingsOpen || a.settingsResources != view {
-				return
-			}
-			a.settingsError = ""
-			if err != nil {
-				a.settingsError = err.Error()
-			}
-		})
-	}()
 }
