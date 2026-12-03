@@ -117,8 +117,17 @@ func (s *Session) SkillFiles(ctx context.Context, id string) ([]string, error) {
 		return nil, err
 	}
 	defer root.Close()
-	files, err := skillPackageFiles(ctx, root)
-	return files, err
+	entries, err := skillPackageEntries(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, entry := range entries {
+		if !entry.directory {
+			files = append(files, entry.name)
+		}
+	}
+	return files, nil
 }
 
 func (s *Session) openSkillRoot(id string) (*os.Root, error) {
@@ -207,10 +216,14 @@ func (s *Session) TrashSkill(id, revision string, trash func(string) error) erro
 	return trash(filepath.Join(s.root.Name(), filepath.FromSlash(path.Join(skillBase, id))))
 }
 
-func skillPackageFiles(ctx context.Context, root *os.Root) ([]string, error) {
-	var files []string
+type skillPackageEntry struct {
+	name      string
+	directory bool
+}
+
+func skillPackageEntries(ctx context.Context, root *os.Root) ([]skillPackageEntry, error) {
+	var entries []skillPackageEntry
 	var size int64
-	count := 0
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -218,43 +231,52 @@ func skillPackageFiles(ctx context.Context, root *os.Root) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		count++
-		if count > 1000 {
-			return errors.New("Skill package contains too many entries")
-		}
-		if entry.IsDir() {
+		if name == "." {
 			return nil
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
+		if len(entries) >= 1000 {
+			return errors.New("Skill package contains too many entries")
 		}
-		if !info.Mode().IsRegular() {
-			return errors.New("Skill packages must contain ordinary files and folders")
+		if !entry.IsDir() {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return errors.New("Skill packages must contain ordinary files and folders")
+			}
+			size += info.Size()
+			if size > 64<<20 {
+				return errors.New("Skill package exceeds 64 MiB")
+			}
 		}
-		size += info.Size()
-		if size > 64<<20 {
-			return errors.New("Skill package exceeds 64 MiB")
-		}
-		files = append(files, name)
+		entries = append(entries, skillPackageEntry{name: name, directory: entry.IsDir()})
 		return nil
 	})
-	return files, err
+	return entries, err
 }
 
 func copySkillPackage(ctx context.Context, source, target *os.Root, base, id string) error {
-	files, err := skillPackageFiles(ctx, source)
+	entries, err := skillPackageEntries(ctx, source)
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(files, "SKILL.md") {
+	if !slices.Contains(entries, skillPackageEntry{name: "SKILL.md"}) {
 		return errors.New("Choose a folder containing SKILL.md")
 	}
 	return writeSkillPackage(ctx, target, base, id, func(stage string) error {
 		budget := int64(64 << 20)
-		for _, name := range files {
+		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			name := entry.name
+			dest := path.Join(stage, name)
+			if entry.directory {
+				if err := target.Mkdir(filepath.FromSlash(dest), 0700); err != nil {
+					return err
+				}
+				continue
 			}
 			data, err := readSkillPackageFile(source, name, budget)
 			if err != nil {
@@ -265,10 +287,6 @@ func copySkillPackage(ctx context.Context, source, target *os.Root, base, id str
 				if _, err := decodeSkill(id, string(data)); err != nil {
 					return err
 				}
-			}
-			dest := path.Join(stage, name)
-			if err = target.MkdirAll(filepath.FromSlash(path.Dir(dest)), 0700); err != nil {
-				return err
 			}
 			if err = target.WriteFile(filepath.FromSlash(dest), data, 0600); err != nil {
 				return err
