@@ -14,6 +14,7 @@ import (
 
 	"chatmark/internal/conversation"
 	"chatmark/internal/provider"
+	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo/ui"
 )
@@ -56,6 +57,10 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	defer s.Close()
 	a, tt, queue := testApp(t)
 	a.config.BaseURL = s.URL
+	a.config.ID = "test-provider"
+	a.preferences.Providers = []settings.Provider{{
+		ID: "test-provider", ModelNames: map[string]string{"test-model": "Friendly Test Model"},
+	}}
 	// An unrelated malformed document should not affect saving this reply.
 	if err := os.WriteFile(filepath.Join(a.store.Root, "unrelated.md"), []byte("Invalid chat"), 0600); err != nil {
 		t.Fatal(err)
@@ -85,6 +90,10 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 		t.Fatalf("Missing native Markdown: %v", tt.Texts())
 	}
 	reply := f.Document.Messages[1]
+	if reply.Model != "test-model" || reply.ModelName != "Friendly Test Model" ||
+		!tt.HasText("Friendly Test Model") || tt.HasText("test-model") {
+		t.Fatalf("Unexpected message model metadata or label: %+v", reply)
+	}
 	if reply.OutputTokens == nil || *reply.OutputTokens != 7 || reply.TokensPerSecond == nil || *reply.TokensPerSecond <= 0 {
 		t.Fatalf("Missing usage or speed in saved reply: %+v", reply)
 	}

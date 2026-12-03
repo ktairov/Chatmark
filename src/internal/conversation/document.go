@@ -28,6 +28,7 @@ type Message struct {
 	ContentBytes    *int              `json:"content_bytes,omitempty"`
 	Provider        string            `json:"provider,omitempty"`
 	Model           string            `json:"model,omitempty"`
+	ModelName       string            `json:"model_name,omitempty"`
 	Reasoning       string            `json:"reasoning,omitempty"`
 	Error           string            `json:"error,omitempty"`
 	Interrupted     bool              `json:"interrupted,omitempty"`

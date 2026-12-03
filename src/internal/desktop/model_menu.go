@@ -144,6 +144,37 @@ func (a *app) catalogModelName(connection settings.Provider, id string) string {
 	return modelDisplayName(connection, id)
 }
 
+func (a *app) responseModelName(providerID, model string) string {
+	if model == "" {
+		return ""
+	}
+	var legacyName string
+	for _, p := range a.preferences.Providers {
+		if p.ID == providerID {
+			name := a.catalogModelName(p, model)
+			if name != model {
+				return name
+			}
+			return ""
+		}
+	}
+	// Older messages can identify the provider by protocol kind.
+	for _, p := range a.preferences.Providers {
+		if p.Kind != providerID {
+			continue
+		}
+		name := a.catalogModelName(p, model)
+		if name == model {
+			continue
+		}
+		if legacyName != "" && legacyName != name {
+			return ""
+		}
+		legacyName = name
+	}
+	return legacyName
+}
+
 func (a *app) modelMenuOption(c *ui.Context, picker ui.SelectParts[modelChoice], current modelChoice, id string, model provider.Model) {
 	t := c.Theme()
 	value := modelChoice{provider: id, model: model.ID}

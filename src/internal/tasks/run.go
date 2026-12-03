@@ -302,6 +302,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	reply := conversation.NewMessage("assistant", "")
 	reply.ID, reply.TaskID, reply.RunID, reply.Author = prefix+"-assistant", task.ID, run.ID, p.Name
 	reply.Provider, reply.Model = p.ID, cfg.Model
+	reply.ModelName = p.ModelNames[cfg.Model]
 	messages, err := provider.ContextWithAttachments(store, file, req)
 	if err != nil {
 		return user, reply, baseline != "", err

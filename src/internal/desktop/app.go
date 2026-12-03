@@ -712,8 +712,15 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 			if stamp, err := time.Parse(time.RFC3339Nano, m.CreatedAt); err == nil {
 				ui.Text(c, stamp.Local().Format("Jan 2, 3:04 PM")).TextColor(c.Theme().TextMuted).FontSize(11)
 			}
-			if m.Model != "" {
-				ui.Text(c, m.Model).FontSize(11).TextColor(c.Theme().TextMuted)
+			name := m.ModelName
+			if name == "" && m.Model != "" {
+				name = a.responseModelName(m.Provider, m.Model)
+				if name == "" {
+					name = m.Model
+				}
+			}
+			if name != "" {
+				ui.Text(c, name).MinWidth(0).SingleLine().Ellipsis("…").FontSize(11).TextColor(c.Theme().TextMuted)
 			}
 		})
 		if m.Inconsistent {

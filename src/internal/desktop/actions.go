@@ -200,6 +200,7 @@ func (a *app) generate(mode, id string) {
 	var initial func(conversation.Document) (conversation.Document, error)
 	reply := conversation.NewMessage("assistant", "")
 	reply.Provider, reply.Model = responseIdentity(cfg), cfg.Model
+	reply.ModelName = a.responseModelName(reply.Provider, reply.Model)
 	if sending {
 		if strings.TrimSpace(a.draft) == "" && len(attachments) == 0 {
 			return
@@ -239,6 +240,9 @@ func (a *app) generate(mode, id string) {
 				return
 			}
 			reply = m
+			if reply.ModelName == "" {
+				reply.ModelName = a.responseModelName(m.Provider, m.Model)
+			}
 			reply.Error, reply.Interrupted = "", false
 			reply.TokensPerSecond = nil
 			if !m.Interrupted && m.Content != "" {
