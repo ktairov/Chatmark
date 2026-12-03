@@ -50,6 +50,10 @@ func (a *app) taskNotice(c *ui.Context) {
 
 func (a *app) pollTasks(now time.Time) {
 	store, page, active := a.store, a.tasksPage, a.file
+	var catalogRevision uint64
+	if page != nil {
+		catalogRevision = page.loadRevision
+	}
 	m := &a.taskMonitor
 	m.store, m.polling = store, true
 	config := a.configPath
@@ -101,7 +105,7 @@ func (a *app) pollTasks(now time.Time) {
 					a.setEntries(rows)
 				}
 			}
-			if page == nil || page != a.tasksPage {
+			if page == nil || page != a.tasksPage || page.loading || page.loadRevision != catalogRevision {
 				return changed
 			}
 			old := page.selectedTask()

@@ -31,7 +31,7 @@ func (a *app) workspaceToolbar(c *ui.Context) ui.Element {
 		left = max(left, bar.Left+8-workspaceInset)
 	}
 	right = max(right, bar.Right+8-workspaceInset)
-	row := ui.Row(c).FillWidth().Height(toolbarHeight(c)).Shrink(0).Padding(0, right, 0, left).AlignItems(ui.Center)
+	row := ui.Row(c).Key("workspace-toolbar").FillWidth().Height(toolbarHeight(c)).Shrink(0).Padding(0, right, 0, left).AlignItems(ui.Center)
 	if bar.Height > 0 {
 		row.DragWindow()
 	}

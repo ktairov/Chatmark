@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -69,7 +70,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 		pump(t, tt, queue, func() bool { return !a.busy })
 	}
 	click("Scheduled tasks")
-	settle()
+	pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
 	click("Schedule current conversation")
 	clickScheduleField(t, tt, "Prompt")
 	tt.Type("Give a report")
@@ -226,7 +227,7 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	const lastLabel = "Include the last successful result (up to 6,000 characters)"
 	const referenceLabel = "Add a conversation or message"
 	click("Scheduled tasks")
-	settle()
+	pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
 	click("Schedule current conversation")
 	clickScheduleField(t, tt, "Prompt")
 	tt.Type("Check the source")
@@ -317,7 +318,7 @@ func TestTaskExecutionUsesConfiguredModelsAndInstalledSkills(t *testing.T) {
 		}
 	}
 	click("Scheduled tasks")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
 	click("Edit schedule")
 	pump(t, tt, queue, func() bool { return !a.tasksPage.draft.skillsLoading })
 	draft := a.tasksPage.draft
@@ -580,5 +581,55 @@ func TestTaskSidebarSortKeepsTheSelectedTask(t *testing.T) {
 	saved, err := settings.LoadState(statePath)
 	if err != nil || saved.TaskSort != "Title" {
 		t.Fatalf("Task sorting preference was not saved: %+v, %v", saved, err)
+	}
+}
+
+func TestOpeningTasksKeepsToolbarButtonsStable(t *testing.T) {
+	a, tt, queue := testApp(t)
+	if _, err := tasks.Save(a.store, *a.file, conversation.Task{
+		Name: "Daily review", Prompt: "Review", ProviderID: "test", Model: "test",
+		Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	labels := []string{"Settings", "New folder", "New chat", "Hide sidebar"}
+	bounds := make(map[string]ui.Rect, len(labels))
+	for _, label := range labels {
+		var ok bool
+		if bounds[label], ok = tt.Find(label); !ok {
+			t.Fatalf("Toolbar button %q is missing", label)
+		}
+	}
+	before := bytes.Clone(tt.Image().Pix)
+	stride := tt.Image().Stride
+	checkToolbar := func() {
+		t.Helper()
+		for _, label := range labels {
+			rect, ok := tt.Find(label)
+			if !ok || rect != bounds[label] {
+				t.Fatalf("Toolbar button %q moved: %+v -> %+v", label, bounds[label], rect)
+			}
+			for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+				start, end := y*stride+4*int(rect.X), y*stride+4*int(rect.X+rect.W)
+				if !bytes.Equal(before[start:end], tt.Image().Pix[start:end]) {
+					t.Fatalf("Toolbar button %q changed while opening Tasks", label)
+				}
+			}
+		}
+	}
+	if err := tt.Click("Scheduled tasks"); err != nil {
+		t.Fatal(err)
+	}
+	if a.busy || a.tasksPage == nil || !a.tasksPage.loading {
+		t.Fatal("Loading tasks blocked the workspace")
+	}
+	if _, ok := tt.Find("Refresh"); ok {
+		t.Fatal("Empty-state toolbar flashed before the task catalog loaded")
+	}
+	checkToolbar()
+	pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
+	checkToolbar()
+	if _, ok := tt.Find("Edit schedule"); !ok {
+		t.Fatal("Task actions did not appear when the catalog loaded")
 	}
 }

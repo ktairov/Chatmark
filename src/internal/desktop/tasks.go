@@ -28,6 +28,8 @@ type taskPage struct {
 	history      *taskHistory
 	live         *taskLiveView
 	seenAttempt  string
+	loading      bool
+	loadRevision uint64
 }
 type taskDraft struct {
 	file          workspace.File
@@ -45,12 +47,43 @@ func (a *app) openTasks() {
 	if a.store == nil || a.navigationBlocked() {
 		return
 	}
-	a.tasksPage = &taskPage{}
+	if a.tasksPage == nil {
+		a.tasksPage = &taskPage{}
+	}
 	a.refreshTasks()
 }
 
 func (a *app) refreshTasks() {
-	a.taskOperation(func() error { return nil }, nil)
+	page, store, config := a.tasksPage, a.store, a.configPath
+	if page == nil || store == nil || a.busy || page.loading {
+		return
+	}
+	page.loading = true
+	page.loadRevision++
+	revision := page.loadRevision
+	go func() {
+		entries, err := tasks.Catalog(store)
+		chats, listErr := store.ListAll()
+		registration := tasks.RegistrationState(config)
+		a.update(func() {
+			if a.tasksPage != page || a.store != store || page.loadRevision != revision {
+				return
+			}
+			page.loading = false
+			if !a.busy && (listErr == nil || len(chats) > 0) {
+				a.setEntries(chats)
+			}
+			if err == nil {
+				sortTaskEntries(entries, a.state.TaskSort)
+				page.entries, page.registration = entries, registration
+				page.rememberSelectedTask()
+				a.loadTaskHistory()
+			}
+			if !a.busy {
+				a.result("Scheduled tasks", err)
+			}
+		})
+	}()
 }
 
 func (a *app) taskOperation(work func() error, done func()) {
@@ -66,6 +99,8 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 		return
 	}
 	page, store, config := a.tasksPage, a.store, a.configPath
+	page.loading = false
+	page.loadRevision++
 	active, activeID := "", ""
 	if a.file != nil {
 		active, activeID = a.file.Path, a.file.Document.Meta.ID
@@ -401,7 +436,7 @@ func (a *app) taskPageView(c *ui.Context) {
 		} else if entry != nil {
 			a.taskActions(c, *entry)
 		}
-		if entry == nil {
+		if entry == nil && !page.loading {
 			if iconButton(c, a.t("Refresh"), iconRefresh).Disabled(a.busy).Clicked() {
 				a.refreshTasks()
 			}
@@ -423,7 +458,12 @@ func (a *app) taskPageView(c *ui.Context) {
 					a.taskDetails(c, *entry)
 				})
 				return
-			} else if !a.busy {
+			}
+			if page.loading {
+				ui.Text(c, a.t("Loading…")).TextColor(t.TextMuted)
+				return
+			}
+			if !a.busy {
 				ui.Text(c, a.t("No scheduled tasks")).TextColor(t.TextMuted)
 			}
 			ui.Row(c).FillWidth().Gap(7).Wrap().Children(func() {
