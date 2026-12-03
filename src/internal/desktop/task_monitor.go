@@ -52,6 +52,7 @@ func (a *app) pollTasks(now time.Time) {
 	store, page, active := a.store, a.tasksPage, a.file
 	m := &a.taskMonitor
 	m.store, m.polling = store, true
+	config := a.configPath
 	go func() {
 		entries, err := tasks.Catalog(store)
 		var refreshed *workspace.File
@@ -62,7 +63,10 @@ func (a *app) pollTasks(now time.Time) {
 				rows, _ = store.ListAll()
 			}
 		}
-		registered := page != nil && tasks.Registered()
+		registration := tasks.SchedulerChecking
+		if page != nil {
+			registration = tasks.RegistrationState(config)
+		}
 		a.updateFromMonitor(func() bool {
 			if a.store != store || m.store != store {
 				return false
@@ -102,8 +106,8 @@ func (a *app) pollTasks(now time.Time) {
 			}
 			old := page.selectedTask()
 			sortTaskEntries(entries, a.state.TaskSort)
-			if registered != page.registered || !reflect.DeepEqual(page.entries, entries) {
-				page.entries, page.registered = entries, registered
+			if registration != page.registration || !reflect.DeepEqual(page.entries, entries) {
+				page.entries, page.registration = entries, registration
 				page.rememberSelectedTask()
 				changed = true
 			}

@@ -18,16 +18,16 @@ import (
 )
 
 type taskPage struct {
-	selectedKey string
-	menuKey     string
-	entries     []tasks.Entry
-	registered  bool
-	draft       *taskDraft
-	remove      *tasks.Entry
-	running     bool
-	history     *taskHistory
-	live        *taskLiveView
-	seenAttempt string
+	selectedKey  string
+	menuKey      string
+	entries      []tasks.Entry
+	registration tasks.SchedulerState
+	draft        *taskDraft
+	remove       *tasks.Entry
+	running      bool
+	history      *taskHistory
+	live         *taskLiveView
+	seenAttempt  string
 }
 type taskDraft struct {
 	file          workspace.File
@@ -79,7 +79,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 		}
 		entries, err := tasks.Catalog(store)
 		chats, listErr := store.ListAll()
-		registered := tasks.Registered()
+		registration := tasks.RegistrationState(config)
 		var refreshed *workspace.File
 		if active != "" {
 			if file, err := store.Read(active); err == nil && file.Document.Meta.ID == activeID && !file.IsProtected() {
@@ -89,7 +89,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 		a.update(func() {
 			a.busy, a.cancel, page.running = false, nil, false
 			sortTaskEntries(entries, a.state.TaskSort)
-			page.entries, page.registered = entries, registered
+			page.entries, page.registration = entries, registration
 			page.rememberSelectedTask()
 			if listErr == nil || len(chats) > 0 {
 				a.setEntries(chats)
@@ -361,8 +361,18 @@ func (a *app) taskNextRun(entry tasks.Entry) string {
 		return a.t("Running")
 	case !entry.Task.Enabled:
 		return a.t("Paused")
-	case runtime.GOOS == "darwin" && !a.tasksPage.registered:
-		return a.t("Schedule not installed")
+	}
+	if runtime.GOOS == "darwin" {
+		switch a.tasksPage.registration {
+		case tasks.SchedulerChecking:
+			return a.t("Checking background scheduler…")
+		case tasks.SchedulerMissing:
+			return a.t("Schedule not installed")
+		case tasks.SchedulerApproval:
+			return a.t("Allow background scheduling in Login Items")
+		case tasks.SchedulerLaunchFailed:
+			return a.t("Background scheduler failed to launch")
+		}
 	}
 	if next := tasks.Slot(entry.Task.Schedule, time.Now(), true); !next.IsZero() {
 		return next.Format("2006-01-02 15:04 MST")
@@ -431,15 +441,22 @@ func (a *app) taskPageView(c *ui.Context) {
 }
 
 func (a *app) backgroundScheduleLabel() string {
-	if a.tasksPage != nil && a.tasksPage.registered {
-		return "Disable background scheduling"
+	if a.tasksPage == nil {
+		return "Enable background scheduling"
 	}
-	return "Enable background scheduling"
+	switch a.tasksPage.registration {
+	case tasks.SchedulerReady:
+		return "Disable background scheduling"
+	case tasks.SchedulerLaunchFailed:
+		return "Repair background scheduler"
+	default:
+		return "Enable background scheduling"
+	}
 }
 
 func (a *app) toggleBackgroundSchedule() {
 	if a.tasksPage != nil {
-		enable, path := !a.tasksPage.registered, a.configPath
+		enable, path := a.tasksPage.registration != tasks.SchedulerReady, a.configPath
 		a.taskOperation(func() error { return tasks.SetRegistration(path, enable) }, nil)
 	}
 }
@@ -455,7 +472,7 @@ func (a *app) taskStatusIcon(c *ui.Context, entry tasks.Entry) {
 		status = entry.Last.Status
 	case !entry.Task.Enabled:
 		status = "paused"
-	case runtime.GOOS == "darwin" && !a.tasksPage.registered:
+	case runtime.GOOS == "darwin" && a.tasksPage.registration != tasks.SchedulerReady && a.tasksPage.registration != tasks.SchedulerChecking:
 		status = "uninstalled"
 	case entry.Last != nil:
 		status = entry.Last.Status

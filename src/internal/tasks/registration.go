@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"chatmark/internal/settings"
 	"chatmark/internal/workspace"
 )
 
@@ -34,28 +35,77 @@ func launchAgent() (string, string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", launchLabel+".plist"), "gui/" + strconv.Itoa(os.Getuid()), nil
 }
 
-func Registered() bool {
+type SchedulerState uint8
+
+const (
+	SchedulerChecking SchedulerState = iota
+	SchedulerMissing
+	SchedulerReady
+	SchedulerApproval
+	SchedulerLaunchFailed
+)
+
+func RegistrationState(config string) SchedulerState {
 	registrationLock.Lock()
 	defer registrationLock.Unlock()
-	return bundledSchedulerStatus() == serviceEnabled || legacyRegistered()
+	if bundledConfig(config) {
+		status := bundledSchedulerStatus()
+		job, loaded := schedulerJob(bundledLabel)
+		switch {
+		case status == serviceRequiresApproval:
+			return SchedulerApproval
+		case loaded && schedulerSpawnFailed(job) || status == serviceEnabled && !loaded:
+			return SchedulerLaunchFailed
+		case status == serviceEnabled:
+			return SchedulerReady
+		}
+	}
+	job, loaded := schedulerJob(launchLabel)
+	if !loaded {
+		return SchedulerMissing
+	}
+	if schedulerSpawnFailed(job) {
+		return SchedulerLaunchFailed
+	}
+	return SchedulerReady
+}
+
+func schedulerJob(label string) ([]byte, bool) {
+	_, domain, err := launchAgent()
+	if err != nil {
+		return nil, false
+	}
+	output, err := launchctlOutput("print", domain+"/"+label)
+	return output, err == nil
+}
+
+func schedulerSpawnFailed(output []byte) bool {
+	for line := range bytes.SplitSeq(output, []byte("\n")) {
+		if bytes.Equal(bytes.TrimSpace(line), []byte("job state = spawn failed")) {
+			return true
+		}
+	}
+	return false
 }
 
 func legacyRegistered() bool {
-	_, domain, err := launchAgent()
-	if err != nil {
-		return false
-	}
-	return launchctl("print", domain+"/"+launchLabel) == nil
+	_, loaded := schedulerJob(launchLabel)
+	return loaded
 }
 
-func launchctl(args ...string) error {
+func launchctlOutput(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/bin/launchctl", args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("launchctl %s: %w: %s", args[0], err, bytes.TrimSpace(out))
+		return nil, fmt.Errorf("launchctl %s: %w: %s", args[0], err, bytes.TrimSpace(out))
 	}
-	return nil
+	return out, nil
+}
+
+func launchctl(args ...string) error {
+	_, err := launchctlOutput(args...)
+	return err
 }
 
 func registrationXML(executable, config string) []byte {
@@ -78,9 +128,9 @@ func SetRegistration(config string, enabled bool) error {
 		return setLegacyRegistration(config, enabled)
 	}
 	if !enabled {
-		return errors.Join(updateBundledScheduler(false), setLegacyRegistration(config, false))
+		return errors.Join(updateBundledScheduler(false, false), setLegacyRegistration(config, false))
 	}
-	return enableBundledRegistration()
+	return enableBundledRegistration(config)
 }
 
 // SyncRegistration keeps the shared agent installed while an enabled schedule
@@ -93,7 +143,7 @@ func SyncRegistration(config, currentWorkspace string) error {
 	if err != nil {
 		return err
 	}
-	if !needed && !Registered() && bundledSchedulerStatus() != serviceRequiresApproval {
+	if !needed && RegistrationState(config) == SchedulerMissing {
 		return nil
 	}
 	return SetRegistration(config, needed)
@@ -142,24 +192,96 @@ func bundledConfig(config string) bool {
 	return err == nil && path == filepath.Join(root, "com.chatmark.desktop", "settings.json")
 }
 
-func MigrateRegistration(config string) error {
-	registrationLock.Lock()
-	defer registrationLock.Unlock()
-	if !bundledConfig(config) || bundledSchedulerStatus() == serviceUnavailable || !legacyRegistered() {
+// RefreshRegistration reconciles the native agent at startup without starting
+// a second scheduler or overriding pending macOS approval.
+func RefreshRegistration(config, currentWorkspace string) error {
+	if runtime.GOOS != "darwin" || config == "" {
 		return nil
 	}
-	path, _, err := launchAgent()
+	registrationLock.Lock()
+	defer registrationLock.Unlock()
+	status := serviceUnavailable
+	if bundledConfig(config) {
+		status = bundledSchedulerStatus()
+	}
+	if status == serviceUnavailable {
+		job, loaded := schedulerJob(launchLabel)
+		if loaded && !schedulerSpawnFailed(job) {
+			return nil
+		}
+		return installMissingScheduler(config, currentWorkspace, func() error {
+			return setLegacyRegistration(config, true)
+		})
+	}
+	if status == serviceRequiresApproval {
+		return nil
+	}
+	_, loaded := schedulerJob(bundledLabel)
+	if status == serviceEnabled || loaded {
+		return refreshBundledScheduler(config)
+	}
+	if legacyRegistered() {
+		path, _, err := launchAgent()
+		if err != nil {
+			return err
+		}
+		oldConfig, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments.3", "raw", "-o", "-", path).Output()
+		if err != nil || strings.TrimSpace(string(oldConfig)) != config {
+			return nil
+		}
+		return enableBundledRegistration(config)
+	}
+	return installMissingScheduler(config, currentWorkspace, func() error {
+		return enableBundledRegistration(config)
+	})
+}
+
+func installMissingScheduler(config, currentWorkspace string, install func() error) error {
+	needed, err := registrationNeeded(config, currentWorkspace)
+	if err != nil || !needed {
+		return err
+	}
+	return install()
+}
+
+func schedulerRevision(executable string) (string, error) {
+	info, err := os.Stat(executable)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s\n%d\n%d\n", executable, info.Size(), info.ModTime().UnixNano()), nil
+}
+
+func refreshBundledScheduler(config string) error {
+	status := bundledSchedulerStatus()
+	if status == serviceRequiresApproval {
+		return errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
+	}
+	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	oldConfig, err := exec.Command("/usr/bin/plutil", "-extract", "ProgramArguments.3", "raw", "-o", "-", path).Output()
-	if err != nil || strings.TrimSpace(string(oldConfig)) != config {
-		return nil
+	revision, err := schedulerRevision(executable)
+	if err != nil {
+		return err
 	}
-	return enableBundledRegistration()
+	marker := filepath.Join(filepath.Dir(config), "go-scheduler-service-revision")
+	previous, _ := os.ReadFile(marker)
+	job, loaded := schedulerJob(bundledLabel)
+	replace := loaded && (status != serviceEnabled || schedulerSpawnFailed(job)) || status == serviceEnabled && !loaded || string(previous) != revision
+	if err := updateBundledScheduler(true, replace); err != nil {
+		return err
+	}
+	if bundledSchedulerStatus() != serviceEnabled {
+		return errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
+	}
+	if string(previous) != revision {
+		return settings.AtomicWrite(marker, []byte(revision))
+	}
+	return nil
 }
 
-func enableBundledRegistration() error {
+func enableBundledRegistration(config string) error {
 	path, domain, err := launchAgent()
 	if err != nil {
 		return err
@@ -178,7 +300,7 @@ func enableBundledRegistration() error {
 			return err
 		}
 	}
-	err = updateBundledScheduler(true)
+	err = refreshBundledScheduler(config)
 	if err == nil && bundledSchedulerStatus() == serviceEnabled {
 		if old == nil {
 			return nil
@@ -187,14 +309,14 @@ func enableBundledRegistration() error {
 			return nil
 		}
 		if !legacyLoaded {
-			return errors.Join(err, updateBundledScheduler(false))
+			return errors.Join(err, updateBundledScheduler(false, false))
 		}
 	}
 	if err == nil {
 		err = errors.New("Allow Chatmark background scheduling in System Settings → Login Items")
 	}
 	if legacyLoaded {
-		err = errors.Join(err, updateBundledScheduler(false))
+		err = errors.Join(err, updateBundledScheduler(false, false))
 		if old != nil {
 			err = errors.Join(err, launchctl("bootstrap", domain, path))
 		}
@@ -235,8 +357,9 @@ func setLegacyRegistration(config string, enabled bool) error {
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return readErr
 	}
-	loaded := launchctl("print", service) == nil
-	if loaded && bytes.Equal(old, data) {
+	job, jobErr := launchctlOutput("print", service)
+	loaded := jobErr == nil
+	if loaded && bytes.Equal(old, data) && !schedulerSpawnFailed(job) {
 		return nil
 	}
 	if loaded {

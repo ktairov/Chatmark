@@ -528,3 +528,46 @@ func TestDispatchIncludesBusyConversationAndSkipsTaskAlreadyRunning(t *testing.T
 		t.Fatalf("An active task was dispatched again: %v", ids)
 	}
 }
+
+func TestStartupRegistrationInstallsOnlyForEnabledSchedules(t *testing.T) {
+	store, file, prefs, task := fixture(t, "http://127.0.0.1:1", "report")
+	config := filepath.Join(t.TempDir(), "settings.json")
+	prefs.WorkspaceRoots = []string{store.Root}
+	if _, err := settings.Save(config, prefs); err != nil {
+		t.Fatal(err)
+	}
+	installs := 0
+	install := func() error { installs++; return nil }
+	if err := installMissingScheduler(config, "", install); err != nil || installs != 1 {
+		t.Fatalf("Startup ignored the enabled schedule: %d installations, %v", installs, err)
+	}
+	task.Enabled = false
+	if _, err := Save(store, file, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := installMissingScheduler(config, "", install); err != nil || installs != 1 {
+		t.Fatalf("Startup tried to install the scheduler for paused tasks: %d installations, %v", installs, err)
+	}
+}
+
+func TestSchedulerDetectsFailedSpawnAndNewExecutableRevision(t *testing.T) {
+	if schedulerSpawnFailed([]byte("state = not running\nlast exit code = 0\njob state = exited\n")) ||
+		!schedulerSpawnFailed([]byte("state = not running\nlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n")) {
+		t.Fatal("Scheduler status did not distinguish an idle agent from a failed launch")
+	}
+	path := filepath.Join(t.TempDir(), "Chatmark")
+	if err := os.WriteFile(path, []byte("previous"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	before, err := schedulerRevision(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement build"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	after, err := schedulerRevision(path)
+	if err != nil || before == after {
+		t.Fatalf("Replacing the app left the scheduler revision unchanged: %v", err)
+	}
+}

@@ -4,5 +4,5 @@ package tasks
 
 const serviceUnavailable, serviceEnabled, serviceRequiresApproval = -1, 1, 2
 
-func bundledSchedulerStatus() int               { return serviceUnavailable }
-func updateBundledScheduler(enabled bool) error { return nil }
+func bundledSchedulerStatus() int                        { return serviceUnavailable }
+func updateBundledScheduler(enabled, replace bool) error { return nil }

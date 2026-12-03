@@ -3,6 +3,7 @@ package desktop
 import (
 	"cmp"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -88,14 +89,26 @@ func (a *app) loadTaskHistory() {
 
 func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
 	task, t := entry.Task, c.Theme()
-	history := a.tasksPage.history
+	page := a.tasksPage
+	history := page.history
 	if history != nil && history.key != taskKey(entry.Path, task.ID) {
 		history = nil
 	}
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		a.taskFact(c, "Schedule", func() { ui.Text(c, a.taskScheduleLabel(task.Schedule)).Grow(1).MinWidth(0) })
 		next := a.taskNextRun(entry)
-		a.taskFact(c, "Next run", func() { ui.Text(c, next).Grow(1).MinWidth(0) })
+		a.taskFact(c, "Next run", func() {
+			ui.Row(c).Grow(1).MinWidth(0).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, next).MinWidth(0)
+				if runtime.GOOS == "darwin" && entry.Task.Enabled && entry.Err == nil &&
+					(page.registration == tasks.SchedulerMissing || page.registration == tasks.SchedulerLaunchFailed) &&
+					(entry.Last == nil || entry.Last.FinishedAt != nil) {
+					if a.actionButton(c, a.t(a.backgroundScheduleLabel()), "").Height(28).FontSize(12).Disabled(a.busy).Clicked() {
+						a.toggleBackgroundSchedule()
+					}
+				}
+			})
+		})
 		a.taskFact(c, "Destination", func() {
 			label := a.t("Open conversation")
 			if history != nil {

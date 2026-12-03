@@ -153,9 +153,9 @@ func Run(root string) error {
 		a.menu()
 		a.refreshOllamaCatalogs(time.Now())
 		if a.configPath != "" {
-			config := a.configPath
+			config, workspace := a.configPath, a.currentWorkspaceRoot()
 			go func() {
-				if err := tasks.MigrateRegistration(config); err != nil {
+				if err := tasks.RefreshRegistration(config, workspace); err != nil {
 					fmt.Fprintln(os.Stderr, "Background scheduling:", err)
 				}
 			}()

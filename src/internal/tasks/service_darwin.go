@@ -51,18 +51,29 @@ func bundledSchedulerStatus() int {
 	return withScheduler(func(service objc.ID) int { return int(service.Send(objc.RegisterName("status"))) })
 }
 
-func updateBundledScheduler(enabled bool) error {
+func updateBundledScheduler(enabled, replace bool) error {
 	result := withScheduler(func(service objc.ID) int {
 		status := int(service.Send(objc.RegisterName("status")))
 		registered := status == serviceEnabled || status == serviceRequiresApproval
-		if registered == enabled {
+		if registered && enabled && !replace {
 			return 0
 		}
-		selector := "registerAndReturnError:"
-		if !enabled {
-			selector = "unregisterAndReturnError:"
+		if registered || replace {
+			if !objc.Send[bool](service, objc.RegisterName("unregisterAndReturnError:"), uintptr(0)) {
+				// An older build can leave a launchd job that ServiceManagement
+				// cannot associate with the current bundle.
+				if registered {
+					return 1
+				}
+				if _, loaded := schedulerJob(bundledLabel); loaded {
+					_, domain, err := launchAgent()
+					if err != nil || launchctl("bootout", domain+"/"+bundledLabel) != nil {
+						return 1
+					}
+				}
+			}
 		}
-		if objc.Send[bool](service, objc.RegisterName(selector), uintptr(0)) {
+		if !enabled || objc.Send[bool](service, objc.RegisterName("registerAndReturnError:"), uintptr(0)) {
 			return 0
 		}
 		return 1
