@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"slices"
+	"strings"
 
 	"chatmark/internal/localtools"
 	"github.com/egoist/mygo/ui"
@@ -24,8 +25,9 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 	ui.Column(c).Grow(1).AlignSelf(ui.Stretch).MinWidth(0).MinHeight(0).
 		Margin(workspaceInset, workspaceInset, workspaceInset, 0).Padding(16).Gap(12).
 		Radius(10).Border(1, t.Border).Background(t.Background).Clip().Children(func() {
-		a.settingsSectionHeading(c, "Skills", "Copy a standard SKILL.md folder into this workspace, then refresh the list.", func() {
-			a.resourceHeaderActions(c, disabled)
+		a.skillSettingsHeader(c, view, disabled)
+		matches := slices.DeleteFunc(slices.Clone(view.items), func(item localtools.CatalogItem) bool {
+			return !strings.Contains(strings.ToLower(item.Title+" "+item.ID+" "+item.Description), strings.ToLower(strings.TrimSpace(view.query)))
 		})
 		if a.settingsError != "" {
 			ui.Text(c, a.t(a.settingsError)).TextColor(t.Danger)
@@ -42,13 +44,13 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 			} else {
 				list.WidthPercent(31).MinWidth(165).MaxWidth(270).Shrink(0).AlignSelf(ui.Stretch)
 			}
-			if count := len(view.items); count > 0 {
+			if count := len(matches); count > 0 {
 				contentHeight := float32(2*(skillListPadding+1) + count*skillRowHeight + (count-1)*skillListGap)
 				if contentHeight > list.Bounds().H && list.Bounds().H > 0 {
 					list.PaddingEnd(max(0, scrollbarTrackWidth(c)-skillListPadding))
 				}
 			}
-			list.Children(func() { a.skillSettingsList(c, view, disabled || view.loading || a.store == nil) })
+			list.Children(func() { a.skillSettingsList(c, view, matches, disabled || view.loading || a.store == nil) })
 
 			details := ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).
 				Border(1, t.Border).Radius(8).Background(t.Background).Clip().Label(a.t("Skill preview"))
@@ -57,15 +59,15 @@ func (a *app) skillSettings(c *ui.Context, disabled bool) {
 			} else {
 				details.AlignSelf(ui.Stretch)
 			}
-			details.Children(func() { a.skillSettingsPreview(c, view) })
+			details.Children(func() { a.skillSettingsPreview(c, view, disabled || view.loading) })
 		})
 	})
 }
 
-func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, disabled bool) {
+func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, matches []localtools.CatalogItem, disabled bool) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Padding(skillListPadding).Gap(skillListGap).FocusGroup(ui.Vertical).Children(func() {
-		for _, skill := range view.items {
+		for _, skill := range matches {
 			button := ui.ButtonBase(c).Key(skill.ID).Label(skill.Title).FillWidth().MinWidth(0).Height(skillRowHeight).
 				Padding(7, 9).AlignItems(ui.Center).Radius(6).Justify(ui.Start).Disabled(disabled)
 			switch {
@@ -77,12 +79,16 @@ func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, disabled
 			button.Children(func() {
 				ui.Text(c, skill.Title).Grow(1).MinWidth(0).FontSize(13).FontWeight(650).SingleLine().Ellipsis("…")
 			})
-			if button.Clicked() {
+			if button.Clicked() && view.selected != skill.ID {
 				view.selected = skill.ID
+				a.loadSkillFiles(view, skill.ID)
 			}
 		}
-		if len(view.items) == 0 {
+		if len(matches) == 0 {
 			message := "No skills yet. Open the folder in Finder to add one."
+			if len(view.items) > 0 {
+				message = "No matching skills."
+			}
 			if view.loading {
 				message = "Loading…"
 			}
@@ -91,7 +97,7 @@ func (a *app) skillSettingsList(c *ui.Context, view *settingsResources, disabled
 	})
 }
 
-func (a *app) skillSettingsPreview(c *ui.Context, view *settingsResources) {
+func (a *app) skillSettingsPreview(c *ui.Context, view *settingsResources, disabled bool) {
 	t := c.Theme()
 	index := slices.IndexFunc(view.items, func(item localtools.CatalogItem) bool { return item.ID == view.selected })
 	if index < 0 {
@@ -104,6 +110,7 @@ func (a *app) skillSettingsPreview(c *ui.Context, view *settingsResources) {
 			ui.Text(c, skill.Title).FillWidth().FontSize(16).FontWeight(650)
 			ui.Text(c, skill.Description).FillWidth().FontSize(13).TextColor(t.TextMuted)
 			ui.Text(c, a.t("Folder ID:")+" "+skill.ID).FillWidth().FontSize(11).TextColor(t.TextMuted)
+			a.skillActions(c, view, skill, disabled || skill.Revision == "")
 		})
 	if skill.Content == "" {
 		return
@@ -114,6 +121,16 @@ func (a *app) skillSettingsPreview(c *ui.Context, view *settingsResources) {
 			ui.Column(c).FillWidth().Padding(12, 16).Gap(8).Children(func() {
 				ui.Text(c, "SKILL.md").FontSize(11).FontWeight(650).TextColor(t.TextMuted)
 				ui.Text(c, skill.Content).FillWidth().Font("monospace").FontSize(13).FixedLineHeight(19).Selectable()
+				if len(view.skillFiles) > 0 || view.skillFilesError != "" {
+					ui.Divider(c)
+					ui.Text(c, a.t("Package files")).FontSize(12).FontWeight(650)
+					if view.skillFilesError != "" {
+						a.settingsHint(c, view.skillFilesError)
+					}
+					for _, name := range view.skillFiles {
+						ui.Text(c, name).FillWidth().Font("monospace").FontSize(11).Selectable()
+					}
+				}
 			})
 		})
 }

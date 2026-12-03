@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSkillSettingsUsesSeparatePanelsWithoutDefaults(t *testing.T) {
@@ -55,5 +57,43 @@ func TestSkillSettingsUsesSeparatePanelsWithoutDefaults(t *testing.T) {
 	preview, _ = tt.Find("Skill preview")
 	if preview.X != list.X || preview.Y < list.Y+list.H+10 {
 		t.Fatalf("Skill panels did not stack in the narrow window: list %+v, preview %+v", list, preview)
+	}
+}
+
+func TestSkillSettingsCreatesAndEditsSkill(t *testing.T) {
+	a, tt, queue := testApp(t)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	typeInto := func(label, text string) {
+		t.Helper()
+		click(label)
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type(text)
+	}
+
+	click("Settings")
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	click("Skills")
+	pump(t, tt, queue, func() bool { return !a.settingsResources.loading })
+	click("New skill")
+	typeInto("Skill ID", "review")
+	typeInto("SKILL.md", "---\nname: Review\ndescription: Check a draft.\n---\n\nReport concrete issues.")
+	click("Save skill")
+	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
+	if !tt.HasText("Report concrete issues.") {
+		t.Fatal("New skill did not appear in the preview")
+	}
+
+	click("Edit skill")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	typeInto("SKILL.md", "---\nname: Draft review\ndescription: Check a draft.\n---\n\nReport concrete issues.")
+	click("Save skill")
+	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
+	if !tt.HasText("Draft review") || !tt.HasText("Folder ID: review") {
+		t.Fatal("Editing the name changed or hid the skill ID")
 	}
 }

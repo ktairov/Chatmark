@@ -314,6 +314,9 @@ func (a *app) settingsView(c *ui.Context) {
 	if a.settingsOpen && a.providerEditorOpen {
 		a.providerEditor(c, draft, disabled)
 	}
+	if a.settingsOpen && a.settingsSection == "Skills" && a.settingsResources != nil {
+		a.skillManagementDialog(c, a.settingsResources)
+	}
 }
 
 func (a *app) themeCards(c *ui.Context, title, mode string, selected *string, disabled bool) {

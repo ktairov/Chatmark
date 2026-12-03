@@ -15,6 +15,9 @@ type settingsResources struct {
 	loading                         bool
 	memoryEdit                      *memoryDraft
 	memoryDelete                    *localtools.CatalogItem
+	skillEdit                       *skillEdit
+	skillFiles                      []string
+	skillFilesError                 string
 }
 
 func (a *app) loadSettingsResources(section string) {
@@ -56,6 +59,9 @@ func (a *app) loadSettingsResources(section string) {
 			}
 			if len(items) > 0 && view.selected == "" {
 				view.selected = items[0].ID
+			}
+			if section == "Skills" {
+				a.loadSkillFiles(view, view.selected)
 			}
 		})
 	}()
