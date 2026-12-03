@@ -20,7 +20,8 @@ import (
 )
 
 const launchLabel = "com.chatmark.go-preview.scheduler"
-const bundledLabel = launchLabel + ".bundled"
+const bundledLabel = launchLabel + ".signed"
+const previousBundledLabel = launchLabel + ".bundled"
 
 var registrationLock sync.Mutex
 
@@ -157,6 +158,9 @@ func SetRegistration(config string, enabled bool) error {
 	if !bundledConfig(config) {
 		return setLegacyRegistration(config, enabled)
 	}
+	if err := retirePreviousBundledScheduler(); err != nil {
+		return err
+	}
 	status := bundledSchedulerStatus()
 	if !enabled {
 		return errors.Join(disableBundledRegistration(status), setLegacyRegistration(config, false))
@@ -171,6 +175,23 @@ func SetRegistration(config string, enabled bool) error {
 		return err
 	}
 	return setLegacyRegistration(config, true)
+}
+
+func retirePreviousBundledScheduler() error {
+	_, loaded := schedulerJob(previousBundledLabel)
+	if !loaded {
+		return nil
+	}
+	_, domain, err := launchAgent()
+	if err != nil {
+		return err
+	}
+	if err := launchctl("bootout", domain+"/"+previousBundledLabel); err != nil {
+		if _, loaded := schedulerJob(previousBundledLabel); loaded {
+			return err
+		}
+	}
+	return nil
 }
 
 func disableBundledRegistration(status int) error {
@@ -254,6 +275,9 @@ func RefreshRegistration(config, currentWorkspace string) error {
 	status := serviceUnavailable
 	isDefaultConfig := bundledConfig(config)
 	if isDefaultConfig {
+		if err := retirePreviousBundledScheduler(); err != nil {
+			return err
+		}
 		status = bundledSchedulerStatus()
 	}
 	if status == serviceRequiresApproval {

@@ -24,6 +24,12 @@ func main() {
 	diskImage := flag.Bool("dmg", false, "also package a drag-to-Applications disk image")
 	sign := flag.String("sign", "", "codesign identity (uses the MyGo configuration by default)")
 	flag.Parse()
+	if *sign == "" {
+		// A checkout can keep a local signing identity out of tracked settings.
+		if value, err := exec.Command("git", "config", "--local", "--get", "chatmark.signingIdentity").Output(); err == nil {
+			*sign = strings.TrimSpace(string(value))
+		}
+	}
 	if err := build(*platform, *diskImage, *sign); err != nil {
 		fmt.Fprintln(os.Stderr, "Build:", err)
 		os.Exit(1)
@@ -91,7 +97,7 @@ func build(platform string, diskImage bool, sign string) error {
 }
 
 func installScheduler(app, sign, entitlements string) error {
-	const agent = "com.chatmark.go-preview.scheduler.bundled.plist"
+	const agent = "com.chatmark.go-preview.scheduler.signed.plist"
 	dir := filepath.Join(app, "Contents", "Library", "LaunchAgents")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err

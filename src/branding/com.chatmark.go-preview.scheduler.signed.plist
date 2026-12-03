@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.chatmark.go-preview.scheduler.bundled</string>
+  <key>Label</key><string>com.chatmark.go-preview.scheduler.signed</string>
   <key>BundleProgram</key><string>Contents/MacOS/Chatmark</string>
   <key>ProgramArguments</key><array><string>Chatmark</string><string>scheduler-tick</string></array>
   <key>StartInterval</key><integer>60</integer>
