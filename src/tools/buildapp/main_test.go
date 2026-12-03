@@ -6,10 +6,14 @@ import (
 )
 
 func TestReserveVersionPreservesConfigAndCarriesBuildNumber(t *testing.T) {
-	src := "{\n  \"name\": \"Chatmark\",\n  \"version\": \"0.1.99\",\n  \"other\": true\n}\n"
+	src := "{\n  \"name\": \"Chatmark\",\n  \"version\": \"0.2.99\",\n  \"other\": true\n}\n"
 	updated, next, err := reserveVersion([]byte(src))
-	if err != nil || next != "0.1.100" || string(updated) != strings.Replace(src, "0.1.99", "0.1.100", 1) {
+	if err != nil || next != "0.2.100" || string(updated) != strings.Replace(src, "0.2.99", "0.2.100", 1) {
 		t.Fatalf("Unexpected version %q and config %s: %v", next, updated, err)
+	}
+	updatedAgain, next, err := reserveVersion(updated)
+	if err != nil || next != "0.2.101" || string(updatedAgain) != strings.Replace(src, "0.2.99", "0.2.101", 1) {
+		t.Fatalf("Unexpected second build version %q and config %s: %v", next, updatedAgain, err)
 	}
 	for _, raw := range []string{
 		"{\n\"version\": \"0.1.beta\"\n}",
