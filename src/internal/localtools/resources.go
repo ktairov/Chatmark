@@ -107,13 +107,11 @@ type skill struct {
 }
 
 func (s *Session) skill(id string) (skill, string, error) {
-	if err := requireID(id); err != nil {
-		return skill{}, "", err
-	}
-	text, err := s.text(child(child(skillBase, id), "SKILL.md"), 16<<10)
-	if err != nil {
-		return skill{}, "", err
-	}
+	saved, err := s.ReadSkill(id)
+	return skill{ID: saved.ID, Name: saved.Title, Description: saved.Description}, saved.Instructions, err
+}
+
+func parseSkill(id, text string) (skill, string, error) {
 	head, body, ok := frontmatter(text)
 	result := skill{ID: id}
 	if !ok || decodeYAML(head, &result) != nil || strings.TrimSpace(result.Name) == "" || strings.TrimSpace(result.Description) == "" || strings.TrimSpace(body) == "" {

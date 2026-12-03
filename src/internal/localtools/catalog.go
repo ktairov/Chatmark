@@ -51,12 +51,12 @@ func (s *Session) SkillCatalog(ctx context.Context) ([]CatalogItem, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !entry.IsDir() {
+		if !entry.IsDir() || requireID(entry.Name()) != nil {
 			continue
 		}
-		item, body, err := s.skill(entry.Name())
+		item, err := s.ReadSkill(entry.Name())
 		if err == nil {
-			items = append(items, CatalogItem{ID: item.ID, Title: item.Name, Description: item.Description, Content: body})
+			items = append(items, CatalogItem{ID: item.ID, Title: item.Title, Description: item.Description, Content: item.Instructions, Revision: item.Revision})
 		} else {
 			items = append(items, CatalogItem{ID: entry.Name(), Title: entry.Name(), Description: err.Error()})
 		}
