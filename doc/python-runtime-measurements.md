@@ -1,5 +1,7 @@
 # Python WASI startup and bundle measurements
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Measured on 2026-10-09 on an Apple M4 Pro, arm64, with the release profile and the resources packaged in Chatmark 0.1.184. These measurements cover the embedded runtime rather than model latency, Tauri IPC, or application startup.
 
 ## Reproduce

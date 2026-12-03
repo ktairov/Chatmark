@@ -1,5 +1,7 @@
 # Chatmark — спецификация проекта
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Статус: спецификация v0.3 с отметками текущей реализации
 Обновлено: 2026-10-27
 Текущий снимок: сборка 0.1.258. Старые завершённые MVP-планы удалены; историю реализации сохраняет Git.

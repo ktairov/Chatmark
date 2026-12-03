@@ -1,5 +1,7 @@
 # Faithful context compaction
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Compact creates a detailed Markdown handoff of a selected continuous range, not a short abstract. Source messages remain stored and can be restored with **Restore range** after successful compaction.
 
 ## Request preparation

@@ -1,14 +1,4 @@
-dist/
-node_modules/
 build/
-src-tauri/target/
-src-tauri/gen/
 *.log
-test-results/
-playwright-report/
-src-tauri/.build-number.lock
-src-tauri/.tauri-build-*.json
-src-tauri/build-number.json.*.tmp
-
 .native-build.lock
 .mygo-build-*.json

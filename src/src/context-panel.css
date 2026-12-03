@@ -1,5 +1,0 @@
-.context-limit-source { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px 10px; color: var(--muted); font-size: 11px; }
-.context-limit-source button { border: 0; background: transparent; color: var(--muted); padding: 2px; }
-.context-limit-source button:hover { color: var(--accent); }
-.context-limit-source svg { width: 13px; height: 13px; }
-.context-unknown, .context-capability { margin: 0; padding: 0 14px 10px; color: var(--muted); font-size: 11px; line-height: 1.45; }

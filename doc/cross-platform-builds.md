@@ -1,5 +1,7 @@
 # Cross-platform builds and GitHub Releases
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Recorded: 2026-10-31.
 
 Status: planning only; implementation is deferred until a separate request. No repository creation, publication, workflow setup or platform port is authorized by this document alone.

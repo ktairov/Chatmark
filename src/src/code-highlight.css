@@ -1,8 +1,0 @@
-.markdown pre code{color:var(--syntax-text)}
-.markdown pre .hljs-keyword,.markdown pre .hljs-selector-tag,.markdown pre .hljs-name,.markdown pre .hljs-tag,.markdown pre .hljs-meta{color:var(--syntax-keyword)}
-.markdown pre .hljs-string,.markdown pre .hljs-regexp,.markdown pre .hljs-symbol,.markdown pre .hljs-template-tag,.markdown pre .hljs-template-variable{color:var(--syntax-string)}
-.markdown pre .hljs-number,.markdown pre .hljs-literal{color:var(--syntax-number)}
-.markdown pre .hljs-title,.markdown pre .hljs-built_in,.markdown pre .hljs-type,.markdown pre .hljs-attr,.markdown pre .hljs-property,.markdown pre .hljs-attribute,.markdown pre .hljs-selector-class,.markdown pre .hljs-selector-id{color:var(--syntax-function)}
-.markdown pre .hljs-comment,.markdown pre .hljs-quote{color:var(--syntax-comment);font-style:italic}
-.markdown pre .hljs-emphasis{font-style:italic}
-.markdown pre .hljs-strong{font-weight:700}

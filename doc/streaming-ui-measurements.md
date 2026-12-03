@@ -1,5 +1,7 @@
 # Streaming UI measurements
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Measured on 2026-10-09 on an Apple M4 Pro with React's development Profiler in Vitest/jsdom. The workload opens a conversation with 60 completed Markdown messages, starts a reply, and delivers 25 content chunks in separate updates. Counters are cleared after mounting and starting generation; only those 25 updates are measured.
 
 ## Reproduce

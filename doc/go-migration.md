@@ -1,5 +1,7 @@
 # Go / MyGo migration preview
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Branch: `codex/go-mygo-migration`. The Tauri baseline is
 `9a152e295006532e6000e4af77c013d9de952833`.
 

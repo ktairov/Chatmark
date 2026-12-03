@@ -1,5 +1,7 @@
 # Built-in tools
 
+> Historical notes from the Tauri era. For the current Go app, see the [README](../README.md) and [architecture](architecture.md).
+
 Chatmark runs seventeen built-in tools. They are not an MCP server; external MCP connections remain a separate project. A single globe-shaped Tools button enables or disables all tools together for the current conversation:
 
 | Tool | When offered | Purpose |
