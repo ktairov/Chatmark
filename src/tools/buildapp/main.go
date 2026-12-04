@@ -1,4 +1,4 @@
-// Command buildapp reserves and packages the next version of the Go preview.
+// Command buildapp reserves and packages the next version of Chatmark.
 package main
 
 import (
@@ -134,7 +134,7 @@ func packageBundle(app, dir, version, arch string) error {
 	if err := os.Symlink("/Applications", filepath.Join(staging, "Applications")); err != nil {
 		return err
 	}
-	name := "chatmark-go-preview-" + version
+	name := "chatmark-" + version
 	if arch != "universal" {
 		name += "-" + arch
 	}

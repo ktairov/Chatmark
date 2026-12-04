@@ -1,6 +1,6 @@
 {
   "name": "Chatmark",
-  "slug": "chatmark-go-preview",
+  "slug": "chatmark",
   "identifier": "com.chatmark.go-preview",
   "version": "0.2.116",
   "main": "./cmd/chatmark",
