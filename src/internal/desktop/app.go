@@ -740,7 +740,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		if a.editingID == m.ID {
 			a.inlineMessageEditor(c)
 		} else {
-			messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions, a.chatMessageWidth(c))
+			a.messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions, a.chatMessageWidth(c))
 		}
 		a.articleCards(c, m.ID)
 		a.messageToolActivity(c, m.ID, streaming)

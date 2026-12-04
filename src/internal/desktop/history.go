@@ -135,17 +135,19 @@ func (a *app) configureMarkdown(c *ui.Context) {
 }
 
 type previewText struct {
-	original, rendered string
-	listMarkerDigits   int
-	listDocument       *parser.Document
-	preparation        chatmarkdown.Preview
+	original, rendered    string
+	conversationLinkLabel string
+	listMarkerDigits      int
+	listDocument          *parser.Document
+	preparation           chatmarkdown.Preview
 }
 
-func messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options, tableWidth float32) {
+func (a *app) messageMarkdown(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options, tableWidth float32) {
 	cached := ui.Local(card, previewText{}, func() previewText { return previewText{} })
-	if cached.original != source {
-		cached.original = source
-		cached.rendered = linkifyConversations(cached.preparation.Prepare(source))
+	label := a.t("Open conversation")
+	if cached.original != source || cached.conversationLinkLabel != label {
+		cached.original, cached.conversationLinkLabel = source, label
+		cached.rendered = linkifyConversations(cached.preparation.Prepare(source), label)
 		cached.updateListMarkers(options.Extensions, streaming)
 	} else if !streaming && cached.listDocument != nil {
 		cached.updateListMarkers(options.Extensions, false)

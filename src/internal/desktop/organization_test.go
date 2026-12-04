@@ -224,8 +224,60 @@ func TestConversationLinksRejectUnsafePathsAndOpenMovedIDs(t *testing.T) {
 
 func TestInlineConversationReferencesRespectCodeAndExistingLinks(t *testing.T) {
 	input := "See `History/royal titles.md`.\n\n```md\n`History/royal titles.md`\n```\n\n[read `History/royal titles.md`](History/royal%20titles.md)"
-	output := linkifyConversations(input)
+	output := linkifyConversations(input, "Open conversation")
 	if strings.Count(output, "[`History/royal titles.md`](History/royal%20titles.md)") != 1 || !strings.Contains(output, "```md\n`History/royal titles.md`\n```") || !strings.Contains(output, "[read `History/royal titles.md`](History/royal%20titles.md)") {
 		t.Fatal("Reference linking changed code or nested an existing link")
+	}
+}
+
+func TestConversationURLsRenderAsCompactMarkdownLinks(t *testing.T) {
+	const href = "chatmark://conversation/3076ac2d-1d24-483a-bd2c-095a5a9ea3ca"
+	const link = "[Open conversation](" + href + ")"
+	for _, test := range []struct{ input, want string }{
+		{"📄 **Report** 🔗 " + href, "📄 **Report** 🔗 " + link},
+		{"(" + href + ").", "(" + link + ")."},
+		{href + ", " + href + ".", link + ", " + link + "."},
+		{href + "#message-one.", "[Open conversation](" + href + "#message-one)."},
+		{"<" + href + ">", link},
+		{"`" + href + "`", link},
+		{"[Custom title](" + href + ")", "[Custom title](" + href + ")"},
+		{"| Reference |\n| --- |\n| " + href + " |", "| Reference |\n| --- |\n| " + link + " |"},
+		{"```text\n" + href + "\n```", "```text\n" + href + "\n```"},
+		{"> ```\n> " + href + "\n> ```", "> ```\n> " + href + "\n> ```"},
+		{"    " + href, "    " + href},
+		{"https://example.com/?target=" + href, "https://example.com/?target=" + href},
+		{href + "?workspace=other", href + "?workspace=other"},
+		{href + "/extra", href + "/extra"},
+		{"not-" + href, "not-" + href},
+	} {
+		if got := linkifyConversations(test.input, "Open conversation"); got != test.want {
+			t.Errorf("Linkifying %q gave %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestClickBareConversationURLInChat(t *testing.T) {
+	a, tt, queue := testApp(t)
+	target, err := a.store.Create("Linked report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := conversation.NewMessage("user", "Linked message")
+	if _, err := a.store.Append(target, message); err != nil {
+		t.Fatal(err)
+	}
+	content := "📄 **Linked report** 🔗 chatmark://conversation/" + target.Document.Meta.ID + "#" + message.ID
+	file, err := a.store.Append(*a.file, conversation.NewMessage("assistant", content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	tt.Frame()
+	if err := tt.Click("Open conversation"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.file.Document.Meta.ID != target.Document.Meta.ID || !tt.HasText("Linked message") {
+		t.Fatal("Clicking the rendered link did not open the target message")
 	}
 }

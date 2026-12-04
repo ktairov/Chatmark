@@ -6,9 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -16,73 +18,65 @@ var messagePattern = regexp.MustCompile(`^[-\w:.]+$`)
 
 type conversationLink struct{ ID, Path, Message string }
 
-// Link inline-code references emitted by models without changing fenced code
-// samples or nesting links inside an existing Markdown link.
-func linkifyConversations(source string) string {
-	if !strings.Contains(source, "`") {
+var bareConversationURL = regexp.MustCompile(`(?i)chatmark://conversation/[^\s\p{Z}<>()\[\]{}"'\x60«,»;!…–—]+`)
+
+// Link references in prose while keeping Markdown destinations and code samples intact.
+func linkifyConversations(source, label string) string {
+	if !strings.Contains(source, "`") && !bareConversationURL.MatchString(source) {
 		return source
 	}
+	doc := parser.New(parser.Default)
+	doc.Set(source)
 	var output strings.Builder
-	offset, copied := 0, 0
-	fence := byte(0)
-	width := 0
-	for line := range strings.SplitAfterSeq(source, "\n") {
-		lineStart := offset
-		offset += len(line)
-		trim := strings.TrimLeft(line, " ")
-		if len(line)-len(trim) <= 3 && len(trim) >= 3 && (trim[0] == '`' || trim[0] == '~') {
-			n := 0
-			for n < len(trim) && trim[n] == trim[0] {
-				n++
-			}
-			if n >= 3 {
-				if fence == 0 {
-					fence, width = trim[0], n
-				} else if fence == trim[0] && n >= width && strings.TrimSpace(trim[n:]) == "" {
-					fence = 0
-				}
+	copied := 0
+	writeLink := func(start, end int, text, dest string) {
+		output.WriteString(source[copied:start])
+		output.WriteString("[" + text + "](" + dest + ")")
+		copied = end
+	}
+	for i := 1; i < doc.Len(); i++ {
+		linkEnd := 0
+		for index, inline := range doc.Inlines(i) {
+			if index < linkEnd || inline.Start < copied || inline.End > len(source) || inline.End <= inline.Start {
 				continue
 			}
-		}
-		if fence != 0 {
-			continue
-		}
-		depth := 0
-		for i := 0; i < len(line); {
-			if line[i] == '\\' && i+1 < len(line) {
-				i += 2
-				continue
-			}
-			if line[i] == '[' {
-				depth++
-			}
-			if line[i] == ']' && depth > 0 {
-				depth--
-			}
-			if line[i] == '`' {
-				n := 1
-				for i+n < len(line) && line[i+n] == '`' {
-					n++
-				}
-				delim := line[i : i+n]
-				end := strings.Index(line[i+n:], delim)
-				if end >= 0 {
-					end += i + n
-					candidate := line[i+n : end]
-					span := line[i : end+n]
-					if depth == 0 && strings.ContainsAny(candidate, ".:%") {
-						if _, err := parseConversationLink(candidate); err == nil {
-							u, _ := url.Parse(candidate)
-							output.WriteString(source[copied : lineStart+i])
-							output.WriteString("[" + span + "](" + u.String() + ")")
-							copied = lineStart + end + n
-						}
+			switch inline.Kind {
+			case parser.Link, parser.Image:
+				linkEnd = inline.Next
+				if inline.Kind == parser.Link && inline.Auto {
+					if link, err := parseConversationLink(inline.Dest); err == nil && link.ID != "" {
+						writeLink(inline.Start, inline.End, label, inline.Dest)
 					}
-					i = end + n
+				}
+			case parser.Code:
+				if !strings.ContainsAny(inline.Text, ".:%") {
 					continue
 				}
+				if link, err := parseConversationLink(inline.Text); err == nil {
+					u, _ := url.Parse(inline.Text)
+					text := source[inline.Start:inline.End]
+					if link.ID != "" {
+						text = label
+					}
+					writeLink(inline.Start, inline.End, text, u.String())
+				}
+			case parser.Text:
+				text := source[inline.Start:inline.End]
+				if !strings.Contains(text, "://") {
+					continue
+				}
+				for _, match := range bareConversationURL.FindAllStringIndex(text, -1) {
+					start := inline.Start + match[0]
+					previous, _ := utf8.DecodeLastRuneInString(source[:start])
+					if unicode.IsLetter(previous) || unicode.IsDigit(previous) || strings.ContainsRune("_./:@%#?&=+-", previous) {
+						continue
+					}
+					dest := strings.TrimRight(text[match[0]:match[1]], ".:?")
+					if _, err := parseConversationLink(dest); err == nil {
+						writeLink(start, start+len(dest), label, dest)
+					}
+				}
 			}
-			i++
 		}
 	}
 	if copied == 0 {
@@ -102,7 +96,7 @@ func parseConversationLink(href string) (conversationLink, error) {
 		return link, errors.New("Invalid message link")
 	}
 	if strings.EqualFold(u.Scheme, "chatmark") {
-		if u.Host != "conversation" || u.RawQuery != "" || u.User != nil || !uuidPattern.MatchString(strings.TrimPrefix(u.Path, "/")) {
+		if u.Host != "conversation" || u.RawQuery != "" || u.ForceQuery || u.User != nil || !uuidPattern.MatchString(strings.TrimPrefix(u.Path, "/")) {
 			return link, errors.New("Invalid conversation link")
 		}
 		link.ID = strings.TrimPrefix(u.Path, "/")

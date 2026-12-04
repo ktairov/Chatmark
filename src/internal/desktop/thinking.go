@@ -117,7 +117,7 @@ func (a *app) messageThinking(c *ui.Context, m conversation.Message, streaming b
 			const contentStart, contentEnd = 18, 8
 			ui.Column(c).FillWidth().MinWidth(0).Padding(8, contentEnd, 7, contentStart).Opacity(.78).Children(func() {
 				width := a.chatMessageWidth(c) - (railBorder + railPadding + contentStart + contentEnd)
-				messageMarkdown(c, block, m.Reasoning, streaming, options, width)
+				a.messageMarkdown(c, block, m.Reasoning, streaming, options, width)
 			})
 		}
 	})

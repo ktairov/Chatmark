@@ -231,7 +231,7 @@ func (a *app) taskHistoryView(c *ui.Context, history *taskHistory) {
 		case content != "":
 			a.configureMarkdown(c)
 			card := ui.Column(c).FillWidth().MinWidth(0)
-			card.Children(func() { messageMarkdown(c, card, content, run.FinishedAt == nil, &a.markdownOptions, 0) })
+			card.Children(func() { a.messageMarkdown(c, card, content, run.FinishedAt == nil, &a.markdownOptions, 0) })
 		default:
 			label := "No response was saved for this run."
 			switch run.Status {
