@@ -49,7 +49,7 @@ var (
 	iconChevronUp    = chromeIcon(`<path d="m7 14 5-5 5 5"/>`)
 	iconArchive      = chromeIcon(`<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9m-9 4h4"/>`)
 	iconTrash        = chromeIcon(`<path d="M4 7h16M6 7l1 13h10l1-13m-9 0V4h6v3m-4 4v5m3-5v5"/>`)
-	iconLink         = chromeIcon(`<path d="m9 15 6-6m-7 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 1 1 6 6l-4 4a4 4 0 0 1-6 0"/>`)
+	iconLink         = chromeIcon(`<path stroke-width="2.2" d="M9 7H7a5 5 0 0 0 0 10h2m6-10h2a5 5 0 0 1 0 10h-2m-7-5h8"/>`)
 	iconKey          = chromeIcon(`<circle cx="8" cy="8" r="4"/><path d="m11 11 8 8m-3-3 3-3"/>`)
 	iconStar         = chromeIcon(`<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>`)
 	iconStarFilled   = chromeIcon(`<path fill="currentColor" d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>`)
