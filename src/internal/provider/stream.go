@@ -112,7 +112,7 @@ func Stream(ctx context.Context, cfg Config, messages []Message, emit func(Delta
 
 func streamRound(ctx context.Context, cfg Config, messages []Message, round *toolRound, emit func(Delta), reportCost func(float64)) error {
 	if !Supported(cfg.Kind) {
-		return errors.New("This provider's inference protocol is not yet ported")
+		return errors.New("This provider is not supported")
 	}
 	if strings.TrimSpace(cfg.Model) == "" {
 		return errors.New("Model is required")

@@ -18,7 +18,7 @@ type Model struct{ ID, Name string }
 // It never changes the user's enabled models or default selection.
 func Models(ctx context.Context, cfg Config) ([]Model, error) {
 	if !Supported(cfg.Kind) {
-		return nil, errors.New("Model discovery for this provider is not yet ported")
+		return nil, errors.New("Model discovery is unavailable for this provider")
 	}
 	if cfg.Kind == "chatgpt" {
 		if err := authorizeChatGPT(ctx, &cfg); err != nil {

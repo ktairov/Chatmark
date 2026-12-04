@@ -152,7 +152,7 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 		a.chatGPTAccount(c, p.ID, disabled)
 	}
 	if !provider.Supported(p.Kind) {
-		ui.Text(c, a.t("This provider's inference protocol is not yet ported")).FontSize(12).TextColor(t.Warning)
+		ui.Text(c, a.t("This provider is not supported")).FontSize(12).TextColor(t.Warning)
 	}
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		c.Key("model-search")

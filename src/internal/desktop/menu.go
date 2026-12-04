@@ -223,7 +223,7 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 	return menus
 }
 
-// Tauri stores punctuation with key names, while MyGo takes literal characters.
+// Keybindings store punctuation as key names. MyGo accelerators use literal characters.
 func nativeAccelerator(shortcut string) string {
 	i := strings.LastIndexByte(shortcut, '+')
 	if i < 0 {

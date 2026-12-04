@@ -14,7 +14,7 @@ func generationIndicator(c *ui.Context, label string, size, stroke float32) ui.E
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			radius := (r.W - stroke) / 2
 			p.Stroke(r, accent.Alpha(.25), r.W/2, stroke)
-			// Keep this activity cue moving under Reduce Motion, as in Tauri.
+			// Keep the activity indicator animated when Reduce Motion is enabled.
 			angle := -135 + 360*float32(p.Now().UnixNano()%int64(turn))/float32(turn)
 			p.AnimationFrameRate(60)
 			var arc ui.Path

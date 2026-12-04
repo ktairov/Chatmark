@@ -23,7 +23,7 @@ const maxProgressBytes = 4 << 20
 
 var progressRunID = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 
-// TaskProgress uses the same JSON fields as the Tauri task journals.
+// TaskProgress is the per-run snapshot written by the task worker and read by the UI.
 type TaskProgress struct {
 	RunID            string         `json:"run_id"`
 	Content          string         `json:"content"`

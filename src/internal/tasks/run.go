@@ -19,7 +19,7 @@ import (
 const noChange = "CHATMARK_NO_CHANGE"
 
 // Run executes a saved task. A nonzero slot identifies an automatic run and is
-// checked again under the same locks used by the legacy application.
+// checked again under the workspace and conversation locks.
 func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, configPath, id string, slot time.Time) (conversation.TaskRun, error) {
 	var empty conversation.TaskRun
 	if !taskID.MatchString(id) {
@@ -257,7 +257,7 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		return conversation.Message{}, conversation.Message{}, false, errors.New("Antigravity is available only in interactive conversations")
 	}
 	if !provider.Supported(cfg.Kind) {
-		return conversation.Message{}, conversation.Message{}, false, errors.New("The task's provider protocol is unavailable in Go")
+		return conversation.Message{}, conversation.Message{}, false, errors.New("This provider is not supported for scheduled tasks")
 	}
 	prefix := "task-" + task.ID + "-" + run.ID
 	user := conversation.NewMessage("user", task.Prompt)

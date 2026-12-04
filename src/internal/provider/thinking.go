@@ -56,8 +56,7 @@ func ThinkingChoices(cfg Config) []string {
 	return choices
 }
 
-// ChatGPT Plan uses model-specific efforts. Unknown IDs use the provider
-// default, as in Tauri.
+// ChatGPT Plan uses model-specific efforts. Unknown model IDs use the provider default.
 func chatGPTThinkingModes(model string) []string {
 	switch model {
 	case "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.5":

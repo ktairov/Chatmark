@@ -56,8 +56,8 @@ func (p *Preview) Prepare(source string) string {
 
 var tableListTag = regexp.MustCompile(`(?i)^<(/?)(ul|li)\s*>$`)
 
-// Like the Tauri view, display inline <br> mentions in prose and use <br>
-// for line breaks inside tables. Translate legacy lists in table cells, too.
+// Display inline <br> mentions as text in prose. In tables, interpret <br>
+// as a line break and convert HTML list items to bullets.
 func prepareInlines(doc *parser.Document) string {
 	source := doc.Source()
 	var out strings.Builder

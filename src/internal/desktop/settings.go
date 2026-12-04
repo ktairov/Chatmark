@@ -145,7 +145,7 @@ func (a *app) fetchSettingsCatalog() {
 	}
 	cfg := connection(a.settingsDraft.Providers[a.settingsProvider])
 	if !provider.Supported(cfg.Kind) {
-		a.reportProblem("Model discovery for this provider is not yet ported")
+		a.reportProblem("Model discovery is unavailable for this provider")
 		a.settingsError = a.status
 		return
 	}

@@ -185,7 +185,7 @@ func (a *app) generate(mode, id string) {
 		return
 	}
 	if !saveOnly && !provider.Supported(a.config.Kind) {
-		a.reportProblem("This provider's inference protocol is not yet ported")
+		a.reportProblem("This provider is not supported")
 		return
 	}
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()

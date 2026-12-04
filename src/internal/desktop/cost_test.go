@@ -27,7 +27,7 @@ func TestRecordedConversationCostSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Use the cost values that Tauri writes in each Markdown message frame.
+	// Seed saved charges directly in the Markdown message metadata.
 	raw := strings.Replace(doc.Raw, `"state":"compacted"`, `"state":"compacted","cost":0.0012`, 1)
 	raw = strings.Replace(raw, `"state":"active"`, `"state":"active","cost":0.0024`, 1)
 	if err := os.WriteFile(filepath.Join(a.store.Root, a.file.Path), []byte(raw), 0600); err != nil {
@@ -40,7 +40,7 @@ func TestRecordedConversationCostSurvivesReopen(t *testing.T) {
 	a.file = &reopened
 	tt.Frame()
 	if !tt.HasText("$0.004") {
-		t.Fatal("Tauri charges, including a compacted answer, are missing")
+		t.Fatal("Saved charges, including a compacted answer, are missing")
 	}
 	a.draft = "Finish the report"
 	tt.Frame()
@@ -64,7 +64,7 @@ func TestRecordedConversationCostSurvivesReopen(t *testing.T) {
 	}
 }
 
-func TestFormatCostMatchesTauriRoundingAndLocale(t *testing.T) {
+func TestFormatCostRoundingAndLocale(t *testing.T) {
 	if got := formatCost(0.0005, false); got != "$0.001" {
 		t.Fatalf("Half-up rounding: %q", got)
 	}
