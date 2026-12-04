@@ -14,6 +14,7 @@ import (
 var providerTypes = map[string]string{
 	"ollama": "Ollama", "openai": "OpenAI", "openrouter": "OpenRouter", "openai_compatible": "OpenAI-compatible",
 	"anthropic": "Anthropic Claude", "gemini": "Google Gemini", "chatgpt": "ChatGPT Plan",
+	provider.AntigravityKind: "Google Antigravity (ACP)",
 }
 
 func (a *app) addSettingsProvider() {
@@ -135,12 +136,18 @@ func (a *app) providerDetails(c *ui.Context, draft *settings.Settings, p *settin
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(7).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, p.Name).FontSize(14).FontWeight(650)
-			ui.Text(c, p.BaseURL).FontSize(11).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(p.BaseURL)
+			if p.BaseURL != "" && p.Kind != provider.AntigravityKind {
+				ui.Text(c, p.BaseURL).FontSize(11).TextColor(t.TextMuted).SingleLine().Ellipsis("…").Tooltip(p.BaseURL)
+			}
 		})
 		if a.actionButton(c, a.t("Configure"), "").Height(32).FontSize(13).Disabled(disabled).Clicked() {
 			a.providerEditorOpen, a.providerAdvanced = true, false
 		}
 	})
+	if p.Kind == provider.AntigravityKind {
+		a.antigravitySettings(c, disabled)
+		return
+	}
 	if p.Kind == "chatgpt" {
 		a.chatGPTAccount(c, p.ID, disabled)
 	}
@@ -276,7 +283,7 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 		ui.Scroll(c).FillWidth().MaxHeight(420).Children(func() {
 			dialogBody(c, func() {
 				previousKind := p.Kind
-				choice(c, a.t("Provider type"), &p.Kind, []string{"ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt"}, disabled,
+				choice(c, a.t("Provider type"), &p.Kind, []string{"ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt", provider.AntigravityKind}, disabled,
 					func(id string) string { return providerTypes[id] })
 				if p.Kind != previousKind {
 					bases := map[string]string{"ollama": "http://localhost:11434", "openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1", "anthropic": "https://api.anthropic.com/v1", "gemini": "https://generativelanguage.googleapis.com/v1beta", "chatgpt": "https://api.openai.com/v1"}
@@ -286,8 +293,27 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 					p.Local = p.Kind == "ollama"
 					p.ModelNames = nil
 					delete(a.catalogs, p.ID)
+					a.settingsNotice, a.settingsError = "", ""
+					if p.Kind == provider.AntigravityKind {
+						if p.Name == providerTypes[previousKind] {
+							p.Name = "Antigravity"
+						}
+						p.BaseURL, p.Models = "", []string{provider.AntigravityModel}
+						if p.ID == settings.Value(draft.DefaultProvider) {
+							draft.DefaultModel = settings.Ptr(provider.AntigravityModel)
+						}
+					} else if previousKind == provider.AntigravityKind {
+						p.Models = nil
+						if p.ID == settings.Value(draft.DefaultProvider) {
+							draft.DefaultProvider, draft.DefaultModel = nil, nil
+						}
+					}
 				}
 				field(c, a.t("Connection name"), &p.Name, disabled, false)
+				if p.Kind == provider.AntigravityKind {
+					a.antigravitySettings(c, disabled)
+					return
+				}
 				field(c, a.t("Base URL"), &p.BaseURL, disabled || p.Kind == "chatgpt", false)
 				if p.Kind != "ollama" && p.Kind != "chatgpt" {
 					field(c, a.t("API key"), &p.APIKey, disabled, true)

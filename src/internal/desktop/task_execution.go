@@ -30,7 +30,7 @@ func (a *app) editTaskDraft(draft *taskDraft) {
 
 func (a *app) taskModel(choice modelChoice) (provider.Config, bool) {
 	for _, p := range a.preferences.Providers {
-		if p.ID == choice.provider && provider.Supported(p.Kind) && slices.Contains(p.Models, choice.model) {
+		if p.ID == choice.provider && p.Kind != provider.AntigravityKind && provider.Supported(p.Kind) && slices.Contains(p.Models, choice.model) {
 			cfg := connection(p)
 			cfg.Model = choice.model
 			return cfg, true
@@ -69,7 +69,7 @@ func (a *app) taskExecution(c *ui.Context, draft *taskDraft, disabled bool) {
 	var options []modelChoice
 	labels := map[modelChoice]string{}
 	for _, p := range a.preferences.Providers {
-		if provider.Supported(p.Kind) {
+		if p.Kind != provider.AntigravityKind && provider.Supported(p.Kind) {
 			for _, id := range p.Models {
 				option := modelChoice{p.ID, id}
 				if _, seen := labels[option]; id != "" && !seen {

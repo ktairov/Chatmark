@@ -1,9 +1,12 @@
 package desktop
 
-import "github.com/egoist/mygo/ui"
+import (
+	"chatmark/internal/provider"
+	"github.com/egoist/mygo/ui"
+)
 
 func (a *app) toolsEnabled() bool {
-	return a.store != nil && a.file != nil && a.state.Tools[a.store.Root][a.file.Document.Meta.ID]
+	return a.config.Kind != provider.AntigravityKind && a.store != nil && a.file != nil && a.state.Tools[a.store.Root][a.file.Document.Meta.ID]
 }
 
 func (a *app) toolsControls(c *ui.Context, disabled bool) {

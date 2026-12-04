@@ -1,4 +1,11 @@
 {
+  "Antigravity is connected": "Antigravity подключён",
+  "Antigravity is unavailable in encrypted conversations": "Antigravity недоступен в зашифрованных разговорах",
+  "Antigravity manages the account, model, and quota. Chatmark connects to it for interactive chats.": "Аккаунт, модель и квоту определяет Antigravity. Chatmark подключается к нему для интерактивных разговоров.",
+  "Check Antigravity connection": "Проверить подключение Antigravity",
+  "Install the official Antigravity CLI, then sign in with agy acp --login in Terminal.": "Установите официальный Antigravity CLI, затем войдите через agy acp --login в терминале.",
+  "Install the official Antigravity CLI (agy) and sign in before connecting": "Установите официальный Antigravity CLI (agy) и войдите в аккаунт перед подключением",
+  "Antigravity sign-in required. Run agy acp --login in Terminal and try again": "Требуется вход в Antigravity. Выполните agy acp --login в терминале и повторите попытку",
   "Enable all tools": "Включить все инструменты",
   "Disable all tools": "Выключить все инструменты",
   "Right-click for tool permissions": "Правый клик для настройки разрешений",

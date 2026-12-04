@@ -7,6 +7,7 @@ Chatmark использует **Go и MyGo** для нативного инте�
 ## Возможности
 
 - Ollama, OpenRouter, OpenAI, Anthropic, Gemini и OpenAI-compatible через `genai`; отдельный ChatGPT Plan через OAuth/Responses.
+- Antigravity через ACP для интерактивных разговоров. Установи [официальный CLI](https://antigravity.google/docs/getting-started?tab=cli), войди через `agy acp --login` и добавь **Google Antigravity (ACP)** в **Settings → Providers**. Модель и квоту определяет Antigravity.
 - Параллельные потоковые ответы, сворачиваемый Thinking, Stop и Continue.
 - Общий выбор провайдера и модели, модель по умолчанию для новых разговоров, автоматическое обновление моделей Ollama.
 - Папки внутри Chats, drag-and-drop разговоров и папок, переименование, закрепление, архив и системная корзина.

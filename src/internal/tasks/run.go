@@ -253,6 +253,9 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 		}
 	}
 	cfg.Thinking = provider.ThinkingMode(cfg, mode)
+	if cfg.Kind == provider.AntigravityKind {
+		return conversation.Message{}, conversation.Message{}, false, errors.New("Antigravity is available only in interactive conversations")
+	}
 	if !provider.Supported(cfg.Kind) {
 		return conversation.Message{}, conversation.Message{}, false, errors.New("The task's provider protocol is unavailable in Go")
 	}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -254,10 +255,14 @@ func (a *app) composer(c *ui.Context, key string) {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
 				a.attachmentComposer(c, disabled)
 				a.referencePicker(c, input, disabled)
-				a.skillPicker(c, disabled)
-				a.toolsControls(c, disabled)
+				if a.config.Kind != provider.AntigravityKind {
+					a.skillPicker(c, disabled)
+					a.toolsControls(c, disabled)
+				}
 				a.modelPicker(c, disabled)
-				a.thinkingPicker(c, disabled)
+				if a.config.Kind != provider.AntigravityKind {
+					a.thinkingPicker(c, disabled)
+				}
 				ui.Spacer(c)
 				a.sendControls(c, disabled)
 			})

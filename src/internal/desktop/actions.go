@@ -190,6 +190,11 @@ func (a *app) generate(mode, id string) {
 	}
 	cfg, file, store, key := a.config, *a.file, a.store, a.key()
 	d := file.Document
+	antigravity := cfg.Kind == provider.AntigravityKind
+	if antigravity && !saveOnly && file.IsProtected() {
+		a.reportProblem("Antigravity is unavailable in encrypted conversations")
+		return
+	}
 	cfg.Thinking = provider.ThinkingMode(a.discoveredThinking(cfg), d.Meta.ThinkingMode)
 	if a.configPath != "" {
 		cfg.AuthDirectory = filepath.Dir(a.configPath)
@@ -204,7 +209,7 @@ func (a *app) generate(mode, id string) {
 	request := d
 	skillSelection := a.chatSkills()
 	var extraSkills []string
-	if !saveOnly && skillSelection != nil {
+	if !saveOnly && !antigravity && skillSelection != nil {
 		extraSkills = slices.Clone(skillSelection.next)
 	}
 	attachments := slices.Clone(a.pendingAttachments)
@@ -361,7 +366,7 @@ func (a *app) generate(mode, id string) {
 				a.result("Message saved", nil)
 				return
 			}
-			if skillSelection != nil {
+			if !antigravity && skillSelection != nil {
 				skillSelection.next = nil
 			}
 			if mode == "regenerate" {
@@ -435,7 +440,9 @@ func (a *app) generate(mode, id string) {
 				}
 			})
 		}
-		if err == nil && (toolsEnabled || len(request.Context.Skills) > 0) {
+		if err == nil && antigravity {
+			err = a.antigravity.Stream(ctx, store.Root+"\x00"+saved.Document.Meta.ID+"\x00"+cfg.ID, messages, emit)
+		} else if err == nil && (toolsEnabled || len(request.Context.Skills) > 0) {
 			var session *localtools.Session
 			session, err = localtools.Open(store.Root, request.Meta.ID)
 			if err == nil {

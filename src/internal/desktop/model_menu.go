@@ -18,6 +18,9 @@ type modelGroup struct {
 }
 
 func modelDisplayName(connection settings.Provider, id string) string {
+	if connection.Kind == provider.AntigravityKind && id == provider.AntigravityModel {
+		return "CLI default"
+	}
 	if name := strings.TrimSpace(connection.ModelNames[id]); name != "" {
 		return name
 	}

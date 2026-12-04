@@ -76,6 +76,63 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	}
 }
 
+func TestAntigravityProviderIsConfigurableAndLimitedToInteractiveChat(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs := settings.Defaults()
+	prefs.Language = "en"
+	if _, err := settings.Save(a.configPath, prefs); err != nil {
+		t.Fatal(err)
+	}
+	a.openSettingsSection("Providers")
+	pump(t, tt, queue, func() bool { return !a.busy })
+	for _, label := range []string{"Add provider", "Provider type"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visible, ok := tt.Find("ChatGPT Plan")
+	if !ok {
+		t.Fatal("Missing provider type menu")
+	}
+	tt.Scroll(visible.X+visible.W/2, visible.Y+visible.H/2, 0, 64)
+	if err := tt.Click("Google Antigravity (ACP)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tt.Find("Check Antigravity connection"); !ok {
+		t.Fatal("Missing Antigravity connection check")
+	}
+	for _, label := range []string{"Base URL", "API key"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("Unexpected HTTP credential control: %s", label)
+		}
+	}
+	for _, label := range []string{"Done", "Save settings"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pump(t, tt, queue, func() bool { return !a.busy })
+	prefs, err := settings.Load(a.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prefs.Providers) != 2 {
+		t.Fatalf("Unexpected provider count: %d", len(prefs.Providers))
+	}
+	p := prefs.Providers[1]
+	if p.Kind != provider.AntigravityKind || !slices.Equal(p.Models, []string{provider.AntigravityModel}) {
+		t.Fatalf("Wrong Antigravity configuration: %+v", p)
+	}
+	if _, allowed := a.taskModel(modelChoice{p.ID, provider.AntigravityModel}); allowed {
+		t.Fatal("An interactive Antigravity session could be scheduled")
+	}
+	groups := a.modelGroups()
+	if len(groups) != 1 || groups[0].id != p.ID || len(groups[0].models) != 1 || groups[0].models[0].ID != provider.AntigravityModel {
+		t.Fatalf("Antigravity was not available in the chat model picker: %+v", groups)
+	}
+}
+
 func TestBraveSearchSettingsReplaceAndRemoveKey(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.configPath = filepath.Join(t.TempDir(), "settings.json")

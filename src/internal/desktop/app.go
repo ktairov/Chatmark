@@ -31,6 +31,7 @@ type app struct {
 	settingsNotice, settingsThemePreview     string
 	providerEditorOpen, providerAdvanced     bool
 	chatGPTAccounts                          map[string]*chatGPTAccountView
+	antigravity                              provider.Antigravity
 	generations                              map[string]*chatGeneration
 	toolActivities                           map[string]map[string][]toolActivityRow
 	activeGeneration                         *chatGeneration
@@ -166,6 +167,7 @@ func Run(root string) error {
 	})
 	mygo.App.OnQuit(func() {
 		close(stopMonitors)
+		a.antigravity.Close()
 		if a.stateWriter != nil {
 			if err := a.stateWriter.Close(); err != nil {
 				fmt.Fprintln(os.Stderr, "Navigation:", err)

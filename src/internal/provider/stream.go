@@ -26,7 +26,7 @@ type Config struct {
 
 func Supported(kind string) bool {
 	switch kind {
-	case "ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt":
+	case "ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini", "chatgpt", AntigravityKind:
 		return true
 	default:
 		return false
@@ -118,6 +118,8 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		return errors.New("Model is required")
 	}
 	switch cfg.Kind {
+	case AntigravityKind:
+		return errors.New("Antigravity requires an interactive ACP session")
 	case "anthropic", "gemini", "chatgpt":
 		return streamNative(ctx, cfg, messages, round, emit)
 	}
