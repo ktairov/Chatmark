@@ -1,24 +1,20 @@
 # Application menu
 
-The native menu groups actions by scope:
+Chatmark groups native commands by what they act on.
 
-- **Chatmark:** application settings and standard system actions.
-- **File:** new conversations/folders, workspace selection and Finder access, import/export.
-- **Edit:** native text editing and conversation search.
-- **Conversation:** organization, prompt/context visibility, encryption, archive/restore and trash.
-- **Tasks:** scheduling the current conversation, editing and controlling the selected task, and removing its schedule.
-- **View:** Conversations/Archive/Tasks, sidebar visibility, appearance and full screen.
-- **Window:** native window controls.
-- **Help:** keyboard shortcuts, the installed skills folder, and `.chatmark/chatmark.md` workspace instructions.
+| Menu | Commands |
+| --- | --- |
+| **Chatmark** | Settings and standard application actions on macOS. |
+| **File** | New conversations and folders, recent and managed workspaces, import and export. |
+| **Edit** | Standard text editing and conversation search. |
+| **Conversation** | Rename, tags, move, pin, prompt and context visibility, protection, archive, and Trash. |
+| **Tasks** | Create or edit a schedule, run or stop a task, pause or resume it, remove its schedule, and manage background scheduling on macOS. |
+| **View** | Conversations, Archive, Tasks, sidebar visibility, appearance, and full screen. |
+| **Window** | Native minimize and maximize controls. |
+| **Help** | Keyboard shortcuts, the workspace skills folder, and workspace instructions. |
 
-Context-dependent commands are disabled without an eligible selection, during conflicting operations, or while an application dialog is open. Labels reflect the selected object's state: Archive/Restore, Pin/Unpin, Encrypt/Lock and Pause/Resume. In the Tasks view, conversation commands cannot act on the conversation hidden behind task details. Task controls require an explicitly selected task. Removing a schedule asks for confirmation and leaves the conversation and messages intact; moving a conversation to Trash is a separate command.
+On other desktop platforms, use **Edit → Settings…** and **File → Quit Chatmark**. Commands that need a conversation or task are enabled only with an eligible selection. In the Tasks view, task commands act on the selected task. Removing a schedule keeps its conversation and messages.
 
-Recent Workspaces lists other configured workspace paths. Switching and workspace-wide import are disabled while generations or tasks run. Paths not present in the current settings are not accepted as recent-workspace menu actions.
+**Settings → Keybindings** lists configurable shortcuts. Common defaults include **Cmd/Ctrl+N** for a new conversation, **Cmd/Ctrl+,** for settings, **Cmd/Ctrl+K** for search, and **Cmd/Ctrl+B** for the sidebar. **Cmd/Ctrl+D** toggles Day/Night mode, and **View → Appearance → Use Settings** clears the temporary override. Composer send and newline bindings are configured separately.
 
-Default shortcuts are Cmd/Ctrl+N (new conversation), Cmd/Ctrl+, (settings), Cmd/Ctrl+K (search), Cmd/Ctrl+B (sidebar), Cmd/Ctrl+Shift+A (archive/restore), Cmd/Ctrl+Q (quit), and Cmd/Ctrl+O (open workspace). Settings → Keybindings records, disables or restores application shortcuts and the independent Send message / Insert new line composer actions. Their defaults are Enter to send and Cmd/Ctrl+Enter for a new line; Enter and Shift+Enter can be assigned to composer actions without a modifier. Explicit older Cmd/Ctrl+Enter assignments are retained, with Shift+Enter chosen for the new newline action when needed to avoid a conflict. Standard editing/window shortcuts are reserved; picker keys and message editing remain fixed. Menu accelerators update existing items without rebuilding the menu, and are suspended during dialogs or message editing so shortcut recording does not execute commands. Composer actions remain in the composer rather than duplicating its controls in the menu.
-
-`appMenu.ts` derives the menu's availability and dynamic labels. The same snapshot guards frontend command dispatch and updates the native Rust menu. Updates are serialized and keyed by menu state rather than streaming content. No documentation or issue-report links are displayed without an established public destination.
-
-The installed native menu is retained while changing chats. Rust changes only existing item labels/enabled flags; identical snapshots do nothing. Recent-workspace rows are replaced only when the path list changes, not when a busy state merely enables/disables workspace switching.
-
-Appearance uses one **Toggle Day/Night Mode** command and one configurable keybinding, **Cmd+D** on macOS (**Ctrl+D** elsewhere) by default. The document theme icon invokes the same action. **Use Settings** clears the temporary override. Older directional theme bindings are removed on settings load; an existing toggle binding wins, otherwise the former Day binding is retained when nonempty, falling back to Night.
+The menu implementation is in [menu.go](../src/internal/desktop/menu.go). Chatmark updates labels, enabled states, and shortcuts in place when the menu structure is unchanged.

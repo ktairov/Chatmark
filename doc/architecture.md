@@ -31,3 +31,10 @@ app. Local ad hoc builds use a per-user LaunchAgent.
 `src/tools/buildapp` builds the macOS bundle and reserves the next patch version.
 See the [README](../README.md) for build commands and [testing](testing.md) for
 verification.
+
+## Related documentation
+
+- [Workspace storage and encryption](storage.md)
+- [Provider setup](user-guide.md#choose-a-provider) and [ChatGPT Plan sessions](chatgpt-provider.md)
+- [Workspace tools](built-in-tools.md) and [skill packages](skills.md)
+- [Scheduled tasks and the headless CLI](scheduled-tasks.md)

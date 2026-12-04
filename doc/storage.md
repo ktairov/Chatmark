@@ -1,119 +1,65 @@
-# Хранение, перенос и шифрование
+# Storage, transfer, and encryption
 
-Действующий формат в этом workspace: `chatmark_version: 1`. Роли сообщений хранятся в JSON-метаданных, без служебных Markdown-заголовков. Автоматической конвертации формата нет.
-
-## Рабочее пространство
+## Workspace layout
 
 ```text
-ChatmarkData/
-├── <slug>-or<id-suffix>.md
-├── Projects/
-│   └── <slug>-br<id-suffix>.md
-└── .chatmark/
-    ├── archive/
-    │   └── <slug>-or<id-suffix>.md
-    ├── tasks/
-    │   └── <task-id>/
-    │       ├── runtime/<run-id>.json
-    │       ├── progress/<run-id>.json
-    │       ├── .run.lock
-    │       └── stop.json
-    ├── assets/
-    │   └── <conversation-id>/attachment.ext
-    ├── skills/
-    │   ├── config.json
-    │   └── <skill-id>/SKILL.md
-    ├── memory/
-    │   └── <entry-id>.md
-    ├── outputs/
-    │   └── generated-file.md
-    └── chatmark.md
+Workspace/
+  conversation-or12ab3.md
+  Research/
+    follow_up-br456de.md
+  .chatmark/
+    archive/
+    assets/<conversation-id>/
+    skills/<skill-id>/SKILL.md
+    memory/<entry-id>.md
+    outputs/
+    tasks/
 ```
 
-Название файла формируется кодом: нормализованный заголовок сокращается до 12 символов, слова разделяются `_`, дата отсутствует. Суффикс `-or` обозначает исходный разговор, `-br` — ветку; за ним обычно следуют последние 5 шестнадцатеричных символов UUID. Если такой путь занят, приложение добавляет символы UUID слева до получения уникального имени. Идентичность разговора определяется полным ID во frontmatter, а не коротким суффиксом. Автоматической миграции старых имён файлов при запуске нет. Беседы без папки и папки активных разговоров находятся в корне workspace; поле `folder` хранит относительный путь. `.chatmark/archive/` остаётся плоским. При архивировании сохраняется информация о папке для восстановления.
+Active conversations and articles are Markdown files in the workspace root or ordinary folders. An archived conversation lives in the flat `.chatmark/archive/` folder. Its metadata retains the original folder for restoration. Copied attachments live in `.chatmark/assets/<conversation-id>/`.
 
-`.chatmark/` содержит архив, assets, skills, память, outputs, инструкции workspace и временное состояние задач. `index.sqlite` не создаётся. Для ID есть ограниченный кэш путей в памяти; файл и его ID проверяются при каждом попадании, устаревший путь вызывает повторное сканирование. Списки и текстовый поиск по-прежнему сканируют файлы. Watcher и система разрешения конфликтов синхронизации не планируются; существующие проверки устаревшей записи и блокировки сохраняются.
+A conversation filename uses a normalized title of up to 12 characters, followed by `-or` for an original or `-br` for a branch and at least five characters derived from the ID. Collisions extend the ID suffix. The full frontmatter ID identifies the conversation. Renaming or moving it preserves that ID. A clone receives a new ID.
 
-Текст и reasoning текущего ответа накапливаются в памяти. Markdown записывается при завершении, Stop или ошибке, с сохранением partial и конечного статуса. При аварийном выходе текущий несохранённый ответ может потеряться. Временные runtime/progress-файлы задач обновляются независимо; это не гарантия восстановления ответа после любого сбоя. Встроенные backup и UI истории/восстановления не планируются: версионирование и откат пользователь ведёт в Git.
+Workspace listing and search scan files. ID lookup uses an in-memory path cache and validates a cached path before using it. File writes use revision checks and atomic replacement. Folder and attachment paths are checked against the workspace boundary.
 
-Приложение открывает только текущую структуру workspace и не перемещает данные автоматически. Открытие существующего workspace требует `.chatmark/archive/` и `.chatmark/assets/`. Вложение внутри разговора ссылается на `.chatmark/assets/<conversation-id>/...`.
+## Markdown format
 
-Прежняя запись создавала рядом с изменяемым Markdown файл `.md.bak` с единственной предыдущей версией. Он перезаписывался при каждом сохранении, включая каждый chunk генерации, поэтому не был надёжной историей или полноценным backup. Новые `.bak` больше не создаются. Копии от уже выполненного переноса остаются в `.chatmark/legacy-backups/` и не удаляются приложением. `.bak` могут содержать старый открытый текст даже для чатов, зашифрованных позже. Проверьте их и удалите вручную, когда убедитесь, что они не нужны.
+Chatmark uses `chatmark_version: 1`. YAML frontmatter records the conversation ID, title, dates, folder, archive and protection flags, model selection, tags, and other metadata. The system prompt and context settings are stored in the body.
 
-## Открытый Markdown
-
-Статьи от `create_article` используют тот же формат документа: одно сообщение с Markdown-текстом и открытые метаданные `article_source: { conversation_id, message_id }`. Они сохраняются в обычной папке workspace, без переноса общей папки `outputs`. По этим метаданным восстанавливаются карточки в исходном чате. Статья сохраняется незашифрованной, в том числе из разблокированного зашифрованного разговора; исходный документ не меняется. Экспорт статьи создаёт чистый `.md` без метаданных Chatmark вне workspace.
-
-Symlink на папки внутри workspace не обходятся в дереве. Создание, сохранение и перемещение бесед, а также создание, переименование, перемещение и удаление папок отклоняют пути с symlink-компонентами. Это относится и к dangling symlink; для архива проверяются `.chatmark/` и `.chatmark/archive/`. Обычные отсутствующие подпапки по-прежнему могут создаваться при сохранении, если их путь не содержит ссылок. Проверка существующих компонентов не является защитой от конкурентной подмены каталогов внешним процессом между проверкой и файловой операцией.
-
-Frontmatter содержит версию, ID, название, даты, archived/encrypted, родителя и точку ветвления, модель, thinking, теги, закрепление, папку и количество вложений. System prompt и параметры контекста расположены в теле.
-
-Расписания находятся в поле `tasks` frontmatter самой беседы. Завершённые запуски хранятся в скрытых комментариях `<!-- chatmark:task-run {...} -->` в начале тела, а сообщения запуска содержат `task_id` и `run_id`. В `.chatmark/tasks/` остаются только временное состояние выполнения, прогресс, сигналы остановки и блокировки; после сохранения результата временные снимки очищаются. При импорте задачи ставятся на паузу без регистрации расписания; ветки не копируют задачи и журнал. Миграции старых JSON-задач нет. Подробности — в [Scheduled tasks](scheduled-tasks.md).
-
-Упрощённый пример структуры тела:
-
-```md
-<!-- chatmark:system -->
-Отвечай кратко.
-
-<!-- /chatmark:system -->
-
-<!-- chatmark:context {"include_system_prompt":true,"include_summaries":true,"excluded_message_ids":[]} -->
-
-<!-- chatmark:message {"id":"message-uuid","role":"user","created_at":"2026-10-01T09:00:00Z","state":"active"} -->
-Текст сообщения.
-
+```markdown
+---
+chatmark_version: 1
+id: 3076ac2d-1d24-483a-bd2c-095a5a9ea3ca
+title: Example conversation
+---
+<!-- chatmark:message {"id":"message-one","role":"user","created_at":"2026-12-04T10:00:00Z"} -->
+Summarize these notes.
 <!-- /chatmark:message -->
 ```
 
-Роль сообщения (`user`, `assistant` и другие) хранится только в JSON-комментарии. Следующий за ним текст — собственный Markdown сообщения; настоящий заголовок `## User` в этом тексте не считается служебным. JSON-комментарий также хранит reasoning, вложения, модель/провайдера, статистику, ошибку, interrupted, состояние, источник summary и историю изменений summary. Reasoning сейчас хранится в метаданных сообщения, а не отдельным видимым разделом Markdown.
+The role comes from the JSON marker. Each message body can contain ordinary Markdown headings. Message metadata can include reasoning, attachments, the provider and model, usage, errors, and state. An optional `content_bytes` field identifies the UTF-8 body boundary. The reader validates that boundary against the closing marker and falls back to structural parsing if the hint no longer matches.
 
-Состояния сообщений: `active`, `deleted`, `compacted`, `excluded`. Мягкое удаление и Compact не вырезают исходный текст из файла. Обычное редактирование заменяет текст без постоянной истории; у summary есть `summary_edits`.
+Hidden message states preserve source text for supported restore operations. Editing a message replaces its text. Live replies accumulate in memory and are written when the turn completes, stops, or fails. A crash can lose a reply that has not been saved.
 
-Парсер принимает только `chatmark_version: 1`; неизвестная версия отклоняется. Этот номер теперь относится к формату без служебных заголовков ролей. Файлы прежнего формата с тем же номером не поддерживаются: перед импортом их нужно преобразовать отдельно. Маркеры `chatmark:message`, `chatmark:system` и `chatmark:context` служебные: не вставляйте и не меняйте их вручную без понимания парсера. При сохранении сообщения получают необязательное поле `content_bytes` — длину текста в UTF-8 до служебного закрытия. Читатель проверяет это смещение по настоящей закрывающей строке; содержимое примеров кода может включать цитируемые маркеры. Если внешний редактор изменил длину, устаревшая подсказка игнорируется и применяется совместимый разбор границ. Для старых записей незакрытый Markdown-блок не должен поглощать следующий заголовок сообщения с нативным ID. Чтение само по себе не переписывает файл. System prompt и context читаются только из заголовочной части, а не из примеров в сообщениях.
+Articles use the same file format and carry `article_source` metadata linking them to the conversation and message that created them. **Export article Markdown** writes the article text without Chatmark metadata.
 
-## Защищённый разговор
+Task definitions are stored in the owning conversation's `tasks` frontmatter. Completed records are stored in `chatmark:task-run` comments, and generated messages carry `task_id` and `run_id`. The workspace's `.chatmark/tasks/` holds runtime state. See [scheduled tasks](scheduled-tasks.md).
 
-Метаданные остаются в открытом YAML. Тело, включая сообщения, context и system prompt, шифруется XChaCha20-Poly1305 случайным 32-байтным ключом содержимого. Этот ключ оборачивается ключом из пароля через Argon2id.
+## Encrypted conversations
 
-Перед шифрованием нужно удалить определения задач: их инструкции не должны оставаться в открытом YAML. Исторические записи запусков остаются в теле и шифруются вместе с сообщениями.
+The body, system prompt, context, and copied attachments are encrypted with XChaCha20-Poly1305. Each conversation has a random 32-byte content key. Argon2id derives a wrapping key from the password using a 16-byte salt, 64 MiB of memory, three iterations, and parallelism of four. Changing the password rewraps the content key.
 
-Текущие параметры Argon2id: память 64 MiB, 3 итерации, параллелизм 4, результат 32 байта. Salt — 16 байт; для шифрования применяются случайные XChaCha20 nonce. AAD связывает ключ и тело с ID чата и версией. Изменение пароля переоборачивает ключ без полного перешифрования тела и assets.
+Frontmatter remains readable, including the title, dates, folder, tags, and model metadata. Remove task definitions before encrypting. Files linked by external path retain their original protection. Unlocking makes the conversation available in application memory until it is locked.
 
-Frontmatter содержит `crypto.kdf`, `cipher`, `salt`, `wrap_nonce`, `wrapped_content_key`. Тело выглядит так:
+## Application settings
 
-````md
-```chatmark-encrypted
-{"nonce":"<base64>","ciphertext":"<base64>"}
-```
-````
+On macOS, settings are stored under `~/Library/Application Support/com.chatmark.desktop/` by default. Set `CHATMARK_CONFIG_DIR` to override the directory for a separate installation or test.
 
-Внутри блока находится **JSON с nonce и ciphertext**, а не единственная base64-строка. Скопированные assets шифруются отдельно тем же ключом содержимого с собственными nonce. Внешние файлы по ссылке остаются открытыми на исходном месте.
+| File | Contents |
+| --- | --- |
+| `settings.json` | Workspace list, provider settings, user preferences, and API keys. |
+| `auth.json` | ChatGPT Plan sessions. Antigravity manages its own login in the CLI. |
+| `native-state.json` | Recent conversation and model selection per workspace, pane sizes, and workspace tool settings. |
+| `native-window-state.json` | Window size and position. |
 
-Названия, даты, теги, folder, модель/провайдер и сведения о наличии вложений не скрываются. После разблокировки содержание находится в памяти Rust и webview. Пароль не сохраняется на диске; ключи очищаются при lock. Полная гарантированная очистка всех UI-копий и системного clipboard не реализована.
-
-## Настройки
-
-`settings.json` хранится в `app_config_dir` Tauri отдельно от workspace. На macOS для текущего identifier это обычно `~/Library/Application Support/com.chatmark.desktop/settings.json`. Фактический путь выбирает Tauri. Workspace по умолчанию выбирается отдельно; смотрите путь в нижней части sidebar.
-
-Файл содержит корень и список workspace, провайдеров, API-ключи, общий выбор модели, compact prompt и оформление. На Unix каталог создаётся с правами `0700`, файл — `0600`; запись заменяет файл атомарно.
-
-Сессии ChatGPT Plan находятся в соседнем `auth.json`, вне workspace и localStorage. Этот файл не входит в экспорт настроек; Unix-права ограничивают доступ, но содержимое не зашифровано. Текущий код не переносит и не удаляет старые записи Keychain. Подробности — в [ChatGPT Plan](chatgpt-provider.md#credentials-and-sessions).
-
-Экспорт настроек сохраняет представление без API-ключей и без дополнительных HTTP-заголовков: их значения тоже могут содержать секреты. Признак `has_api_key` остаётся, но самого ключа в файле нет. После импорта настройки ключи и пользовательские заголовки нужно ввести заново.
-
-Ширина/видимость sidebar, а также последний активный разговор, папка и вкладка отдельно для каждого workspace находятся в localStorage. Экспорт `settings.json` не является резервной копией разговоров и этого UI-состояния. Запись workspace в списке настроек можно убрать без удаления файлов.
-
-## Перенос и резервная копия
-
-Для полного переноса сохраните весь workspace, включая скрытый `.chatmark/`, а не только `.md`. В новом Chatmark выберите скопированную папку как workspace. Провайдеров и API-ключи настройте отдельно. Внешние file-link пути могут перестать работать на другом компьютере.
-
-Экспорт отдельного разговора создаёт Markdown и соседний `assets/<id>/` при наличии скопированных вложений. Для защищённого чата доступна зашифрованная копия или явно выбранный открытый экспорт; во втором случае скопированные assets также расшифровываются.
-
-Импорт требует frontmatter и маркеры Chatmark. Дубликат или небезопасный ID в текущем workspace отклоняется. Экспорт отдельного разговора сохраняет `.md` и папку `assets/<id>/` в одном каталоге; импорт из такого каталога переносит вложения в новый workspace. Также поддерживается импорт `.md` из корня или вложенной папки другого workspace с его `.chatmark/assets/`.
-
-Archive и системная корзина не заменяют резервную копию. Нет встроенных backup, Git-коммитов, синхронизации или миграции Plainmark. Для Git-синхронизации можно версионировать рабочую папку собственными средствами. Избегайте одновременной записи одного чата приложением и синхронизатором; обработки таких конфликтов пока нет.
-
-## Unchanged conversation saves
-
-Saving a conversation without persistent changes keeps its existing `updated_at`, file bytes and modification time. The backend compares the normalized input against the current plaintext or unlocked conversation after checking revision, encryption and editability. Server-owned task history, creation time and derived attachment counts do not force a write. Actual changes still update the revision, and stale snapshots are rejected. Title and system-prompt blur handlers skip saving when there are no pending user edits. The Updated sort reflects document edits, not only the last message creation date.
+Settings export removes credentials and custom HTTP headers. Configure those again after importing. To transfer an entire workspace, copy its Markdown files and hidden `.chatmark/` directory. Single-conversation export can include copied attachments in an adjacent `assets/<id>/` folder. Links to files outside the workspace may need updating on a different computer.

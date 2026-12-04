@@ -1,45 +1,40 @@
 # Chatmark
 
-Локальное desktop-приложение для продолжительных разговоров с языковыми моделями. Разговоры хранятся в Markdown, поддерживают независимые ветки, редактирование, сжатие контекста и шифрование каждого чата собственным паролем.
+Chatmark is a local desktop app for long-running conversations with language models. It stores conversations as Markdown and supports branches, full clones, message editing, attachments, and per-conversation encryption. The app is written in Go with a native MyGo interface.
 
-Chatmark использует **Go и MyGo** для нативного интерфейса и фонового планировщика на macOS.
+## Get started
 
-## Возможности
+1. Open or create a workspace.
+2. In **Settings → Providers**, add a connection and select its models. You can set a default model for new conversations.
+3. Create a conversation, choose a model, and send your first message.
 
-- Ollama, OpenRouter, OpenAI, Anthropic, Gemini и OpenAI-compatible через `genai`; отдельный ChatGPT Plan через OAuth/Responses.
-- Antigravity через ACP для интерактивных разговоров. Установи [официальный CLI](https://antigravity.google/docs/getting-started?tab=cli), войди через `agy acp --login` и добавь **Google Antigravity (ACP)** в **Settings → Providers**. Модель и квоту определяет Antigravity.
-- Параллельные потоковые ответы, сворачиваемый Thinking, Stop и Continue.
-- Общий выбор провайдера и модели, модель по умолчанию для новых разговоров, автоматическое обновление моделей Ollama.
-- Папки внутри Chats, drag-and-drop разговоров и папок, переименование, закрепление, архив и системная корзина.
-- Теги разговоров, фильтр в sidebar, точный поиск `tag:имя` и удаление тега из всего workspace.
-- Несколько рабочих пространств, изменяемая ширина sidebar и его скрытие через кнопку или меню.
-- Редактирование сообщений, Undo, ветки, клонирование, Regenerate и предустановленный навык Compact.
-- Markdown с таблицами, LaTeX и подсветкой кода, копирование блоков, внутренние ссылки на разговоры/сообщения, дневные и ночные темы.
-- Шифрование тела разговора и скопированных вложений; импорт и экспорт формата Chatmark.
-- Встроенные инструменты для файлов, Brave Search, HTML/PDF, Python WASI, даты и времени, навыков и памяти.
-- Управление навыками в Settings, выбор на следующий ответ или весь разговор и локальная память в Markdown.
-- Tasks: расписание от минуты, запуск без GUI, настройки выполнения, чистый контекст, мониторинг, очередь, прогресс и Stop.
-- Изображения во вложениях, включая ChatGPT Plan; BM25 и диапазоны чтения для больших файлов и страниц.
+Chatmark supports Ollama, OpenRouter, OpenAI, Anthropic, Gemini, and OpenAI-compatible endpoints. [ChatGPT Plan](doc/chatgpt-provider.md) uses browser sign-in. [Antigravity](doc/user-guide.md#choose-a-provider) connects through ACP for interactive chats and uses the account and model configured in the official CLI.
 
-## Разработка
+## Features
 
-Для работы нужны Go 1.27.3 или новее и инструменты Xcode на macOS. Исходники находятся в `src/`.
+- Organize conversations in workspaces and folders with tags, pins, search, archive, and system Trash.
+- Stream replies with Thinking, Stop, Continue, and Regenerate. Branch from a message or clone a full conversation before experimenting.
+- Render Markdown tables, math, code, and [conversation links](doc/conversation-links.md). Save an article as a separate document and export plain Markdown.
+- Use [workspace skills](doc/skills.md), [built-in tools](doc/built-in-tools.md), and [explicit memory](doc/memory-tools.md). The bundled Compact skill creates a handoff for a new conversation.
+- Schedule reports and monitoring runs through [Scheduled Tasks](doc/scheduled-tasks.md). On macOS, the background scheduler can run while the app window is closed.
+- Configure appearance, keyboard shortcuts, the interface language, and the size of the sidebar and composer.
+
+## Build and test
+
+Use Go 1.27.3 or later and the Xcode tools for macOS builds. Run these commands from the repository root:
 
 ```sh
-cd src
-make native-dev
-make native-test
-make native-build
+make -C src native-dev
+make -C src native-test
+make -C src native-build
 ```
 
-`native-dev` запускает приложение. Для тестового запуска с отдельным рабочим пространством передай `WORKSPACE=/path/to/workspace`.
+Pass `WORKSPACE=/path/to/workspace` to `native-dev` to open a specific workspace. Set `CHATMARK_CONFIG_DIR` to a separate directory for an isolated test configuration.
 
-`native-build` создаёт `src/build/native/darwin-<arch>/Chatmark.app`. `native-package` создаёт универсальное приложение и DMG. Каждая сборка увеличивает третью цифру версии в `src/mygo.json`. Чтобы настроить локальную подпись, укажи сертификат через `git config --local chatmark.signingIdentity` или передай `-sign` в `go run ./tools/buildapp`.
+`native-build` produces `src/build/native/darwin-<arch>/Chatmark.app`. `native-package` produces a universal macOS app and DMG. Each packaging run reserves the next patch version in `src/mygo.json`. Set the local signing identity with `git config --local chatmark.signingIdentity`, or pass `-sign` to `go run ./tools/buildapp` from `src/`.
 
-[Архитектура Go-приложения](doc/architecture.md) · [Проверки](doc/testing.md) · [Формат хранения](doc/storage.md)
+## Data and documentation
 
-## Данные
+Active conversations live in the workspace as Markdown files. The hidden `.chatmark/` directory holds archived chats, attachments, skills, memory, and temporary task state. Copy the entire workspace to back it up or move it to another machine. Provider credentials and native window state are stored separately.
 
-Workspace содержит беседы `.md` и папки прямо в корне; архив, вложения, skills, память, outputs и временное состояние задач — в `.chatmark/`. Определения задач и завершённые журналы находятся в самих беседах. Автоматической миграции старых структур нет. SQLite не используется. Версионирование, резервные копии и синхронизацию пользователь ведёт собственным Git; встроенная система для этого не планируется.
-
-API-ключи находятся в `settings.json`, OAuth-сессии — в соседнем `auth.json` каталога конфигурации приложения, вне workspace. Экспорт настроек исключает ключи и пользовательские HTTP headers. Шифрование чатов использует Argon2id и XChaCha20-Poly1305; названия и теги остаются открытыми. Память и файлы skills не шифруются. Подробности — в [документе о хранении](doc/storage.md).
+[User guide](doc/user-guide.md) · [Storage and encryption](doc/storage.md) · [Architecture](doc/architecture.md) · [Testing](doc/testing.md)
