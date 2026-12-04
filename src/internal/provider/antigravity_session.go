@@ -72,12 +72,29 @@ func (a *Antigravity) stream(ctx context.Context, chat string, messages []Messag
 	var result struct {
 		Reason string `json:"stopReason"`
 	}
-	if err := conn.call(ctx, "session/prompt", map[string]any{"sessionId": conn.session, "prompt": prompt}, &result, func(delta Delta) {
+	stream := func(delta Delta) {
 		answer.WriteString(delta.Content)
 		emit(delta)
-	}); err != nil {
+	}
+	send := func(prompt []acpContent) error {
+		result.Reason = ""
+		return conn.call(ctx, "session/prompt", map[string]any{"sessionId": conn.session, "prompt": prompt}, &result, stream)
+	}
+	if err := send(prompt); err != nil {
 		a.reset()
 		return err
+	}
+	if conn.permissionDenied && strings.TrimSpace(answer.String()) == "" && (result.Reason == "end_turn" || result.Reason == "cancelled") {
+		// Antigravity can end the turn after a tool denial. Ask once for a
+		// text response in the same session, keeping the denial in effect.
+		if err := send([]acpContent{{Type: "text", Text: "The tool action was denied. Do not retry it or use any tools. Reply directly in chat to the previous request, or explain what you could not do."}}); err != nil {
+			a.reset()
+			return err
+		}
+		if conn.permissionDenied && strings.TrimSpace(answer.String()) == "" {
+			a.reset()
+			return errors.New("Antigravity requested a tool and did not return a text reply after permission was denied")
+		}
 	}
 	switch result.Reason {
 	case "end_turn":

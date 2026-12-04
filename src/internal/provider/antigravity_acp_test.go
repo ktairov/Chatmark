@@ -36,6 +36,7 @@ func TestAntigravityStreamsAndReusesSessionForSameHistory(t *testing.T) {
 		{"one", []Message{first, {Role: "assistant", Content: "Reply 1: First"}, next}, "Reply 2: Second", 1},
 		{"one", []Message{{Role: "user", Content: "Edited"}}, "Reply 1: Edited", 2},
 		{"another", []Message{first}, "Reply 1: First", 3},
+		{"denied", []Message{{Role: "user", Content: "Tool stops"}}, "Text reply after denial", 4},
 	}
 	for _, test := range tests {
 		var answer, thinking strings.Builder
@@ -138,19 +139,39 @@ func TestAntigravityAgentProcess(t *testing.T) {
 				update("agent_message_chunk", "Partial")
 				continue
 			}
+			if strings.HasPrefix(params.Prompt[0].Text, "The tool action was denied.") {
+				update("agent_thought_chunk", "Thinking")
+				update("agent_message_chunk", "Text reply after denial")
+				send(acpFrame{ID: pending, Result: map[string]string{"stopReason": "end_turn"}})
+				continue
+			}
 			turn++
 			reply = fmt.Sprintf("Reply %d: %s", turn, params.Prompt[0].Text)
-			send(acpFrame{ID: json.RawMessage(`"permission-1"`), Method: "session/request_permission"})
+			if params.Prompt[0].Text == "Tool stops" {
+				reply = ""
+			}
+			send(acpFrame{ID: json.RawMessage(`"permission-1"`), Method: "session/request_permission", Params: map[string]any{
+				"sessionId": session,
+				"options": []map[string]string{
+					{"optionId": "allow", "kind": "allow_once"},
+					{"optionId": "reject", "kind": "reject_once"},
+				},
+			}})
 		case "":
 			var result struct {
-				Outcome struct{ Outcome string } `json:"outcome"`
+				Outcome struct {
+					Outcome string `json:"outcome"`
+					Option  string `json:"optionId"`
+				} `json:"outcome"`
 			}
-			if string(frame.ID) != `"permission-1"` || json.Unmarshal(frame.Result, &result) != nil || result.Outcome.Outcome != "cancelled" {
+			if string(frame.ID) != `"permission-1"` || json.Unmarshal(frame.Result, &result) != nil || result.Outcome.Outcome != "selected" || result.Outcome.Option != "reject" {
 				os.Exit(4)
 			}
-			update("agent_thought_chunk", "Thinking")
-			update("agent_message_chunk", reply[:7])
-			update("agent_message_chunk", reply[7:])
+			if reply != "" {
+				update("agent_thought_chunk", "Thinking")
+				update("agent_message_chunk", reply[:7])
+				update("agent_message_chunk", reply[7:])
+			}
 			send(acpFrame{ID: pending, Result: map[string]string{"stopReason": "end_turn"}})
 		case "session/cancel":
 			send(acpFrame{ID: pending, Result: map[string]string{"stopReason": "cancelled"}})

@@ -52,14 +52,15 @@ type acpContent struct {
 }
 
 type acpConnection struct {
-	in           io.WriteCloser
-	frames       chan acpIncoming
-	done         chan struct{}
-	exited       chan struct{}
-	cmd          *exec.Cmd
-	dir, session string
-	images       bool
-	nextID       int
+	in               io.WriteCloser
+	frames           chan acpIncoming
+	done             chan struct{}
+	exited           chan struct{}
+	cmd              *exec.Cmd
+	dir, session     string
+	images           bool
+	permissionDenied bool
+	nextID           int
 }
 
 // Antigravity keeps one active agent conversation per desktop instance.
@@ -179,6 +180,7 @@ func (c *acpConnection) send(ctx context.Context, frame acpFrame) error {
 }
 
 func (c *acpConnection) call(ctx context.Context, method string, params any, result any, emit func(Delta)) error {
+	c.permissionDenied = false
 	c.nextID++
 	id := json.RawMessage(fmt.Sprint(c.nextID))
 	if err := c.send(ctx, acpFrame{ID: id, Method: method, Params: params}); err != nil {
@@ -197,7 +199,10 @@ func (c *acpConnection) call(ctx context.Context, method string, params any, res
 			}
 			switch {
 			case frame.Method != "" && len(frame.ID) > 0 && string(frame.ID) != "null":
-				if err := c.respond(ctx, frame); err != nil {
+				if frame.Method == "session/request_permission" {
+					c.permissionDenied = true
+				}
+				if err := c.respond(ctx, frame, false); err != nil {
 					return err
 				}
 			case frame.Method == "session/update" && emit != nil:
@@ -218,10 +223,27 @@ func (c *acpConnection) call(ctx context.Context, method string, params any, res
 	}
 }
 
-func (c *acpConnection) respond(ctx context.Context, frame acpIncoming) error {
+func (c *acpConnection) respond(ctx context.Context, frame acpIncoming, cancelling bool) error {
 	response := acpFrame{ID: frame.ID}
 	if frame.Method == "session/request_permission" {
-		response.Result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
+		outcome := map[string]string{"outcome": "cancelled"}
+		if !cancelling {
+			var request struct {
+				Options []struct {
+					ID   string `json:"optionId"`
+					Kind string `json:"kind"`
+				} `json:"options"`
+			}
+			if json.Unmarshal(frame.Params, &request) == nil {
+				for _, option := range request.Options {
+					if option.Kind == "reject_once" && option.ID != "" {
+						outcome = map[string]string{"outcome": "selected", "optionId": option.ID}
+						break
+					}
+				}
+			}
+		}
+		response.Result = map[string]any{"outcome": outcome}
 	} else {
 		response.Error = &acpError{Code: -32601, Message: "Unsupported client method"}
 	}
@@ -243,7 +265,7 @@ func (c *acpConnection) cancelPrompt(id json.RawMessage) {
 				return
 			}
 			if frame.Method != "" && len(frame.ID) > 0 && string(frame.ID) != "null" {
-				if err := c.respond(ctx, frame); err != nil {
+				if err := c.respond(ctx, frame, true); err != nil {
 					return
 				}
 			}
