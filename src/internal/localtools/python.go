@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sync"
 	"time"
 
@@ -52,7 +53,12 @@ func compilePython() (*pythonRuntime, error) {
 		return nil, err
 	}
 	ctx := context.Background()
-	cfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(4096).WithCloseOnContextDone(true)
+	cfg := wazero.NewRuntimeConfig()
+	if runtime.GOOS == "darwin" {
+		// The signed app runs with Hardened Runtime and no JIT entitlement.
+		cfg = wazero.NewRuntimeConfigInterpreter()
+	}
+	cfg = cfg.WithMemoryLimitPages(4096).WithCloseOnContextDone(true)
 	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
 	if _, err = wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		rt.Close(ctx)
@@ -98,7 +104,12 @@ func runPython(ctx context.Context, code string) (any, error) {
 		}
 	}
 	rt := python
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	timeout := 10 * time.Second
+	if runtime.GOOS == "darwin" {
+		// Interpreted Python needs more time to start and handle exceptions.
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var stdout, stderr cappedOutput
 	module, err := rt.runtime.InstantiateModule(ctx, rt.module, wazero.NewModuleConfig().
