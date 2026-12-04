@@ -729,9 +729,6 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 				ui.Text(c, name).MinWidth(0).SingleLine().Ellipsis("…").FontSize(11).TextColor(c.Theme().TextMuted)
 			}
 		})
-		if m.Inconsistent {
-			ui.Text(c, a.t("Earlier messages changed; this answer may be outdated")).TextColor(c.Theme().Warning)
-		}
 		if m.State != "" && m.State != "active" {
 			ui.Text(c, a.t("Hidden message")+": "+m.State).TextColor(c.Theme().TextMuted)
 		}

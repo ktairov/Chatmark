@@ -256,7 +256,9 @@ func TestFailedUserSaveKeepsDraftAndNeverCallsProvider(t *testing.T) {
 func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	a, tt, queue := testApp(t)
 	m := conversation.NewMessage("user", "Original λ")
-	f, err := a.store.Append(*a.file, m)
+	reply := conversation.NewMessage("assistant", "Answer")
+	reply.Reasoning = "Hidden reasoning λ"
+	f, err := a.store.Append(*a.file, m, reply)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +310,9 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if a.file.Document.Messages[0].Content != "Edited λ" {
 		t.Fatal("Message edit not saved")
 	}
+	if !a.file.Document.Messages[1].Inconsistent || tt.HasText("Earlier messages changed; this answer may be outdated") {
+		t.Fatal("An edited conversation should retain its metadata without a warning in the history")
+	}
 	if err := tt.Click("Conversation actions"); err != nil {
 		t.Fatal(err)
 	}
@@ -318,11 +323,6 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if a.file.Document.Messages[0].Content != "Original λ" {
 		t.Fatal("Undo failed")
 	}
-	reply := conversation.NewMessage("assistant", "Answer")
-	reply.Reasoning = "Hidden reasoning λ"
-	f, _ = a.store.Append(*a.file, reply)
-	a.file = &f
-	tt.Frame()
 	if tt.HasText("Hidden reasoning λ") {
 		t.Fatal("Thinking starts expanded")
 	}

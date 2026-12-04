@@ -886,7 +886,6 @@
   "Write a message… (Cmd/Ctrl+Enter to send)": "Сообщение… (Cmd/Ctrl+Enter — отправить)",
   "Edit message": "Редактировать сообщение",
   "Save edit": "Сохранить сообщение",
-  "Earlier messages changed; this answer may be outdated": "Предыдущие сообщения изменены; этот ответ мог устареть",
   "This provider's inference protocol is not yet ported": "Протокол этого провайдера ещё не перенесён",
   "Model discovery for this provider is not yet ported": "Каталог моделей этого провайдера ещё не перенесён",
   "Provider connection": "Подключение провайдера",
