@@ -52,7 +52,7 @@ func chatGPTBody(cfg Config, messages []Message, tools []Tool) map[string]any {
 					parts = append(parts, map[string]string{"type": "input_text", "text": m.Content})
 				}
 				for _, image := range m.Images {
-					parts = append(parts, map[string]string{"type": "input_image", "image_url": "data:" + image.MIME + ";base64," + image.Base64, "detail": "auto"})
+					parts = append(parts, map[string]any{"type": "input_image", "image_url": joinedString{"data:", image.MIME, ";base64,", image.Base64}, "detail": "auto"})
 				}
 				input = append(input, map[string]any{"role": m.Role, "content": parts})
 			} else if m.Content != "" {

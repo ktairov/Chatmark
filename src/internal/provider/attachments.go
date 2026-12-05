@@ -143,7 +143,7 @@ func wireMessages(kind string, messages []Message) []any {
 			continue
 		}
 		if len(m.Images) == 0 {
-			result = append(result, m)
+			result = append(result, map[string]string{"role": m.Role, "content": m.Content})
 			continue
 		}
 		if kind == "ollama" {
@@ -156,7 +156,7 @@ func wireMessages(kind string, messages []Message) []any {
 		}
 		parts := []any{map[string]string{"type": "text", "text": m.Content}}
 		for _, image := range m.Images {
-			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + image.MIME + ";base64," + image.Base64}})
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": joinedString{"data:", image.MIME, ";base64,", image.Base64}}})
 		}
 		result = append(result, map[string]any{"role": m.Role, "content": parts})
 	}

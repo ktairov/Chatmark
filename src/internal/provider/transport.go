@@ -1,9 +1,7 @@
 package provider
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -73,17 +71,13 @@ func (r responseBody) Close() error {
 }
 
 func streamRequest(ctx context.Context, cfg Config, endpoint string, payload any) (io.ReadCloser, error) {
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
 	timeout := streamTimeout(cfg, 0)
 	if cfg.Kind == "chatgpt" {
 		// ChatGPT Plan sets an inactivity deadline on the request context.
 		timeout = 0
 	}
 	client := providerClient(timeout)
-	body, err := startStream(ctx, client, cfg, endpoint, data)
+	body, err := startStream(ctx, client, cfg, endpoint, payload)
 	if err != nil {
 		client.CloseIdleConnections()
 		return nil, err
@@ -98,16 +92,20 @@ func streamTimeout(cfg Config, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-func startStream(ctx context.Context, client *http.Client, cfg Config, endpoint string, data []byte) (io.ReadCloser, error) {
+func startStream(ctx context.Context, client *http.Client, cfg Config, endpoint string, payload any) (io.ReadCloser, error) {
 	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
+		body := requestBody(payload)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 		if err != nil {
+			body.Close()
 			return nil, err
 		}
+		req.GetBody = func() (io.ReadCloser, error) { return requestBody(payload), nil }
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
 		providerHeaders(req, cfg)
 		resp, err := client.Do(req)
+		_ = body.Close()
 		if err != nil {
 			return nil, err
 		}
