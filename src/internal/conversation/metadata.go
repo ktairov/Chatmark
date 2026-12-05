@@ -25,11 +25,11 @@ func String(v string) *string { return &v }
 // ReadMeta reads the Chatmark frontmatter without scanning the message body.
 func ReadMeta(source io.Reader) (Meta, error) {
 	reader := bufio.NewReader(source)
-	var opening [4]byte
-	if _, err := io.ReadFull(reader, opening[:]); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+	opening, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
 		return Meta{}, err
 	}
-	if string(opening[:]) != "---\n" {
+	if opening != "---\n" && opening != "---\r\n" {
 		return Meta{}, errors.New("Expected UTF-8 Chatmark YAML frontmatter")
 	}
 	var header strings.Builder
@@ -41,7 +41,7 @@ func ReadMeta(source io.Reader) (Meta, error) {
 		if err != nil {
 			return Meta{}, err
 		}
-		if line == "---\n" {
+		if line == "---\n" || line == "---\r\n" {
 			text := header.String()
 			if !utf8.ValidString(text) {
 				return Meta{}, errors.New("Expected UTF-8 Chatmark YAML frontmatter")

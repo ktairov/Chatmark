@@ -160,3 +160,39 @@ func TestMetadataMutationsRejectMalformedPublicRaw(t *testing.T) {
 		})
 	}
 }
+
+func TestCRLFDocumentsPreserveBodyAndMessageBoundaries(t *testing.T) {
+	d, err := New("CRLF λ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "First λ\n```md\n<!-- /chatmark:message -->\n```\nLast"
+	d, err = d.Append(NewMessage("user", content), NewMessage("assistant", "Reply"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, freshHint := range []bool{false, true} {
+		raw := strings.ReplaceAll(d.Raw, "\n", "\r\n")
+		want := strings.ReplaceAll(content, "\n", "\r\n")
+		if freshHint {
+			raw = strings.Replace(raw, "\"content_bytes\":"+strconv.Itoa(len(content)), "\"content_bytes\":"+strconv.Itoa(len(want)), 1)
+		}
+		parsed, err := Parse(raw)
+		if err != nil || len(parsed.Messages) != 2 || parsed.Messages[0].Content != want || parsed.Raw != raw {
+			t.Fatalf("fresh hint %t: CRLF parsing changed content: %+v, %v", freshHint, parsed.Messages, err)
+		}
+		meta, err := ReadMeta(strings.NewReader(raw))
+		if err != nil || meta.ID != parsed.Meta.ID {
+			t.Fatalf("CRLF metadata disagrees with Parse: %+v, %v", meta, err)
+		}
+		_, before, _ := split(raw)
+		appended, err := parsed.Append(NewMessage("user", "Next"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, _ := split(appended.Raw)
+		if !strings.HasPrefix(after, before) || len(appended.Messages) != 3 {
+			t.Fatal("Appending to CRLF changed the original body")
+		}
+	}
+}

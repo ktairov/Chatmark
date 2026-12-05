@@ -130,14 +130,26 @@ func New(title string) (Document, error) {
 }
 
 func split(raw string) (string, string, error) {
-	if !utf8.ValidString(raw) || !strings.HasPrefix(raw, "---\n") {
+	if !utf8.ValidString(raw) {
 		return "", "", errors.New("Expected UTF-8 Chatmark YAML frontmatter")
 	}
-	i := strings.Index(raw[4:], "\n---\n")
-	if i < 0 {
-		return "", "", errors.New("Unclosed frontmatter")
+	opening := strings.IndexByte(raw, '\n')
+	if opening < 0 || strings.TrimSuffix(raw[:opening], "\r") != "---" {
+		return "", "", errors.New("Expected UTF-8 Chatmark YAML frontmatter")
 	}
-	return raw[4 : 4+i], raw[4+i+5:], nil
+	start := opening + 1
+	for offset := start; offset < len(raw); {
+		next := strings.IndexByte(raw[offset:], '\n')
+		if next < 0 {
+			break
+		}
+		next += offset
+		if strings.TrimSuffix(raw[offset:next], "\r") == "---" {
+			return raw[start:offset], raw[next+1:], nil
+		}
+		offset = next + 1
+	}
+	return "", "", errors.New("Unclosed frontmatter")
 }
 
 func Parse(raw string) (Document, error) {
@@ -249,10 +261,14 @@ func marker(s, prefix string) (line string, at, after int) {
 }
 
 func messageEnd(s string, hint *int) (int, int, error) {
-	if hint != nil && *hint >= 0 && *hint <= len(s) && strings.HasPrefix(s[*hint:], "\n\n"+end) {
-		line, at, next := marker(s[*hint+2:], end)
-		if line == end && at == 0 {
-			return *hint, *hint + 2 + next, nil
+	if hint != nil && *hint >= 0 && *hint <= len(s) {
+		for _, gap := range []string{"\n\n", "\r\n\r\n"} {
+			if strings.HasPrefix(s[*hint:], gap+end) {
+				line, at, next := marker(s[*hint+len(gap):], end)
+				if line == end && at == 0 {
+					return *hint, *hint + len(gap) + next, nil
+				}
+			}
 		}
 	}
 	// Legacy frames have no byte hint. Honor fenced examples, but allow a real
