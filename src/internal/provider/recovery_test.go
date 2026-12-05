@@ -40,12 +40,14 @@ func TestRecoveryResumesAndPreservesCharges(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	var contentBuffer strings.Builder
 	var content, status string
 	var costs Costs
 	var usage Usage
 	err := Stream(context.Background(), Config{Kind: "openrouter", BaseURL: server.URL, Model: "test"},
 		[]Message{{Role: "user", Content: "Give the evidence"}}, func(d Delta) {
-			content = d.ApplyContent(content)
+			d.AppendContent(&contentBuffer)
+			content = contentBuffer.String()
 			if d.Status != "" {
 				status = d.Status
 			}
@@ -73,10 +75,12 @@ func TestStopDuringRecoveryKeepsPartialAndSkipsRetry(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var contentBuffer strings.Builder
 	var content string
 	var costs Costs
 	err := Stream(ctx, Config{Kind: "openrouter", BaseURL: server.URL, Model: "test"}, nil, func(d Delta) {
-		content = d.ApplyContent(content)
+		d.AppendContent(&contentBuffer)
+		content = contentBuffer.String()
 		if d.Status == RestoringConnection {
 			cancel()
 		}
@@ -146,11 +150,13 @@ func TestRecoveryKeepsToolResultsAndNeverReexecutesTheSameWrite(t *testing.T) {
 			}))
 			defer server.Close()
 			runner := &recoveryTool{}
+			var contentBuffer strings.Builder
 			var content string
 			var costs Costs
 			err := StreamWithTools(context.Background(), Config{Kind: "openrouter", BaseURL: server.URL, Model: "test"},
 				[]Message{{Role: "user", Content: "Save a report"}}, runner, nil, func(d Delta) {
-					content = d.ApplyContent(content)
+					d.AppendContent(&contentBuffer)
+					content = contentBuffer.String()
 					if d.Costs.Reported != nil {
 						costs = d.Costs
 					}
@@ -198,9 +204,11 @@ func TestRepeatedMarkupFinishesFromExistingResultsWithToolsDisabled(t *testing.T
 	}))
 	defer server.Close()
 	runner := &recoveryTool{}
+	var contentBuffer strings.Builder
 	var content, status string
 	err := StreamWithTools(context.Background(), Config{Kind: "openai", BaseURL: server.URL, Model: "test"}, nil, runner, nil, func(d Delta) {
-		content = d.ApplyContent(content)
+		d.AppendContent(&contentBuffer)
+		content = contentBuffer.String()
 		if d.Status != "" {
 			status = d.Status
 		}

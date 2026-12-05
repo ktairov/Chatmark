@@ -57,11 +57,6 @@ type Delta struct {
 	TrimContent        int
 }
 
-// ApplyContent incorporates a chunk or removes trailing tool markup.
-func (d Delta) ApplyContent(content string) string {
-	return content[:max(0, len(content)-d.TrimContent)] + d.Content
-}
-
 // AppendContent accumulates deltas without copying the response on each append.
 // Trimming starts a fresh buffer so previously published strings stay immutable.
 func (d Delta) AppendContent(buffer *strings.Builder) {

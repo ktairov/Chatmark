@@ -34,7 +34,7 @@ func TestPersistReopenAndRejectStaleWrite(t *testing.T) {
 	if info.Mode().Perm() != 0640 {
 		t.Fatal("Permissions changed")
 	}
-	entries, err := s.List()
+	entries, err := s.ListMetadata()
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("List: %v %v", entries, err)
 	}
@@ -61,7 +61,7 @@ func TestSymlinksAndHiddenDirectories(t *testing.T) {
 	if err := os.Rename(filepath.Join(s.Root, f.Path), filepath.Join(s.Root, ".chatmark", "archive", f.Path)); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := s.List()
+	entries, err := s.ListMetadata()
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("Listed hidden or symlinked chat: %v %v", entries, err)
 	}
@@ -90,7 +90,7 @@ func TestListMetadataSkipsMessageBodies(t *testing.T) {
 	if err != nil || len(metadata) != 2 {
 		t.Fatalf("Expected both headers without loading either body: %+v, %v", metadata, err)
 	}
-	indexed, err := store.List()
+	indexed, err := store.ListMetadata()
 	if err != nil || len(indexed) != 2 {
 		t.Fatalf("Expected metadata-only listing: %+v, %v", indexed, err)
 	}

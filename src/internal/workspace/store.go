@@ -124,8 +124,7 @@ func (s *Store) safe(path string) (string, error) {
 	return full, nil
 }
 
-// List returns active conversation metadata; ListAll also includes the flat archive.
-func (s *Store) List() ([]Entry, error)    { return s.list(false) }
+// ListAll returns metadata for active and archived conversations.
 func (s *Store) ListAll() ([]Entry, error) { return s.list(true) }
 
 // ListMetadata returns active conversations without loading their message bodies.

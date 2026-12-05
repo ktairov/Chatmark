@@ -44,7 +44,7 @@ func TestMoveArchiveRestorePreservesMetadataAndBody(t *testing.T) {
 	if err != nil || len(all) != 1 {
 		t.Fatalf("Archive scan: %v", err)
 	}
-	active, _ := s.List()
+	active, _ := s.ListMetadata()
 	if len(active) != 0 {
 		t.Fatal("Archive is visible as active")
 	}
