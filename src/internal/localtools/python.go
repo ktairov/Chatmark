@@ -36,6 +36,15 @@ var startPython = sync.OnceFunc(func() {
 var python *pythonRuntime
 var pythonErr error
 
+// Production macOS builds use the interpreter because the signed app has no
+// JIT entitlement. Tests can choose an engine without changing guest policy.
+var pythonRuntimeConfig = func() wazero.RuntimeConfig {
+	if runtime.GOOS == "darwin" {
+		return wazero.NewRuntimeConfigInterpreter()
+	}
+	return wazero.NewRuntimeConfig()
+}
+
 func compilePython() (*pythonRuntime, error) {
 	data := runtimeassets.PythonWASI
 	if fmt.Sprintf("%x", sha256.Sum256(data)) != "2e064d3fb8172471d39d741348efa722349c40b96301f69968dff714999c584b" {
@@ -55,11 +64,7 @@ func compilePython() (*pythonRuntime, error) {
 		return nil, err
 	}
 	ctx := context.Background()
-	cfg := wazero.NewRuntimeConfig()
-	if runtime.GOOS == "darwin" {
-		// The signed app runs with Hardened Runtime and no JIT entitlement.
-		cfg = wazero.NewRuntimeConfigInterpreter()
-	}
+	cfg := pythonRuntimeConfig()
 	pages, err := pythonMemoryPages()
 	if err != nil {
 		return nil, err
