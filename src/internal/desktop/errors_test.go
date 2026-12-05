@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/provider"
 )
 
 func TestSimpleProblemHasNoEmptyDisclosure(t *testing.T) {
@@ -188,7 +189,7 @@ func TestErrorDescriptionsPreserveUnknownFailures(t *testing.T) {
 	if n := describeError(fmt.Errorf("request: %w", context.DeadlineExceeded)); n.title != "The operation timed out" || n.technical == "" {
 		t.Fatalf("Missing timeout explanation: %+v", n)
 	}
-	if n := describeError(errors.New("Provider returned HTTP 429")); n.title != "The provider limit was reached" || !n.hasDetails() {
+	if n := describeError(fmt.Errorf("request: %w", provider.HTTPError{Status: 429})); n.title != "The provider limit was reached" || !n.hasDetails() {
 		t.Fatalf("Missing quota explanation: %+v", n)
 	}
 }
@@ -255,6 +256,15 @@ func TestLocalizedDarkErrorNotification(t *testing.T) {
 		}
 		if err := out.Close(); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestCatalogHTTPErrorIsClassifiedThroughWrapping(t *testing.T) {
+	for _, kind := range []string{"catalog", "metadata", ""} {
+		err := fmt.Errorf("discovery: %w", provider.HTTPError{Status: 503, Kind: kind})
+		if notice := describeError(err); notice.title != "The provider is temporarily unavailable" {
+			t.Fatalf("HTTP error lost classification: %+v", notice)
 		}
 	}
 }

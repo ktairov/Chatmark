@@ -257,6 +257,7 @@ func (a *app) generate(mode, id string) {
 				reply.ModelName = a.responseModelName(m.Provider, m.Model)
 			}
 			reply.Error, reply.Interrupted, reply.StoppedByUser = "", false, false
+			reply.HTTPStatus, reply.HTTPKind = 0, ""
 			reply.TokensPerSecond = nil
 			if !m.Interrupted && m.Content != "" {
 				reply.Content = strings.TrimRight(m.Content, "\n") + "\n\n"
@@ -270,7 +271,7 @@ func (a *app) generate(mode, id string) {
 			var err error
 			request, err = initial(d)
 			if err != nil {
-				a.reportProblem(err.Error())
+				a.reportError("Generating response", err)
 				return
 			}
 		} else {
@@ -298,7 +299,12 @@ func (a *app) generate(mode, id string) {
 		if !saveOnly && len(file.Document.Meta.Tasks) > 0 {
 			lease, err = store.LockTaskConversation(file.Document.Meta.ID)
 			if err != nil {
-				a.update(func() { a.busy = false; a.cancel = nil; a.stopResponse = nil; a.reportProblem(err.Error()) })
+				a.update(func() {
+					a.busy = false
+					a.cancel = nil
+					a.stopResponse = nil
+					a.reportError("Generating response", err)
+				})
 				return
 			}
 			defer func() {
@@ -318,7 +324,12 @@ func (a *app) generate(mode, id string) {
 			saved.Document, err = saved.Document.Update(&title, nil)
 		}
 		if err != nil {
-			a.update(func() { a.busy = false; a.cancel = nil; a.stopResponse = nil; a.reportProblem(err.Error()) })
+			a.update(func() {
+				a.busy = false
+				a.cancel = nil
+				a.stopResponse = nil
+				a.reportError("Generating response", err)
+			})
 			return
 		}
 		if sending && len(attachments) > 0 {
@@ -338,7 +349,12 @@ func (a *app) generate(mode, id string) {
 			}
 		}
 		if err != nil {
-			a.update(func() { a.busy = false; a.cancel = nil; a.stopResponse = nil; a.reportProblem(err.Error()) })
+			a.update(func() {
+				a.busy = false
+				a.cancel = nil
+				a.stopResponse = nil
+				a.reportError("Generating response", err)
+			})
 			return
 		}
 		entry := saved.ListingEntry()
@@ -515,7 +531,7 @@ func (a *app) generate(mode, id string) {
 			if stopped {
 				reply.Error, reply.StoppedByUser = "", true
 			} else {
-				reply.Error = err.Error()
+				provider.SetMessageError(&reply, err)
 			}
 		}
 		reply.Cost = costs.ResponseCost(initialReply.Cost, mode == "continue", err != nil)

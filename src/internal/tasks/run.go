@@ -367,7 +367,8 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	reply.Cost = costs.ResponseCost(nil, false, err != nil)
 	reply.TokensPerSecond = rate.Final(time.Now())
 	if err != nil {
-		reply.Error, reply.Interrupted = err.Error(), true
+		provider.SetMessageError(&reply, err)
+		reply.Interrupted = true
 	}
 	return user, reply, baseline != "", err
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -159,7 +158,7 @@ func modelMetadata(ctx context.Context, cfg Config, method, endpoint string, bod
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Model metadata returned HTTP %d", resp.StatusCode)
+		return HTTPError{Status: resp.StatusCode, Kind: "metadata"}
 	}
 	const limit = 8 << 20
 	if data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1)); err == nil && len(data) <= limit {

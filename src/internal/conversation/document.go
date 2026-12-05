@@ -36,6 +36,8 @@ type Message struct {
 	ModelName       string            `json:"model_name,omitempty"`
 	Reasoning       string            `json:"reasoning,omitempty"`
 	Error           string            `json:"error,omitempty"`
+	HTTPStatus      int               `json:"http_status,omitempty"`
+	HTTPKind        string            `json:"http_kind,omitempty"`
 	StoppedByUser   bool              `json:"stopped_by_user,omitempty"`
 	Interrupted     bool              `json:"interrupted,omitempty"`
 	Attachments     []json.RawMessage `json:"attachments,omitempty"`

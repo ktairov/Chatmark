@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"net"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"chatmark/internal/provider"
@@ -39,7 +38,6 @@ func (n errorNotice) fields() []noticeField {
 
 func (n errorNotice) hasDetails() bool { return n.technical != "" || len(n.fields()) > 0 }
 
-var noticeHTTPStatus = regexp.MustCompile(`\bProvider returned HTTP ([0-9]{3})\b`)
 var diagnosticURL = regexp.MustCompile(`https?://[^\s"'<>]+`)
 
 // Keep short validation errors intact. Only recognized failures gain a more
@@ -65,9 +63,9 @@ func describeError(err error) errorNotice {
 	case errors.Is(err, context.Canceled), raw == "context canceled", strings.HasSuffix(raw, ": context canceled"):
 		n.title, n.reason, n.guidance = "The request was cancelled unexpectedly", "The operation ended before completion.", "Try again. If it keeps happening, copy the diagnostics."
 	default:
-		if match := noticeHTTPStatus.FindStringSubmatch(raw); len(match) > 0 {
-			code, _ := strconv.Atoi(match[1])
-			switch code {
+		var httpError provider.HTTPError
+		if errors.As(err, &httpError) {
+			switch httpError.Status {
 			case 401, 403:
 				n.title, n.reason, n.guidance = "Provider access was denied", "The provider rejected the request credentials or permissions.", "Check the provider connection, API key and account permissions."
 			case 404:

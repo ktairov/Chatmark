@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"chatmark/internal/conversation"
 )
 
 func providerURL(base string) (*url.URL, error) {
@@ -53,10 +55,53 @@ func providerClient(timeout time.Duration) *http.Client {
 	}
 }
 
-type providerHTTPError struct{ Status int }
+// HTTPError reports a provider HTTP status without retaining response bodies,
+// which may contain private request data. Kind identifies the failed operation.
+type HTTPError struct {
+	Status int
+	Kind   string
+}
 
-func (e providerHTTPError) Error() string {
-	return fmt.Sprintf("Provider returned HTTP %d", e.Status)
+func (e HTTPError) Error() string {
+	label := "Provider"
+	switch e.Kind {
+	case "catalog":
+		label = "Model catalog"
+	case "metadata":
+		label = "Model metadata"
+	}
+	return fmt.Sprintf("%s returned HTTP %d", label, e.Status)
+}
+
+// SetMessageError preserves HTTP classification alongside the display text.
+func SetMessageError(message *conversation.Message, err error) {
+	message.Error, message.HTTPStatus, message.HTTPKind = err.Error(), 0, ""
+	var status HTTPError
+	if errors.As(err, &status) {
+		message.HTTPStatus, message.HTTPKind = status.Status, status.Kind
+	}
+}
+
+// MessageError restores typed diagnostics. The exact legacy spelling is only
+// decoded here, at the boundary for conversations saved before typed errors.
+func MessageError(message conversation.Message) error {
+	if message.HTTPStatus != 0 {
+		return HTTPError{Status: message.HTTPStatus, Kind: message.HTTPKind}
+	}
+	if value, ok := strings.CutPrefix(message.Error, "Provider returned HTTP "); ok && len(value) == 3 {
+		if code, err := strconv.Atoi(value); err == nil && code >= 100 && code <= 599 {
+			return HTTPError{Status: code}
+		}
+	}
+	return errors.New(message.Error)
+}
+
+func transientStatus(code int) bool {
+	switch code {
+	case 429, 502, 503, 504, 529:
+		return true
+	}
+	return false
 }
 
 type responseBody struct {
@@ -113,11 +158,10 @@ func startStream(ctx context.Context, client *http.Client, cfg Config, endpoint 
 			return resp.Body, nil
 		}
 		_ = resp.Body.Close()
-		switch resp.StatusCode {
-		case 429, 502, 503, 504, 529:
+		if transientStatus(resp.StatusCode) {
 			delay := retryDelay(resp.Header.Get("Retry-After"), time.Now(), attempt)
 			if attempt >= 2 || delay > 10*time.Second {
-				return nil, providerHTTPError{resp.StatusCode}
+				return nil, HTTPError{Status: resp.StatusCode}
 			}
 			timer := time.NewTimer(delay)
 			select {
@@ -126,9 +170,9 @@ func startStream(ctx context.Context, client *http.Client, cfg Config, endpoint 
 				return nil, ctx.Err()
 			case <-timer.C:
 			}
-		default:
+		} else {
 			// Provider error bodies may contain private request data.
-			return nil, providerHTTPError{resp.StatusCode}
+			return nil, HTTPError{Status: resp.StatusCode}
 		}
 	}
 }

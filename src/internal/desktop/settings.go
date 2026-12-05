@@ -118,6 +118,7 @@ func (a *app) saveSettings() {
 			a.busy = false
 			if err != nil {
 				a.settingsError = err.Error()
+				a.reportError("Loading models", err)
 				return
 			}
 			selectedID, selectedModel := a.config.ID, a.config.Model
@@ -161,6 +162,7 @@ func (a *app) fetchSettingsCatalog() {
 			a.catalogBusy = false
 			if err != nil {
 				a.settingsError = err.Error()
+				a.reportError("Loading models", err)
 				return
 			}
 			if a.catalogs == nil {

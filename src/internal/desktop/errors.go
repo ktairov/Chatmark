@@ -11,7 +11,7 @@ import (
 )
 
 func (a *app) messageError(c *ui.Context, message conversation.Message) {
-	n := a.describeProblem(errors.New(message.Error))
+	n := a.describeProblem(provider.MessageError(message))
 	n.operation, n.provider, n.model = "Generating response", a.providerLabel(message.Provider), message.Model
 	pending := slices.ContainsFunc(a.pending, func(m conversation.Message) bool { return m.ID == message.ID })
 	if pending {

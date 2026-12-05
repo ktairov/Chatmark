@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -172,7 +171,7 @@ func readModelPage[T any](ctx context.Context, client *http.Client, cfg Config, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return payload, fmt.Errorf("Model catalog returned HTTP %d", resp.StatusCode)
+		return payload, HTTPError{Status: resp.StatusCode, Kind: "catalog"}
 	}
 	const limit = 16 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
