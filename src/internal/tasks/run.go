@@ -404,6 +404,15 @@ func previousReport(doc conversation.Document, task conversation.Task) string {
 	if task.IncludeLastResult != nil && !*task.IncludeLastResult {
 		return ""
 	}
+	reports := make(map[string]string)
+	for _, message := range doc.Messages {
+		if message.TaskID == task.ID && message.Role == "assistant" && (message.State == "active" || message.State == "") &&
+			!message.Interrupted && message.Error == "" && strings.TrimSpace(message.Content) != "" {
+			if _, exists := reports[message.RunID]; !exists {
+				reports[message.RunID] = message.Content
+			}
+		}
+	}
 	var latest time.Time
 	result := ""
 	for _, run := range doc.TaskRuns {
@@ -411,12 +420,9 @@ func previousReport(doc conversation.Document, task conversation.Task) string {
 		if run.TaskID != task.ID || run.Status != "completed" || start.Before(latest) {
 			continue
 		}
-		for _, m := range doc.Messages {
-			if m.TaskID == task.ID && m.RunID == run.ID && m.Role == "assistant" && (m.State == "active" || m.State == "") && !m.Interrupted && m.Error == "" && strings.TrimSpace(m.Content) != "" {
-				runes := []rune(m.Content)
-				result, latest = string(runes[:min(len(runes), 6000)]), start
-				break
-			}
+		if content, exists := reports[run.ID]; exists {
+			runes := []rune(content)
+			result, latest = string(runes[:min(len(runes), 6000)]), start
 		}
 	}
 	return result

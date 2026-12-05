@@ -57,7 +57,7 @@ func TestCompactRangeIsReversibleAndPreservesRawMetadata(t *testing.T) {
 		t.Fatalf("Restore did not recover the source messages: %+v", restored.Messages)
 	}
 	for _, ids := range [][]string{{a.ID, u.ID}, {u.ID, u.ID}, {hidden.ID}, {"missing"}} {
-		if _, err := before.CompactPositions(ids); err == nil {
+		if _, err := before.compactPositions(ids); err == nil {
 			t.Fatal("Accepted invalid compact range")
 		}
 	}

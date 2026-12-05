@@ -166,18 +166,21 @@ func (d Document) Branch(messageID string) (Document, error) {
 	for _, m := range d.Messages[:end+1] {
 		keep[m.ID] = true
 	}
-	// Hidden originals must accompany inherited summaries, even when their
-	// frames follow the branch point, so Restore range remains lossless.
-	for changed := true; changed; {
-		changed = false
-		for _, m := range d.Messages {
-			if keep[m.ID] {
-				for _, id := range m.SourceIDs {
-					if !keep[id] {
-						keep[id] = true
-						changed = true
-					}
-				}
+	// Hidden originals accompany inherited summaries. A queue resolves nested
+	// sources once, including cycles, regardless of their position in the file.
+	byID := make(map[string][]string, len(d.Messages))
+	queue := make([]string, 0, len(d.Messages))
+	for _, m := range d.Messages {
+		byID[m.ID] = m.SourceIDs
+		if keep[m.ID] {
+			queue = append(queue, m.ID)
+		}
+	}
+	for at := 0; at < len(queue); at++ {
+		for _, id := range byID[queue[at]] {
+			if !keep[id] {
+				keep[id] = true
+				queue = append(queue, id)
 			}
 		}
 	}
@@ -208,16 +211,20 @@ func (d Document) Branch(messageID string) (Document, error) {
 	return branch.WithContext(next)
 }
 
-func (d Document) CompactPositions(ids []string) ([]int, error) {
+func (d Document) compactPositions(ids []string) ([]int, error) {
 	if d.ReadOnly != "" {
 		return nil, errors.New(d.ReadOnly)
 	}
 	if len(ids) == 0 {
 		return nil, errors.New("Select a continuous message range first")
 	}
+	excluded := make(map[string]bool, len(d.Context.Excluded))
+	for _, id := range d.Context.Excluded {
+		excluded[id] = true
+	}
 	var visible []int
 	for i, m := range d.Messages {
-		if (m.State == "active" || m.State == "") && !slices.Contains(d.Context.Excluded, m.ID) {
+		if (m.State == "active" || m.State == "") && !excluded[m.ID] {
 			visible = append(visible, i)
 		}
 	}
@@ -235,7 +242,7 @@ func (d Document) CompactPositions(ids []string) ([]int, error) {
 }
 
 func (d Document) Compact(ids []string, summary Message) (Document, error) {
-	positions, err := d.CompactPositions(ids)
+	positions, err := d.compactPositions(ids)
 	if err != nil {
 		return d, err
 	}
@@ -284,8 +291,14 @@ func (d Document) RestoreCompact(id string) (Document, error) {
 	if len(ids) == 0 {
 		return d, errors.New("This summary has no saved source range")
 	}
+	existing := make(map[string]bool, len(d.Messages))
+	for _, m := range d.Messages {
+		existing[m.ID] = true
+	}
+	sources := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if !slices.ContainsFunc(d.Messages, func(m Message) bool { return m.ID == id }) {
+		sources[id] = true
+		if !existing[id] {
 			return d, errors.New("A source message is missing; the summary was kept")
 		}
 	}
@@ -294,7 +307,7 @@ func (d Document) RestoreCompact(id string) (Document, error) {
 		if m.ID == d.Messages[i].ID {
 			continue
 		}
-		if slices.Contains(ids, m.ID) && m.State == "compacted" {
+		if sources[m.ID] && m.State == "compacted" {
 			m.State = "active"
 		}
 		messages = append(messages, m)
