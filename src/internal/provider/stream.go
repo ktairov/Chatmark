@@ -80,13 +80,32 @@ func included(d conversation.Document, m conversation.Message) bool {
 		m.Role != "note" && m.Role != "tool" && (d.Context.IncludeSummaries || m.Role != "summary")
 }
 
+// contextEntry keeps each wire message together with its source. Synthetic
+// system messages have no source, so attachment ownership cannot depend on order.
+type contextEntry struct {
+	message Message
+	source  conversation.Message
+}
+
 func Context(d conversation.Document) ([]Message, error) {
+	entries, err := contextEntries(d)
+	if err != nil {
+		return nil, err
+	}
+	messages := make([]Message, 0, len(entries))
+	for _, entry := range entries {
+		messages = append(messages, entry.message)
+	}
+	return messages, nil
+}
+
+func contextEntries(d conversation.Document) ([]contextEntry, error) {
 	if d.ReadOnly != "" {
 		return nil, errors.New(d.ReadOnly)
 	}
-	var messages []Message
+	var messages []contextEntry
 	if d.Context.IncludeSystem && d.System != "" {
-		messages = append(messages, Message{Role: "system", Content: d.System})
+		messages = append(messages, contextEntry{message: Message{Role: "system", Content: d.System}})
 	}
 	for _, m := range d.Messages {
 		if !included(d, m) {
@@ -99,7 +118,7 @@ func Context(d conversation.Document) ([]Message, error) {
 		if role != "system" && role != "user" && role != "assistant" {
 			return nil, fmt.Errorf("Unsupported context role %q", role)
 		}
-		messages = append(messages, Message{Role: role, Content: m.Content})
+		messages = append(messages, contextEntry{message: Message{Role: role, Content: m.Content}, source: m})
 	}
 	return messages, nil
 }

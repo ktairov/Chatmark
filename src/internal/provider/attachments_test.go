@@ -51,3 +51,36 @@ func TestAttachmentContextDoesNotReadImportedLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachmentOwnershipSurvivesContextFiltering(t *testing.T) {
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := store.Create("Context ownership")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"excluded", "included"} {
+		path := filepath.Join(t.TempDir(), text+".txt")
+		if err := os.WriteFile(path, []byte(text+" attachment"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		file, err = store.AppendWithAttachments(file, conversation.NewMessage("user", text), []string{path}, true, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := file.Document
+	doc.System = "Instructions"
+	doc.Context.IncludeSystem = true
+	doc.Context.Excluded = []string{doc.Messages[0].ID}
+	doc.Messages = append([]conversation.Message{conversation.NewMessage("summary", "Summary")}, doc.Messages...)
+	messages, err := ContextWithAttachments(store, file, doc)
+	if err != nil || len(messages) != 3 {
+		t.Fatalf("Context: %+v %v", messages, err)
+	}
+	if messages[0].Content != "Instructions" || messages[1].Content != "Summary" || !strings.Contains(messages[2].Content, "included attachment") || strings.Contains(messages[2].Content, "excluded attachment") {
+		t.Fatalf("Attachments lost their source: %+v", messages)
+	}
+}

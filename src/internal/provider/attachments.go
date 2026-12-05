@@ -17,24 +17,17 @@ import (
 // ContextWithAttachments resolves conversation references and copied files.
 // An imported absolute path must never cause a local file to be sent to a model.
 func ContextWithAttachments(store *workspace.Store, file workspace.File, d conversation.Document) ([]Message, error) {
-	out, err := Context(d)
+	entries, err := contextEntries(d)
 	if err != nil {
 		return nil, err
 	}
-	index := 0
-	if d.Context.IncludeSystem && d.System != "" {
-		index++
-	}
+	out := make([]Message, 0, len(entries))
 	total := 0
 	referenceBudget := 60_000
 	sources := map[string]workspace.File{}
-	for _, m := range d.Messages {
-		if !included(d, m) {
-			continue
-		}
-		entry := &out[index]
-		index++
-		for _, raw := range m.Attachments {
+	for _, selected := range entries {
+		entry := selected.message
+		for _, raw := range selected.source.Attachments {
 			var a workspace.Attachment
 			if err := json.Unmarshal(raw, &a); err != nil {
 				return nil, errors.New("Invalid attachment metadata")
@@ -69,6 +62,7 @@ func ContextWithAttachments(store *workspace.Store, file workspace.File, d conve
 				entry.Content += "\n\nAttachment: " + a.Name + "\n" + string(data)
 			}
 		}
+		out = append(out, entry)
 	}
 	return out, nil
 }
