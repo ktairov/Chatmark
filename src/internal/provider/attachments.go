@@ -60,6 +60,10 @@ func ContextWithAttachments(store *workspace.Store, file workspace.File, d conve
 			}
 			mime := http.DetectContentType(data)
 			if a.Kind == "image" && entry.Role == "user" && strings.HasPrefix(mime, "image/") {
+				data, mime, err = modelImage(data, mime)
+				if err != nil {
+					return nil, err
+				}
 				entry.Images = append(entry.Images, ImageInput{mime, base64.StdEncoding.EncodeToString(data)})
 			} else if mime == "text/plain; charset=utf-8" && utf8.Valid(data) {
 				entry.Content += "\n\nAttachment: " + a.Name + "\n" + string(data)
