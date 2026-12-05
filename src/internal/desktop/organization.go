@@ -121,10 +121,64 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 	}()
 }
 
+// chatAction updates just the saved chat; bulk workspace operations still reload metadata.
+func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (workspace.File, error), done func()) {
+	if !a.canOrganizeWorkspace() {
+		return
+	}
+	a.keepDraft()
+	store := a.store
+	a.busy = true
+	go func() {
+		saved, err := work(store)
+		a.update(func() {
+			a.busy = false
+			if a.store != store {
+				return
+			}
+			if err != nil {
+				if a.form != nil {
+					a.form.errorText = err.Error()
+				}
+				a.result("Changes saved", err)
+				return
+			}
+			oldKey, newKey := generationKey(store, file.Path), generationKey(store, saved.Path)
+			if oldKey != newKey {
+				if draft, ok := a.drafts[oldKey]; ok {
+					a.drafts[newKey] = draft
+					delete(a.drafts, oldKey)
+				}
+				if undo, ok := a.undo[oldKey]; ok {
+					a.undo[newKey] = undo
+					delete(a.undo, oldKey)
+				}
+			}
+			a.replaceChatEntry(store, file.Path, saved.ListingEntry())
+			if a.file != nil && a.file.Document.Meta.ID == saved.Document.Meta.ID {
+				a.file = &saved
+				a.assetPreview = nil
+				a.restoreDraft()
+				a.showArchive = saved.Document.Meta.Archived
+				if !a.showArchive {
+					a.activeFolder = folderFor(saved.Path)
+				}
+			}
+			a.form = nil
+			if done != nil {
+				done()
+			}
+			a.rememberWorkspace()
+			a.result("Changes saved", nil)
+		})
+	}()
+}
+
 func (a *app) changeMetadata(file workspace.File, p conversation.MetadataPatch) {
 	a.toolboxOpen = false
-	a.workspaceAction(func(s *workspace.Store) (string, error) { _, err := s.Organize(file, p); return "", err }, nil)
+	a.chatAction(file, func(s *workspace.Store) (workspace.File, error) { return s.Organize(file, p) }, nil)
 }
+
 func (a *app) beginFolderForm(operation, path string) {
 	if a.navigationBlocked() {
 		return
@@ -192,6 +246,23 @@ func (a *app) applyOrganizationForm() {
 		a.status = "Draft discarded"
 		return
 	}
+	if f.file != nil {
+		var patch conversation.MetadataPatch
+		switch f.operation {
+		case "rename-chat":
+			patch.Title = &f.value
+		case "move-chat":
+			patch.Folder = &f.value
+		case "tags":
+			tags := strings.Split(f.value, ",")
+			patch.Tags = &tags
+		}
+		if patch.Title != nil || patch.Folder != nil || patch.Tags != nil {
+			a.chatAction(*f.file, func(s *workspace.Store) (workspace.File, error) { return s.Organize(*f.file, patch) }, nil)
+			return
+		}
+	}
+
 	trash := a.trash
 	if trash == nil {
 		trash = func(path string) error { return mygo.Shell.TrashItem(path) }

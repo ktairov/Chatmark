@@ -184,7 +184,6 @@ func (a *app) applyPassword() {
 		case "remove":
 			next, err = s.RemoveProtection(file, f.current)
 		}
-		entries, listErr := s.ListAll()
 		a.update(func() {
 			a.busy = false
 			if err == nil {
@@ -196,9 +195,9 @@ func (a *app) applyPassword() {
 				delete(a.drafts, a.key())
 				a.assetPreview = nil
 				a.file = &next
-				a.setEntries(entries)
+				a.replaceChatEntry(s, file.Path, next.ListingEntry())
 			}
-			a.result("Protection updated", errors.Join(err, listErr))
+			a.result("Protection updated", err)
 		})
 	}()
 }

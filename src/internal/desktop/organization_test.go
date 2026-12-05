@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/workspace"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -280,5 +281,25 @@ func TestClickBareConversationURLInChat(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy })
 	if a.file.Document.Meta.ID != target.Document.Meta.ID || !tt.HasText("Linked message") {
 		t.Fatal("Clicking the rendered link did not open the target message")
+	}
+}
+
+func TestSingleChatChangesDoNotReloadUnrelatedFiles(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.setEntries([]workspace.Entry{a.file.ListingEntry()})
+	if err := os.WriteFile(filepath.Join(a.store.Root, "unrelated.md"), []byte("Invalid document"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.changeMetadata(*a.file, conversation.MetadataPatch{Pinned: conversation.Bool(true)})
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.status != "Changes saved" || len(a.entries) != 1 || !a.entries[0].Pinned {
+		t.Fatalf("Metadata change reloaded workspace: %s %+v", a.status, a.entries)
+	}
+	a.mutate(func(d conversation.Document) (conversation.Document, error) {
+		return d.Append(conversation.NewMessage("user", "Only this chat changed"))
+	}, nil)
+	pump(t, tt, queue, func() bool { return !a.busy })
+	if a.status != "Changes saved" || len(a.file.Document.Messages) != 1 {
+		t.Fatalf("Mutation reloaded workspace: %s", a.status)
 	}
 }

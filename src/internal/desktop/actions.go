@@ -66,11 +66,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 		if err == nil {
 			undo = conversation.NewUndoChange(file.Document, saved.Document)
 		}
-		var entries []workspace.Entry
-		var listErr error
-		if !file.IsDraft() {
-			entries, listErr = store.ListAll()
-		}
+
 		a.update(func() {
 			a.busy = false
 			if err == nil {
@@ -88,7 +84,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 				a.undo[savedKey] = undo
 				a.file = &saved
 				if !file.IsDraft() {
-					a.setEntries(entries)
+					a.replaceChatEntry(store, file.Path, saved.ListingEntry())
 				}
 				if done != nil {
 					done()
@@ -97,7 +93,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 					a.persistSession()
 				}
 			}
-			a.result("Changes saved", errors.Join(err, listErr))
+			a.result("Changes saved", err)
 		})
 	}()
 }

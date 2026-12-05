@@ -77,6 +77,17 @@ func (a *app) cancelGenerations() {
 	}
 }
 
+// replaceChatEntry also removes the old path after a title or archive move.
+func (a *app) replaceChatEntry(store *workspace.Store, oldPath string, entry workspace.Entry) {
+	if store != a.store {
+		return
+	}
+	if oldPath != entry.Path {
+		a.entries = slices.DeleteFunc(a.entries, func(row workspace.Entry) bool { return row.Path == oldPath })
+	}
+	a.updateChatEntry(store, entry)
+}
+
 func (a *app) updateChatEntry(store *workspace.Store, entry workspace.Entry) {
 	if store != a.store {
 		return
