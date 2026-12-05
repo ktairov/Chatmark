@@ -30,7 +30,15 @@ func modelImage(data []byte, mime string) ([]byte, string, error) {
 	if format == "gif" || (config.Width <= modelImageMaxSide && config.Height <= modelImageMaxSide && int64(config.Width)*int64(config.Height) <= modelImageMaxPixels) {
 		return data, mime, nil
 	}
+	orientation := 1
+	if format == "jpeg" {
+		orientation = jpegOrientation(data)
+	}
 	width, height := config.Width, config.Height
+	if orientation >= 5 {
+		width, height = height, width
+	}
+	originalWidth, originalHeight := width, height
 	if width >= height {
 		width, height = modelImageMaxSide, max(1, int(int64(height)*modelImageMaxSide/int64(width)))
 	} else {
@@ -38,11 +46,14 @@ func modelImage(data []byte, mime string) ([]byte, string, error) {
 	}
 	for int64(width)*int64(height) > modelImageMaxPixels {
 		width--
-		height = max(1, int(int64(config.Height)*int64(width)/int64(config.Width)))
+		height = max(1, int(int64(originalHeight)*int64(width)/int64(originalWidth)))
 	}
 	source, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", err
+	}
+	if orientation != 1 {
+		source = orientedImage{source: source, orientation: orientation}
 	}
 	resized := image.NewNRGBA(image.Rect(0, 0, width, height))
 	draw.CatmullRom.Scale(resized, resized.Bounds(), source, source.Bounds(), draw.Src, nil)

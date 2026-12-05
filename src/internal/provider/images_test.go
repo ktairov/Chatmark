@@ -6,6 +6,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"testing"
 )
@@ -48,5 +49,27 @@ func TestModelImageChecksPixelBudgetBeforeDecoding(t *testing.T) {
 	binary.BigEndian.PutUint32(data[29:33], crc32.ChecksumIEEE(data[12:29]))
 	if _, _, err := modelImage(data, "image/png"); err == nil {
 		t.Fatal("Accepted oversized decode")
+	}
+}
+
+func TestResizedJPEGKeepsEXIFOrientation(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, modelImageMaxSide+128, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	// Little-endian TIFF with one SHORT orientation entry (rotate clockwise).
+	exif := []byte("Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00")
+	data := append([]byte{0xff, 0xd8, 0xff, 0xe1, byte((len(exif) + 2) >> 8), byte(len(exif) + 2)}, exif...)
+	data = append(data, encoded.Bytes()[2:]...)
+	if jpegOrientation(data) != 6 {
+		t.Fatal("Missing EXIF orientation")
+	}
+	resized, _, err := modelImage(data, "image/jpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(resized))
+	if err != nil || config.Width != 1 || config.Height != modelImageMaxSide {
+		t.Fatalf("Photo was rotated incorrectly: %+v %v", config, err)
 	}
 }
