@@ -82,3 +82,15 @@ func BenchmarkStreamingRequest(b *testing.B) {
 		body.Close()
 	}
 }
+
+// Keep the former whole-payload strategy as a benchmark baseline only.
+func BenchmarkBufferedRequest(b *testing.B) {
+	payload := map[string]string{"image": strings.Repeat("abcd", 1<<20)}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := json.Marshal(payload); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

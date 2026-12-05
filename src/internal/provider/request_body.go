@@ -143,12 +143,26 @@ func writeRequestString(out *bufio.Writer, text string) error {
 		if n == 0 {
 			n = min(len(text), 16<<10)
 		}
-		data, err := json.Marshal(text[:n])
-		if err != nil {
-			return err
+		// Base64 and ordinary ASCII need no escaping or temporary allocation.
+		plain := true
+		for _, ch := range []byte(text[:n]) {
+			if ch < 0x20 || ch >= 0x80 || ch == '"' || ch == '\\' || ch == '<' || ch == '>' || ch == '&' {
+				plain = false
+				break
+			}
 		}
-		if _, err := out.Write(data[1 : len(data)-1]); err != nil {
-			return err
+		if plain {
+			if _, err := out.WriteString(text[:n]); err != nil {
+				return err
+			}
+		} else {
+			data, err := json.Marshal(text[:n])
+			if err != nil {
+				return err
+			}
+			if _, err := out.Write(data[1 : len(data)-1]); err != nil {
+				return err
+			}
 		}
 		text = text[n:]
 	}
