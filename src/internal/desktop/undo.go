@@ -32,3 +32,19 @@ func (a *app) rememberUndo(key string, change conversation.UndoChange) {
 		a.undoOrder = a.undoOrder[1:]
 	}
 }
+
+// migrateChatKey keeps composer drafts and bounded undo history with a renamed
+// or moved conversation. The caller owns entry and foreground-file updates.
+func (a *app) migrateChatKey(oldKey, newKey string) {
+	if oldKey == newKey {
+		return
+	}
+	if draft, ok := a.drafts[oldKey]; ok {
+		a.drafts[newKey] = draft
+		delete(a.drafts, oldKey)
+	}
+	if change, ok := a.undo[oldKey]; ok {
+		delete(a.undo, oldKey)
+		a.rememberUndo(newKey, change)
+	}
+}

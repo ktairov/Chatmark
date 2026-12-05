@@ -69,13 +69,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 					a.undo = map[string]conversation.UndoChange{}
 				}
 				savedKey := generationKey(store, saved.Path)
-				if key != savedKey {
-					delete(a.undo, key)
-					if draft, ok := a.drafts[key]; ok {
-						a.drafts[savedKey] = draft
-						delete(a.drafts, key)
-					}
-				}
+				a.migrateChatKey(key, savedKey)
 				a.rememberUndo(savedKey, undo)
 				a.file = &saved
 				if !file.IsDraft() {

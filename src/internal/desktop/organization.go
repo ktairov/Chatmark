@@ -80,14 +80,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 				i := slices.IndexFunc(entries, func(e workspace.Entry) bool { return e.ID == old.ID })
 				if i >= 0 && entries[i].Path != old.Path {
 					newKey := filepath.Join(store.Root, entries[i].Path)
-					if draft, ok := a.drafts[oldKey]; ok {
-						a.drafts[newKey] = draft
-						delete(a.drafts, oldKey)
-					}
-					if change, ok := a.undo[oldKey]; ok {
-						delete(a.undo, oldKey)
-						a.rememberUndo(newKey, change)
-					}
+					a.migrateChatKey(oldKey, newKey)
 				} else if i < 0 && removeDrafts {
 					delete(a.drafts, oldKey)
 					delete(a.undo, oldKey)
@@ -144,16 +137,7 @@ func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (works
 				return
 			}
 			oldKey, newKey := generationKey(store, file.Path), generationKey(store, saved.Path)
-			if oldKey != newKey {
-				if draft, ok := a.drafts[oldKey]; ok {
-					a.drafts[newKey] = draft
-					delete(a.drafts, oldKey)
-				}
-				if undo, ok := a.undo[oldKey]; ok {
-					delete(a.undo, oldKey)
-					a.rememberUndo(newKey, undo)
-				}
-			}
+			a.migrateChatKey(oldKey, newKey)
 			a.replaceChatEntry(store, file.Path, saved.ListingEntry())
 			if a.file != nil && a.file.Document.Meta.ID == saved.Document.Meta.ID {
 				a.file = &saved
