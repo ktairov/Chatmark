@@ -67,7 +67,7 @@ func (a *app) forgetWorkspace(root string) {
 	}
 	current, config := a.currentWorkspaceRoot(), a.configPath
 	fallback := a.preferences.Clone()
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		prefs, err := fallback, error(nil)
 		forgotten := canonicalWorkspacePath(root)
@@ -76,7 +76,7 @@ func (a *app) forgetWorkspace(root string) {
 		if detach {
 			if _, err := workspace.Open(root); err == nil {
 				a.update(func() {
-					a.busy = false
+					a.ioBusy = false
 					a.reportProblem("Switch to another workspace before removing this one from the list.")
 				})
 				return
@@ -96,7 +96,7 @@ func (a *app) forgetWorkspace(root string) {
 			}
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				a.reportProblem(err.Error())
 				return

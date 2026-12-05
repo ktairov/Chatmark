@@ -42,7 +42,7 @@ func TestChatSelectionKeepsCurrentFrameUntilLatestReadCompletes(t *testing.T) {
 	a.open(skipped.Path)
 	a.open(latest.Path)
 	tt.Frame()
-	if a.file != current || a.busy || !bytes.Equal(previous, tt.Image().Pix) {
+	if a.file != current || a.busy() || !bytes.Equal(previous, tt.Image().Pix) {
 		t.Fatal("Reading a chat changed the current frame")
 	}
 	select {
@@ -122,7 +122,7 @@ func TestTwoConversationsCanStreamIndependently(t *testing.T) {
 	pump(t, tt, queue, func() bool { return len(a.generations) == 2 })
 	first <- struct{}{}
 	pump(t, tt, queue, func() bool { return len(a.generations) == 1 })
-	if !a.busy || a.file.Path != other.Path {
+	if !a.busy() || a.file.Path != other.Path {
 		t.Fatal("Background completion changed the foreground chat or its busy state")
 	}
 	stored, err := a.store.Read(initial)
@@ -130,7 +130,7 @@ func TestTwoConversationsCanStreamIndependently(t *testing.T) {
 		t.Fatal("Background response was not saved in the original chat", err)
 	}
 	second <- struct{}{}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.generations) != 0 || len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "Answer to Question B" {
 		t.Fatal("Foreground response was not saved independently")
 	}
@@ -142,7 +142,7 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.create()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	draft := *a.file
 	click := func(label string) {
 		t.Helper()
@@ -155,7 +155,7 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 	click("Compact")
 	click("Skill scope · Compact")
 	click("Whole conversation")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.file.IsDraft() || !slices.Equal(a.file.Document.Context.Skills, []string{"compact"}) {
 		t.Fatal("Selecting a conversation skill failed or published an empty conversation")
 	}
@@ -165,18 +165,18 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 
 	click("Skill scope · Compact")
 	click("Next reply")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Context.Skills) != 0 || !slices.Equal(a.chatSkills().next, []string{"compact"}) {
 		t.Fatal("Switching to next reply did not move the skill to the one-shot selection")
 	}
 	click("Skill scope · Compact")
 	click("Whole conversation")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 
 	const title = "Первое сообщение с навыком"
 	a.draft = title
 	a.generate("send-only", "")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := a.store.Read(a.file.Path)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestUnavailableConversationSkillCanBeRemoved(t *testing.T) {
 	if err := tt.Click("Remove skill · removed"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Context.Skills) != 0 {
 		t.Fatal("Missing skill remained selected after removal")
 	}
@@ -227,7 +227,7 @@ func TestConversationLinkDetachesGenerationAndRejectsStaleRead(t *testing.T) {
 	}
 	gen := &chatGeneration{file: original, cancel: func() {}}
 	a.generations = map[string]*chatGeneration{a.key(): gen}
-	a.activeGeneration, a.busy = gen, true
+	a.activeGeneration = gen
 	a.followLink("chatmark://conversation/" + target.Document.Meta.ID + "#" + message.ID)
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Path != target.Path || a.activeGeneration != nil || !a.showHidden {
@@ -242,5 +242,23 @@ func TestConversationLinkDetachesGenerationAndRejectsStaleRead(t *testing.T) {
 	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Path != target.Path || a.tasksPage == nil {
 		t.Fatal("A stale link read replaced the current task page")
+	}
+}
+
+func TestGenerationCompletionDoesNotReleaseUnrelatedIO(t *testing.T) {
+	a := &app{ioBusy: true}
+	gen := &chatGeneration{}
+	a.activeGeneration = gen
+	if !a.chatNavigationBlocked() {
+		t.Fatal("An active generation bypassed the IO guard")
+	}
+	a.detachGeneration()
+	if !a.ioBusy || a.generating() {
+		t.Fatal("Detaching a generation released IO")
+	}
+	a.activeGeneration = gen
+	a.completeGeneration(nil, "test", gen, gen.file, gen.file, conversation.Message{}, nil)
+	if !a.ioBusy || a.generating() {
+		t.Fatal("Completing a generation released IO")
 	}
 }

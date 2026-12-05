@@ -57,7 +57,7 @@ func TestOllamaCatalogRefreshesWhenOpeningModelPicker(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	a.openSettingsSection("Providers")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !tt.HasText("discovered-2") || tt.HasText("discovered-1") {
 		t.Fatalf("Providers did not show the updated catalog: %v", tt.Texts())
 	}
@@ -69,7 +69,7 @@ func TestOllamaCatalogRefreshesWhenOpeningModelPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.openSettingsSection("Providers")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !tt.HasText("discovered-3") {
 		t.Fatal("The manually refreshed catalog disappeared after reopening Settings")
 	}

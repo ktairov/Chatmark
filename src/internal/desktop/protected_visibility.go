@@ -5,7 +5,7 @@ import "maps"
 func (a *app) lockHiddenProtectedView() {
 	a.protectHidden = true
 	if a.file != nil && a.file.IsProtected() {
-		a.cleanProtected = a.busy
+		a.cleanProtected = a.busy()
 		a.password = nil
 	}
 	a.discardHiddenProtectedView()

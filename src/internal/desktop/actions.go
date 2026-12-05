@@ -52,7 +52,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 	if a.blocked() || a.file == nil {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	file, store, key := *a.file, a.store, a.key()
 	go func() {
 		saved := file
@@ -68,7 +68,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 		}
 
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil {
 				if a.undo == nil {
 					a.undo = map[string]conversation.UndoChange{}
@@ -282,7 +282,7 @@ func (a *app) generate(mode, id string) {
 	ctx, cancelCause := context.WithCancelCause(timeoutCtx)
 	stop := func() { cancelCause(errResponseStopped); cancel() }
 	a.persistSession()
-	a.busy = true
+	a.ioBusy = true
 	if !saveOnly {
 		a.cancel, a.stopResponse = cancel, stop
 	}
@@ -300,7 +300,7 @@ func (a *app) generate(mode, id string) {
 			lease, err = store.LockTaskConversation(file.Document.Meta.ID)
 			if err != nil {
 				a.update(func() {
-					a.busy = false
+					a.ioBusy = false
 					a.cancel = nil
 					a.stopResponse = nil
 					a.reportError("Generating response", err)
@@ -325,7 +325,7 @@ func (a *app) generate(mode, id string) {
 		}
 		if err != nil {
 			a.update(func() {
-				a.busy = false
+				a.ioBusy = false
 				a.cancel = nil
 				a.stopResponse = nil
 				a.reportError("Generating response", err)
@@ -350,7 +350,7 @@ func (a *app) generate(mode, id string) {
 		}
 		if err != nil {
 			a.update(func() {
-				a.busy = false
+				a.ioBusy = false
 				a.cancel = nil
 				a.stopResponse = nil
 				a.reportError("Generating response", err)
@@ -377,7 +377,7 @@ func (a *app) generate(mode, id string) {
 				a.persistSession()
 			}
 			if saveOnly {
-				a.busy = false
+				a.ioBusy = false
 				a.result("Message saved", nil)
 				return
 			}
@@ -395,6 +395,7 @@ func (a *app) generate(mode, id string) {
 			}
 			generation.file, generation.live, generation.status = saved, &initialReply, "Receiving response…"
 			a.generations[savedKey], a.activeGeneration = generation, generation
+			a.ioBusy = false
 			delete(a.toolActivities[activityChatID], initialReply.ID)
 			a.live, a.status = &initialReply, "Receiving response…"
 		})

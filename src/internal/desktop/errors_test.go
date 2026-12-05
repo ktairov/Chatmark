@@ -115,7 +115,7 @@ func TestUnexpectedCancellationRemainsAnError(t *testing.T) {
 	a.send()
 	pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content == "Partial" })
 	a.cancel() // An internal cancellation must not be mistaken for an explicit Stop.
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	reply := a.file.Document.Messages[1]
 	if reply.StoppedByUser || reply.Error == "" {
 		t.Fatalf("Unexpected cancellation was hidden: %+v", reply)
@@ -146,7 +146,7 @@ func TestResponseErrorContinueActionClearsTheFailure(t *testing.T) {
 	if err := tt.Click("Continue response"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	reply := a.file.Document.Messages[1]
 	if reply.Error != "" || reply.Interrupted || reply.Content != "Partial response continued" {
 		t.Fatalf("Continue did not recover the response: %+v", reply)
@@ -170,7 +170,7 @@ func TestSaveFailureOffersRetryAndClosesAfterSaving(t *testing.T) {
 	if err := tt.Click("Retry saving"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.pending) != 0 || a.file.Document.Messages[0].Content != "Unsaved reply" {
 		t.Fatal("Retry did not save the pending reply")
 	}
@@ -213,7 +213,7 @@ func TestStoppedReplySaveFailureIsStillReported(t *testing.T) {
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.pending) != 1 || !a.pending[0].StoppedByUser {
 		t.Fatal("Partial reply was not retained")
 	}

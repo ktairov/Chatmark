@@ -63,7 +63,7 @@ func (a *app) checkWorkspace(now time.Time) {
 }
 
 func (a *app) workspaceRecoveryBusy() bool {
-	if a.busy {
+	if a.busy() {
 		return true
 	}
 	for _, generation := range a.generations {
@@ -149,7 +149,7 @@ func (a *app) reopenWorkspaceLocation(root, name string) {
 	if previous != nil && !previous.IsDraft() {
 		nav[a.recovery.path] = settings.Navigation{ChatID: previous.Document.Meta.ID, ChatPath: previous.Path, Provider: a.config.ID, Model: a.config.Model}
 	}
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		store, rows, selected, err := loadWorkspaceLocation(root, name, nav)
 		var folders []string
@@ -165,7 +165,7 @@ func (a *app) reopenWorkspaceLocation(root, name string) {
 			restoreDraft = selected != nil && selected.Document.Meta.ID == previous.Document.Meta.ID && !selected.IsProtected()
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if store == nil {
 				a.reportProblem(err.Error())
 				return

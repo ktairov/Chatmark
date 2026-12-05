@@ -74,7 +74,7 @@ type app struct {
 	config                                              provider.Config
 	draft, query, status                                string
 	drafts                                              map[string]composerDraft
-	busy                                                bool
+	ioBusy                                              bool
 	cancel                                              context.CancelFunc
 	stopResponse                                        context.CancelFunc
 	live                                                *conversation.Message
@@ -196,10 +196,12 @@ func (a *app) update(fn func()) {
 func (a *app) protectAfterUpdate() {
 	if a.protectHidden && (a.cleanProtected || a.file != nil && a.file.IsUnlocked()) {
 		a.discardHiddenProtectedView()
-		a.cleanProtected = a.busy
+		a.cleanProtected = a.busy()
 	}
 }
-func (a *app) blocked() bool { return a.busy || len(a.pending) > 0 }
+func (a *app) generating() bool { return a.activeGeneration != nil }
+func (a *app) busy() bool       { return a.ioBusy || a.generating() }
+func (a *app) blocked() bool    { return a.busy() || len(a.pending) > 0 }
 func (a *app) navigationBlocked() bool {
 	return a.blocked() || a.editingID != "" || a.systemDraft != nil || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
@@ -253,13 +255,13 @@ func (a *app) openWorkspaceLocation(root, name string) {
 	if a.navigationBlocked() {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	navigation := a.state.Workspaces
 	roots := slices.Clone(a.workspaceRoots())
 	current := a.currentWorkspaceRoot()
 	go func() {
 		if name == "" && current != "" && canonicalWorkspacePath(root) == current {
-			a.update(func() { a.busy = false })
+			a.update(func() { a.ioBusy = false })
 			return
 		}
 		s, entries, file, err := loadWorkspaceLocation(root, name, navigation)
@@ -269,7 +271,7 @@ func (a *app) openWorkspaceLocation(root, name string) {
 			roots = canonicalRoots(append(roots, s.Root))
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if s != nil {
 				a.workspaceManager, a.tasksPage = nil, nil
 				a.workspaceOptions = roots
@@ -306,13 +308,13 @@ func (a *app) refresh() {
 	if a.blocked() || a.store == nil {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	s := a.store
 	go func() {
 		entries, err := s.ListAll()
 		folders, folderErr := s.Folders()
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			a.folders = folders
 			a.setEntries(entries)
 			a.result("Chat list refreshed", errors.Join(err, folderErr))
@@ -438,7 +440,7 @@ func (a *app) create() {
 			return
 		}
 	}
-	a.busy = true
+	a.ioBusy = true
 	s := a.store
 	cfg := a.config
 	previous := a.config
@@ -454,7 +456,7 @@ func (a *app) create() {
 			f.Document, err = f.Document.WithModel(responseIdentity(cfg), cfg.Model)
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil {
 				a.file = &f
 				a.setToolsEnabled(true)
@@ -481,10 +483,10 @@ func (a *app) finishDraftOpen(folder string) {
 func (a *app) send() { a.generate("send", "") }
 
 func (a *app) retry() {
-	if a.busy || len(a.pending) == 0 {
+	if a.busy() || len(a.pending) == 0 {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	file, pending, store := *a.file, a.pending, a.store
 	go func() {
 		saved := file
@@ -500,7 +502,7 @@ func (a *app) retry() {
 			entry = saved.ListingEntry()
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil {
 				a.updateChatEntry(store, entry)
 				a.file = &saved
@@ -516,10 +518,10 @@ func (a *app) retry() {
 }
 
 func (a *app) reloadPending() {
-	if a.busy || len(a.pending) == 0 {
+	if a.busy() || len(a.pending) == 0 {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	file, store := *a.file, a.store
 	go func() {
 		current, err := store.Reload(file)
@@ -530,7 +532,7 @@ func (a *app) reloadPending() {
 			err = errors.New(current.Document.ReadOnly)
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil {
 				a.file = &current
 			}
@@ -602,10 +604,10 @@ func (a *app) view(c *ui.Context) {
 						a.historyView(c)
 						if len(a.pending) > 0 {
 							ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
-							if a.actionButton(c, a.t("Retry saving reply"), "primary").Disabled(a.busy).Clicked() {
+							if a.actionButton(c, a.t("Retry saving reply"), "primary").Disabled(a.busy()).Clicked() {
 								a.retry()
 							}
-							if a.actionButton(c, a.t("Reload disk version (keep reply)"), "").Disabled(a.busy).Clicked() {
+							if a.actionButton(c, a.t("Reload disk version (keep reply)"), "").Disabled(a.busy()).Clicked() {
 								a.reloadPending()
 							}
 						}
@@ -714,7 +716,7 @@ func (a *app) view(c *ui.Context) {
 	if !dialogOpen && c.Shortcut(0, ui.KeyEscape) {
 		if a.cancel != nil {
 			a.stopCurrentResponse()
-		} else if !a.busy {
+		} else if !a.busy() {
 			a.editingID, a.editDraft, a.renaming, a.systemDraft = "", "", false, nil
 			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
 			a.password = nil

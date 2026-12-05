@@ -36,7 +36,7 @@ func TestLegacyCompactControlsRestoreSources(t *testing.T) {
 	if err := tt.Click("Restore range"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[0].Content != m.Content || a.file.Document.Messages[0].State != "active" {
 		t.Fatal("Restore range did not restore the original")
 	}
@@ -60,7 +60,7 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	if err := tt.Click("User · Included — " + u.Content); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	ctx, _ := provider.Context(a.file.Document)
 	if len(ctx) != 1 || ctx[0].Content != last.Content {
 		t.Fatal("Excluded source was sent to provider")
@@ -74,12 +74,12 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	if err := tt.Click("Undo change"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Context.Excluded) != 0 {
 		t.Fatal("Undo did not restore context membership")
 	}
 	a.branchAt(u.ID)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Meta.ID == parentID || len(a.file.Document.Messages) != 1 || !strings.HasPrefix(filepath.Base(a.file.Path), "branch_point-br") {
 		t.Fatal("Branch did not open independent prefix")
 	}
@@ -144,7 +144,7 @@ func TestCloneConversationOpensFullIndependentCopy(t *testing.T) {
 	if err := tt.Click("Clone"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	copy := *a.file
 	doc := copy.Document
 	if doc.Meta.ID == file.Document.Meta.ID || doc.Meta.ParentID != nil || doc.Meta.Title != file.Document.Meta.Title+" (Clone)" ||

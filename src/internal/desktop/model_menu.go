@@ -215,7 +215,7 @@ func (a *app) modelMenuOption(c *ui.Context, picker ui.SelectParts[modelChoice],
 			star, label = iconStarFilled, a.t("Remove default model")
 		}
 		button := ui.ButtonBase(c).Label(label+" · "+model.ID).Tooltip(label).Size(28, 28).Shrink(0).
-			Radius(6).AlignItems(ui.Center).Justify(ui.Center).Disabled(a.busy)
+			Radius(6).AlignItems(ui.Center).Justify(ui.Center).Disabled(a.busy())
 		color := t.TextMuted
 		if isDefault {
 			color = t.Accent
@@ -240,11 +240,11 @@ func (a *app) saveModelDefault(model modelChoice, clear bool) {
 	} else {
 		next.DefaultProvider, next.DefaultModel = settings.Ptr(model.provider), settings.Ptr(model.model)
 	}
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		saved, err := settings.Save(path, next)
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				a.reportProblem(err.Error())
 				return

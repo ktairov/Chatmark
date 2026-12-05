@@ -30,7 +30,7 @@ func TestWorkspaceRecoveryKeepsDraftAndUnsavedEdit(t *testing.T) {
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return a.recovery.path == "" && !a.busy })
+	pump(t, tt, queue, func() bool { return a.recovery.path == "" && !a.busy() })
 	if a.draft != "Draft to keep" || a.file.Document.Raw != original || !recoveryHasText(a, "Unsaved edit") {
 		t.Fatal("Retry altered saved content or dropped recovered text")
 	}
@@ -72,7 +72,7 @@ func TestWorkspaceDisappearanceDuringReplyKeepsPartialWithoutWriting(t *testing.
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return a.recovery.path == "" && !a.busy })
+	pump(t, tt, queue, func() bool { return a.recovery.path == "" && !a.busy() })
 	if !recoveryHasText(a, "Partial report") || a.file.Document.Raw != previous || strings.Contains(a.file.Document.Raw, "Partial report") {
 		t.Fatal("Retry lost the partial reply or wrote it to the conversation")
 	}

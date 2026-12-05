@@ -55,7 +55,7 @@ func (a *app) openTasks() {
 
 func (a *app) refreshTasks() {
 	page, store, config := a.tasksPage, a.store, a.configPath
-	if page == nil || store == nil || a.busy || page.loading {
+	if page == nil || store == nil || a.busy() || page.loading {
 		return
 	}
 	page.loading = true
@@ -70,7 +70,7 @@ func (a *app) refreshTasks() {
 				return
 			}
 			page.loading = false
-			if !a.busy && (listErr == nil || len(chats) > 0) {
+			if !a.busy() && (listErr == nil || len(chats) > 0) {
 				a.setEntries(chats)
 			}
 			if err == nil {
@@ -79,7 +79,7 @@ func (a *app) refreshTasks() {
 				page.rememberSelectedTask()
 				a.loadTaskHistory()
 			}
-			if !a.busy {
+			if !a.busy() {
 				a.result("Scheduled tasks", err)
 			}
 		})
@@ -95,7 +95,7 @@ func (a *app) scheduleOperation(work func() error, done func()) {
 }
 
 func (a *app) performTaskOperation(work func() error, done func(), syncRegistration func(string, string) error) {
-	if a.tasksPage == nil || a.busy {
+	if a.tasksPage == nil || a.busy() {
 		return
 	}
 	page, store, config := a.tasksPage, a.store, a.configPath
@@ -105,7 +105,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 	if a.file != nil {
 		active, activeID = a.file.Path, a.file.Document.Meta.ID
 	}
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		failure := work()
 		var registrationErr error
@@ -122,7 +122,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 			}
 		}
 		a.update(func() {
-			a.busy, a.cancel, page.running = false, nil, false
+			a.ioBusy, a.cancel, page.running = false, nil, false
 			sortTaskEntries(entries, a.state.TaskSort)
 			page.entries, page.registration = entries, registration
 			page.rememberSelectedTask()
@@ -171,7 +171,7 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 		return
 	}
 	page, store := a.tasksPage, a.store
-	if page == nil || store == nil || page.loading || a.busy {
+	if page == nil || store == nil || page.loading || a.busy() {
 		return
 	}
 	path, id := entry.Path, entry.Task.ID
@@ -336,7 +336,7 @@ func (a *app) sidebarTaskRow(c *ui.Context, entry tasks.Entry) {
 		container.Background(t.SurfaceHover)
 	}
 	container.Children(func() {
-		row := a.sidebarTreeRow(c, "task-select", entry.Task.Name, false, false, a.busy).Height(46).Grow(1).MinWidth(0)
+		row := a.sidebarTreeRow(c, "task-select", entry.Task.Name, false, false, a.busy()).Height(46).Grow(1).MinWidth(0)
 		row.Children(func() {
 			a.taskStatusIcon(c, entry)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -353,7 +353,7 @@ func (a *app) sidebarTaskRow(c *ui.Context, entry tasks.Entry) {
 			page.selectedKey = key
 			a.loadTaskHistory()
 		}
-		more := iconButton(c, a.t("Task actions")+" · "+entry.Task.Name, iconMore).Size(28, 28).Disabled(a.busy)
+		more := iconButton(c, a.t("Task actions")+" · "+entry.Task.Name, iconMore).Size(28, 28).Disabled(a.busy())
 		if more.Clicked() || more.Shortcut(0, ui.KeyDown) {
 			if page.menuKey == key {
 				page.menuKey = ""
@@ -375,7 +375,7 @@ func (a *app) taskSidebarMenu(c *ui.Context, anchor ui.Element, entry tasks.Entr
 		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).Width(190).
 			Role(ui.RoleMenu).Label(a.t("Task actions"))
 		ui.Column(c).FillWidth().FocusGroup(ui.Vertical).Children(func() {
-			disabled := a.busy || entry.Err != nil || entry.Last != nil && entry.Last.FinishedAt == nil
+			disabled := a.busy() || entry.Err != nil || entry.Last != nil && entry.Last.FinishedAt == nil
 			action := func(label string, icon *ui.SVG, danger bool, run func()) {
 				if menuButton(c, a.t(label), icon, danger).FontSize(14).Disabled(disabled).Clicked() {
 					open = false
@@ -454,10 +454,10 @@ func (a *app) taskPageView(c *ui.Context) {
 			a.taskActions(c, *entry)
 		}
 		if entry == nil && !page.loading {
-			if iconButton(c, a.t("Refresh"), iconRefresh).Disabled(a.busy).Clicked() {
+			if iconButton(c, a.t("Refresh"), iconRefresh).Disabled(a.busy()).Clicked() {
 				a.refreshTasks()
 			}
-			if iconButton(c, a.t("Close"), iconClose).Disabled(a.busy).Clicked() {
+			if iconButton(c, a.t("Close"), iconClose).Disabled(a.busy()).Clicked() {
 				a.tasksPage = nil
 			}
 		}
@@ -480,15 +480,15 @@ func (a *app) taskPageView(c *ui.Context) {
 				ui.Text(c, a.t("Loading…")).TextColor(t.TextMuted)
 				return
 			}
-			if !a.busy {
+			if !a.busy() {
 				ui.Text(c, a.t("No scheduled tasks")).TextColor(t.TextMuted)
 			}
 			ui.Row(c).FillWidth().Gap(7).Wrap().Children(func() {
-				if a.actionButton(c, a.t("Schedule current conversation"), "").FontSize(13).Disabled(a.busy || a.file == nil || a.file.Document.ReadOnly != "" || a.file.IsProtected()).Clicked() {
+				if a.actionButton(c, a.t("Schedule current conversation"), "").FontSize(13).Disabled(a.busy() || a.file == nil || a.file.Document.ReadOnly != "" || a.file.IsProtected()).Clicked() {
 					a.taskDraftFor(nil)
 				}
 				if runtime.GOOS == "darwin" {
-					if a.actionButton(c, a.t(a.backgroundScheduleLabel()), "").FontSize(13).Disabled(a.busy).Clicked() {
+					if a.actionButton(c, a.t(a.backgroundScheduleLabel()), "").FontSize(13).Disabled(a.busy()).Clicked() {
 						a.toggleBackgroundSchedule()
 					}
 				}
@@ -559,12 +559,12 @@ func (a *app) taskRunIcon(c *ui.Context, status string) {
 func (a *app) taskActions(c *ui.Context, entry tasks.Entry) {
 	task := entry.Task
 	running := entry.Last != nil && entry.Last.FinishedAt == nil
-	disabled := a.busy || entry.Err != nil || running
+	disabled := a.busy() || entry.Err != nil || running
 	if iconButton(c, a.t("Edit schedule"), iconEdit).Disabled(disabled).Clicked() {
 		a.taskDraftFor(&entry)
 	}
 	if running {
-		if iconButton(c, a.t("Stop task run"), iconStop).Disabled(a.busy).Clicked() {
+		if iconButton(c, a.t("Stop task run"), iconStop).Disabled(a.busy()).Clicked() {
 			store, runID := a.store, entry.Last.ID
 			a.taskOperation(func() error { return tasks.Stop(store, task.ID, runID) }, nil)
 		}
@@ -584,12 +584,12 @@ func (a *app) taskRemoveDialog(c *ui.Context) {
 	page := a.tasksPage
 	entry := *page.remove
 	cancel := func() { page.remove = nil }
-	a.dialog(c, a.t("Remove schedule"), 460, 0, a.busy, cancel, func() {
+	a.dialog(c, a.t("Remove schedule"), 460, 0, a.busy(), cancel, func() {
 		dialogBody(c, func() {
 			ui.Text(c, entry.Task.Name).FontWeight(650)
 			ui.Text(c, a.t("Remove this schedule? Conversation history is kept."))
 		})
-		a.destructiveDialogFooter(c, a.t("Remove schedule"), a.busy, a.busy, cancel, func() {
+		a.destructiveDialogFooter(c, a.t("Remove schedule"), a.busy(), a.busy(), cancel, func() {
 			a.updateTask(entry, true)
 		})
 	})
@@ -600,7 +600,7 @@ func (a *app) taskDialog(c *ui.Context) {
 	draft := page.draft
 	cancel := func() { page.draft = nil }
 	_, height := c.Size()
-	a.dialog(c, a.t("Schedule task"), 620, height*.65+110, a.busy, cancel, func() {
+	a.dialog(c, a.t("Schedule task"), 620, height*.65+110, a.busy(), cancel, func() {
 		ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().PaddingEnd(scrollbarGutter(c)).Children(func() {
 			ui.Column(c).FillWidth().Padding(20, max(0, 20-scrollbarGutter(c)), 20, 20).Gap(16).Children(func() {
 				a.taskForm(c, draft)
@@ -610,10 +610,10 @@ func (a *app) taskDialog(c *ui.Context) {
 			})
 		})
 		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
 				cancel()
 			}
-			if a.dialogActionButton(c, a.t("Save schedule"), "primary").Disabled(a.busy || a.taskFormIssue(draft) != "").Clicked() {
+			if a.dialogActionButton(c, a.t("Save schedule"), "primary").Disabled(a.busy() || a.taskFormIssue(draft) != "").Clicked() {
 				a.saveTaskDraft()
 			}
 		})
@@ -644,7 +644,7 @@ func (a *app) taskFormIssue(draft *taskDraft) string {
 }
 
 func (a *app) taskForm(c *ui.Context, draft *taskDraft) {
-	task, disabled := &draft.task, a.busy
+	task, disabled := &draft.task, a.busy()
 	taskInput(c, a.t("Name"), &task.Name, disabled)
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		taskFieldLabel(c, a.t("Prompt"))

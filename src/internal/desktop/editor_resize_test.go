@@ -142,7 +142,7 @@ func TestSystemPromptEditorSavesAndResizes(t *testing.T) {
 	click(field)
 	tt.Type(prompt)
 	click("Save system prompt")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	file, err := a.store.Read(a.file.Path)
 	if err != nil || file.Document.System != prompt || a.systemDraft != nil {
 		t.Fatalf("System prompt was not saved: %q, %v", file.Document.System, err)
@@ -155,7 +155,7 @@ func TestSystemPromptEditorSavesAndResizes(t *testing.T) {
 		t.Fatal("Cancel changed the saved system prompt")
 	}
 	a.undoLast()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.System != "" {
 		t.Fatal("Undo did not restore the previous system prompt")
 	}

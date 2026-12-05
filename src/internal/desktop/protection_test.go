@@ -46,17 +46,17 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyTab)
 	tt.Key(0, ui.KeyEnter)
-	if pending, ok := tt.Find("Unlock"); !found || !a.busy || !ok || pending != unlock {
+	if pending, ok := tt.Find("Unlock"); !found || !a.busy() || !ok || pending != unlock {
 		t.Fatal("The unlock confirmation changed during the operation")
 	}
-	pump(t, tt, q, func() bool { return !a.busy })
+	pump(t, tt, q, func() bool { return !a.busy() })
 	if !a.file.IsUnlocked() || !tt.HasText("Private message") || len(a.historyRowIDs) != 1 {
 		t.Fatal("Unlock did not restore the message to the history list", a.status)
 	}
 	if err = tt.Click("Lock"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, q, func() bool { return !a.busy })
+	pump(t, tt, q, func() bool { return !a.busy() })
 	if a.file.IsUnlocked() || a.file.Document.ReadOnly == "" {
 		t.Fatal("Conversation remained unlocked")
 	}
@@ -100,13 +100,13 @@ func TestHidingAnUnlockedChatDropsDraftAndPreventsLateUnlock(t *testing.T) {
 	a.password = &passwordForm{operation: "unlock", current: "fixture password"}
 	a.applyPassword()
 	a.lockHiddenProtectedView()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.IsUnlocked() || a.password != nil || tt.HasText("Private message") {
 		t.Fatal("An unlock completed after the hide event and exposed the conversation")
 	}
 	a.password = &passwordForm{operation: "unlock", current: "fixture password"}
 	a.applyPassword()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.file.IsUnlocked() || !tt.HasText("Private message") {
 		t.Fatal("Explicitly unlocking the conversation after restoring it failed")
 	}
@@ -148,7 +148,7 @@ func TestHidingProtectedGenerationSavesPartialReplyAndKeepsViewLocked(t *testing
 	if a.file.IsUnlocked() || a.live != nil || tt.HasText("Private partial reply") {
 		t.Fatal("Hiding the window did not immediately hide the protected reply")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	select {
 	case <-stopped:
 	case <-time.After(time.Second):

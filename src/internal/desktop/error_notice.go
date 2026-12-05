@@ -182,8 +182,8 @@ func (a *app) reportReplySaveError(saveErr, requestErr error) {
 		n.outcome = "The reply is kept in memory. It has not been saved to disk."
 		store, key := a.store, a.key()
 		n.action = "Retry saving"
-		n.resolved = func() bool { return a.store == store && a.key() == key && !a.busy && len(a.pending) == 0 }
-		n.canAct = func() bool { return a.store == store && a.key() == key && !a.busy && len(a.pending) > 0 }
+		n.resolved = func() bool { return a.store == store && a.key() == key && !a.busy() && len(a.pending) == 0 }
+		n.canAct = func() bool { return a.store == store && a.key() == key && !a.busy() && len(a.pending) > 0 }
 		n.act = func() {
 			if n.canAct() {
 				a.retry()

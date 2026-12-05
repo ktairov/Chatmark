@@ -58,7 +58,7 @@ func TestOpenRouterShowsToolActivityInTheReply(t *testing.T) {
 		t.Fatalf("Missing tool activity in the live reply: %v", tt.Texts())
 	}
 	close(finish)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !tt.HasText("Tool round finished") || tt.HasText("Current date and time") {
 		t.Fatal("Tool activity did not collapse after generation")
 	}
@@ -74,7 +74,7 @@ func TestOpenRouterShowsToolActivityInTheReply(t *testing.T) {
 	a.setToolsEnabled(false)
 	a.draft = "Follow-up without tools"
 	a.send()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.toolActivities[id][responseID]) != 2 {
 		t.Fatal("The next reply removed the earlier response's tool calls")
 	}
@@ -99,7 +99,7 @@ func TestChatGPTPreparationStatusInChat(t *testing.T) {
 	a, tt, _ := testApp(t)
 	a.preferences.Language = "ru"
 	reply := conversation.NewMessage("assistant", "")
-	a.busy, a.live = true, &reply
+	a.ioBusy, a.live = true, &reply
 	a.status = provider.PreparingArticle + " · 4096 characters"
 	tt.Frame()
 	if !tt.HasText("Подготовка статьи… · 4096 символов") {

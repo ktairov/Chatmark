@@ -18,7 +18,7 @@ import (
 func TestAttachCopiesTheSelectedFileBeforeSending(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.create()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	source := filepath.Join(t.TempDir(), "notes.txt")
 	if err := os.WriteFile(source, []byte("Selected contents"), 0600); err != nil {
 		t.Fatal(err)
@@ -29,7 +29,7 @@ func TestAttachCopiesTheSelectedFileBeforeSending(t *testing.T) {
 		}
 		return []string{source}, nil
 	})
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.file.IsDraft() || len(a.pendingAttachments) != 1 || !tt.HasText("file: notes.txt") {
 		t.Fatal("Attaching the selected file did not preserve the unsent draft")
 	}
@@ -37,7 +37,7 @@ func TestAttachCopiesTheSelectedFileBeforeSending(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.generate("send-only", "")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.IsDraft() || len(a.file.Document.Messages) != 1 || len(a.pendingAttachments) != 0 {
 		t.Fatal("Sending did not save the attachment-only message")
 	}
@@ -71,7 +71,7 @@ func TestComposerPastesImageWithOrWithoutText(t *testing.T) {
 			t.Fatalf("Paste did not keep the image and text: %q, %v", a.draft, tt.Texts())
 		}
 		a.generate("send-only", "")
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 		m := a.file.Document.Messages[0]
 		var asset workspace.Attachment
 		if len(m.Attachments) != 1 || json.Unmarshal(m.Attachments[0], &asset) != nil || m.Content != text {
@@ -98,7 +98,7 @@ func TestAttachmentOnlyDraftSurvivesChatSwitch(t *testing.T) {
 			}
 			if !published {
 				a.create()
-				pump(t, tt, queue, func() bool { return !a.busy })
+				pump(t, tt, queue, func() bool { return !a.busy() })
 			}
 			original := *a.file
 			path := filepath.Join(t.TempDir(), "notes.txt")
@@ -129,7 +129,7 @@ func TestAttachmentOnlyDraftSurvivesChatSwitch(t *testing.T) {
 				t.Fatal("Returning to the original conversation did not restore its attachment")
 			}
 			a.generate("send-only", "")
-			pump(t, tt, queue, func() bool { return !a.busy })
+			pump(t, tt, queue, func() bool { return !a.busy() })
 			msg := a.file.Document.Messages[0]
 			var stored workspace.Attachment
 			if len(msg.Attachments) != 1 || json.Unmarshal(msg.Attachments[0], &stored) != nil {

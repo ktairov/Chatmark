@@ -26,7 +26,7 @@ func TestChatGPTPlanThinkingPickerPersistsModelMode(t *testing.T) {
 	if err := tt.Click("Maximum"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	file, err := a.store.Read(a.file.Path)
 	if err != nil || file.Document.Meta.ThinkingMode != "max" || !tt.HasText("Thinking: Maximum") {
 		t.Fatalf("The selected Thinking mode did not persist: %q, %v", file.Document.Meta.ThinkingMode, err)
@@ -67,13 +67,13 @@ func TestOpenRouterUsesDiscoveredThinkingModeInRequest(t *testing.T) {
 	if err := tt.Click("Extra high"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	a.draft = "Run with the verified mode"
 	tt.Frame()
 	if err := tt.Click("Send"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	select {
 	case effort := <-efforts:
 		if effort != "xhigh" {

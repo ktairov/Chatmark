@@ -187,7 +187,7 @@ func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Mess
 			c.WriteClipboard(m.Content)
 			c.Announce(a.t("Copied"))
 		}
-		if a.busy || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived || hiddenMessage(m) {
+		if a.busy() || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived || hiddenMessage(m) {
 			return
 		}
 		disabled := a.navigationBlocked()
@@ -436,9 +436,9 @@ func (a *app) conversationSourceLink(c *ui.Context, label, tip, href string) {
 
 func (a *app) renameDialog(c *ui.Context) {
 	dismiss := func() { a.renaming = false }
-	a.dialog(c, a.t("Rename conversation"), 460, 0, a.busy, dismiss, func() {
+	a.dialog(c, a.t("Rename conversation"), 460, 0, a.busy(), dismiss, func() {
 		dialogBody(c, func() {
-			if a.formInput(c, "rename", a.t("Conversation title"), &a.titleDraft).Disabled(a.busy).Submitted() {
+			if a.formInput(c, "rename", a.t("Conversation title"), &a.titleDraft).Disabled(a.busy()).Submitted() {
 				a.saveTitle()
 			}
 		})
@@ -448,10 +448,10 @@ func (a *app) renameDialog(c *ui.Context) {
 
 func (a *app) renameConversationFooter(c *ui.Context, dismiss, submit func()) {
 	dialogFooter(c, func() {
-		if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+		if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
 			dismiss()
 		}
-		if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(a.busy).Clicked() {
+		if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(a.busy()).Clicked() {
 			submit()
 		}
 	})

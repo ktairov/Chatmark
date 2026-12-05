@@ -197,7 +197,7 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 	slices.Sort(keys)
 
 	_, height := c.Size()
-	a.dialogWithAppearance(c, a.t("Manage tags"), 720, 0, a.busy, close, func() {
+	a.dialogWithAppearance(c, a.t("Manage tags"), 720, 0, a.busy(), close, func() {
 		scroll := ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(min(394, max(60, height-160)))
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().Padding(17, 20, 21).Gap(12).Children(func() {
@@ -220,7 +220,7 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 								label = "conversation"
 							}
 							ui.Text(c, strconv.Itoa(count)+" "+a.t(label)).FontSize(11).TextColor(muted).SingleLine()
-							remove := ui.ButtonBase(c).Label(a.t("Delete")+" · "+tag).Disabled(a.busy).
+							remove := ui.ButtonBase(c).Label(a.t("Delete")+" · "+tag).Disabled(a.busy()).
 								Height(24).Padding(3, 5).Radius(5).AlignItems(ui.Center).Gap(4)
 							if remove.Hovered() {
 								remove.Background(t.SurfaceHover)
@@ -243,7 +243,7 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 				close()
 				a.beginChatForm("tags", a.file.Path)
 			}
-			if a.dialogActionButton(c, a.t("Done"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Done"), "").Disabled(a.busy()).Clicked() {
 				close()
 			}
 		})

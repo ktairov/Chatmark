@@ -49,7 +49,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 		id = a.file.Document.Meta.ID
 	}
 	removeDrafts := a.form != nil && strings.HasPrefix(a.form.operation, "trash")
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		focus, err := work(store)
 		if focus != "" {
@@ -74,7 +74,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 			}
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			for _, old := range oldEntries {
 				oldKey := filepath.Join(store.Root, old.Path)
 				i := slices.IndexFunc(entries, func(e workspace.Entry) bool { return e.ID == old.ID })
@@ -128,11 +128,11 @@ func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (works
 	}
 	a.keepDraft()
 	store := a.store
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		saved, err := work(store)
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if a.store != store {
 				return
 			}
@@ -198,12 +198,12 @@ func (a *app) beginChatForm(operation, path string) {
 		a.setChatForm(operation, *a.file)
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	s := a.store
 	go func() {
 		f, err := s.Read(path)
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				a.reportProblem(err.Error())
 				return
@@ -307,11 +307,11 @@ func (a *app) createWorkspaceFolder(form *organizationForm) {
 	path := filepath.ToSlash(filepath.Join(form.path, name))
 	store := a.store
 	form.errorText = ""
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		err := store.CreateFolder(path)
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if a.store != store || a.form != form {
 				return
 			}
@@ -331,15 +331,15 @@ func (a *app) createWorkspaceFolder(form *organizationForm) {
 func (a *app) newFolderDialog(c *ui.Context, form *organizationForm) {
 	dismiss := func() { a.form = nil }
 	submit := false
-	a.dialog(c, a.t("New folder"), 460, 0, a.busy, dismiss, func() {
+	a.dialog(c, a.t("New folder"), 460, 0, a.busy(), dismiss, func() {
 		dialogBody(c, func() {
 			if form.errorText != "" {
 				ui.Text(c, a.t(form.errorText)).TextColor(c.Theme().Danger)
 			}
-			submit = a.formInput(c, "folder-name", a.t("Folder name"), &form.value).AutoFocus().ReadOnly(a.busy).Submitted()
+			submit = a.formInput(c, "folder-name", a.t("Folder name"), &form.value).AutoFocus().ReadOnly(a.busy()).Submitted()
 		})
 		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
 				dismiss()
 			}
 			if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(strings.TrimSpace(form.value) == "").Clicked() {
@@ -364,7 +364,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 	}
 	label := map[string]string{"rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere", "discard-draft": "Discard conversation?"}[f.operation]
 	cancel := func() { a.form = nil }
-	a.dialog(c, a.t(label), 460, 0, a.busy, cancel, func() {
+	a.dialog(c, a.t(label), 460, 0, a.busy(), cancel, func() {
 		dialogBody(c, func() {
 			if f.errorText != "" {
 				ui.Text(c, a.t(f.errorText)).TextColor(c.Theme().Danger)
@@ -385,7 +385,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 				label := a.t("Destination folder")
 				formLabel(c, label)
 				c.Key("destination")
-				if formSelect(c, label, &selected, options, a.busy).FillWidth().Changed() {
+				if formSelect(c, label, &selected, options, a.busy()).FillWidth().Changed() {
 					if selected == a.t("Workspace root") {
 						f.value = ""
 					} else {
@@ -393,10 +393,10 @@ func (a *app) organizationFormView(c *ui.Context) {
 					}
 				}
 			} else if f.operation == "rename-chat" {
-				a.formInput(c, "rename-chat", a.t("Conversation title"), &f.value).Disabled(a.busy)
+				a.formInput(c, "rename-chat", a.t("Conversation title"), &f.value).Disabled(a.busy())
 			} else {
 				c.Key("organization-input")
-				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.busy)
+				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.busy())
 			}
 		})
 		if f.operation == "rename-chat" {
@@ -417,14 +417,14 @@ func (a *app) organizationFormView(c *ui.Context) {
 			apply, destructive = "Delete", true
 		}
 		if destructive {
-			a.destructiveDialogFooter(c, a.t(apply), a.busy, a.busy, cancel, a.applyOrganizationForm)
+			a.destructiveDialogFooter(c, a.t(apply), a.busy(), a.busy(), cancel, a.applyOrganizationForm)
 			return
 		}
 		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
 				cancel()
 			}
-			if a.dialogActionButton(c, a.t(apply), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t(apply), "primary").Disabled(a.busy()).Clicked() {
 				a.applyOrganizationForm()
 			}
 		})

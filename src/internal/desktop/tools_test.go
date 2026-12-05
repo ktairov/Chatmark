@@ -46,7 +46,7 @@ func TestNewConversationToolsDefaultAndPersist(t *testing.T) {
 			if err := tt.Click("New chat"); err != nil {
 				t.Fatal(err)
 			}
-			pump(t, tt, queue, func() bool { return !a.busy })
+			pump(t, tt, queue, func() bool { return !a.busy() })
 			id := a.file.Document.Meta.ID
 			if id == original || !a.file.IsDraft() || !a.toolsEnabled() {
 				t.Fatal("New conversation should start as a draft with Tools enabled")
@@ -64,7 +64,7 @@ func TestNewConversationToolsDefaultAndPersist(t *testing.T) {
 			if err := tt.Click("Send"); err != nil {
 				t.Fatal(err)
 			}
-			pump(t, tt, queue, func() bool { return !a.busy })
+			pump(t, tt, queue, func() bool { return !a.busy() })
 			select {
 			case offered := <-requests:
 				if (len(offered) > 0) != wantEnabled || slices.Contains(offered, "create_article") != wantEnabled ||
@@ -125,7 +125,7 @@ func TestWorkspaceToolsControlsFileChangesWithoutPermissionsPopup(t *testing.T) 
 		t.Helper()
 		a.draft = prompt
 		a.send()
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 		if err := a.file.Document.Messages[len(a.file.Document.Messages)-1].Error; err != "" {
 			t.Fatal(err)
 		}
@@ -203,7 +203,7 @@ func TestSkillCreatedByModelCanBeEditedAndUsedInAnotherChat(t *testing.T) {
 	a.setToolsEnabled(true)
 	a.draft = "Save my draft review process as a skill."
 	a.send()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if requests.Load() != 2 || len(a.file.Document.Context.Skills) != 0 {
 		t.Fatal("Creation did not complete as a tool call without selecting the skill")
 	}
@@ -213,16 +213,16 @@ func TestSkillCreatedByModelCanBeEditedAndUsedInAnotherChat(t *testing.T) {
 	click("Skills")
 	pump(t, tt, queue, func() bool { return !a.settingsResources.loading })
 	click("Edit skill")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	click("Markdown instructions")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("Give concrete suggestions.")
 	click("Save skill")
-	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
+	pump(t, tt, queue, func() bool { return !a.busy() && !a.settingsResources.loading })
 	click("Cancel")
 
 	a.create()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	a.config = cfg
 	a.setToolsEnabled(false)
 	click("Select skills")
@@ -230,7 +230,7 @@ func TestSkillCreatedByModelCanBeEditedAndUsedInAnotherChat(t *testing.T) {
 	click("Review")
 	a.draft = "Review this draft."
 	a.send()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if requests.Load() != 3 || len(a.chatSkills().next) != 0 ||
 		a.file.Document.Messages[len(a.file.Document.Messages)-1].Error != "" {
 		t.Fatal("The one-shot skill did not run successfully in the new chat")

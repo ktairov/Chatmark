@@ -71,7 +71,7 @@ func (a *app) exportArticle(path string) {
 	if len(folders) == 0 {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	store := a.store
 	go func() {
 		file, err := store.Read(path)
@@ -79,6 +79,6 @@ func (a *app) exportArticle(path string) {
 		if err == nil {
 			result, err = store.ExportArticle(file, folders[0])
 		}
-		a.update(func() { a.busy = false; a.result(result, err) })
+		a.update(func() { a.ioBusy = false; a.result(result, err) })
 	}()
 }

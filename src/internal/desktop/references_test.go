@@ -25,7 +25,7 @@ func TestComposerReferencesOpenSearchAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.refresh()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 
 	click := func(label string) {
 		t.Helper()
@@ -53,7 +53,7 @@ func TestComposerReferencesOpenSearchAndSend(t *testing.T) {
 	}
 
 	a.generate("send-only", "")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Messages) != 1 || len(a.file.Document.Messages[0].Attachments) != 2 {
 		t.Fatal("The sent message did not save both references")
 	}

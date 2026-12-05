@@ -43,7 +43,7 @@ func TestRecoveryStatusAndSavedReply(t *testing.T) {
 		t.Fatal("The chat did not show recovery next to the preserved partial answer")
 	}
 	release()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	file, err := a.store.Read(a.file.Path)
 	if err != nil {
 		t.Fatal(err)

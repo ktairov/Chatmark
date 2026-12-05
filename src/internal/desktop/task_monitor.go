@@ -76,7 +76,7 @@ func (a *app) pollTasks(now time.Time) {
 				return false
 			}
 			m.polling, m.next = false, now.Add(15*time.Second)
-			if err != nil || a.busy || a.recovery.path != "" {
+			if err != nil || a.busy() || a.recovery.path != "" {
 				return false
 			}
 			oldNotice := m.notice
@@ -121,7 +121,7 @@ func (a *app) pollTasks(now time.Time) {
 			} else if page.history != nil && !page.history.loading && page.history.err == nil {
 				a.markViewedTask()
 			}
-			return changed || a.busy
+			return changed || a.busy()
 		})
 	}()
 }
@@ -142,7 +142,7 @@ func taskHistoryChanged(old, current *tasks.Entry) bool {
 func (a *app) markViewedTask() {
 	page := a.tasksPage
 	entry := page.selectedTask()
-	if a.busy || entry == nil || entry.UnreadRun == "" || page.history == nil || len(page.history.runs) == 0 {
+	if a.busy() || entry == nil || entry.UnreadRun == "" || page.history == nil || len(page.history.runs) == 0 {
 		return
 	}
 	shown := page.history.selected

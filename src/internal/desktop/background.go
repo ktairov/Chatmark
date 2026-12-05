@@ -36,7 +36,7 @@ func (a *app) pollBackground(now time.Time) {
 	if m.store != a.store {
 		*m = taskMonitor{store: a.store}
 	}
-	if !m.polling && !now.Before(m.next) && !a.busy {
+	if !m.polling && !now.Before(m.next) && !a.busy() {
 		a.pollTasks(now)
 	}
 	a.pollTaskProgress(now)

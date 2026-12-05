@@ -62,11 +62,11 @@ func (a *app) lockChat() {
 		return
 	}
 	f, s := *a.file, a.store
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		disk, err := s.Read(f.Path)
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil {
 				a.clearProtectedView()
 				a.file = &disk
@@ -113,7 +113,7 @@ func (a *app) passwordView(c *ui.Context) {
 		title, action = "Clone conversation", "Clone"
 	}
 	cancel := func() { a.password = nil }
-	a.dialog(c, a.t(title), 460, 0, a.busy, cancel, func() {
+	a.dialog(c, a.t(title), 460, 0, a.busy(), cancel, func() {
 		dialogBody(c, func() {
 			if a.status == "Passwords must match and cannot be empty" {
 				ui.Text(c, a.t(a.status)).TextColor(c.Theme().Danger)
@@ -122,19 +122,19 @@ func (a *app) passwordView(c *ui.Context) {
 				ui.Text(c, a.t("The exported Markdown and copied attachments will be readable without a password."))
 			} else {
 				if f.operation != "protect" && f.operation != "branch" && f.operation != "clone" {
-					a.formInput(c, "current-password", a.t("Current password"), &f.current).Password().Disabled(a.busy)
+					a.formInput(c, "current-password", a.t("Current password"), &f.current).Password().Disabled(a.busy())
 				}
 				if f.operation == "protect" || f.operation == "change" || f.operation == "branch" || f.operation == "clone" {
-					a.formInput(c, "new-password", a.t("New password"), &f.next).Password().Disabled(a.busy)
-					a.formInput(c, "confirm-password", a.t("Confirm password"), &f.confirm).Password().Disabled(a.busy)
+					a.formInput(c, "new-password", a.t("New password"), &f.next).Password().Disabled(a.busy())
+					a.formInput(c, "confirm-password", a.t("Confirm password"), &f.confirm).Password().Disabled(a.busy())
 				}
 			}
 		})
 		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
 				cancel()
 			}
-			if a.dialogActionButton(c, a.t(action), "primary").Disabled(a.busy).Clicked() {
+			if a.dialogActionButton(c, a.t(action), "primary").Disabled(a.busy()).Clicked() {
 				a.applyPassword()
 			}
 		})
@@ -170,7 +170,7 @@ func (a *app) applyPassword() {
 	if f.operation == "unlock" {
 		a.protectHidden, a.cleanProtected = false, false
 	}
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		var next workspace.File
 		var err error
@@ -185,7 +185,7 @@ func (a *app) applyPassword() {
 			next, err = s.RemoveProtection(file, f.current)
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil {
 				a.password = nil
 				if !next.IsUnlocked() {
@@ -236,11 +236,11 @@ func (a *app) exportChat(decrypted bool) {
 	if len(paths) == 0 {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	f, s := *a.file, a.store
 	go func() {
 		path, err := s.Export(f, paths[0], decrypted)
-		a.update(func() { a.busy = false; a.result(path, err) })
+		a.update(func() { a.ioBusy = false; a.result(path, err) })
 	}()
 }
 
@@ -262,11 +262,11 @@ func (a *app) chooseAttachment(open func(mygo.OpenDialogOptions) ([]string, erro
 	if len(paths) != 1 {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		attachment, err := workspace.PrepareAttachment(paths[0])
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				a.reportProblem(err.Error())
 				return
@@ -385,7 +385,7 @@ func (a *app) readAttachment(attachment workspace.Attachment, preview bool) {
 		destination = path
 	}
 	file, s := *a.file, a.store
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		data, err := s.ReadAttachment(file, attachment)
 		defer clear(data)
@@ -411,7 +411,7 @@ func (a *app) readAttachment(attachment workspace.Attachment, preview bool) {
 			}
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err == nil && preview {
 				a.assetPreview, a.previewID = imageSource, attachment.ID
 			}

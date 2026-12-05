@@ -56,7 +56,7 @@ func TestWorkspaceToolbarClearsNativeWindowControls(t *testing.T) {
 	if err := tt.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.settingsOpen {
 		t.Fatal("The toolbar did not deliver the click to Settings")
 	}

@@ -106,13 +106,13 @@ func TestSettingsShortcutOpensAndHonorsOverride(t *testing.T) {
 	}
 	a.preferences.Keybindings = map[string]string{settingsShortcut: "CmdOrCtrl+Shift+Comma"}
 	tt.Key(ui.Cmd, ui.KeyComma)
-	if a.busy || a.settingsOpen {
+	if a.busy() || a.settingsOpen {
 		t.Fatal("The default shortcut remained active after overriding it")
 	}
 	a.form = &organizationForm{}
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyComma)
-	if a.busy || a.settingsOpen {
+	if a.busy() || a.settingsOpen {
 		t.Fatal("The Settings shortcut opened over another dialog")
 	}
 	a.form = nil
@@ -141,7 +141,7 @@ func TestRecordingShortcutUpdatesNativeMenuAfterSaving(t *testing.T) {
 		t.Fatalf("Shortcut was not recorded: %v", a.settingsDraft.Keybindings)
 	}
 	click("Save settings")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	menu := mygo.NewMenu(a.menuItems())
 	if item := menu.ItemByID("chatmark.search"); item.Accelerator != "CmdOrCtrl+Shift+K" {
 		t.Fatalf("Saved shortcut did not reach menu: %q", item.Accelerator)
@@ -168,7 +168,7 @@ func TestComposerShortcutsMatchRegistryAndHonorSavedOverrides(t *testing.T) {
 		t.Fatalf("Default newline did not preserve the caret: %q", a.draft)
 	}
 	tt.Key(0, ui.KeyEnter)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Messages) != 1 || a.file.Document.Messages[0].Content != "ab\nXc" {
 		t.Fatal("Enter did not run the selected send action")
 	}
@@ -191,14 +191,14 @@ func TestComposerShortcutsMatchRegistryAndHonorSavedOverrides(t *testing.T) {
 		t.Fatal("Could not record Enter for Insert new line")
 	}
 	click("Save settings")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	click("Message")
 	tt.Type("first")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Type("second")
 	tt.Key(ui.Shift, ui.KeyEnter)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Messages) != 2 || a.file.Document.Messages[1].Content != "first\nsecond" {
 		t.Fatalf("Saved shortcuts did not take effect: %v", a.file.Document.Messages)
 	}

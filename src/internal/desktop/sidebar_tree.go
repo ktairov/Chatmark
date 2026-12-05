@@ -40,7 +40,7 @@ func (a *app) sidebarTasks(c *ui.Context) {
 	for _, entry := range a.tasksPage.entries {
 		a.sidebarTaskRow(c, entry)
 	}
-	if !a.busy && !a.tasksPage.loading && len(a.tasksPage.entries) == 0 {
+	if !a.busy() && !a.tasksPage.loading && len(a.tasksPage.entries) == 0 {
 		a.sidebarEmpty(c, "No scheduled tasks")
 	}
 }

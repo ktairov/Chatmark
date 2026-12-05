@@ -55,7 +55,7 @@ func (a *app) pollTaskProgress(now time.Time) {
 				return false
 			}
 			if run == nil {
-				if view.active && !a.busy && !a.taskMonitor.polling {
+				if view.active && !a.busy() && !a.taskMonitor.polling {
 					view.active = false
 					a.pollTasks(now)
 				}

@@ -36,7 +36,7 @@ func TestContextPreviewTogglesAssistantReply(t *testing.T) {
 			if err := tt.Click(step.label); err != nil {
 				t.Fatal(err)
 			}
-			pump(t, tt, queue, func() bool { return !a.busy })
+			pump(t, tt, queue, func() bool { return !a.busy() })
 			stored, err := a.store.Read(file.Path)
 			if err != nil {
 				t.Fatal(err)
@@ -61,7 +61,7 @@ func TestContextPreviewTogglesAssistantReply(t *testing.T) {
 		if err := tt.Click("Summaries"); err != nil {
 			t.Fatal(err)
 		}
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 		if a.file.Document.Context.IncludeSummaries || a.contextEstimate() >= before {
 			t.Fatalf("width %d: disabling summaries did not update context", width)
 		}

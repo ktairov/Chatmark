@@ -22,7 +22,7 @@ func (a *app) openSettingsSection(section string) {
 	if a.recovery.path == "" && a.navigationBlocked() || a.recovery.path != "" && a.workspaceRecoveryBusy() {
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	path, fallback := a.configPath, a.preferences.Clone()
 	go func() {
 		prefs, err := fallback, error(nil)
@@ -30,7 +30,7 @@ func (a *app) openSettingsSection(section string) {
 			prefs, err = settings.Load(path)
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				a.reportProblem(err.Error())
 				return
@@ -111,11 +111,11 @@ func (a *app) saveSettings() {
 		a.settingsError = err.Error()
 		return
 	}
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		saved, err := settings.Save(path, next)
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				a.settingsError = err.Error()
 				a.reportError("Loading models", err)
@@ -141,7 +141,7 @@ func (a *app) saveSettings() {
 }
 
 func (a *app) fetchSettingsCatalog() {
-	if a.catalogBusy || a.busy || !a.flushProviderFields() || a.settingsDraft == nil || a.settingsProvider >= len(a.settingsDraft.Providers) {
+	if a.catalogBusy || a.busy() || !a.flushProviderFields() || a.settingsDraft == nil || a.settingsProvider >= len(a.settingsDraft.Providers) {
 		return
 	}
 	cfg := connection(a.settingsDraft.Providers[a.settingsProvider])
@@ -195,7 +195,7 @@ func (a *app) settingsView(c *ui.Context) {
 	if draft == nil {
 		return
 	}
-	disabled := a.busy || a.catalogBusy
+	disabled := a.busy() || a.catalogBusy
 	close := func() { a.settingsOpen, a.settingsDraft = false, nil }
 	a.dialog(c, a.t("Settings"), 1100, 850, disabled, close, func() {
 		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Background(c.Theme().Surface).Children(func() {

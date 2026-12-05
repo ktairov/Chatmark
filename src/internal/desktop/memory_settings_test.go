@@ -43,7 +43,7 @@ func TestMemorySettingsEditsWithRevisionAndOpensSource(t *testing.T) {
 	open := func() {
 		t.Helper()
 		a.openSettings()
-		pump(t, tt, queue, func() bool { return a.settingsOpen && !a.busy })
+		pump(t, tt, queue, func() bool { return a.settingsOpen && !a.busy() })
 		click("Memory")
 		pump(t, tt, queue, func() bool { return a.settingsResources != nil && !a.settingsResources.loading })
 	}
@@ -112,7 +112,7 @@ func TestRestoreHiddenMessagesKeepsCompactedAndContextStates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	doc := a.file.Document
 	if doc.Messages[0].State != "active" || doc.Messages[1].State != "active" || doc.Messages[2].State != "compacted" ||
 		len(doc.Context.Excluded) != 1 || doc.Context.Excluded[0] != active.ID {

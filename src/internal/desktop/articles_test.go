@@ -56,7 +56,7 @@ func TestOpenedArticleShowsSourceLinkAndKeepsExportInMenu(t *testing.T) {
 	if err := tt.Click("Source conversation"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy && a.openingChat == nil })
+	pump(t, tt, queue, func() bool { return !a.busy() && a.openingChat == nil })
 	if a.file.Document.Meta.ID != source.Document.Meta.ID {
 		t.Fatal("The source link opened the wrong conversation")
 	}
@@ -124,7 +124,7 @@ func TestToolsCreateAndShowLinkedArticleDuringReply(t *testing.T) {
 		t.Fatal("The live response did not show the article card and tool call")
 	}
 	close(finish)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file == nil || len(a.file.Document.Messages) != 2 {
 		t.Fatal(a.status)
 	}
@@ -166,7 +166,7 @@ func TestToolsCreateAndShowLinkedArticleDuringReply(t *testing.T) {
 	a.setToolsEnabled(false)
 	a.draft = "One more question"
 	a.send()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if requests.Load() != 3 {
 		t.Fatalf("Unexpected request count: %d", requests.Load())
 	}

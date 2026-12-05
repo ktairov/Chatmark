@@ -46,7 +46,7 @@ func TestWorkspaceManagerCreatesAndForgetsFolders(t *testing.T) {
 	}
 	settle := func() {
 		t.Helper()
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 	}
 	focusField := func(label string) {
 		t.Helper()
@@ -68,7 +68,7 @@ func TestWorkspaceManagerCreatesAndForgetsFolders(t *testing.T) {
 	}
 	click("Remove · " + filepath.Base(current))
 	click("Open · External drive")
-	if a.busy || a.store.Root != current || len(a.workspaceRoots()) != 3 {
+	if a.busy() || a.store.Root != current || len(a.workspaceRoots()) != 3 {
 		t.Fatal("The manager allowed removing the current workspace or opening an unavailable one")
 	}
 	click("Open · Personal")
@@ -108,7 +108,7 @@ func TestWorkspaceManagerCreatesAndForgetsFolders(t *testing.T) {
 	click("Create Workspace…")
 	create, found := tt.Find("Create Workspace")
 	click("Create Workspace")
-	if pending, ok := tt.Find("Create Workspace"); !found || !a.busy || !ok || pending != create {
+	if pending, ok := tt.Find("Create Workspace"); !found || !a.busy() || !ok || pending != create {
 		t.Fatal("The workspace confirmation changed while creating the workspace")
 	}
 	settle()

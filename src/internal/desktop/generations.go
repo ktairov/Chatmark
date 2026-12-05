@@ -35,17 +35,14 @@ func (a *app) stopCurrentResponse() {
 // A checked-out chat can be switched during inference, after its outgoing
 // message has been saved. Other write operations still use navigationBlocked.
 func (a *app) chatNavigationBlocked() bool {
-	if a.activeGeneration == nil {
-		return a.navigationBlocked()
-	}
-	return a.file == nil || a.file.IsProtected() || a.editingID != "" || a.renaming ||
-		a.settingsOpen || a.form != nil || a.password != nil || a.quitPrompt
+	return a.ioBusy || len(a.pending) > 0 || a.editingID != "" || a.systemDraft != nil || a.renaming ||
+		a.settingsOpen || a.form != nil || a.password != nil || a.quitPrompt ||
+		a.generating() && (a.file == nil || a.file.IsProtected())
 }
 
 func (a *app) detachGeneration() {
 	if a.activeGeneration != nil {
 		a.activeGeneration, a.live, a.cancel, a.stopResponse = nil, nil, nil, nil
-		a.busy = false
 	}
 }
 
@@ -76,7 +73,7 @@ func (a *app) attachGeneration() {
 		}
 		return
 	}
-	a.activeGeneration, a.live, a.cancel, a.busy = gen, gen.live, gen.cancel, true
+	a.activeGeneration, a.live, a.cancel = gen, gen.live, gen.cancel
 	a.status = gen.status
 	a.stopResponse = gen.stop
 }
@@ -137,7 +134,7 @@ func (a *app) completeGeneration(store *workspace.Store, key string, gen *chatGe
 		gen.file, gen.pending = saved, &reply
 	}
 	if active {
-		a.activeGeneration, a.live, a.cancel, a.busy, a.stopResponse = nil, nil, nil, false, nil
+		a.activeGeneration, a.live, a.cancel, a.stopResponse = nil, nil, nil, nil
 		a.file = &gen.file
 		if gen.pending != nil {
 			a.pending = []conversation.Message{*gen.pending}

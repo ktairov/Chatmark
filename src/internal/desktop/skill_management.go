@@ -121,7 +121,7 @@ func (a *app) skillManagementDialog(c *ui.Context, view *settingsResources) {
 	if edit == nil {
 		return
 	}
-	disabled := a.busy
+	disabled := a.busy()
 	close := func() { view.skillEdit = nil }
 	action := "Save skill"
 	if edit.mode == "Import skill" || edit.mode == "Duplicate skill" {
@@ -207,7 +207,7 @@ func (a *app) saveSkillChange(view *settingsResources, edit *skillEdit) {
 }
 
 func (a *app) runSkillChange(view *settingsResources, edit *skillEdit, work func(*localtools.Session) error, done func()) {
-	if a.store == nil || a.busy {
+	if a.store == nil || a.busy() {
 		return
 	}
 	root := a.store.Root
@@ -215,7 +215,7 @@ func (a *app) runSkillChange(view *settingsResources, edit *skillEdit, work func
 		edit.problem = ""
 	}
 	a.settingsError = ""
-	a.busy = true
+	a.ioBusy = true
 	go func() {
 		session, err := localtools.Open(root, "")
 		if err == nil {
@@ -223,7 +223,7 @@ func (a *app) runSkillChange(view *settingsResources, edit *skillEdit, work func
 			err = work(session)
 		}
 		a.update(func() {
-			a.busy = false
+			a.ioBusy = false
 			if err != nil {
 				message := err.Error()
 				if errors.Is(err, localtools.ErrSkillExists) {

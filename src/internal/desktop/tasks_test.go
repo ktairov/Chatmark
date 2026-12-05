@@ -67,7 +67,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	}
 	settle := func() {
 		t.Helper()
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 	}
 	click("Scheduled tasks")
 	pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
@@ -83,7 +83,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 	pump(t, tt, queue, func() bool { return a.taskExecutionIssue(a.tasksPage.draft) == "" })
 	save, found := tt.Find("Save schedule")
 	click("Save schedule")
-	if pending, ok := tt.Find("Save schedule"); !found || !a.busy || !ok || pending != save {
+	if pending, ok := tt.Find("Save schedule"); !found || !a.busy() || !ok || pending != save {
 		t.Fatal("The schedule confirmation changed while saving")
 	}
 	settle()
@@ -222,7 +222,7 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 	}
 	settle := func() {
 		t.Helper()
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 	}
 	const originalLabel = "Include original discussion (up to 32,000 characters)"
 	const lastLabel = "Include the last successful result (up to 6,000 characters)"
@@ -329,7 +329,7 @@ func TestTaskExecutionUsesConfiguredModelsAndInstalledSkills(t *testing.T) {
 		t.Fatal(issue)
 	}
 	click("Save schedule")
-	if a.busy || a.tasksPage.draft == nil {
+	if a.busy() || a.tasksPage.draft == nil {
 		t.Fatal("An unavailable skill should block saving")
 	}
 	tt.Scroll(750, 570, 0, 575)
@@ -349,7 +349,7 @@ func TestTaskExecutionUsesConfiguredModelsAndInstalledSkills(t *testing.T) {
 	}
 	click("Tools: workspace files, Python and web")
 	click("Save schedule")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	task := a.tasksPage.selectedTask().Task
 	if a.tasksPage.draft != nil || task.ProviderID != "second" || task.Model != "plain" ||
 		!slices.Equal(task.SkillIDs, []string{"summarize"}) || !task.FilesEnabled || !task.WebEnabled {
@@ -469,7 +469,7 @@ func TestTaskProgressShowsLiveReportsAndTools(t *testing.T) {
 			}
 			waitForView(func() bool {
 				history := a.tasksPage.history
-				return !a.busy && history != nil && !history.loading &&
+				return !a.busy() && history != nil && !history.loading &&
 					a.tasksPage.selectedTask().UnreadRun == "" && history.results[runID].Content == "Draft report is complete."
 			})
 			if progress, err := tasks.ReadProgress(a.store, id, runID); progress != nil || err != nil {
@@ -517,7 +517,7 @@ func TestBackgroundTaskRefreshNotifiesAndReloadsOpenChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump(t, tt, queue, func() bool {
-		return !a.busy && a.tasksPage != nil && a.tasksPage.history != nil && !a.tasksPage.history.loading
+		return !a.busy() && a.tasksPage != nil && a.tasksPage.history != nil && !a.tasksPage.history.loading
 	})
 	entries, err := tasks.Catalog(a.store)
 	if err != nil || len(entries) != 1 || entries[0].UnreadRun != "" || settings.Value(entries[0].Task.SeenRunID) != run.ID {
@@ -623,7 +623,7 @@ func TestOpeningTasksKeepsToolbarButtonsStable(t *testing.T) {
 	if err := tt.Click("Scheduled tasks"); err != nil {
 		t.Fatal(err)
 	}
-	if a.busy || a.tasksPage == nil || !a.tasksPage.loading {
+	if a.busy() || a.tasksPage == nil || !a.tasksPage.loading {
 		t.Fatal("Loading tasks blocked the workspace")
 	}
 	if _, ok := tt.Find("Refresh"); ok {

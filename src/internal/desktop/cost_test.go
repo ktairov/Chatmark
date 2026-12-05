@@ -47,7 +47,7 @@ func TestRecordedConversationCostSurvivesReopen(t *testing.T) {
 	if err := tt.Click("Send"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	reopened, err = a.store.Read(a.file.Path)
 	if err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	if err := tt.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.settingsOpen {
 		t.Fatal("Settings did not open")
 	}
@@ -50,7 +50,7 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	if err := tt.Click("Сохранить настройки"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.settingsOpen {
 		t.Fatal(a.settingsError)
 	}
@@ -65,7 +65,7 @@ func TestSettingsControlsSaveLanguageAndCancelKeyChange(t *testing.T) {
 	if err := tt.Click("Настройки"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	a.settingsDraft.Providers[0].APIKey = "do-not-save"
 	if err := tt.Click("Отмена"); err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestAntigravityProviderIsConfigurableAndLimitedToInteractiveChat(t *testing
 		t.Fatal(err)
 	}
 	a.openSettingsSection("Providers")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	for _, label := range []string{"Add provider", "Provider type"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
@@ -112,7 +112,7 @@ func TestAntigravityProviderIsConfigurableAndLimitedToInteractiveChat(t *testing
 			t.Fatal(err)
 		}
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	prefs, err := settings.Load(a.configPath)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestBraveSearchSettingsReplaceAndRemoveKey(t *testing.T) {
 	reopen := func() {
 		t.Helper()
 		a.openSettingsSection("Tools")
-		pump(t, tt, queue, func() bool { return !a.busy })
+		pump(t, tt, queue, func() bool { return !a.busy() })
 	}
 	checkStored := func(want string) {
 		t.Helper()
@@ -191,7 +191,7 @@ func TestBraveSearchSettingsReplaceAndRemoveKey(t *testing.T) {
 	}
 	checkStored(prefs.BraveSearchKey)
 	click("Save settings")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	checkStored("fixture-replacement5678")
 	reopen()
 	if !tt.HasText("••••5678") {
@@ -206,7 +206,7 @@ func TestBraveSearchSettingsReplaceAndRemoveKey(t *testing.T) {
 		t.Fatal("The reopened dialog did not stage removal")
 	}
 	click("Save settings")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.settingsOpen {
 		t.Fatalf("Saving the key removal did not close settings: %s", a.settingsError)
 	}
@@ -269,7 +269,7 @@ func TestNewConversationUsesSavedDefaultAndModelMetadata(t *testing.T) {
 	}
 	a.activeFolder = "Research"
 	a.create()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.config.Model != "default-model" || settings.Value(a.file.Document.Meta.DefaultModel) != "default-model" || settings.Value(a.file.Document.Meta.DefaultProvider) != "ollama" {
 		t.Fatal("New chat ignored saved defaults")
 	}
@@ -287,7 +287,7 @@ func TestNewConversationUsesSavedDefaultAndModelMetadata(t *testing.T) {
 	a.entries = entries
 	a.draft = "First message in the new chat"
 	a.generate("send-only", "")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := a.store.Read(a.file.Path)
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestComposerShortcutAndEditEscape(t *testing.T) {
 	tt.Command("selectAll")
 	tt.Type("Saved with shortcut")
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.editingID != "" || a.file.Document.Messages[0].Content != "Saved with shortcut" {
 		t.Fatal("Edit shortcut failed")
 	}
@@ -384,7 +384,7 @@ func TestSettingsOverlayDismissesWithoutChangingTheConversation(t *testing.T) {
 	if err := tt.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if err := tt.Click("Appearance"); err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestSettingsDropdownKeyboardAndEscape(t *testing.T) {
 		}
 	}
 	click("Settings")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	click("Language")
 	click("Interface language")
 	tt.Key(0, ui.KeyEnd)
@@ -504,7 +504,7 @@ func TestChatGPTPlanCatalogOrderAndSavedSelection(t *testing.T) {
 	if err := tt.Click("Save settings"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	groups = a.modelGroups()
 	want := []provider.Model{{ID: "saved-model", Name: "Saved model"}, {ID: "a-model", Name: "Model A"}}
 	if len(groups) != 1 || !slices.Equal(groups[0].models, want) {
@@ -548,7 +548,7 @@ func TestOpenRouterCatalogNamesSurviveSavingSettings(t *testing.T) {
 	if err := tt.Click("Save settings"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := settings.Load(a.configPath)
 	if err != nil || saved.Providers[0].ModelNames["vendor/example"] != "Vendor: Example" {
 		t.Fatalf("Missing saved model name: %v", err)
@@ -595,7 +595,7 @@ func TestModelMenuSetsDefaultWithoutChangingActiveModel(t *testing.T) {
 	x, y := star.X+star.W-2, star.Y+star.H/2
 	tt.Move(x, y)
 	tt.ClickAt(x, y)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := settings.Load(a.configPath)
 	if err != nil || settings.Value(saved.DefaultModel) != "next-model" || a.config.Model != "active-model" {
 		t.Fatalf("Default model was not saved independently of the active model: %v", err)
@@ -644,7 +644,7 @@ func TestProviderBrowserAddsManualModelAndKeepsSettingsOpen(t *testing.T) {
 	tt.Type("new-local-model")
 	click("Add")
 	click("Save settings")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := settings.Load(a.configPath)
 	if err != nil || a.settingsOpen || len(saved.Providers[0].Models) != 1 || saved.Providers[0].Models[0] != "new-local-model" {
 		t.Fatalf("Manual model did not persist: %+v %v", saved.Providers, err)

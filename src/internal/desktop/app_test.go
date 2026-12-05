@@ -75,7 +75,7 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	if err := tt.Click("Send"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.status != "Response saved" || len(a.file.Document.Messages) != 2 || a.draft != "" {
 		t.Fatalf("Send: %s %+v", a.status, a.file)
 	}
@@ -142,7 +142,7 @@ func TestLegacyToolChatCanBeEditedAndContinued(t *testing.T) {
 	a.startEdit(file.Document.Messages[0])
 	a.editDraft = "Edited question"
 	a.saveEdit()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if err := tt.Click("Message"); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestLegacyToolChatCanBeEditedAndContinued(t *testing.T) {
 	if err := tt.Click("Send"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	select {
 	case messages := <-requests:
 		if len(messages) != 3 || messages[0].Content != "Edited question" || messages[1].Content != "Old answer" || messages[2].Content != "Follow-up" {
@@ -202,7 +202,7 @@ func TestStopPersistsPartialReply(t *testing.T) {
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	f, err := a.store.Read(a.file.Path)
 	if err != nil || len(f.Document.Messages) != 2 {
 		t.Fatalf("Stop save: %v", err)
@@ -228,17 +228,17 @@ func TestConflictRetainsReplyUntilReviewedAndRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.retry()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.pending) != 1 || a.canClose() {
 		t.Fatal("Lost pending reply or allowed unsafe close")
 	}
 	a.reloadPending()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Meta.Title != "External title" || len(a.pending) != 1 {
 		t.Fatal("Reload lost disk changes or reply")
 	}
 	a.retry()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.pending) != 0 || len(a.file.Document.Messages) != 1 || a.file.Document.Meta.Title != "External title" {
 		t.Fatal("Retry failed to preserve both edits")
 	}
@@ -253,7 +253,7 @@ func TestFailedUserSaveKeepsDraftAndNeverCallsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.send()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.draft != "Do not lose this λ" || a.live != nil || !strings.Contains(a.status, "changed on disk") {
 		t.Fatalf("Failed save lost draft or contacted provider: %s", a.status)
 	}
@@ -285,15 +285,15 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if pending, ok := tt.Find("Confirm"); !found || !a.busy || !ok || pending != confirm {
+	if pending, ok := tt.Find("Confirm"); !found || !a.busy() || !ok || pending != confirm {
 		t.Fatal("The rename confirmation changed while saving")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Meta.Title != "Renamed λ" || !strings.HasPrefix(a.file.Path, "renamed_λ-or") {
 		t.Fatal("The title and file name were not both saved")
 	}
 	a.undoLast()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Meta.Title != f.Document.Meta.Title || a.file.Path != f.Path || a.canUndoCurrent() {
 		t.Fatal("Undo did not restore the title and file name")
 	}
@@ -309,10 +309,10 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if err := tt.Click("Save edit"); err != nil {
 		t.Fatal(err)
 	}
-	if pending, ok := tt.Find("Save edit"); !found || !a.busy || !ok || pending != save {
+	if pending, ok := tt.Find("Save edit"); !found || !a.busy() || !ok || pending != save {
 		t.Fatal("The inline save action changed while editing the message")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Messages[0].Content != "Edited λ" {
 		t.Fatal("Message edit not saved")
 	}
@@ -325,7 +325,7 @@ func TestRenameEditUndoAndThinkingControls(t *testing.T) {
 	if err := tt.Click("Undo change"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Messages[0].Content != "Original λ" {
 		t.Fatal("Undo failed")
 	}
@@ -393,7 +393,7 @@ func TestThinkingPickerOpensAboveComposer(t *testing.T) {
 	if err := tt.Click("High"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Meta.ThinkingMode != "high" || !tt.HasText("Thinking: High") {
 		t.Fatal("Thinking selection was not saved and displayed")
 	}
@@ -438,7 +438,7 @@ func TestRegenerateAndContinue(t *testing.T) {
 			if err := tt.Click(label); err != nil {
 				t.Fatal(err)
 			}
-			pump(t, tt, queue, func() bool { return !a.busy })
+			pump(t, tt, queue, func() bool { return !a.busy() })
 			if a.status != "Response saved" {
 				t.Fatal(a.status)
 			}
@@ -477,7 +477,7 @@ func TestMessageDeleteHidesMessageAndCanBeUndone(t *testing.T) {
 	}
 
 	click("Delete")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := a.store.Read(file.Path)
 	if err != nil {
 		t.Fatal(err)
@@ -493,7 +493,7 @@ func TestMessageDeleteHidesMessageAndCanBeUndone(t *testing.T) {
 
 	click("Conversation actions")
 	click("Undo change")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	restored := a.file.Document.Messages
 	if restored[0].State != "active" || restored[1].Inconsistent {
 		t.Fatal("Undo did not restore the deleted message and the following reply")
@@ -507,7 +507,7 @@ func TestContinueRejectsDifferentModel(t *testing.T) {
 	f, _ := a.store.Append(*a.file, reply)
 	a.file = &f
 	a.generate("continue", reply.ID)
-	if a.busy || !strings.Contains(a.status, "original provider and model") {
+	if a.busy() || !strings.Contains(a.status, "original provider and model") {
 		t.Fatal("Mixed models in one response")
 	}
 }
@@ -532,7 +532,7 @@ func TestSendMenuAddsToChatWithoutGeneratingAndContinues(t *testing.T) {
 	click("Send options")
 	click("Add to chat")
 	click("Add to chat")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	messages := a.file.Document.Messages
 	if len(requests) != 0 || len(messages) != 1 || messages[0].Content != "Saved without a model" || a.draft != "" {
 		t.Fatalf("Add to chat did not save just the draft: %+v", messages)
@@ -543,7 +543,7 @@ func TestSendMenuAddsToChatWithoutGeneratingAndContinues(t *testing.T) {
 	click("Send options")
 	click("Continue reply")
 	click("Continue reply")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	messages = a.file.Document.Messages
 	if len(requests) != 1 || len(messages) != 2 || messages[1].Content != "Reply from the model" {
 		t.Fatalf("Continue reply did not answer the last user message: %+v", messages)

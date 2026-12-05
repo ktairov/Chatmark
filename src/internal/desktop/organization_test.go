@@ -21,12 +21,12 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	current := a.file
 	a.draft = "Unsent draft"
 	a.refresh()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if err := tt.Click("New folder"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if a.busy || a.form == nil {
+	if a.busy() || a.form == nil {
 		t.Fatal("Submitting an empty name should keep the dialog open")
 	}
 	tt.Type("bad/name")
@@ -40,10 +40,10 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 		t.Fatal("The new folder dialog did not show its confirm action")
 	}
 	tt.Key(0, ui.KeyEnter)
-	if !a.busy {
+	if !a.busy() {
 		t.Fatal("Enter did not start folder creation")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.folders) != 1 || a.folders[0] != "Research" || a.form != nil {
 		t.Fatal("Folder creation failed")
 	}
@@ -62,17 +62,17 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := tt.Find("Confirm"); !a.busy || !ok || got != confirm {
+	if got, ok := tt.Find("Confirm"); !a.busy() || !ok || got != confirm {
 		t.Fatal("Clicking Confirm changed the button while creating the folder")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if _, err := os.Stat(filepath.Join(a.store.Root, "Research", "Notes")); err != nil {
 		t.Fatalf("Clicking Confirm did not create the nested folder: %v", err)
 	}
 	if err := tt.Click("Edit Tags"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if err := tt.Click("Folder name or tags"); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if len(a.file.Document.Meta.Tags) != 2 {
 		t.Fatal("Tags were not saved")
 	}
@@ -90,7 +90,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	if err := tt.Click("Pin"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.file.Document.Meta.Pinned {
 		t.Fatal("Pin was not saved")
 	}
@@ -108,7 +108,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	a.query = ""
 	tt.Frame()
 	a.changeMetadata(*a.file, conversation.MetadataPatch{Archived: conversation.Bool(true)})
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if !a.showArchive || !a.file.Document.Meta.Archived {
 		t.Fatal("Archive did not navigate to archived file")
 	}
@@ -118,7 +118,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	if err := tt.Click("Restore"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.showArchive || a.file.Document.Meta.Archived {
 		t.Fatal("Restore failed")
 	}
@@ -130,7 +130,7 @@ func TestNativeDragMovesChatIntoFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.refresh()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	source, ok := tt.Find("Native test λ")
 	if !ok {
 		t.Fatal("Missing chat row")
@@ -144,7 +144,7 @@ func TestNativeDragMovesChatIntoFolder(t *testing.T) {
 	tt.Move(x+12, y+2)
 	tt.Move(target.X+target.W/2, target.Y+target.H/2)
 	tt.Release(target.X+target.W/2, target.Y+target.H/2)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file.Document.Meta.Folder != "Target" || folderFor(a.file.Path) != "Target" {
 		t.Fatal("Native drag did not move the chat")
 	}
@@ -153,7 +153,7 @@ func TestNativeDragMovesChatIntoFolder(t *testing.T) {
 func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.refresh()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	a.draft = "Unsent draft"
 	if err := a.store.CreateFolder("Target"); err != nil {
 		t.Fatal(err)
@@ -165,10 +165,10 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	if err := tt.Click("Confirm"); err != nil {
 		t.Fatal(err)
 	}
-	if pending, ok := tt.Find("Confirm"); !found || !a.busy || !ok || pending != confirm {
+	if pending, ok := tt.Find("Confirm"); !found || !a.busy() || !ok || pending != confirm {
 		t.Fatal("The move confirmation changed while saving")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.draft != "Unsent draft" || !strings.HasPrefix(a.file.Path, "Target") {
 		t.Fatal("Move lost composer draft")
 	}
@@ -180,7 +180,7 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	if err := tt.Click("Move to Trash…"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if _, err := os.Stat(filepath.Join(a.store.Root, a.file.Path)); err != nil {
 		t.Fatal("Opening confirmation deleted chat")
 	}
@@ -192,10 +192,10 @@ func TestTrashConfirmationAndDraftRemapping(t *testing.T) {
 	if err := tt.Click("Move to Trash"); err != nil {
 		t.Fatal(err)
 	}
-	if pending, ok := tt.Find("Move to Trash"); !found || !a.busy || !ok || pending != trashButton {
+	if pending, ok := tt.Find("Move to Trash"); !found || !a.busy() || !ok || pending != trashButton {
 		t.Fatal("The trash confirmation changed while moving the conversation")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.file != nil || a.draft != "" {
 		t.Fatal("Trash kept deleted chat active")
 	}
@@ -291,14 +291,14 @@ func TestSingleChatChangesDoNotReloadUnrelatedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.changeMetadata(*a.file, conversation.MetadataPatch{Pinned: conversation.Bool(true)})
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.status != "Changes saved" || len(a.entries) != 1 || !a.entries[0].Pinned {
 		t.Fatalf("Metadata change reloaded workspace: %s %+v", a.status, a.entries)
 	}
 	a.mutate(func(d conversation.Document) (conversation.Document, error) {
 		return d.Append(conversation.NewMessage("user", "Only this chat changed"))
 	}, nil)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.status != "Changes saved" || len(a.file.Document.Messages) != 1 {
 		t.Fatalf("Mutation reloaded workspace: %s", a.status)
 	}

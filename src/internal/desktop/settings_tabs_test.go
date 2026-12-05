@@ -85,16 +85,16 @@ func TestSkillSettingsCreatesAndEditsSkill(t *testing.T) {
 	typeInto("Description", "Check a draft.")
 	typeInto("Markdown instructions", "Report concrete issues.")
 	click("Save skill")
-	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
+	pump(t, tt, queue, func() bool { return !a.busy() && !a.settingsResources.loading })
 	if !tt.HasText("Report concrete issues.") {
 		t.Fatal("New skill did not appear in the preview")
 	}
 
 	click("Edit skill")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	typeInto("Skill name", "Draft review")
 	click("Save skill")
-	pump(t, tt, queue, func() bool { return !a.busy && !a.settingsResources.loading })
+	pump(t, tt, queue, func() bool { return !a.busy() && !a.settingsResources.loading })
 	if !tt.HasText("Draft review") || !tt.HasText("Folder ID: review") {
 		t.Fatal("Editing the name changed or hid the skill ID")
 	}

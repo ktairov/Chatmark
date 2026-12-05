@@ -103,7 +103,7 @@ func (a *app) taskDetails(c *ui.Context, entry tasks.Entry) {
 				if runtime.GOOS == "darwin" && entry.Task.Enabled && entry.Err == nil &&
 					(page.registration == tasks.SchedulerMissing || page.registration == tasks.SchedulerLaunchFailed) &&
 					(entry.Last == nil || entry.Last.FinishedAt != nil) {
-					if a.actionButton(c, a.t(a.backgroundScheduleLabel()), "").Height(28).FontSize(12).Disabled(a.busy).Clicked() {
+					if a.actionButton(c, a.t(a.backgroundScheduleLabel()), "").Height(28).FontSize(12).Disabled(a.busy()).Clicked() {
 						a.toggleBackgroundSchedule()
 					}
 				}

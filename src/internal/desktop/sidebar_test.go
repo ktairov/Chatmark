@@ -30,7 +30,7 @@ func TestSidebarWorkspaceMenuAndResize(t *testing.T) {
 	if err := tt.Click(workspaceName(other.Root, a.workspaceOptions)); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.store.Root != other.Root || a.file == nil || a.file.Document.Meta.Title != "Second workspace" {
 		t.Fatal("Workspace menu did not switch to the chosen workspace")
 	}
@@ -244,7 +244,7 @@ func TestSidebarFolderDisclosureKeepsConversationSelected(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.refresh()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	active := a.file.Document.Meta.ID
 	if tt.HasText("Nested conversation") {
 		t.Fatal("A collapsed folder showed its child")
@@ -266,7 +266,7 @@ func TestSidebarFolderDisclosureKeepsConversationSelected(t *testing.T) {
 func TestChatTreeMenuDismissesAndOpensRename(t *testing.T) {
 	a, tt, queue := testApp(t)
 	a.refresh()
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	title := a.file.Document.Meta.Title
 	if err := tt.RightClick(title); err != nil {
 		t.Fatal(err)
@@ -282,13 +282,13 @@ func TestChatTreeMenuDismissesAndOpensRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
-	if a.form == nil && !a.busy {
+	if a.form == nil && !a.busy() {
 		t.Fatal("The menu did not accept Enter on its first action")
 	}
 	if a.treeMenu != nil {
 		t.Fatal("The menu stayed open after choosing Rename")
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.treeMenu != nil || a.form == nil || a.form.operation != "rename-chat" || a.form.value != title {
 		t.Fatal("Rename did not open the dialog for the selected chat")
 	}
