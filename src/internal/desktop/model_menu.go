@@ -240,16 +240,13 @@ func (a *app) saveModelDefault(model modelChoice, clear bool) {
 	} else {
 		next.DefaultProvider, next.DefaultModel = settings.Ptr(model.provider), settings.Ptr(model.model)
 	}
-	a.ioBusy = true
-	go func() {
-		saved, err := settings.Save(path, next)
-		a.update(func() {
-			a.ioBusy = false
-			if err != nil {
-				a.reportProblem(err.Error())
-				return
-			}
-			a.preferences = saved
-		})
-	}()
+	withBusy(a, func() bool { return a.configPath == path }, func() (settings.Settings, error) {
+		return settings.Save(path, next)
+	}, func(saved settings.Settings, err error) {
+		if err != nil {
+			a.reportError("Saving default model", err)
+			return
+		}
+		a.preferences = saved
+	})
 }

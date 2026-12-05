@@ -198,19 +198,16 @@ func (a *app) beginChatForm(operation, path string) {
 		a.setChatForm(operation, *a.file)
 		return
 	}
-	a.ioBusy = true
-	s := a.store
-	go func() {
-		f, err := s.Read(path)
-		a.update(func() {
-			a.ioBusy = false
-			if err != nil {
-				a.reportProblem(err.Error())
-				return
-			}
-			a.setChatForm(operation, f)
-		})
-	}()
+	s, origin, page := a.store, a.key(), a.tasksPage
+	withBusy(a, func() bool { return a.key() == origin && a.tasksPage == page }, func() (workspace.File, error) {
+		return s.Read(path)
+	}, func(file workspace.File, err error) {
+		if err != nil {
+			a.reportError("Opening conversation form", err)
+			return
+		}
+		a.setChatForm(operation, file)
+	})
 }
 
 func (a *app) setChatForm(operation string, file workspace.File) {
@@ -307,25 +304,19 @@ func (a *app) createWorkspaceFolder(form *organizationForm) {
 	path := filepath.ToSlash(filepath.Join(form.path, name))
 	store := a.store
 	form.errorText = ""
-	a.ioBusy = true
-	go func() {
-		err := store.CreateFolder(path)
-		a.update(func() {
-			a.ioBusy = false
-			if a.store != store || a.form != form {
-				return
-			}
-			if err != nil {
-				form.errorText = err.Error()
-				return
-			}
-			if index, exists := slices.BinarySearch(a.folders, path); !exists {
-				a.folders = slices.Insert(a.folders, index, path)
-			}
-			a.form = nil
-			a.result("Changes saved", nil)
-		})
-	}()
+	withBusy(a, func() bool { return a.form == form }, func() (struct{}, error) {
+		return struct{}{}, store.CreateFolder(path)
+	}, func(_ struct{}, err error) {
+		if err != nil {
+			form.errorText = err.Error()
+			return
+		}
+		if index, exists := slices.BinarySearch(a.folders, path); !exists {
+			a.folders = slices.Insert(a.folders, index, path)
+		}
+		a.form = nil
+		a.result("Changes saved", nil)
+	})
 }
 
 func (a *app) newFolderDialog(c *ui.Context, form *organizationForm) {

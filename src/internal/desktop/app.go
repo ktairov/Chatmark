@@ -75,6 +75,7 @@ type app struct {
 	draft, query, status                                string
 	drafts                                              map[string]composerDraft
 	ioBusy                                              bool
+	ioRevision                                          uint64
 	cancel                                              context.CancelFunc
 	stopResponse                                        context.CancelFunc
 	live                                                *conversation.Message
@@ -308,18 +309,20 @@ func (a *app) refresh() {
 	if a.blocked() || a.store == nil {
 		return
 	}
-	a.ioBusy = true
 	s := a.store
-	go func() {
+	type listing struct {
+		entries []workspace.Entry
+		folders []string
+	}
+	withBusy(a, nil, func() (listing, error) {
 		entries, err := s.ListAll()
 		folders, folderErr := s.Folders()
-		a.update(func() {
-			a.ioBusy = false
-			a.folders = folders
-			a.setEntries(entries)
-			a.result("Chat list refreshed", errors.Join(err, folderErr))
-		})
-	}()
+		return listing{entries, folders}, errors.Join(err, folderErr)
+	}, func(result listing, err error) {
+		a.folders = result.folders
+		a.setEntries(result.entries)
+		a.result("Chat list refreshed", err)
+	})
 }
 
 type chatOpen struct {
