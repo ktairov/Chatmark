@@ -36,10 +36,7 @@ func (a *app) openSettingsSection(section string) {
 				return
 			}
 			if a.store != nil {
-				prefs.WorkspaceRoot = a.store.Root
-				if !slices.Contains(prefs.WorkspaceRoots, a.store.Root) {
-					prefs.WorkspaceRoots = append(prefs.WorkspaceRoots, a.store.Root)
-				}
+				prefs.RememberWorkspace(a.store.Root)
 			}
 			a.settingsDraft, a.settingsOpen, a.settingsProvider, a.settingsError = &prefs, true, 0, ""
 			a.ollamaDraftCatalogs = nil

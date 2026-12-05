@@ -238,6 +238,18 @@ func Save(path string, s Settings) (Settings, error) {
 
 var ThemeIDs = []string{"solarized", "gruvbox", "catppuccin", "ayu", "nord", "mariana"}
 
+// RememberWorkspace updates the legacy settings fields together. Native state
+// separately records navigation; desktop workspace options are a derived cache.
+func (s *Settings) RememberWorkspace(root string) {
+	if root == "" {
+		return
+	}
+	s.WorkspaceRoot = root
+	if !slices.Contains(s.WorkspaceRoots, root) {
+		s.WorkspaceRoots = append(s.WorkspaceRoots, root)
+	}
+}
+
 func (s Settings) Validate() error {
 	if !slices.Contains([]string{"system", "en", "ru"}, s.Language) {
 		return errors.New("Unsupported interface language")
@@ -254,7 +266,7 @@ func (s Settings) Validate() error {
 			return errors.New("Providers need unique IDs and nonempty names")
 		}
 		ids[p.ID] = true
-		if slices.Contains([]string{"ollama", "openai", "openrouter", "openai_compatible"}, p.Kind) {
+		if slices.Contains([]string{"ollama", "openai", "openrouter", "openai_compatible", "anthropic", "gemini"}, p.Kind) {
 			u, err := url.Parse(p.BaseURL)
 			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 				return errors.New("Provider base URL must be an HTTP(S) endpoint without credentials, query or fragment")

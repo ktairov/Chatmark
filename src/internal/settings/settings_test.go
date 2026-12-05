@@ -172,3 +172,33 @@ func TestProviderLegacyModelRemainsSelectable(t *testing.T) {
 		t.Fatalf("Legacy model is unavailable: %v", p.Models)
 	}
 }
+
+func TestConfigurableProviderEndpointsAreValidated(t *testing.T) {
+	for _, kind := range []string{"anthropic", "gemini", "ollama", "openai", "openrouter", "openai_compatible"} {
+		for _, base := range []string{"", "file:///tmp/provider", "https://user:secret@example.com", "https://example.com?token=secret", "https://example.com/#fragment"} {
+			settings := Defaults()
+			settings.Providers[0].Kind, settings.Providers[0].BaseURL = kind, base
+			if err := settings.Validate(); err == nil {
+				t.Fatalf("Accepted %s endpoint %q", kind, base)
+			}
+		}
+	}
+	for _, kind := range []string{"chatgpt", "antigravity"} {
+		settings := Defaults()
+		settings.Providers[0].Kind, settings.Providers[0].BaseURL = kind, ""
+		if err := settings.Validate(); err != nil {
+			t.Fatalf("Provider with a managed endpoint needs a user URL: %v", err)
+		}
+	}
+}
+
+func TestRememberWorkspacePreservesKnownLocations(t *testing.T) {
+	settings := Defaults()
+	settings.RememberWorkspace("/first")
+	settings.RememberWorkspace("/second")
+	settings.RememberWorkspace("/first")
+	settings.RememberWorkspace("")
+	if settings.WorkspaceRoot != "/first" || len(settings.WorkspaceRoots) != 2 {
+		t.Fatalf("Workspace history diverged: %+v", settings)
+	}
+}

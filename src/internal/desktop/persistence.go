@@ -230,9 +230,6 @@ func (a *app) rememberWorkspace() {
 	if a.store == nil {
 		return
 	}
-	a.preferences.WorkspaceRoot = a.store.Root
-	if !slices.Contains(a.preferences.WorkspaceRoots, a.store.Root) {
-		a.preferences.WorkspaceRoots = append(a.preferences.WorkspaceRoots, a.store.Root)
-	}
+	a.preferences.RememberWorkspace(a.store.Root)
 	a.persistSession()
 }
