@@ -58,7 +58,7 @@ func streamChatGPTResponse(ctx context.Context, cfg Config, endpoint string, bod
 	if err == nil {
 		defer response.Close()
 		markProgress() // Start the stream window once the headers arrive.
-		err = readNativeSSE(response, chatGPTEvents(stream, markProgress, setStatus), &stream.done)
+		err = readSSE(response, chatGPTEvents(stream, markProgress, setStatus), &stream.done)
 	}
 	if cause := context.Cause(request); cause != nil {
 		return cause

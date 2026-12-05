@@ -1,13 +1,10 @@
 package provider
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"strings"
 	"time"
 )
 
@@ -88,45 +85,7 @@ func streamNative(ctx context.Context, cfg Config, messages []Message, round *to
 		return err
 	}
 	defer response.Close()
-	return readNativeSSE(response, consume, &s.done)
-}
-
-func readNativeSSE(reader io.Reader, consume func(string) error, done *bool) error {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64<<10), 8<<20)
-	var event strings.Builder
-	for scanner.Scan() {
-		line := scanner.Text()
-		if fragment, ok := strings.CutPrefix(line, "data:"); ok {
-			if event.Len()+len(fragment)+1 > 8<<20 {
-				return errors.New("Provider event exceeds the stream size limit")
-			}
-			if event.Len() > 0 {
-				event.WriteByte('\n')
-			}
-			event.WriteString(strings.TrimPrefix(fragment, " "))
-		} else if line == "" && event.Len() > 0 {
-			if err := consume(event.String()); err != nil {
-				return err
-			}
-			event.Reset()
-			if *done {
-				return nil
-			}
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	if event.Len() > 0 {
-		if err := consume(event.String()); err != nil {
-			return err
-		}
-	}
-	if !*done {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
+	return readSSE(response, consume, &s.done)
 }
 
 func mergeUsage(total, next Usage) Usage {

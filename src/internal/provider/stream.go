@@ -177,9 +177,6 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		return err
 	}
 	defer resp.Close()
-	scanner := bufio.NewScanner(resp)
-	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	var data []string
 	finished := false
 	consume := func(raw string) error {
 		if raw == "[DONE]" {
@@ -281,23 +278,17 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		}
 		return nil
 	}
+	if cfg.Kind != "ollama" {
+		return readSSE(resp, consume, &finished)
+	}
+	// Ollama streams NDJSON rather than SSE.
+	scanner := bufio.NewScanner(resp)
+	scanner.Buffer(make([]byte, 64<<10), maxStreamEventBytes)
 	for scanner.Scan() {
-		line := scanner.Text()
-		if cfg.Kind == "ollama" {
-			if strings.TrimSpace(line) != "" {
-				if err := consume(line); err != nil {
-					return err
-				}
+		if line := scanner.Text(); strings.TrimSpace(line) != "" {
+			if err := consume(line); err != nil {
+				return err
 			}
-		} else if line == "" {
-			if len(data) > 0 {
-				if err := consume(strings.Join(data, "\n")); err != nil {
-					return err
-				}
-				data = nil
-			}
-		} else if strings.HasPrefix(line, "data:") {
-			data = append(data, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
 		}
 		if finished {
 			return nil
@@ -305,14 +296,6 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 	}
 	if err := scanner.Err(); err != nil {
 		return err
-	}
-	if len(data) > 0 {
-		if err := consume(strings.Join(data, "\n")); err != nil {
-			return err
-		}
-	}
-	if finished {
-		return nil
 	}
 	return io.ErrUnexpectedEOF
 }

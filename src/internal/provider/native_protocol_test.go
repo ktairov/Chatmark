@@ -123,7 +123,7 @@ func TestChatGPTResponsesDecodesCompleteToolCall(t *testing.T) {
 	state := nativeStream{round: round, emit: func(d Delta) { text += d.Content }}
 	sse := strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Checking\"}\n\n" +
 		"data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"function_call\",\"call_id\":\"call-1\",\"namespace\":\"chatmark\",\"name\":\"lookup\",\"arguments\":\"{}\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":3}}}\n\n")
-	if err := readNativeSSE(sse, chatGPTEvents(&state, func() {}, func(string) {}), &state.done); err != nil {
+	if err := readSSE(sse, chatGPTEvents(&state, func() {}, func(string) {}), &state.done); err != nil {
 		t.Fatal(err)
 	}
 	if text != "Checking" || !round.terminal || round.calls[0].ID != "call-1" || *state.usage.Output != 3 {
