@@ -219,7 +219,7 @@ func (s *Store) relocate(file File, d conversation.Document, destination string)
 	if err := os.Remove(source); err != nil {
 		return file, errors.Join(err, os.Remove(target))
 	}
-	return File{Path: destination, Document: d, revision: sha256.Sum256([]byte(d.Raw))}, nil
+	return File{Path: destination, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
 }
 
 func remap(folder, from, to string) (string, bool) {

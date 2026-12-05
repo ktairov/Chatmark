@@ -117,3 +117,14 @@ func TestExternalChangeDoesNotLoseData(t *testing.T) {
 		t.Fatal("External data changed")
 	}
 }
+
+func TestRevisionCheckUsesCanonicalDiskContent(t *testing.T) {
+	store, _ := Open(t.TempDir())
+	file, _ := store.Create("Original")
+	replacement, _ := conversation.New("Replacement")
+	file.Document = replacement
+	saved, err := store.Append(file, conversation.NewMessage("user", "Append"))
+	if err != nil || saved.Document.Meta.Title != "Original" {
+		t.Fatalf("Revision check trusted replaced document: %+v %v", saved, err)
+	}
+}

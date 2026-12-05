@@ -62,5 +62,5 @@ func (s *Store) publishDraft(file File, doc conversation.Document) (File, error)
 	if err := os.Link(tmp, full); err != nil {
 		return file, err
 	}
-	return File{Path: path, Document: doc, revision: sha256.Sum256([]byte(doc.Raw))}, nil
+	return File{Path: path, Document: doc, diskRaw: doc.Raw, revision: sha256.Sum256([]byte(doc.Raw))}, nil
 }

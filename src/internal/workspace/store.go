@@ -37,6 +37,7 @@ type Entry struct {
 type File struct {
 	Path     string
 	Document conversation.Document
+	diskRaw  string
 	revision [32]byte
 	draft    bool
 	key      []byte
@@ -240,7 +241,7 @@ func (s *Store) Read(path string) (File, error) {
 		return File{}, err
 	}
 	d, err := conversation.Parse(string(data))
-	return File{Path: path, Document: d, revision: sha256.Sum256(data)}, err
+	return File{Path: path, Document: d, diskRaw: d.Raw, revision: sha256.Sum256(data)}, err
 }
 
 func (s *Store) Create(title string) (File, error) {
@@ -319,7 +320,7 @@ func (s *Store) check(file File) (File, error) {
 	current := file.Locked()
 	// Callers can replace public Raw. Fall back to the canonical disk view in
 	// that case; otherwise the matching revision lets us reuse the parsed file.
-	if sha256.Sum256([]byte(current.Document.Raw)) != file.revision {
+	if current.Document.Raw != file.diskRaw {
 		return s.Read(file.Path)
 	}
 	return current, nil
@@ -350,7 +351,7 @@ func (s *Store) replace(file File, d conversation.Document) (File, error) {
 	if err = os.Rename(tmp, full); err != nil {
 		return file, err
 	}
-	return File{Path: file.Path, Document: d, revision: sha256.Sum256([]byte(d.Raw))}, nil
+	return File{Path: file.Path, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
 }
 
 func stageDocument(path, raw string, mode fs.FileMode) (string, error) {

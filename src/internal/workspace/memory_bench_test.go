@@ -36,3 +36,25 @@ func BenchmarkListAll(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkRevisionCheck(b *testing.B) {
+	store, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	file, err := store.Create("Revision benchmark")
+	if err != nil {
+		b.Fatal(err)
+	}
+	file, err = store.Append(file, conversation.NewMessage("user", strings.Repeat("Content λ\n", 131072)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := store.check(file); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
