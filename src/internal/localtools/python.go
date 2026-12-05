@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -58,7 +60,11 @@ func compilePython() (*pythonRuntime, error) {
 		// The signed app runs with Hardened Runtime and no JIT entitlement.
 		cfg = wazero.NewRuntimeConfigInterpreter()
 	}
-	cfg = cfg.WithMemoryLimitPages(4096).WithCloseOnContextDone(true)
+	pages, err := pythonMemoryPages()
+	if err != nil {
+		return nil, err
+	}
+	cfg = cfg.WithMemoryLimitPages(pages).WithCloseOnContextDone(true)
 	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
 	if _, err = wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		rt.Close(ctx)
@@ -70,6 +76,20 @@ func compilePython() (*pythonRuntime, error) {
 		return nil, err
 	}
 	return &pythonRuntime{rt, module, files}, nil
+}
+
+// A ceiling limits abusive scripts; it does not reserve this much memory.
+// Read once when compiling the shared runtime, before any guest is started.
+func pythonMemoryPages() (uint32, error) {
+	mib := uint64(128)
+	if value, exists := os.LookupEnv("CHATMARK_PYTHON_MEMORY_MIB"); exists {
+		var err error
+		mib, err = strconv.ParseUint(value, 10, 32)
+		if err != nil || mib < 64 || mib > 256 {
+			return 0, errors.New("CHATMARK_PYTHON_MEMORY_MIB must be between 64 and 256")
+		}
+	}
+	return uint32(mib * 16), nil
 }
 
 type cappedOutput struct {
