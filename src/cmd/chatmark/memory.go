@@ -36,7 +36,7 @@ func memoryDiagnostics(interval time.Duration, profile string) func() {
 		if profile == "" {
 			return
 		}
-		file, err := os.Create(profile)
+		file, err := os.OpenFile(profile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 		if err != nil {
 			log.Printf("Heap profile: %v", err)
 			return
