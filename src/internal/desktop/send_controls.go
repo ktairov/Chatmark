@@ -79,7 +79,7 @@ func (a *app) sendControls(c *ui.Context, disabled bool) {
 		inactive = inactive || !a.hasDraft() || !canGenerate
 	}
 
-	background, ink := sendAccent(t.Accent), ui.Hex("#ffffff")
+	background, ink := filledButtonBackground(t.Accent), ui.Hex("#ffffff")
 	divider := background.Mix(ink, .25)
 	if inactive {
 		background, ink, divider = a.paletteColor("code", t.Surface), t.Text, t.Border
@@ -147,7 +147,7 @@ func (a *app) composerAction(c *ui.Context, label string, glyph *ui.SVG, active 
 	t := c.Theme()
 	background, ink := a.paletteColor("code", t.Surface), t.Text
 	if active {
-		background, ink = sendAccent(t.Accent), ui.Hex("#ffffff")
+		background, ink = filledButtonBackground(t.Accent), ui.Hex("#ffffff")
 	}
 	button := ui.ButtonBase(c).Label(label).Height(32).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 		Radius(composerActionRadius).Background(background)
@@ -160,21 +160,4 @@ func (a *app) composerAction(c *ui.Context, label string, glyph *ui.SVG, active 
 		}
 		ui.Text(c, label).FontSize(12).FontWeight(650).TextColor(ink).SingleLine()
 	})
-}
-
-func sendAccent(accent ui.Color) ui.Color {
-	if luminance(accent) <= 1.05/4.5-.05 {
-		return accent
-	}
-	black := ui.Hex("#000000")
-	low, high := float32(0), float32(1)
-	for range 12 {
-		middle := (low + high) / 2
-		if luminance(accent.Mix(black, middle)) <= 1.05/4.5-.05 {
-			high = middle
-		} else {
-			low = middle
-		}
-	}
-	return accent.Mix(black, high)
 }

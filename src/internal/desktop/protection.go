@@ -45,7 +45,7 @@ func (a *app) lockedConversation(c *ui.Context) {
 			MaxWidth(400).FontSize(14).LineHeight(1.5).TextAlign(ui.Center).TextColor(muted).Margin(0, 0, 13)
 		label := a.t("Unlock conversation")
 		button := ui.ButtonBase(c).Label(label).Height(38).Padding(0, 14).Gap(4).Radius(8).
-			Background(sendAccent(t.Accent)).TextColor(ui.Hex("#ffffff")).AlignItems(ui.Center).
+			Background(filledButtonBackground(t.Accent)).TextColor(ui.Hex("#ffffff")).AlignItems(ui.Center).
 			Disabled(a.navigationBlocked())
 		button.Children(func() {
 			ui.Icon(c, iconUnlockKeyhole).Size(15, 15)

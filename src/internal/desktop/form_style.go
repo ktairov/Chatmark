@@ -10,15 +10,15 @@ func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 	case "primary":
 		button.Background(t.Accent).BorderColor(t.Accent).TextColor(t.AccentText)
 	case "danger":
-		button.Background(t.Danger).BorderColor(t.Danger).
-			TextColor(readableColor(ui.Hex("#ffffff"), t.Danger, ui.Hex("#000000")))
+		background := filledButtonBackground(t.Danger)
+		button.Background(background).BorderColor(background).TextColor(ui.Hex("#ffffff"))
 	}
 	if button.Hovered() {
 		switch kind {
 		case "primary":
 			button.Background(t.Accent.Mix(t.Text, .08))
 		case "danger":
-			button.Background(t.Danger.Mix(t.Text, .08))
+			button.Background(filledButtonBackground(t.Danger).Mix(ui.Hex("#000000"), .08))
 		default:
 			button.Background(t.Accent.Mix(t.Surface, .86))
 		}
@@ -32,9 +32,9 @@ func (a *app) dialogActionButton(c *ui.Context, label, kind string) ui.Element {
 		Border(1, ui.Color{}).AlignItems(ui.Center).Justify(ui.Center).FontSize(14).FontWeight(400).TextColor(t.Text)
 	switch kind {
 	case "primary":
-		button.Padding(0, 14).Background(sendAccent(t.Accent)).TextColor(ui.Hex("#ffffff"))
+		button.Padding(0, 14).Background(filledButtonBackground(t.Accent)).TextColor(ui.Hex("#ffffff"))
 	case "danger":
-		button.Background(t.Danger).TextColor(readableColor(ui.Hex("#ffffff"), t.Danger, ui.Hex("#000000")))
+		button.Background(filledButtonBackground(t.Danger)).TextColor(ui.Hex("#ffffff"))
 	default:
 		button.BorderColor(t.Border).Background(a.paletteColor("code", t.Surface))
 		if button.Hovered() {
@@ -188,4 +188,22 @@ func choice(c *ui.Context, label string, value *string, options []string, disabl
 		c.Key(label)
 		namedSelect(c, label, value, options, disabled, display).FillWidth()
 	})
+}
+
+// filledButtonBackground keeps white labels readable while preserving the fill hue.
+func filledButtonBackground(accent ui.Color) ui.Color {
+	if luminance(accent) <= 1.05/4.5-.05 {
+		return accent
+	}
+	black := ui.Hex("#000000")
+	low, high := float32(0), float32(1)
+	for range 12 {
+		middle := (low + high) / 2
+		if luminance(accent.Mix(black, middle)) <= 1.05/4.5-.05 {
+			high = middle
+		} else {
+			low = middle
+		}
+	}
+	return accent.Mix(black, high)
 }
