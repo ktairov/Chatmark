@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -299,12 +300,27 @@ func (s *Store) check(file File) (File, error) {
 	if file.IsDraft() {
 		return file, nil
 	}
-	current, err := s.Read(file.Path)
+	full, err := s.safe(file.Path)
 	if err != nil {
 		return file, err
 	}
-	if current.revision != file.revision {
+	disk, err := os.Open(full)
+	if err != nil {
+		return file, err
+	}
+	defer disk.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, disk); err != nil {
+		return file, err
+	}
+	if string(hash.Sum(nil)) != string(file.revision[:]) {
 		return file, errors.New("Chat changed on disk. Reload before saving; the pending reply is kept in memory")
+	}
+	current := file.Locked()
+	// Callers can replace public Raw. Fall back to the canonical disk view in
+	// that case; otherwise the matching revision lets us reuse the parsed file.
+	if sha256.Sum256([]byte(current.Document.Raw)) != file.revision {
+		return s.Read(file.Path)
 	}
 	return current, nil
 }

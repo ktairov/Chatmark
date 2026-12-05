@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,5 +96,42 @@ func TestRustFixture(t *testing.T) {
 	d, err = d.Append(NewMessage("user", "Go follow-up λ"))
 	if err != nil || len(d.Messages) != 3 {
 		t.Fatalf("Append to Rust fixture: %v", err)
+	}
+}
+
+func TestIncrementalAppendMatchesFullParse(t *testing.T) {
+	for _, fixture := range []string{"native-v1.md", "native-branch.md", "native-compacted.md", "rust-v1.md"} {
+		t.Run(fixture, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/" + fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := Parse(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				previous := doc.Raw
+				doc, err = doc.Append(NewMessage("user", "  Leading space λ\n```md\n<!-- /chatmark:message -->\n```"), NewMessage("assistant", ""))
+				if err != nil {
+					t.Fatal(err)
+				}
+				parsed, err := Parse(doc.Raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(doc, parsed) {
+					t.Fatal("Incremental append differs from a full parse")
+				}
+				if doc.Raw == previous {
+					t.Fatal("Append did not change the document")
+				}
+				// Subsequent frame-based edits must use relocated byte offsets.
+				edited, err := doc.Update(nil, map[string]Message{doc.Messages[0].ID: doc.Messages[0]})
+				if err != nil || len(edited.Messages) != len(doc.Messages) {
+					t.Fatalf("Edit after append: %v", err)
+				}
+			}
+		})
 	}
 }

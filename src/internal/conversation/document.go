@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -82,14 +84,15 @@ type Meta struct {
 }
 
 type Document struct {
-	Meta     Meta
-	System   string
-	Context  Context
-	Messages []Message
-	TaskRuns []TaskRun
-	Raw      string
-	ReadOnly string
-	frames   []frame
+	Meta      Meta
+	System    string
+	Context   Context
+	Messages  []Message
+	TaskRuns  []TaskRun
+	Raw       string
+	ReadOnly  string
+	parsedRaw string
+	frames    []frame
 }
 
 type frame struct {
@@ -137,7 +140,7 @@ func split(raw string) (string, string, error) {
 }
 
 func Parse(raw string) (Document, error) {
-	d := Document{Raw: raw, Context: Context{IncludeSystem: true, IncludeSummaries: true}}
+	d := Document{Raw: raw, parsedRaw: raw, Context: Context{IncludeSystem: true, IncludeSummaries: true}}
 	header, body, err := split(raw)
 	if err != nil {
 		return d, err
@@ -322,11 +325,11 @@ func (d Document) Append(messages ...Message) (Document, error) {
 	if err != nil {
 		return d, err
 	}
-	var out strings.Builder
-	out.WriteString("---\n" + string(encoded) + "---\n" + body)
-	if !strings.HasSuffix(body, "\n\n") {
-		out.WriteString("\n\n")
-	}
+	// Parse only new frames. Preserve the existing parsed body and relocate its
+	// slices into the new raw allocation, so it cannot retain the previous file.
+	newHeader := "---\n" + string(encoded) + "---\n"
+	var tail strings.Builder
+	tail.WriteString(newHeader)
 	for _, m := range messages {
 		m.Content = strings.TrimRight(m.Content, " \t\r\n")
 		n := len(m.Content)
@@ -335,7 +338,62 @@ func (d Document) Append(messages ...Message) (Document, error) {
 		if err != nil {
 			return d, err
 		}
-		out.WriteString(start + string(data) + " -->\n" + m.Content + "\n\n" + end + "\n\n")
+		tail.WriteString(start)
+		tail.Write(data)
+		tail.WriteString(" -->\n")
+		tail.WriteString(m.Content)
+		tail.WriteString("\n\n" + end + "\n\n")
 	}
-	return Parse(out.String())
+	added, err := Parse(tail.String())
+	if err != nil {
+		return d, err
+	}
+	gap := ""
+	if !strings.HasSuffix(body, "\n\n") {
+		gap = "\n\n"
+	}
+	suffix := added.Raw[len(newHeader):]
+	var out strings.Builder
+	out.Grow(len(newHeader) + len(body) + len(gap) + len(suffix))
+	out.WriteString(newHeader)
+	out.WriteString(body)
+	out.WriteString(gap)
+	out.WriteString(suffix)
+	raw := out.String()
+	// Public Raw can be replaced by import/edit callers. Validate it fully when
+	// it is not the exact source of the cached frames.
+	if d.Raw != d.parsedRaw || len(d.frames) != len(d.Messages) {
+		return Parse(raw)
+	}
+	next := d
+	next.Raw, next.parsedRaw, next.Meta = raw, raw, added.Meta
+	next.System = strings.Clone(d.System)
+	next.Messages = slices.Clone(d.Messages)
+	next.frames = slices.Clone(d.frames)
+	shift := len(newHeader) - (len(d.Raw) - len(body))
+	for i, old := range d.frames {
+		contentStart := old.start + strings.IndexByte(d.Raw[old.start:old.end], '\n') + 1
+		content := d.Raw[contentStart:old.end]
+		contentStart += len(content) - len(strings.TrimLeftFunc(content, unicode.IsSpace))
+		end := contentStart + len(d.Messages[i].Content)
+		if end > old.end {
+			return Parse(raw)
+		}
+		next.Messages[i].Content = raw[contentStart+shift : end+shift]
+		next.frames[i].start += shift
+		next.frames[i].end += shift
+	}
+	appendedShift := len(body) + len(gap)
+	for i, m := range added.Messages {
+		frame := added.frames[i]
+		contentStart := frame.start + strings.IndexByte(added.Raw[frame.start:frame.end], '\n') + 1
+		content := added.Raw[contentStart:frame.end]
+		contentStart += len(content) - len(strings.TrimLeftFunc(content, unicode.IsSpace))
+		m.Content = raw[contentStart+appendedShift : contentStart+appendedShift+len(m.Content)]
+		frame.start += appendedShift
+		frame.end += appendedShift
+		next.Messages = append(next.Messages, m)
+		next.frames = append(next.frames, frame)
+	}
+	return next, nil
 }
