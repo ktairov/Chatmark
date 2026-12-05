@@ -64,12 +64,7 @@ func chatGPTBody(cfg Config, messages []Message, tools []Tool) map[string]any {
 	if len(instructions) > 0 {
 		body["instructions"] = strings.Join(instructions, "\n\n")
 	}
-	effort := cfg.Thinking
-	if effort == "off" {
-		effort = "none"
-	}
-	switch effort {
-	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+	if effort := NormalizeEffort(cfg.Thinking); effort != "" {
 		body["reasoning"] = map[string]string{"effort": effort}
 	}
 	if len(tools) > 0 {

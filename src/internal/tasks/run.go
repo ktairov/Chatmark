@@ -238,7 +238,8 @@ func generate(ctx context.Context, store *workspace.Store, file workspace.File, 
 	if err != nil {
 		return conversation.Message{}, conversation.Message{}, false, err
 	}
-	cfg := provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: task.Model, Headers: p.Headers, TimeoutSeconds: p.TimeoutSeconds, MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: p.ThinkingModes}
+	cfg := provider.ConfigFromProvider(p)
+	cfg.Model = task.Model
 	if cfg.Kind == "chatgpt" && configPath != "" {
 		path, err := filepath.Abs(configPath)
 		if err != nil {

@@ -8,12 +8,9 @@ import (
 )
 
 func geminiRequest(cfg Config, messages []Message, tools []Tool) (string, any, error) {
-	u, err := providerURL(cfg.BaseURL)
+	u, err := cfg.Endpoint("")
 	if err != nil {
 		return "", nil, err
-	}
-	if u.Path == "" {
-		u.Path = "/v1beta"
 	}
 	model := strings.TrimPrefix(cfg.Model, "models/")
 	if model == "" || strings.ContainsAny(model, "/?#:%") {

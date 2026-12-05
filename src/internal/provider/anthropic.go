@@ -7,14 +7,10 @@ import (
 )
 
 func anthropicRequest(cfg Config, messages []Message, tools []Tool) (string, any, error) {
-	u, err := providerURL(cfg.BaseURL)
+	u, err := cfg.Endpoint("/messages")
 	if err != nil {
 		return "", nil, err
 	}
-	if u.Path == "" {
-		u.Path = "/v1"
-	}
-	u.Path += "/messages"
 	var system []string
 	var turns []map[string]any
 	appendParts := func(role string, parts []any) {

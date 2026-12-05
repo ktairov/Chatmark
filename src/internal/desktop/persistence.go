@@ -140,11 +140,7 @@ func loadWorkspace(root string, navigation map[string]settings.Navigation) (*wor
 }
 
 func connection(p settings.Provider) provider.Config {
-	headers := make(map[string]string, len(p.Headers))
-	for key, value := range p.Headers {
-		headers[key] = value
-	}
-	return provider.Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey, Headers: headers, TimeoutSeconds: p.TimeoutSeconds, MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: slices.Clone(p.ThinkingModes)}
+	return provider.ConfigFromProvider(p)
 }
 
 func (a *app) selectProvider(id string) {

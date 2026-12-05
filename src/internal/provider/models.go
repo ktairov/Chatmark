@@ -24,20 +24,13 @@ func Models(ctx context.Context, cfg Config) ([]Model, error) {
 			return nil, err
 		}
 	}
-	u, err := providerURL(cfg.BaseURL)
+	suffix := "/models"
+	if cfg.Kind == "ollama" {
+		suffix = "/api/tags"
+	}
+	u, err := cfg.Endpoint(suffix)
 	if err != nil {
 		return nil, err
-	}
-	switch cfg.Kind {
-	case "ollama":
-		u.Path = strings.TrimSuffix(u.Path, "/v1") + "/api/tags"
-	default:
-		if u.Path == "" && cfg.Kind == "gemini" {
-			u.Path = "/v1beta"
-		} else if u.Path == "" && cfg.Kind == "anthropic" {
-			u.Path = "/v1"
-		}
-		u.Path += "/models"
 	}
 	client := providerClient(30 * time.Second)
 	defer client.CloseIdleConnections()

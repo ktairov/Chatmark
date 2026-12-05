@@ -63,7 +63,11 @@ func streamNative(ctx context.Context, cfg Config, messages []Message, round *to
 		if err := authorizeChatGPT(ctx, &cfg); err != nil {
 			return err
 		}
-		return streamChatGPTResponse(ctx, cfg, cfg.BaseURL+"/responses", chatGPTBody(cfg, messages, tools), &s, streamTimeout(cfg, 120*time.Second))
+		endpoint, err := cfg.Endpoint("/responses")
+		if err != nil {
+			return err
+		}
+		return streamChatGPTResponse(ctx, cfg, endpoint.String(), chatGPTBody(cfg, messages, tools), &s, streamTimeout(cfg, 120*time.Second))
 	}
 	var endpoint string
 	var body any

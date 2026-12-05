@@ -143,14 +143,13 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 	case "anthropic", "gemini", "chatgpt":
 		return streamNative(ctx, cfg, messages, round, emit)
 	}
-	u, err := providerURL(cfg.BaseURL)
+	suffix := "/chat/completions"
+	if cfg.Kind == "ollama" {
+		suffix = "/api/chat"
+	}
+	u, err := cfg.Endpoint(suffix)
 	if err != nil {
 		return err
-	}
-	if cfg.Kind == "ollama" {
-		u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/v1") + "/api/chat"
-	} else {
-		u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 	}
 	request := map[string]any{"model": cfg.Model, "messages": wireMessages(cfg.Kind, messages), "stream": true}
 	if cfg.Kind == "ollama" {
@@ -165,12 +164,7 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		}
 	} else if cfg.Kind == "openai" || cfg.Kind == "openrouter" {
 		request["stream_options"] = map[string]bool{"include_usage": true}
-		effort := cfg.Thinking
-		if effort == "off" {
-			effort = "none"
-		}
-		switch effort {
-		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		if effort := NormalizeEffort(cfg.Thinking); effort != "" {
 			if cfg.Kind == "openrouter" {
 				request["reasoning"] = map[string]string{"effort": effort}
 			} else {
