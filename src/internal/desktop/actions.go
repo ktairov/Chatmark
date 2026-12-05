@@ -256,7 +256,7 @@ func (a *app) generate(mode, id string) {
 			if reply.ModelName == "" {
 				reply.ModelName = a.responseModelName(m.Provider, m.Model)
 			}
-			reply.Error, reply.Interrupted = "", false
+			reply.Error, reply.Interrupted, reply.StoppedByUser = "", false, false
 			reply.TokensPerSecond = nil
 			if !m.Interrupted && m.Content != "" {
 				reply.Content = strings.TrimRight(m.Content, "\n") + "\n\n"
@@ -277,17 +277,20 @@ func (a *app) generate(mode, id string) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	timeoutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancelCause := context.WithCancelCause(timeoutCtx)
+	stop := func() { cancelCause(errResponseStopped); cancel() }
 	a.persistSession()
 	a.busy = true
 	if !saveOnly {
-		a.cancel = cancel
+		a.cancel, a.stopResponse = cancel, stop
 	}
 	a.status = "Saving message…"
-	generation := &chatGeneration{cancel: cancel}
+	generation := &chatGeneration{cancel: cancel, stop: stop}
 	autoTitle := sending && file.IsDraft() && (d.Meta.Title == "New conversation" || d.Meta.Title == russian["New conversation"])
 	go func() {
 		defer cancel()
+		defer cancelCause(nil)
 		saved := file
 		var err error
 		mutate, attach := store.Mutate, store.AppendPreparedAttachments
@@ -295,7 +298,7 @@ func (a *app) generate(mode, id string) {
 		if !saveOnly && len(file.Document.Meta.Tasks) > 0 {
 			lease, err = store.LockTaskConversation(file.Document.Meta.ID)
 			if err != nil {
-				a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
+				a.update(func() { a.busy = false; a.cancel = nil; a.stopResponse = nil; a.reportProblem(err.Error()) })
 				return
 			}
 			defer func() {
@@ -315,7 +318,7 @@ func (a *app) generate(mode, id string) {
 			saved.Document, err = saved.Document.Update(&title, nil)
 		}
 		if err != nil {
-			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
+			a.update(func() { a.busy = false; a.cancel = nil; a.stopResponse = nil; a.reportProblem(err.Error()) })
 			return
 		}
 		if sending && len(attachments) > 0 {
@@ -335,7 +338,7 @@ func (a *app) generate(mode, id string) {
 			}
 		}
 		if err != nil {
-			a.update(func() { a.busy = false; a.cancel = nil; a.reportProblem(err.Error()) })
+			a.update(func() { a.busy = false; a.cancel = nil; a.stopResponse = nil; a.reportProblem(err.Error()) })
 			return
 		}
 		entry := saved.ListingEntry()
@@ -506,8 +509,14 @@ func (a *app) generate(mode, id string) {
 			strings.TrimSpace(reply.Content[len(initialReply.Content):]) == "") {
 			err = errors.New("The model returned no visible answer")
 		}
+		stopped := errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), errResponseStopped)
 		if err != nil {
-			reply.Error, reply.Interrupted = err.Error(), true
+			reply.Interrupted = true
+			if stopped {
+				reply.Error, reply.StoppedByUser = "", true
+			} else {
+				reply.Error = err.Error()
+			}
 		}
 		reply.Cost = costs.ResponseCost(initialReply.Cost, mode == "continue", err != nil)
 		reply.TokensPerSecond = rate.Final(time.Now())
@@ -525,7 +534,11 @@ func (a *app) generate(mode, id string) {
 				a.updateChatEntry(store, finalEntry)
 			}
 			if a.completeGeneration(store, savedKey, generation, final, saved, reply, saveErr) {
-				a.result("Response saved", errors.Join(err, saveErr))
+				if stopped && saveErr == nil {
+					a.result("Response stopped", nil)
+				} else {
+					a.result("Response saved", errors.Join(err, saveErr))
+				}
 			}
 		})
 	}()

@@ -75,6 +75,7 @@ type app struct {
 	drafts                                              map[string]composerDraft
 	busy                                                bool
 	cancel                                              context.CancelFunc
+	stopResponse                                        context.CancelFunc
 	live                                                *conversation.Message
 	pending                                             []conversation.Message
 	quitPrompt                                          bool
@@ -688,7 +689,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	if !dialogOpen && c.Shortcut(0, ui.KeyEscape) {
 		if a.cancel != nil {
-			a.cancel()
+			a.stopCurrentResponse()
 		} else if !a.busy {
 			a.editingID, a.editDraft, a.renaming, a.systemDraft = "", "", false, nil
 			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
@@ -745,7 +746,9 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		}
 		a.articleCards(c, m.ID)
 		a.messageToolActivity(c, m.ID, streaming)
-		if m.Error != "" {
+		if m.StoppedByUser && m.Error == "" {
+			ui.Text(c, a.t("Response stopped")).FontSize(11).TextColor(c.Theme().TextMuted).Margin(0, 14, 10)
+		} else if m.Error != "" {
 			a.messageError(c, m.Error)
 		}
 		a.messageAttachments(c, m)

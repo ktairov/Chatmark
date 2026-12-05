@@ -1,6 +1,9 @@
 package desktop
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -28,5 +31,28 @@ func TestChatErrorBannerAndExpandableNotification(t *testing.T) {
 	}
 	if _, ok := tt.Find("Dismiss error"); ok {
 		t.Fatal("Error notification was not dismissed")
+	}
+}
+
+func TestUnexpectedCancellationRemainsAnError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.config.BaseURL = server.URL
+	a.draft = "Question"
+	a.send()
+	pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content == "Partial" })
+	a.cancel() // An internal cancellation must not be mistaken for an explicit Stop.
+	pump(t, tt, queue, func() bool { return !a.busy })
+	reply := a.file.Document.Messages[1]
+	if reply.StoppedByUser || reply.Error == "" {
+		t.Fatalf("Unexpected cancellation was hidden: %+v", reply)
+	}
+	if _, visible := tt.Find("Dismiss error"); !visible {
+		t.Fatal("Missing unexpected cancellation notification")
 	}
 }

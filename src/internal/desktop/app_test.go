@@ -208,8 +208,14 @@ func TestStopPersistsPartialReply(t *testing.T) {
 		t.Fatalf("Stop save: %v", err)
 	}
 	last := f.Document.Messages[1]
-	if last.Content != "Partial λ streamed" || !last.Interrupted || last.Error == "" || last.TokensPerSecond == nil || last.Cost == nil || *last.Cost != 0.0036 {
+	if last.Content != "Partial λ streamed" || !last.Interrupted || last.Error != "" || !last.StoppedByUser || last.TokensPerSecond == nil || last.Cost == nil || *last.Cost != 0.0036 {
 		t.Fatalf("Lost partial response: %+v", last)
+	}
+	if a.status != "Response stopped" || tt.HasText("Generation failed:") {
+		t.Fatalf("Stop became an error: %s", a.status)
+	}
+	if _, visible := tt.Find("Dismiss error"); visible {
+		t.Fatal("Explicit stop displayed an error toast")
 	}
 }
 

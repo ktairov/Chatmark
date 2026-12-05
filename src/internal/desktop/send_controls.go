@@ -56,7 +56,7 @@ func (a *app) sendControls(c *ui.Context, disabled bool) {
 	t := c.Theme()
 	if a.cancel != nil {
 		if a.composerAction(c, a.t("Stop"), iconStop, true).Clicked() {
-			a.cancel()
+			a.stopCurrentResponse()
 		}
 		return
 	}

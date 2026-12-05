@@ -1,4 +1,5 @@
 {
+  "Response stopped": "Ответ остановлен",
   "Antigravity is connected": "Antigravity подключён",
   "Antigravity is unavailable in encrypted conversations": "Antigravity недоступен в зашифрованных разговорах",
   "Antigravity manages the account, model, and quota. Chatmark connects to it for interactive chats.": "Аккаунт, модель и квоту определяет Antigravity. Chatmark подключается к нему для интерактивных разговоров.",

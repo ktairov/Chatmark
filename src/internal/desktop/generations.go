@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,9 +14,22 @@ import (
 type chatGeneration struct {
 	file    workspace.File
 	cancel  context.CancelFunc
+	stop    context.CancelFunc
 	live    *conversation.Message
 	pending *conversation.Message
 	status  string
+}
+
+var errResponseStopped = errors.New("response stopped by user")
+
+// Only explicit Stop/Escape uses the user cancellation cause. Locking, shutdown,
+// deadlines and workspace recovery keep their own cancellation semantics.
+func (a *app) stopCurrentResponse() {
+	if a.stopResponse != nil {
+		a.stopResponse()
+	} else if a.cancel != nil {
+		a.cancel()
+	}
 }
 
 // A checked-out chat can be switched during inference, after its outgoing
@@ -30,7 +44,7 @@ func (a *app) chatNavigationBlocked() bool {
 
 func (a *app) detachGeneration() {
 	if a.activeGeneration != nil {
-		a.activeGeneration, a.live, a.cancel = nil, nil, nil
+		a.activeGeneration, a.live, a.cancel, a.stopResponse = nil, nil, nil, nil
 		a.busy = false
 	}
 }
@@ -64,6 +78,7 @@ func (a *app) attachGeneration() {
 	}
 	a.activeGeneration, a.live, a.cancel, a.busy = gen, gen.live, gen.cancel, true
 	a.status = gen.status
+	a.stopResponse = gen.stop
 }
 
 func (a *app) cancelGenerations() {
@@ -116,13 +131,13 @@ func (a *app) updateChatEntry(store *workspace.Store, entry workspace.Entry) {
 
 func (a *app) completeGeneration(store *workspace.Store, key string, gen *chatGeneration, final, saved workspace.File, reply conversation.Message, saveErr error) bool {
 	active := a.activeGeneration == gen
-	gen.cancel, gen.live = nil, nil
+	gen.cancel, gen.live, gen.stop = nil, nil, nil
 	gen.file = final
 	if saveErr != nil {
 		gen.file, gen.pending = saved, &reply
 	}
 	if active {
-		a.activeGeneration, a.live, a.cancel, a.busy = nil, nil, nil, false
+		a.activeGeneration, a.live, a.cancel, a.busy, a.stopResponse = nil, nil, nil, false, nil
 		a.file = &gen.file
 		if gen.pending != nil {
 			a.pending = []conversation.Message{*gen.pending}
