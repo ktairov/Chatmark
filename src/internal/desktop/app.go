@@ -91,6 +91,7 @@ type app struct {
 	renaming                                            bool
 	titleDraft                                          string
 	undo                                                map[string]conversation.UndoChange
+	undoOrder                                           []string
 	thinking                                            map[string]bool
 	focusSearch                                         bool
 	preferences                                         settings.Settings

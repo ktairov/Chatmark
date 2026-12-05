@@ -385,3 +385,44 @@ func (change UndoChange) Apply(d Document) (Document, error) {
 	}
 	return next, nil
 }
+
+// RetainedBytes conservatively estimates the undo payload, counting shared
+// strings twice so a shared byte budget never depends on pointer ownership.
+func (change UndoChange) RetainedBytes() int {
+	size := 256 + len(change.id)
+	for _, pair := range change.messages {
+		for _, message := range []Message{pair.before, pair.after} {
+			size += 512 + len(message.ID) + len(message.TaskID) + len(message.RunID) + len(message.Author) + len(message.Role) + len(message.CreatedAt) + len(message.State) + len(message.Provider) + len(message.Model) + len(message.ModelName) + len(message.Content) + len(message.Reasoning) + len(message.Error)
+			for _, value := range message.Attachments {
+				size += 24 + len(value)
+			}
+			for _, value := range message.SummaryEdits {
+				size += 24 + len(value)
+			}
+			for _, value := range message.SourceIDs {
+				size += 16 + len(value)
+			}
+			if message.CompactPrompt != nil {
+				size += len(*message.CompactPrompt)
+			}
+		}
+	}
+	for _, value := range []*string{change.titleBefore, change.titleAfter, change.systemBefore, change.systemAfter} {
+		if value != nil {
+			size += 16 + len(*value)
+		}
+	}
+	for _, context := range []*Context{change.contextBefore, change.contextAfter} {
+		if context == nil {
+			continue
+		}
+		size += 64
+		for _, value := range context.Excluded {
+			size += 16 + len(value)
+		}
+		for _, value := range context.Skills {
+			size += 16 + len(value)
+		}
+	}
+	return size
+}

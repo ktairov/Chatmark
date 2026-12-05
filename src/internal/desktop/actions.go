@@ -81,7 +81,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 						delete(a.drafts, key)
 					}
 				}
-				a.undo[savedKey] = undo
+				a.rememberUndo(savedKey, undo)
 				a.file = &saved
 				if !file.IsDraft() {
 					a.replaceChatEntry(store, file.Path, saved.ListingEntry())
@@ -369,7 +369,7 @@ func (a *app) generate(mode, id string) {
 				if a.undo == nil {
 					a.undo = map[string]conversation.UndoChange{}
 				}
-				a.undo[savedKey] = undo
+				a.rememberUndo(savedKey, undo)
 			}
 			if a.generations == nil {
 				a.generations = map[string]*chatGeneration{}

@@ -85,8 +85,8 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 						delete(a.drafts, oldKey)
 					}
 					if change, ok := a.undo[oldKey]; ok {
-						a.undo[newKey] = change
 						delete(a.undo, oldKey)
+						a.rememberUndo(newKey, change)
 					}
 				} else if i < 0 && removeDrafts {
 					delete(a.drafts, oldKey)
@@ -150,8 +150,8 @@ func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (works
 					delete(a.drafts, oldKey)
 				}
 				if undo, ok := a.undo[oldKey]; ok {
-					a.undo[newKey] = undo
 					delete(a.undo, oldKey)
+					a.rememberUndo(newKey, undo)
 				}
 			}
 			a.replaceChatEntry(store, file.Path, saved.ListingEntry())
