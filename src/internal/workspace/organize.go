@@ -277,21 +277,11 @@ func (s *Store) MoveFolder(from, to string) error {
 	if !info.IsDir() {
 		return errors.New("Destination folder does not exist")
 	}
-	entries, err := s.ListAll()
+	entries, unlock, err := s.listAndLockWorkspace()
 	if err != nil {
 		return err
 	}
-	lock, err := s.lockWorkspaceTasks(entries)
-	if err != nil {
-		return err
-	}
-	if lock != nil {
-		defer lock.Close()
-		entries, err = s.ListAll()
-		if err != nil {
-			return err
-		}
-	}
+	defer unlock()
 	type update struct {
 		before File
 		next   conversation.Document
@@ -320,21 +310,16 @@ func (s *Store) MoveFolder(from, to string) error {
 	if err := os.Rename(source, target); err != nil {
 		return err
 	}
-	for i, u := range updates {
+	var saved []fileRestore
+	for _, u := range updates {
 		moved := u.before
 		moved.Path = u.path
-		if _, err := s.replace(moved, u.next); err != nil {
-			var rollback []error
-			for _, previous := range updates[:i] {
-				f := previous.before
-				f.Path = previous.path
-				f.Document = previous.next
-				_, e := s.replace(f, previous.before.Document)
-				rollback = append(rollback, e)
-			}
-			rollback = append(rollback, os.Rename(target, source))
-			return errors.Join(append([]error{err}, rollback...)...)
+		next, err := s.replace(moved, u.next)
+		if err != nil {
+			restoreErr := s.restoreFiles(saved)
+			return errors.Join(err, restoreErr, os.Rename(target, source))
 		}
+		saved = append(saved, fileRestore{u.before, next})
 	}
 	return nil
 }
@@ -405,21 +390,11 @@ func (s *Store) TrashFolder(folder string, trash func(string) error) error {
 	if !info.IsDir() {
 		return errors.New("Folder not found")
 	}
-	entries, err := s.ListAll()
+	entries, unlock, err := s.listAndLockWorkspace()
 	if err != nil {
 		return err
 	}
-	lock, err := s.lockWorkspaceTasks(entries)
-	if err != nil {
-		return err
-	}
-	if lock != nil {
-		defer lock.Close()
-		entries, err = s.ListAll()
-		if err != nil {
-			return err
-		}
-	}
+	defer unlock()
 	for _, e := range entries {
 		if _, ok := remap(e.Folder, folder, ""); ok && !safeID(e.ID) {
 			return errors.New("Unsafe conversation asset ID")
@@ -504,26 +479,12 @@ func (s *Store) RemoveTag(tag string) error {
 	matches := func(value string) bool { return strings.EqualFold(strings.TrimSpace(value), key) }
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entries, err := s.ListAll()
+	entries, unlock, err := s.listAndLockWorkspace()
 	if err != nil {
 		return err
 	}
-	lock, err := s.lockWorkspaceTasks(entries)
-	if err != nil {
-		return err
-	}
-	if lock != nil {
-		defer lock.Close()
-		entries, err = s.ListAll()
-		if err != nil {
-			return err
-		}
-	}
-	type savedFile struct {
-		before File
-		after  File
-	}
-	var saved []savedFile
+	defer unlock()
+	var saved []fileRestore
 	for _, e := range entries {
 		if !slices.ContainsFunc(e.Tags, matches) {
 			continue
@@ -539,14 +500,41 @@ func (s *Store) RemoveTag(tag string) error {
 		}
 		next, err := s.replace(file, d)
 		if err != nil {
-			var rollback []error
-			for _, f := range saved {
-				_, e := s.replace(f.after, f.before.Document)
-				rollback = append(rollback, e)
-			}
-			return errors.Join(append([]error{err}, rollback...)...)
+			return errors.Join(err, s.restoreFiles(saved))
 		}
-		saved = append(saved, savedFile{file, next})
+		saved = append(saved, fileRestore{file, next})
 	}
 	return nil
+}
+
+// listAndLockWorkspace must be called with s.mu held. The second scan is
+// intentional: a scheduler may have changed documents before lock acquisition.
+func (s *Store) listAndLockWorkspace() ([]Entry, func(), error) {
+	entries, err := s.ListAll()
+	if err != nil {
+		return nil, nil, err
+	}
+	lock, err := s.lockWorkspaceTasks(entries)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lock == nil {
+		return entries, func() {}, nil
+	}
+	entries, err = s.ListAll()
+	if err != nil {
+		return nil, nil, errors.Join(err, lock.Close())
+	}
+	return entries, func() { _ = lock.Close() }, nil
+}
+
+type fileRestore struct{ before, after File }
+
+func (s *Store) restoreFiles(saved []fileRestore) error {
+	var problems []error
+	for i := len(saved) - 1; i >= 0; i-- {
+		_, err := s.replace(saved[i].after, saved[i].before.Document)
+		problems = append(problems, err)
+	}
+	return errors.Join(problems...)
 }
