@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,12 +145,12 @@ func TestSearchOnlyUsesVisibleContentAndPublicTags(t *testing.T) {
 	entries, _ := s.ListAll()
 	e := entries[0]
 	for _, q := range []string{"needle", "PUBLIC", "tag:work"} {
-		if !Matches(e, q) {
+		if match, err := s.Match(context.Background(), e, q); err != nil || !match {
 			t.Fatalf("Missing search result %s", q)
 		}
 	}
 	for _, q := range []string{"hidden-marker", "private-reasoning", "tag:wor"} {
-		if Matches(e, q) {
+		if match, err := s.Match(context.Background(), e, q); err != nil || match {
 			t.Fatalf("Leaked search result %s", q)
 		}
 	}

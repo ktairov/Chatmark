@@ -81,8 +81,8 @@ func (s *Session) conversations(ctx context.Context, a args) (any, error) {
 		if err != nil {
 			return nil
 		}
-		e := (workspace.File{Path: name, Document: d}).ListingEntry()
-		if workspace.Matches(e, a.Query) {
+		file := workspace.File{Path: name, Document: d}
+		if file.Matches(a.Query) {
 			results = append(results, hit{d.Meta.ID, clip(d.Meta.Title, 160), name, "chatmark://conversation/" + d.Meta.ID, d.Meta.Archived})
 		}
 		return nil

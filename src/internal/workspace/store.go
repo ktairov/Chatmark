@@ -10,15 +10,18 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unicode"
 
 	"chatmark/internal/conversation"
 )
 
 type Store struct {
-	Root     string
-	identity os.FileInfo
-	mu       sync.Mutex
+	Root          string
+	identity      os.FileInfo
+	mu            sync.Mutex
+	searchMu      sync.Mutex
+	searchCacheMu sync.Mutex
+	searchEpoch   uint64
+	searchCache   searchCache
 }
 type Entry struct {
 	Path, Title, ID, Updated, Created string
@@ -28,7 +31,6 @@ type Entry struct {
 	Archived, Pinned                  bool
 	Folder                            string
 	Tags                              []string
-	searchText                        string
 	ArticleSource                     *conversation.ArticleSource
 }
 type File struct {
@@ -120,14 +122,14 @@ func (s *Store) safe(path string) (string, error) {
 	return full, nil
 }
 
-// List returns active conversations; ListAll also includes the flat archive.
-func (s *Store) List() ([]Entry, error)    { return s.list(false, true) }
-func (s *Store) ListAll() ([]Entry, error) { return s.list(true, true) }
+// List returns active conversation metadata; ListAll also includes the flat archive.
+func (s *Store) List() ([]Entry, error)    { return s.list(false) }
+func (s *Store) ListAll() ([]Entry, error) { return s.list(true) }
 
 // ListMetadata returns active conversations without loading their message bodies.
-func (s *Store) ListMetadata() ([]Entry, error) { return s.list(false, false) }
+func (s *Store) ListMetadata() ([]Entry, error) { return s.list(false) }
 
-func (s *Store) list(archive, includeText bool) ([]Entry, error) {
+func (s *Store) list(archive bool) ([]Entry, error) {
 	if err := s.CheckRoot(); err != nil {
 		return nil, err
 	}
@@ -140,13 +142,7 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 			return
 		}
 		var doc conversation.Document
-		if includeText {
-			var file File
-			file, err = s.Read(rel)
-			doc = file.Document
-		} else {
-			doc.Meta, err = s.readMeta(rel)
-		}
+		doc.Meta, err = s.readMeta(rel)
 		if err != nil {
 			problems = append(problems, fmt.Errorf("%s: %w", rel, err))
 			return
@@ -154,7 +150,7 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 		if !archive && doc.Meta.Archived {
 			return
 		}
-		entries = append(entries, listingEntry(rel, doc, includeText))
+		entries = append(entries, listingEntry(rel, doc))
 	}
 	err := filepath.WalkDir(s.Root, func(path string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -202,12 +198,12 @@ func (s *Store) list(archive, includeText bool) ([]Entry, error) {
 	return entries, errors.Join(problems...)
 }
 
-// ListingEntry builds the sidebar and search entry for a saved conversation.
+// ListingEntry builds a metadata-only sidebar entry for a saved conversation.
 func (f File) ListingEntry() Entry {
-	return listingEntry(f.Path, f.Document, true)
+	return listingEntry(f.Path, f.Document)
 }
 
-func listingEntry(rel string, doc conversation.Document, includeText bool) Entry {
+func listingEntry(rel string, doc conversation.Document) Entry {
 	m := doc.Meta
 	folder := m.Folder
 	if !m.Archived {
@@ -217,30 +213,7 @@ func listingEntry(rel string, doc conversation.Document, includeText bool) Entry
 		}
 	}
 	e := Entry{Path: rel, Title: m.Title, ID: m.ID, Updated: m.UpdatedAt, Created: m.CreatedAt, ParentID: m.ParentID, Encrypted: m.Encrypted, HasTasks: len(m.Tasks) > 0, Archived: m.Archived, Folder: folder, Tags: m.Tags, Pinned: m.Pinned, ArticleSource: m.ArticleSource}
-	if includeText && !m.Encrypted {
-		e.searchText = searchableText(doc.Messages)
-	}
 	return e
-}
-
-func searchableText(messages []conversation.Message) string {
-	var size int
-	for _, message := range messages {
-		if message.State == "" || message.State == "active" {
-			size += len(message.Content) + 1
-		}
-	}
-	var text strings.Builder
-	text.Grow(size)
-	for _, message := range messages {
-		if message.State == "" || message.State == "active" {
-			for _, r := range message.Content {
-				text.WriteRune(unicode.ToLower(r))
-			}
-			text.WriteByte('\n')
-		}
-	}
-	return text.String()
 }
 
 func (s *Store) readMeta(path string) (conversation.Meta, error) {

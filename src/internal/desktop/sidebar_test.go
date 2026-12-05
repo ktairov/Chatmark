@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"chatmark/internal/conversation"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -319,5 +320,40 @@ func TestSidebarSearchRefreshesAfterEntryChanges(t *testing.T) {
 	a.setEntries([]workspace.Entry{entry})
 	if !a.sidebarSearchMatches()[0] {
 		t.Fatal("Search did not refresh after reloading the workspace")
+	}
+}
+
+func TestSidebarSearchLoadsBodiesAndDropsObsoleteResults(t *testing.T) {
+	a, tt, queue := testApp(t)
+	file, err := a.store.Append(*a.file, conversation.NewMessage("user", "Body needle λ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &file
+	a.setEntries([]workspace.Entry{file.ListingEntry()})
+	a.query = "needle λ"
+	if a.sidebarSearchMatches()[0] {
+		t.Fatal("Body was eagerly indexed")
+	}
+	pump(t, tt, queue, func() bool { request := a.sidebarSearchCache.request; return request != nil && request.done })
+	if !a.sidebarSearchMatches()[0] {
+		t.Fatal("Missing lazy full-text result")
+	}
+	a.query = "obsolete"
+	a.sidebarSearchMatches()
+	previous := a.sidebarSearchCache.request
+	a.query = "Body"
+	a.sidebarSearchMatches()
+	if a.sidebarSearchCache.request == previous {
+		t.Fatal("Query reused the obsolete request")
+	}
+	pump(t, tt, queue, func() bool { return a.sidebarSearchCache.request.done })
+	if !a.sidebarSearchMatches()[0] {
+		t.Fatal("Obsolete search replaced current results")
+	}
+	a.query = ""
+	a.sidebarSearchMatches()
+	if a.sidebarSearchCache.request != nil {
+		t.Fatal("Clearing search retained the request")
 	}
 }

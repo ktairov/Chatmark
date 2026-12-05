@@ -482,8 +482,8 @@ func (s *Store) Find(id string) (File, error) {
 	return s.Read(path)
 }
 
-// Matches only indexes visible message content and public metadata. Reasoning,
-// system prompts, hidden originals, task logs and encrypted bodies are excluded.
+// Matches checks public sidebar metadata without reading any message bodies.
+// Use Store.Match for lazy full-text search or File.Matches for a loaded file.
 func Matches(e Entry, query string) bool {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	if tag, ok := strings.CutPrefix(needle, "tag:"); ok {
@@ -496,7 +496,7 @@ func Matches(e Entry, query string) bool {
 	if e.Encrypted {
 		return false
 	}
-	return strings.Contains(e.searchText, needle) || slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.Contains(strings.ToLower(tag), needle) })
+	return slices.ContainsFunc(e.Tags, func(tag string) bool { return strings.Contains(strings.ToLower(tag), needle) })
 }
 
 func (s *Store) RemoveTag(tag string) error {

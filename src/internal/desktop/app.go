@@ -166,6 +166,7 @@ func Run(root string) error {
 		}
 	})
 	mygo.App.OnQuit(func() {
+		a.invalidateSidebarSearch()
 		close(stopMonitors)
 		a.antigravity.Close()
 		if a.stateWriter != nil {

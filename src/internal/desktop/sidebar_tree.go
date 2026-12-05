@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo/ui"
@@ -69,26 +71,84 @@ func (a *app) sidebarTree(c *ui.Context, inset float32) {
 type sidebarSearchCache struct {
 	query   string
 	matches []bool
+	request *sidebarSearchRequest
+}
+
+type sidebarSearchRequest struct {
+	cancel context.CancelFunc
+	done   bool
+}
+
+func (a *app) invalidateSidebarSearch() {
+	if a.sidebarSearchCache.request != nil {
+		a.sidebarSearchCache.request.cancel()
+	}
+	a.sidebarSearchCache = sidebarSearchCache{}
 }
 
 func (a *app) setEntries(entries []workspace.Entry) {
 	a.entries = entries
-	a.sidebarSearchCache = sidebarSearchCache{}
+	a.invalidateSidebarSearch()
+	if a.store != nil {
+		a.store.ClearSearchCache()
+	}
 }
 
 func (a *app) sidebarSearchMatches() []bool {
 	query := strings.ToLower(strings.TrimSpace(a.query))
 	if query == "" {
+		a.invalidateSidebarSearch()
 		return nil
 	}
 	cache := &a.sidebarSearchCache
-	if cache.query != query || len(cache.matches) != len(a.entries) {
-		cache.matches = slices.Grow(cache.matches[:0], len(a.entries))
-		for _, entry := range a.entries {
-			cache.matches = append(cache.matches, workspace.Matches(entry, query))
-		}
-		cache.query = query
+	if cache.query == query && len(cache.matches) == len(a.entries) {
+		return cache.matches
 	}
+	a.invalidateSidebarSearch()
+	cache.query = query
+	cache.matches = make([]bool, len(a.entries))
+	for i, entry := range a.entries {
+		cache.matches[i] = workspace.Matches(entry, query)
+	}
+	if a.store == nil || strings.HasPrefix(query, "tag:") {
+		return cache.matches
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	request := &sidebarSearchRequest{cancel: cancel}
+	cache.request = request
+	store, entries := a.store, slices.Clone(a.entries)
+	matches := slices.Clone(cache.matches)
+	go func() {
+		defer cancel()
+		timer := time.NewTimer(120 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		for i, entry := range entries {
+			if ctx.Err() != nil {
+				return
+			}
+			if !matches[i] {
+				match, err := store.Match(ctx, entry, query)
+				if err == nil {
+					matches[i] = match
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		a.update(func() {
+			if a.store != store || a.sidebarSearchCache.request != request {
+				return
+			}
+			a.sidebarSearchCache.matches = matches
+			request.done = true
+		})
+	}()
 	return cache.matches
 }
 
@@ -133,6 +193,9 @@ func (a *app) sidebarRows() []sidebarRow {
 		switch {
 		case filtered:
 			label = "Nothing found"
+			if request := a.sidebarSearchCache.request; request != nil && !request.done {
+				label = "Searching…"
+			}
 		case a.showArchive:
 			label = "Archive is empty"
 		}

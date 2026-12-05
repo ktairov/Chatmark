@@ -79,7 +79,7 @@ func TestNativeComposerStreamAndReopen(t *testing.T) {
 	if a.status != "Response saved" || len(a.file.Document.Messages) != 2 || a.draft != "" {
 		t.Fatalf("Send: %s %+v", a.status, a.file)
 	}
-	if len(a.entries) != 1 || !workspace.Matches(a.entries[0], "Ответ **Markdown** λ") {
+	if len(a.entries) != 1 || !a.file.Matches("Ответ **Markdown** λ") {
 		t.Fatal("Saved reply was not indexed for search")
 	}
 	f, err := a.store.Read(a.file.Path)

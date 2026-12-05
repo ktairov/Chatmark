@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,13 +87,18 @@ func TestListMetadataSkipsMessageBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	metadata, err := store.ListMetadata()
-	if err != nil || len(metadata) != 2 || metadata[0].searchText != "" || metadata[1].searchText != "" {
+	if err != nil || len(metadata) != 2 {
 		t.Fatalf("Expected both headers without loading either body: %+v, %v", metadata, err)
 	}
 	indexed, err := store.List()
-	if err == nil || len(indexed) != 1 || indexed[0].ID != file.Document.Meta.ID || !Matches(indexed[0], "searchable message") {
-		t.Fatalf("Expected body validation and full-text search: %+v, %v", indexed, err)
+	if err != nil || len(indexed) != 2 {
+		t.Fatalf("Expected metadata-only listing: %+v, %v", indexed, err)
 	}
+	match, err := store.Match(context.Background(), file.ListingEntry(), "searchable message")
+	if err != nil || !match {
+		t.Fatalf("Lazy search: %v, %v", match, err)
+	}
+
 }
 
 func TestExternalChangeDoesNotLoseData(t *testing.T) {

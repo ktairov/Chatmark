@@ -95,6 +95,7 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	}
 	a.query = "needle"
 	tt.Frame()
+	pump(t, tt, queue, func() bool { request := a.sidebarSearchCache.request; return request != nil && request.done })
 	if !tt.HasText("★ Native test λ") {
 		t.Fatal("Full text search missed content")
 	}

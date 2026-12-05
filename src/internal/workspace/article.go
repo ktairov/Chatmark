@@ -66,7 +66,7 @@ func (s *Store) CreateArticle(ctx context.Context, source File, responseID, titl
 	sum[8] = sum[8]&63 | 128
 	id := fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 	reference := conversation.ArticleSource{ConversationID: current.Document.Meta.ID, MessageID: responseID}
-	entries, _ := s.list(true, false)
+	entries, _ := s.list(true)
 	for _, entry := range entries {
 		if entry.ID != id {
 			continue
