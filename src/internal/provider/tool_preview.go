@@ -18,7 +18,6 @@ var toolArgumentFields = map[string][]string{
 	"create_skill":         {"id"},
 	"update_skill":         {"id"},
 	"list_skills":          {"query", "offset", "limit"},
-	"load_skill":           {"id"},
 	"search_memory":        {"query", "scope", "offset", "limit"},
 	"read_memory":          {"id"},
 	"write_memory":         {"title", "id", "scope"},
@@ -120,9 +119,6 @@ func toolResultSummary(name, result string) string {
 		BytesWritten  int               `json:"bytes_written"`
 		Created       *bool             `json:"created"`
 		ExitCode      int               `json:"exit_code"`
-		Name          string            `json:"name"`
-		ID            string            `json:"id"`
-		Resources     []json.RawMessage `json:"resources"`
 	}
 	if json.Unmarshal([]byte(result), &data) != nil {
 		return "Completed"
@@ -148,15 +144,6 @@ func toolResultSummary(name, result string) string {
 		return fmt.Sprintf("%d matches · %d shown%s", data.TotalMatches, len(data.Results), more)
 	case "list_skills":
 		return fmt.Sprintf("%d of %d skills%s", len(data.Results), data.TotalMatches, more)
-	case "load_skill":
-		label := data.Name
-		if label == "" {
-			label = data.ID
-		}
-		if label = ShortToolText(label, 80); label == "" {
-			label = "skill"
-		}
-		return fmt.Sprintf("Loaded %s · %d resource files", label, len(data.Resources))
 	case "read_skill":
 		return "Skill read"
 	case "create_skill":

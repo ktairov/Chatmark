@@ -32,7 +32,6 @@ var toolDisplays = map[string]toolDisplay{
 	"create_skill":         {"Create skill", iconPlus},
 	"update_skill":         {"Update skill", iconEdit},
 	"list_skills":          {"List skills", iconBook},
-	"load_skill":           {"Load skill", iconBook},
 	"search_memory":        {"Search memory", iconSearch},
 	"read_memory":          {"Read memory", iconBook},
 	"write_memory":         {"Save memory", iconEdit},
