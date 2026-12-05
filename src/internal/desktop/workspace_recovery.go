@@ -232,10 +232,7 @@ func (a *app) workspaceRecoveryView(c *ui.Context) {
 	if a.quitPrompt {
 		a.quitDialog(c)
 	}
-	if a.problem != "" {
-		c.AddToast(ui.Toast{ID: "chatmark-error", Title: a.t(a.problem), Timeout: -1})
-		a.problem = ""
-	}
+	a.publishProblem(c)
 	a.errorToasts(c)
 	if a.win != nil {
 		a.menu()

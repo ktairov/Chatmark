@@ -35,6 +35,10 @@ The **Context** panel previews the messages available to the model. You can excl
 
 **Stop** ends generation. Chatmark saves the visible partial response when possible. **Continue** resumes an eligible reply with its original provider and model. **Regenerate** requests a new answer based on the conversation context. Thinking controls depend on the selected model.
 
+An explicit stop is shown as a quiet **Response stopped** label. Generation failures appear beside the affected response with a short explanation and an eligible **Continue response** or **Retry response** action. **Details** adds the operation, provider/model, save result and original diagnostic text; **Copy diagnostics** copies these details with configured secrets and URL credentials/query parameters removed. Simple validation messages have no empty Details button.
+
+If a response cannot be saved, a persistent notification and the pending-reply controls remain available. **Retry saving** writes the retained reply without making another model request. If another program changed the chat, review the disk version before retrying.
+
 Enable **Workspace tools** for supported API providers to use files, Python, memory, or public web tools. Model input can include tool results. Select a skill for **Next reply** or **This conversation**. Use **Compact** to ask for a detailed Markdown handoff you can carry into a new conversation. See [built-in tools](built-in-tools.md) and [skills](skills.md).
 
 If tools are enabled on an eligible conversation, ask the model to save an article. The article appears as a separate workspace document. Open the article from its card or export its plain Markdown.

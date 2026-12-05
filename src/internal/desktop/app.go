@@ -46,6 +46,7 @@ type app struct {
 	treeMenu                                            *treeMenuState
 	treeMenuFocus                                       string
 	problem                                             string
+	problemNotice                                       *errorNotice
 	layoutChanged                                       time.Time
 	sidebarWidth                                        float32
 	workspaceManager                                    *workspaceManager
@@ -291,11 +292,12 @@ func (a *app) openWorkspaceLocation(root, name string) {
 }
 
 func (a *app) reportProblem(message string) {
-	a.status, a.problem = message, message
+	a.reportError("", errors.New(message))
 }
 func (a *app) result(success string, err error) {
 	if err != nil {
-		a.reportProblem(err.Error())
+		operation := map[string]string{"Changes saved": "Saving changes", "Response saved": "Saving response", "Workspace opened": "Opening workspace", "Chat list refreshed": "Refreshing conversations", "Protection updated": "Updating protection"}[success]
+		a.reportError(operation, err)
 	} else {
 		a.status = success
 	}
@@ -483,7 +485,11 @@ func (a *app) retry() {
 				a.file = &saved
 				a.pending = nil
 			}
-			a.result("Response saved", err)
+			if err != nil {
+				a.reportReplySaveError(err, nil)
+			} else {
+				a.result("Response saved", nil)
+			}
 		})
 	}()
 }
@@ -644,10 +650,7 @@ func (a *app) view(c *ui.Context) {
 	if a.quitPrompt {
 		a.quitDialog(c)
 	}
-	if a.problem != "" {
-		c.AddToast(ui.Toast{ID: "chatmark-error", Title: a.t(a.problem), Timeout: -1})
-		a.problem = ""
-	}
+	a.publishProblem(c)
 	a.errorToasts(c)
 	a.taskNotice(c)
 	if len(a.recovery.items) > 0 {
@@ -749,7 +752,7 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		if m.StoppedByUser && m.Error == "" {
 			ui.Text(c, a.t("Response stopped")).FontSize(11).TextColor(c.Theme().TextMuted).Margin(0, 14, 10)
 		} else if m.Error != "" {
-			a.messageError(c, m.Error)
+			a.messageError(c, m)
 		}
 		a.messageAttachments(c, m)
 		if a.editingID != m.ID {

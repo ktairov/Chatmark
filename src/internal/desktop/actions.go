@@ -534,10 +534,15 @@ func (a *app) generate(mode, id string) {
 				a.updateChatEntry(store, finalEntry)
 			}
 			if a.completeGeneration(store, savedKey, generation, final, saved, reply, saveErr) {
-				if stopped && saveErr == nil {
+				if saveErr != nil {
+					a.reportReplySaveError(saveErr, err)
+				} else if stopped {
 					a.result("Response stopped", nil)
+				} else if err != nil {
+					// The persisted response carries its own local error card.
+					a.status = a.describeProblem(err).title
 				} else {
-					a.result("Response saved", errors.Join(err, saveErr))
+					a.result("Response saved", nil)
 				}
 			}
 		})
