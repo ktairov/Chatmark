@@ -108,7 +108,7 @@ func PrepareClipboardImage(name string, data []byte) (PreparedAttachment, error)
 
 type assetFile struct {
 	name string
-	data []byte
+	read func() ([]byte, error)
 }
 
 func (s *Store) assetDir(id string) (string, error) {
@@ -152,15 +152,22 @@ func assetFiles(directory string) ([]assetFile, error) {
 		if strings.HasPrefix(entry.Name(), ".chatmark-asset-") {
 			continue
 		}
-		data, err := readAsset(filepath.Join(directory, entry.Name()))
+		path := filepath.Join(directory, entry.Name())
+		info, err := os.Lstat(path)
 		if err != nil {
 			return nil, err
 		}
-		total += len(data)
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("Attachment must be a regular file")
+		}
+		if info.Size() >= MaxMessageAttachmentBytes+128 {
+			return nil, errors.New("Attachment exceeds 32 MiB")
+		}
+		total += int(info.Size())
 		if total > 128<<20 {
 			return nil, errors.New("Copied attachments exceed 128 MiB")
 		}
-		assets = append(assets, assetFile{entry.Name(), data})
+		assets = append(assets, assetFile{name: entry.Name(), read: func() ([]byte, error) { return readAsset(path) }})
 	}
 	return assets, nil
 }

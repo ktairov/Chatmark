@@ -178,26 +178,26 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 	if err != nil {
 		return disk, err
 	}
-	converted := make([]assetFile, len(assets))
+	// Authenticate each source independently before changing any files. Keep only
+	// whether rollback must restore encryption, never all attachment bytes.
+	sealedBefore := make([]bool, len(assets))
 	for i, asset := range assets {
-		converted[i].name = asset.name
-		if encrypt {
-			converted[i].data, err = conversation.SealAsset(disk.Document.Meta.ID, key, asset.data)
-		} else {
-			converted[i].data, err = openExistingAsset(disk.Document.Meta.ID, key, asset.data)
-		}
+		data, err := asset.read()
 		if err != nil {
 			return disk, err
 		}
+		sealedBefore[i] = encryptedAsset(data)
+		if !encrypt && sealedBefore[i] {
+			plain, openErr := conversation.OpenAsset(disk.Document.Meta.ID, key, data)
+			clear(plain)
+			clear(data)
+			if openErr != nil {
+				return disk, openErr
+			}
+		} else {
+			clear(data)
+		}
 	}
-	defer func() {
-		for _, asset := range assets {
-			clear(asset.data)
-		}
-		for _, asset := range converted {
-			clear(asset.data)
-		}
-	}()
 	directory, err := s.assetDir(disk.Document.Meta.ID)
 	if err != nil {
 		return disk, err
@@ -220,8 +220,28 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 	}
 	rollback := func(count int, cause error) (File, error) {
 		var restore error
-		for _, asset := range assets[:count] {
-			restore = errors.Join(restore, atomicAsset(filepath.Join(directory, asset.name), asset.data))
+		for i, asset := range assets[:count] {
+			path := filepath.Join(directory, asset.name)
+			data, err := readAsset(path)
+			if err != nil {
+				restore = errors.Join(restore, err)
+				continue
+			}
+			var original []byte
+			if encrypt {
+				original, err = conversation.OpenAsset(disk.Document.Meta.ID, key, data)
+			} else if sealedBefore[i] {
+				original, err = conversation.SealAsset(disk.Document.Meta.ID, key, data)
+			} else {
+				clear(data)
+				continue
+			}
+			clear(data)
+			if err == nil {
+				err = atomicAsset(path, original)
+			}
+			clear(original)
+			restore = errors.Join(restore, err)
 		}
 		if restore == nil {
 			_, restore = s.replace(saved, original.Document)
@@ -229,8 +249,23 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 		return original, errors.Join(cause, restore)
 	}
 
-	for i, asset := range converted {
-		if err := atomicAsset(filepath.Join(directory, asset.name), asset.data); err != nil {
+	for i, asset := range assets {
+		data, err := asset.read()
+		if err != nil {
+			return rollback(i, err)
+		}
+		var converted []byte
+		if encrypt {
+			converted, err = conversation.SealAsset(disk.Document.Meta.ID, key, data)
+		} else {
+			converted, err = openExistingAsset(disk.Document.Meta.ID, key, data)
+		}
+		clear(data)
+		if err == nil {
+			err = atomicAsset(filepath.Join(directory, asset.name), converted)
+		}
+		clear(converted)
+		if err != nil {
 			return rollback(i, err)
 		}
 	}
@@ -257,20 +292,27 @@ func (s *Store) finishProtection(file File, key []byte) (File, error) {
 		return file, err
 	}
 	for _, asset := range assets {
-		if encryptedAsset(asset.data) {
-			plain, err := conversation.OpenAsset(file.Document.Meta.ID, key, asset.data)
+		data, err := asset.read()
+		if err != nil {
+			return file, err
+		}
+		if encryptedAsset(data) {
+			plain, err := conversation.OpenAsset(file.Document.Meta.ID, key, data)
 			clear(plain)
+			clear(data)
 			if err != nil {
 				return file, err
 			}
 			continue
 		}
-		sealed, err := conversation.SealAsset(file.Document.Meta.ID, key, asset.data)
-		clear(asset.data)
+		sealed, err := conversation.SealAsset(file.Document.Meta.ID, key, data)
+		clear(data)
 		if err != nil {
 			return file, err
 		}
-		if err = atomicAsset(filepath.Join(dir, asset.name), sealed); err != nil {
+		err = atomicAsset(filepath.Join(dir, asset.name), sealed)
+		clear(sealed)
+		if err != nil {
 			return file, err
 		}
 	}

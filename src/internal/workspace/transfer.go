@@ -107,7 +107,13 @@ func (s *Store) Import(source string) (File, error) {
 	}
 	if d.Meta.Encrypted {
 		for _, asset := range assets {
-			if !encryptedAsset(asset.data) {
+			data, err := asset.read()
+			if err != nil {
+				return File{}, err
+			}
+			sealed := encryptedAsset(data)
+			clear(data)
+			if !sealed {
 				return File{}, errors.New("Encrypted import contains an unencrypted copied attachment")
 			}
 		}
@@ -173,8 +179,18 @@ func publishAssets(dir string, assets []assetFile) (func() error, error) {
 		return cleanup, err
 	}
 	cleanup = func() error { return os.RemoveAll(dir) }
+	total := 0
 	for _, a := range assets {
-		if err := exclusiveFile(filepath.Join(dir, a.name), a.data); err != nil {
+		data, err := a.read()
+		total += len(data)
+		if err == nil && total > 128<<20 {
+			err = errors.New("Copied attachments exceed 128 MiB")
+		}
+		if err == nil {
+			err = exclusiveFile(filepath.Join(dir, a.name), data)
+		}
+		clear(data)
+		if err != nil {
 			return cleanup, errors.Join(err, cleanup())
 		}
 	}
@@ -208,13 +224,21 @@ func (s *Store) Export(file File, directory string, decrypted bool) (string, err
 	}
 	if disk.IsProtected() {
 		for i := range assets {
-			if decrypted {
-				assets[i].data, err = openExistingAsset(doc.Meta.ID, file.key, assets[i].data)
+			read := assets[i].read
+			assets[i].read = func() ([]byte, error) {
+				data, err := read()
 				if err != nil {
-					return "", err
+					return nil, err
 				}
-			} else if !encryptedAsset(assets[i].data) {
-				return "", errors.New("Encrypted export would include an unencrypted copied attachment")
+				if decrypted {
+					defer clear(data)
+					return openExistingAsset(doc.Meta.ID, file.key, data)
+				}
+				if !encryptedAsset(data) {
+					clear(data)
+					return nil, errors.New("Encrypted export would include an unencrypted copied attachment")
+				}
+				return data, nil
 			}
 		}
 	}

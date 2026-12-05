@@ -81,20 +81,19 @@ func (s *Store) copyConversation(file File, password, passwordError string, copy
 			if target, ok := mapped[a.Path]; ok {
 				a.Path = target
 			} else {
-				data, err := s.ReadAttachment(current, a)
-				if err != nil {
-					return File{}, err
-				}
-				if protected {
-					sealed, err := conversation.SealAsset(d.Meta.ID, key, data)
-					clear(data)
-					if err != nil {
-						return File{}, err
-					}
-					data = sealed
-				}
+				source := a
 				name := conversation.ID() + filepath.Ext(filepath.Base(a.Path))
-				assets = append(assets, assetFile{name, data})
+				assets = append(assets, assetFile{name: name, read: func() ([]byte, error) {
+					data, err := s.ReadAttachment(current, source)
+					if err != nil {
+						return nil, err
+					}
+					if !protected {
+						return data, nil
+					}
+					defer clear(data)
+					return conversation.SealAsset(d.Meta.ID, key, data)
+				}})
 				target := filepath.ToSlash(filepath.Join(".chatmark", "assets", d.Meta.ID, name))
 				mapped[a.Path] = target
 				a.Path = target

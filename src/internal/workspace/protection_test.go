@@ -36,7 +36,11 @@ func TestProtectionAttachmentsBranchAndTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, _ := store.assets(file.Document.Meta.ID)
-	if strings.Contains(file.Document.Raw, "Body secret") || len(files) != 1 || bytes.Contains(files[0].data, []byte("Attachment secret")) {
+	storedAsset, err := files[0].read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(file.Document.Raw, "Body secret") || len(files) != 1 || bytes.Contains(storedAsset, []byte("Attachment secret")) {
 		t.Fatal("Stored plaintext")
 	}
 	if _, err = store.Unlock(file, "wrong"); err == nil {
@@ -174,7 +178,57 @@ func TestInterruptedProtectionFinishesOnUnlock(t *testing.T) {
 	}
 	disk, _ := store.Read(file.Path)
 	files, _ := store.assets(id)
-	if disk.Document.Meta.ProtectionPending || !view.IsUnlocked() || len(files) != 1 || !encryptedAsset(files[0].data) {
+	recoveredAsset, err := files[0].read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disk.Document.Meta.ProtectionPending || !view.IsUnlocked() || len(files) != 1 || !encryptedAsset(recoveredAsset) {
 		t.Fatal("Unlock did not recover asset protection")
+	}
+}
+
+func TestProtectionPreflightRejectsCorruptAssetWithoutWrites(t *testing.T) {
+	store, _ := Open(t.TempDir())
+	file, _ := store.Create("Preflight")
+	source := filepath.Join(t.TempDir(), "asset.txt")
+	if err := os.WriteFile(source, []byte("Private asset"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	file, err = store.AppendWithAttachments(file, conversation.NewMessage("user", "Assets"), []string{source, source}, true, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err = store.Protect(file, "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets, err := store.assets(file.Document.Meta.ID)
+	if err != nil || len(assets) != 2 {
+		t.Fatalf("Assets: %v %v", assets, err)
+	}
+	original, err := assets[0].read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := assets[1].read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged[len(damaged)-1] ^= 1
+	dir, _ := store.assetDir(file.Document.Meta.ID)
+	if err := os.WriteFile(filepath.Join(dir, assets[1].name), damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RemoveProtection(file, "password"); err == nil {
+		t.Fatal("Accepted corrupt asset")
+	}
+	unchanged, err := store.Read(file.Path)
+	if err != nil || unchanged.Document.Raw != file.Document.Raw {
+		t.Fatal("Failed preflight modified the document")
+	}
+	data, err := assets[0].read()
+	if err != nil || !bytes.Equal(data, original) {
+		t.Fatal("Failed preflight modified an earlier asset")
 	}
 }
