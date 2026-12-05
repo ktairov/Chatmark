@@ -13,8 +13,8 @@ import (
 )
 
 func (d Document) WithModel(provider, model string) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	value := func(p *string) string {
 		if p == nil {
@@ -59,8 +59,8 @@ func (d Document) WithModel(provider, model string) (Document, error) {
 }
 
 func (d Document) WithThinkingMode(mode string) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	if d.Meta.ThinkingMode == mode {
 		return d, nil
@@ -70,8 +70,8 @@ func (d Document) WithThinkingMode(mode string) (Document, error) {
 
 // WithSystem updates the existing Markdown prompt block and leaves message frames intact.
 func (d Document) WithSystem(prompt string) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	prompt = strings.TrimSpace(prompt)
 	if prompt == d.System {
@@ -120,8 +120,8 @@ func (d Document) WithSystem(prompt string) (Document, error) {
 // Update replaces only selected frames. Unknown JSON metadata and all untouched
 // body bytes survive edits, including data added by newer application versions.
 func (d Document) Update(title *string, replacements map[string]Message) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	var body strings.Builder
 	position := 0

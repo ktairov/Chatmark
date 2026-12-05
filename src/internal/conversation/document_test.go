@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"errors"
 	"os"
 	"reflect"
 	"strconv"
@@ -66,7 +67,7 @@ func TestReadOnlyAndInvalidDocuments(t *testing.T) {
 		{"chatmark_version: 1", "tasks: [{id: scheduled}]\nchatmark_version: 1"},
 	} {
 		parsed, err := Parse(strings.Replace(d.Raw, change.old, change.new, 1))
-		if err != nil || parsed.ReadOnly == "" {
+		if err != nil || !parsed.ReadOnly {
 			t.Fatalf("Expected read-only: %v", err)
 		}
 		if _, err := parsed.Append(NewMessage("user", "blocked")); err == nil {
@@ -194,5 +195,24 @@ func TestCRLFDocumentsPreserveBodyAndMessageBoundaries(t *testing.T) {
 		if !strings.HasPrefix(after, before) || len(appended.Messages) != 3 {
 			t.Fatal("Appending to CRLF changed the original body")
 		}
+	}
+}
+
+func TestReadOnlyErrorsKeepTheirReasonAndIdentity(t *testing.T) {
+	d, err := New("Archived")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = d.Metadata(MetadataPatch{Archived: Bool(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Append(NewMessage("user", "blocked"))
+	if !errors.Is(err, ErrReadOnly) || err.Error() != d.Reason() || !d.ReadOnly {
+		t.Fatalf("Read-only identity lost: %v", err)
+	}
+	writable, _ := New("Writable")
+	if writable.WriteError() != nil || writable.Reason() != "" || writable.ReadOnly {
+		t.Fatal("Writable document reported a restriction")
 	}
 }

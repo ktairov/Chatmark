@@ -158,7 +158,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 
 func (a *app) taskDraftFor(entry *tasks.Entry) {
 	if entry == nil {
-		if a.file == nil || a.file.IsProtected() || a.file.Document.ReadOnly != "" {
+		if a.file == nil || a.file.IsProtected() || a.file.Document.ReadOnly {
 			return
 		}
 		task := conversation.Task{Name: a.file.Document.Meta.Title, ProviderID: a.config.ID, Model: a.config.Model,
@@ -480,7 +480,7 @@ func (a *app) taskPageView(c *ui.Context) {
 				ui.Text(c, a.t("No scheduled tasks")).TextColor(t.TextMuted)
 			}
 			ui.Row(c).FillWidth().Gap(7).Wrap().Children(func() {
-				if a.actionButton(c, a.t("Schedule current conversation"), "").FontSize(13).Disabled(a.busy() || a.file == nil || a.file.Document.ReadOnly != "" || a.file.IsProtected()).Clicked() {
+				if a.actionButton(c, a.t("Schedule current conversation"), "").FontSize(13).Disabled(a.busy() || a.file == nil || a.file.Document.ReadOnly || a.file.IsProtected()).Clicked() {
 					a.taskDraftFor(nil)
 				}
 				if runtime.GOOS == "darwin" {

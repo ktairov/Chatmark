@@ -245,7 +245,7 @@ func (a *app) exportChat(decrypted bool) {
 }
 
 func (a *app) chooseAttachment(open func(mygo.OpenDialogOptions) ([]string, error)) {
-	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived {
+	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly || a.file.Document.Meta.Archived {
 		return
 	}
 	store, key, opening := a.store, a.key(), a.openingChat
@@ -277,7 +277,7 @@ func (a *app) chooseAttachment(open func(mygo.OpenDialogOptions) ([]string, erro
 }
 
 func (a *app) pasteClipboardImage(data []byte) {
-	if len(data) == 0 || a.navigationBlocked() || a.recovery.path != "" || a.file == nil || a.file.Document.ReadOnly != "" {
+	if len(data) == 0 || a.navigationBlocked() || a.recovery.path != "" || a.file == nil || a.file.Document.ReadOnly {
 		return
 	}
 	attachment, err := workspace.PrepareClipboardImage(a.t("Pasted image")+".png", data)

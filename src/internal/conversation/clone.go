@@ -12,8 +12,8 @@ import (
 // Clone preserves the complete chat body under a new conversation identity.
 // Schedules retain their history but start paused under new task IDs.
 func (d Document) Clone(title string) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	id := ID()
 	fields := map[string]any{"id": id, "title": title, "created_at": Now()}

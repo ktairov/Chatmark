@@ -30,7 +30,7 @@ func (a *app) createBranch(id, password string) {
 }
 
 func (a *app) cloneConversation() {
-	if a.navigationBlocked() || a.file == nil || a.file.IsDraft() || a.file.Document.ReadOnly != "" {
+	if a.navigationBlocked() || a.file == nil || a.file.IsDraft() || a.file.Document.ReadOnly {
 		return
 	}
 	if a.file.IsUnlocked() {

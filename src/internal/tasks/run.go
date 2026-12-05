@@ -40,7 +40,7 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, c
 	if err != nil {
 		return empty, err
 	}
-	if file.Document.ReadOnly != "" || file.Document.Meta.ID != task.ConversationID {
+	if file.Document.ReadOnly || file.Document.Meta.ID != task.ConversationID {
 		return empty, errors.New("Task conversation is unavailable or read-only")
 	}
 	runID := conversation.ID()
@@ -105,7 +105,7 @@ func Run(ctx context.Context, store *workspace.Store, prefs settings.Settings, c
 		return finishWaiting(store, run, err)
 	}
 	task = entry.Task
-	if file.Document.ReadOnly != "" || file.Document.Meta.ID != conversationID || task.ConversationID != conversationID {
+	if file.Document.ReadOnly || file.Document.Meta.ID != conversationID || task.ConversationID != conversationID {
 		return finishWaiting(store, run, errors.New("Task conversation is unavailable or read-only"))
 	}
 	for _, orphan := range orphans {

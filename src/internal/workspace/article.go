@@ -35,7 +35,7 @@ func (s *Store) CreateArticle(ctx context.Context, source File, responseID, titl
 	if err != nil {
 		return Article{}, err
 	}
-	if current.IsProtected() || current.Document.Meta.Archived || current.Document.ReadOnly != "" || responseID == "" {
+	if current.IsProtected() || current.Document.Meta.Archived || current.Document.ReadOnly || responseID == "" {
 		return Article{}, errors.New("Articles require an active unprotected conversation")
 	}
 	title = strings.TrimSpace(title)

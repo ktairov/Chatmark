@@ -187,7 +187,7 @@ func (a *app) messageActions(c *ui.Context, card ui.Element, m conversation.Mess
 			c.WriteClipboard(m.Content)
 			c.Announce(a.t("Copied"))
 		}
-		if a.busy() || a.file.Document.ReadOnly != "" || a.file.Document.Meta.Archived || hiddenMessage(m) {
+		if a.busy() || a.file.Document.ReadOnly || a.file.Document.Meta.Archived || hiddenMessage(m) {
 			return
 		}
 		disabled := a.navigationBlocked()
@@ -240,7 +240,7 @@ func (a *app) composer(c *ui.Context, key string) {
 	if a.file.Document.Meta.Archived {
 		return
 	}
-	disabled := a.navigationBlocked() || a.file.Document.ReadOnly != ""
+	disabled := a.navigationBlocked() || a.file.Document.ReadOnly
 	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, 49).Gap(5).Children(func() {
 		panel := ui.Column(c).FillWidth().Gap(3).Padding(8, 9).Radius(12).Border(1, t.Border).
 			Background(t.Surface)
@@ -379,7 +379,7 @@ func (a *app) systemPromptEditor(c *ui.Context) {
 	if a.systemDraft != nil {
 		prompt = *a.systemDraft
 	}
-	readOnly := a.file.Document.ReadOnly != "" || a.blocked() ||
+	readOnly := a.file.Document.ReadOnly || a.blocked() ||
 		a.systemDraft == nil && a.navigationBlocked()
 	ui.Column(c).Key("system-prompt:" + a.file.Document.Meta.ID).FillWidth().Gap(6).Children(func() {
 		ui.Column(c).FillWidth().Children(func() {
@@ -409,7 +409,7 @@ func (a *app) systemPromptEditor(c *ui.Context) {
 }
 
 func (a *app) saveSystemPrompt() {
-	if a.systemDraft == nil || a.file == nil || a.file.Document.ReadOnly != "" || a.blocked() {
+	if a.systemDraft == nil || a.file == nil || a.file.Document.ReadOnly || a.blocked() {
 		return
 	}
 	prompt := *a.systemDraft

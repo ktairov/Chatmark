@@ -98,7 +98,7 @@ func (a *app) saveTitle() {
 		return
 	}
 	title := a.titleDraft
-	if a.file != nil && a.file.Document.ReadOnly != "" {
+	if a.file != nil && a.file.Document.ReadOnly {
 		file := *a.file
 		a.workspaceAction(func(s *workspace.Store) (string, error) {
 			_, err := s.Organize(file, conversation.MetadataPatch{Title: &title})
@@ -109,7 +109,7 @@ func (a *app) saveTitle() {
 	a.mutate(func(d conversation.Document) (conversation.Document, error) { return d.Update(&title, nil) }, func() { a.renaming = false })
 }
 func (a *app) startEdit(m conversation.Message) {
-	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly != "" {
+	if a.navigationBlocked() || a.file == nil || a.file.Document.ReadOnly {
 		return
 	}
 	a.editingID, a.editDraft = m.ID, m.Content

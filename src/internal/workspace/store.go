@@ -284,8 +284,8 @@ func (s *Store) mutate(file File, metadata bool, change func(conversation.Docume
 			return file, err
 		}
 	}
-	if !metadata && current.Document.ReadOnly != "" {
-		return file, errors.New(current.Document.ReadOnly)
+	if !metadata && current.Document.ReadOnly {
+		return file, current.Document.WriteError()
 	}
 	d, err := change(current.Document)
 	if err != nil {

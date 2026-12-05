@@ -42,7 +42,7 @@ func (a *app) workspaceContent(c *ui.Context, locked, contextDocked bool) {
 					a.systemDisclosure(c)
 					ui.Box(c).Height(13).Shrink(0)
 
-					if reason := a.file.Document.ReadOnly; reason != "" {
+					if reason := a.file.Document.Reason(); reason != "" {
 						ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
 					}
 					documentKey := filepath.Join(a.store.Root, a.file.Path)

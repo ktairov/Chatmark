@@ -81,8 +81,8 @@ func (a *app) buildGeneration(mode, id string) *generationPlan {
 	toolsEnabled := a.toolsEnabled()
 	braveKey := a.preferences.BraveSearchKey
 	articleEnabled := toolsEnabled && !file.IsProtected() && !d.Meta.Archived
-	if d.ReadOnly != "" {
-		a.reportProblem(d.ReadOnly)
+	if d.ReadOnly {
+		a.reportError("Generating response", d.WriteError())
 		return nil
 	}
 	request := d

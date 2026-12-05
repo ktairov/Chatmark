@@ -30,7 +30,7 @@ func (a *app) messageError(c *ui.Context, message conversation.Message) {
 			mode, n.action = "continue", "Continue response"
 		}
 		n.canAct = func() bool {
-			return !a.navigationBlocked() && a.file != nil && a.file.Document.ReadOnly == "" && provider.Supported(a.config.Kind) && strings.TrimSpace(a.config.Model) != ""
+			return !a.navigationBlocked() && a.file != nil && !a.file.Document.ReadOnly && provider.Supported(a.config.Kind) && strings.TrimSpace(a.config.Model) != ""
 		}
 		n.act = func() { a.generate(mode, message.ID) }
 	}

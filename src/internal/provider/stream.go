@@ -95,8 +95,8 @@ func Context(d conversation.Document) ([]Message, error) {
 }
 
 func contextEntries(d conversation.Document) ([]contextEntry, error) {
-	if d.ReadOnly != "" {
-		return nil, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return nil, d.WriteError()
 	}
 	var messages []contextEntry
 	if d.Context.IncludeSystem && d.System != "" {

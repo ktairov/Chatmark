@@ -103,8 +103,8 @@ func (d Document) PauseImportedTasks(existing map[string]bool) (Document, error)
 }
 
 func (d Document) WithTask(id string, task *Task) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	tasks := slices.Clone(d.Meta.Tasks)
 	index := -1
@@ -150,8 +150,8 @@ func (d Document) WithTask(id string, task *Task) (Document, error) {
 var taskFields = strings.Fields("id name conversation_id prompt provider_id model thinking_mode skill_ids files_enabled web_enabled context_references source_message_ids include_last_result result_mode enabled schedule created_at updated_at scheduled_after seen_run_id")
 
 func (d Document) WithTaskRun(run TaskRun) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	for _, previous := range d.TaskRuns {
 		if previous.TaskID == run.TaskID && previous.ID == run.ID {

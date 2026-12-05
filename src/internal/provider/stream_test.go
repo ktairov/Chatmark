@@ -106,7 +106,7 @@ func TestContextHonorsExclusionsAndSummaries(t *testing.T) {
 	if len(messages) != 1 || messages[0].Content != "Keep" {
 		t.Fatal(messages)
 	}
-	d.ReadOnly = "Locked"
+	d.ReadOnly = true
 	if _, err := Context(d); err == nil {
 		t.Fatal("Sent locked document")
 	}

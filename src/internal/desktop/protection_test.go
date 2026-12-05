@@ -57,7 +57,7 @@ func TestProtectionControlsHideAndRestoreBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump(t, tt, q, func() bool { return !a.busy() })
-	if a.file.IsUnlocked() || a.file.Document.ReadOnly == "" {
+	if a.file.IsUnlocked() || !a.file.Document.ReadOnly {
 		t.Fatal("Conversation remained unlocked")
 	}
 	if len(a.historyRowIDs) != 0 {

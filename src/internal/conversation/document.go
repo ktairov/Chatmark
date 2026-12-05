@@ -87,15 +87,16 @@ type Meta struct {
 }
 
 type Document struct {
-	Meta      Meta
-	System    string
-	Context   Context
-	Messages  []Message
-	TaskRuns  []TaskRun
-	Raw       string
-	ReadOnly  string
-	parsedRaw string
-	frames    []frame
+	Meta           Meta
+	System         string
+	Context        Context
+	Messages       []Message
+	TaskRuns       []TaskRun
+	Raw            string
+	ReadOnly       bool
+	readOnlyReason string
+	parsedRaw      string
+	frames         []frame
 }
 
 type frame struct {
@@ -164,21 +165,21 @@ func Parse(raw string) (Document, error) {
 		return d, err
 	}
 	if d.Meta.Encrypted {
-		d.ReadOnly = "Encrypted conversation is locked"
+		d.ReadOnly, d.readOnlyReason = true, "Encrypted conversation is locked"
 		return d, nil
 	}
 	if len(d.Meta.Tasks) > 0 {
-		d.ReadOnly = "Invalid task definition"
+		d.ReadOnly, d.readOnlyReason = true, "Invalid task definition"
 		for _, node := range d.Meta.Tasks {
 			var task Task
 			if node.Decode(&task) == nil && task.ConversationID == d.Meta.ID && task.ID != "" {
-				d.ReadOnly = ""
+				d.ReadOnly, d.readOnlyReason = false, ""
 				break
 			}
 		}
 	}
 	if d.Meta.Archived {
-		d.ReadOnly = "Archived chat"
+		d.ReadOnly, d.readOnlyReason = true, "Archived chat"
 	}
 	_, first, _ := marker(body, start)
 	prefix := body[:first]
@@ -318,8 +319,8 @@ func messageEnd(s string, hint *int) (int, int, error) {
 // Append preserves existing body bytes, task history and unknown message fields.
 // Unsupported workflows are blocked before any write or provider request.
 func (d Document) Append(messages ...Message) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	header, body, err := split(d.Raw)
 	if err != nil {

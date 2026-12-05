@@ -79,7 +79,7 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 		meta := a.file.Document.Meta
 		archived, pinned = meta.Archived, meta.Pinned
 		protected, unlocked = a.file.IsProtected(), a.file.IsUnlocked()
-		writable, scheduled = a.file.Document.ReadOnly == "", len(meta.Tasks) != 0
+		writable, scheduled = !a.file.Document.ReadOnly, len(meta.Tasks) != 0
 	}
 	var selected *tasks.Entry
 	if a.tasksPage != nil {
@@ -88,7 +88,7 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 	running := selected != nil && selected.Last != nil && selected.Last.FinishedAt == nil
 	canTask := ready && selected != nil && selected.Err == nil && !running
 	canSchedule := ready && workspace && a.file != nil && !a.file.IsProtected() &&
-		!a.file.Document.Meta.Archived && a.file.Document.ReadOnly == ""
+		!a.file.Document.Meta.Archived && !a.file.Document.ReadOnly
 	item := func(id, label, shortcut string, enabled bool, run func()) *mygo.MenuItem {
 		if binding, ok := a.preferences.Keybindings[id]; ok {
 			shortcut = binding

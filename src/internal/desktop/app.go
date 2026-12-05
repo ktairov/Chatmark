@@ -492,8 +492,8 @@ func (a *app) reloadPending() {
 		if err == nil && current.Document.Meta.ID != file.Document.Meta.ID {
 			err = errors.New("File now belongs to a different chat")
 		}
-		if err == nil && current.Document.ReadOnly != "" {
-			err = errors.New(current.Document.ReadOnly)
+		if err == nil && current.Document.ReadOnly {
+			err = current.Document.WriteError()
 		}
 		a.update(func() {
 			a.ioBusy = false

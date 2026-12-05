@@ -70,10 +70,10 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 	action(pin, iconPin, false, meta.Archived, func() {
 		a.changeMetadata(file, conversation.MetadataPatch{Pinned: conversation.Bool(!meta.Pinned)})
 	})
-	if !file.IsDraft() && file.Document.ReadOnly == "" {
+	if !file.IsDraft() && !file.Document.ReadOnly {
 		action("Clone conversation", iconCopy, false, false, a.cloneConversation)
 	}
-	if !file.IsProtected() && !meta.Archived && file.Document.ReadOnly == "" {
+	if !file.IsProtected() && !meta.Archived && !file.Document.ReadOnly {
 		action("Schedule task…", iconClock, false, false, a.scheduleCurrentConversation)
 	}
 	if slices.ContainsFunc(file.Document.Messages, hiddenMessage) {
@@ -84,7 +84,7 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 		action(label, iconContext, false, false, func() { a.showHidden = !a.showHidden })
 	}
 	if file.Document.HasRestorableMessages() {
-		action("Restore Hidden Messages", iconRefresh, false, file.Document.ReadOnly != "", a.restoreHiddenMessages)
+		action("Restore Hidden Messages", iconRefresh, false, file.Document.ReadOnly, a.restoreHiddenMessages)
 	}
 	menuDivider(c)
 	action(archive, iconArchive, false, file.IsDraft(), func() {

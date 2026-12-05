@@ -269,8 +269,8 @@ func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attac
 			return file, err
 		}
 	}
-	if view.Document.ReadOnly != "" {
-		return file, errors.New(view.Document.ReadOnly)
+	if view.Document.ReadOnly {
+		return file, view.Document.WriteError()
 	}
 	dir, err := s.assetDir(view.Document.Meta.ID)
 	if err != nil {

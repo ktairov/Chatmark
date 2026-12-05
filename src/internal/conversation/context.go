@@ -18,8 +18,8 @@ func (d Document) WithContext(next Context) (Document, error) {
 	if next.Skills == nil {
 		next.Skills = []string{}
 	}
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	if reflect.DeepEqual(d.Context, next) {
 		return d, nil
@@ -83,8 +83,8 @@ func (d Document) ToggleContext(id string) (Document, error) {
 // withMessages keeps original raw frames for unchanged messages and merges only
 // changed fields before reordering. It is shared by branch/compact/restore.
 func (d Document) withMessages(messages []Message, stripRuns bool) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	existing := map[string]Message{}
 	for _, m := range d.Messages {
@@ -155,8 +155,8 @@ func (d Document) withMessages(messages []Message, stripRuns bool) (Document, er
 }
 
 func (d Document) Branch(messageID string) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	end := slices.IndexFunc(d.Messages, func(m Message) bool { return m.ID == messageID })
 	if end < 0 {
@@ -212,8 +212,8 @@ func (d Document) Branch(messageID string) (Document, error) {
 }
 
 func (d Document) compactPositions(ids []string) ([]int, error) {
-	if d.ReadOnly != "" {
-		return nil, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return nil, d.WriteError()
 	}
 	if len(ids) == 0 {
 		return nil, errors.New("Select a continuous message range first")
@@ -280,8 +280,8 @@ func (d Document) Compact(ids []string, summary Message) (Document, error) {
 }
 
 func (d Document) RestoreCompact(id string) (Document, error) {
-	if d.ReadOnly != "" {
-		return d, errors.New(d.ReadOnly)
+	if d.ReadOnly {
+		return d, d.WriteError()
 	}
 	i := slices.IndexFunc(d.Messages, func(m Message) bool { return m.ID == id && m.Role == "summary" && m.State == "active" })
 	if i < 0 {
