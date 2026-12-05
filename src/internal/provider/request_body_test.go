@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,7 @@ import (
 
 func TestStreamingRequestMatchesJSON(t *testing.T) {
 	text := strings.Repeat("Unicode λ🙂 \\ \" \n <>&\u2028\u2029", 4096) + string([]byte{0xff})
-	payload := map[string]any{"text": text, "parts": []any{nil, true, 123, json.RawMessage(`{"tool":"<>&"}`), map[string]string{"key": "value"}}, "image": joinedString{"data:image/png;base64,", strings.Repeat("abcd", 65536)}}
+	payload := map[string]any{"text": text, "parts": []any{nil, true, 123, json.Number("1e99"), json.Number(""), json.RawMessage(`{"tool":"<>&"}`), map[string]string{"key": "value"}}, "image": joinedString{"data:image/png;base64,", strings.Repeat("abcd", 65536)}}
 	expected, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -92,5 +93,30 @@ func BenchmarkBufferedRequest(b *testing.B) {
 		if _, err := json.Marshal(payload); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+type requestCustom string
+
+func (s *requestCustom) MarshalJSON() ([]byte, error) { return json.Marshal("custom:" + string(*s)) }
+
+func TestStreamingRequestPreservesPointerMarshalersAndErrors(t *testing.T) {
+	value := requestCustom("value")
+	var absent *requestCustom
+	payload := []any{&value, absent}
+	expected, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := requestBody(payload)
+	actual, err := io.ReadAll(body)
+	body.Close()
+	if err != nil || string(actual) != string(expected) {
+		t.Fatalf("Custom marshaler: %q %v", actual, err)
+	}
+	body = requestBody(map[string]any{"invalid": math.NaN()})
+	defer body.Close()
+	if _, err := io.ReadAll(body); err == nil {
+		t.Fatal("Serialization failure was lost")
 	}
 }

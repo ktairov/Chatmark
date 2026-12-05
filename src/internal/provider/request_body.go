@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bufio"
+	"encoding"
 	"encoding/json"
 	"io"
 	"reflect"
@@ -40,13 +41,18 @@ func writeRequestJSON(out *bufio.Writer, value reflect.Value, depth int) error {
 		_, err := out.WriteString("null")
 		return err
 	}
-	if value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer {
+	if value.Kind() == reflect.Interface {
 		if value.IsNil() {
 			_, err := out.WriteString("null")
 			return err
 		}
 		return writeRequestJSON(out, value.Elem(), depth+1)
 	}
+	if value.Kind() == reflect.Pointer && value.IsNil() {
+		_, err := out.WriteString("null")
+		return err
+	}
+
 	if parts, ok := value.Interface().(joinedString); ok {
 		if err := out.WriteByte('"'); err != nil {
 			return err
@@ -61,6 +67,16 @@ func writeRequestJSON(out *bufio.Writer, value reflect.Value, depth int) error {
 	if _, ok := value.Interface().(json.Marshaler); ok {
 		return writeRequestLeaf(out, value.Interface())
 	}
+	if _, ok := value.Interface().(encoding.TextMarshaler); ok {
+		return writeRequestLeaf(out, value.Interface())
+	}
+	if _, ok := value.Interface().(json.Number); ok {
+		return writeRequestLeaf(out, value.Interface())
+	}
+	if value.Kind() == reflect.Pointer {
+		return writeRequestJSON(out, value.Elem(), depth+1)
+	}
+
 	switch value.Kind() {
 	case reflect.String:
 		if err := out.WriteByte('"'); err != nil {
@@ -89,7 +105,7 @@ func writeRequestJSON(out *bufio.Writer, value reflect.Value, depth int) error {
 					return err
 				}
 			}
-			if err := writeRequestJSON(out, key, depth+1); err != nil {
+			if err := writeRequestJSON(out, reflect.ValueOf(key.String()), depth+1); err != nil {
 				return err
 			}
 			if err := out.WriteByte(':'); err != nil {
