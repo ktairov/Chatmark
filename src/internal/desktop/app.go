@@ -323,23 +323,33 @@ func (a *app) refresh() {
 type chatOpen struct {
 	store             *workspace.Store
 	path, key, origin string
+	id, revealMessage string
+	showHidden        bool
 	tasksPage         *taskPage
 }
 
 func (a *app) open(path string) {
+	a.openChat(chatOpen{path: path})
+}
+
+func (a *app) openChat(target chatOpen) {
 	if a.store == nil || a.protectedDraftBlocksNavigation() || a.chatNavigationBlocked() {
 		return
 	}
 	s := a.store
-	key, origin := generationKey(s, path), a.key()
+	key, origin := generationKey(s, target.path), a.key()
+	if target.path == "" {
+		key = "conversation:" + target.id
+	}
 	if a.openingChat != nil && a.openingChat.key == key {
 		return
 	}
 	a.clearOpeningChat()
-	if key == origin && a.tasksPage == nil && a.file.Document.Meta.Archived == a.showArchive {
+	if target.id == "" && target.revealMessage == "" && key == origin && a.tasksPage == nil && a.file.Document.Meta.Archived == a.showArchive {
 		return
 	}
-	a.openingChat = &chatOpen{store: s, path: path, key: key, origin: origin, tasksPage: a.tasksPage}
+	target.store, target.key, target.origin, target.tasksPage = s, key, origin, a.tasksPage
+	a.openingChat = &target
 	a.readOpeningChat()
 }
 
@@ -356,7 +366,17 @@ func (a *app) readOpeningChat() {
 	// clicks only replace the pending path, so their documents never get parsed.
 	a.readingChat = true
 	go func() {
-		f, err := request.store.Read(request.path)
+		var f workspace.File
+		var err error
+		if request.id != "" {
+			f, err = request.store.Find(request.id)
+		} else {
+			f, err = request.store.Read(request.path)
+		}
+		if err == nil && request.revealMessage != "" && !f.Document.Meta.Encrypted &&
+			!slices.ContainsFunc(f.Document.Messages, func(m conversation.Message) bool { return m.ID == request.revealMessage }) {
+			err = errors.New("Linked message is hidden or no longer exists")
+		}
 		a.update(func() {
 			a.readingChat = false
 			if a.openingChat != request {
@@ -378,13 +398,14 @@ func (a *app) readOpeningChat() {
 			a.assetPreview = nil
 			a.selectChatModel()
 			a.showArchive = f.Document.Meta.Archived
-			a.showHidden = false
+			a.showHidden = request.showHidden
+			a.revealMessage = request.revealMessage
 			if !a.showArchive {
 				a.activeFolder = folderFor(f.Path)
 			}
 			a.restoreDraft()
 			a.rememberWorkspace()
-			a.result("Opened "+request.path, nil)
+			a.result("Opened "+f.Path, nil)
 			a.attachGeneration()
 		})
 	}()

@@ -75,7 +75,7 @@ func TestComposerReferencesOpenSearchAndSend(t *testing.T) {
 		t.Fatalf("Unexpected model context: %q", content)
 	}
 	click(reference.Name)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Document.Meta.ID != source.Document.Meta.ID || !tt.HasText(visible.Content) {
 		t.Fatal("Opening the saved reference did not reveal its source")
 	}

@@ -211,3 +211,36 @@ func TestUnavailableConversationSkillCanBeRemoved(t *testing.T) {
 		t.Fatal("Missing skill remained selected after removal")
 	}
 }
+
+func TestConversationLinkDetachesGenerationAndRejectsStaleRead(t *testing.T) {
+	a, tt, queue := testApp(t)
+	original := *a.file
+	target, err := a.store.Create("Linked destination")
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := conversation.NewMessage("user", "Hidden linked message")
+	message.State = "excluded"
+	target, err = a.store.Append(target, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := &chatGeneration{file: original, cancel: func() {}}
+	a.generations = map[string]*chatGeneration{a.key(): gen}
+	a.activeGeneration, a.busy = gen, true
+	a.followLink("chatmark://conversation/" + target.Document.Meta.ID + "#" + message.ID)
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
+	if a.file.Path != target.Path || a.activeGeneration != nil || !a.showHidden {
+		t.Fatal("Link did not open the target and detach its predecessor")
+	}
+	if a.completeGeneration(a.store, generationKey(a.store, original.Path), gen, original, original, conversation.Message{}, nil) || a.file.Path != target.Path {
+		t.Fatal("Background completion replaced the linked conversation")
+	}
+
+	a.openLinkTarget(conversationLink{Path: original.Path})
+	a.tasksPage = &taskPage{}
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
+	if a.file.Path != target.Path || a.tasksPage == nil {
+		t.Fatal("A stale link read replaced the current task page")
+	}
+}

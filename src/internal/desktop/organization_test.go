@@ -218,7 +218,7 @@ func TestConversationLinksRejectUnsafePathsAndOpenMovedIDs(t *testing.T) {
 	f, _ := a.store.Append(*a.file, m)
 	a.file = &f
 	a.followLink("chatmark://conversation/" + f.Document.Meta.ID + "#" + m.ID)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Document.Messages[0].ID != m.ID {
 		t.Fatal("Internal link did not open target")
 	}
@@ -278,7 +278,7 @@ func TestClickBareConversationURLInChat(t *testing.T) {
 	if err := tt.Click("Open conversation"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Document.Meta.ID != target.Document.Meta.ID || !tt.HasText("Linked message") {
 		t.Fatal("Clicking the rendered link did not open the target message")
 	}

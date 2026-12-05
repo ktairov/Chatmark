@@ -75,7 +75,7 @@ func TestMemorySettingsEditsWithRevisionAndOpensSource(t *testing.T) {
 		t.Fatalf("Save did not preserve the entry metadata: %s / %v", saved, err)
 	}
 	click("Open source conversation")
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.settingsOpen || a.file.Document.Meta.ID != file.Document.Meta.ID || !a.showHidden {
 		t.Fatal("Source navigation did not open the linked message")
 	}

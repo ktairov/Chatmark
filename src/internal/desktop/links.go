@@ -122,7 +122,7 @@ func (a *app) followLink(href string) {
 	if a.protectedDraftBlocksNavigation() {
 		return
 	}
-	if a.navigationBlocked() || a.store == nil {
+	if a.chatNavigationBlocked() || a.store == nil {
 		return
 	}
 	link, err := parseConversationLink(href)
@@ -142,47 +142,14 @@ func (a *app) followLink(href string) {
 }
 
 func (a *app) openLinkTarget(link conversationLink) {
-	a.keepDraft()
-	a.busy = true
-	s := a.store
-	go func() {
-		var f workspace.File
-		var err error
-		if link.ID != "" {
-			f, err = s.Find(link.ID)
-		} else {
-			f, err = s.Read(link.Path)
-		}
-		if err == nil && link.Message != "" && !f.Document.Meta.Encrypted {
-			found := false
-			for _, m := range f.Document.Messages {
-				if m.ID == link.Message {
-					found = true
-				}
-			}
-			if !found {
-				err = errors.New("Linked message is hidden or no longer exists")
+	target := chatOpen{path: link.Path, id: link.ID, revealMessage: link.Message, showHidden: link.Message != ""}
+	if link.ID != "" {
+		for _, entry := range a.entries {
+			if entry.ID == link.ID {
+				target.path = entry.Path
+				break
 			}
 		}
-		a.update(func() {
-			a.busy = false
-			if err != nil {
-				a.reportProblem(err.Error())
-				return
-			}
-			a.file = &f
-			a.assetPreview = nil
-			a.restoreDraft()
-			a.showArchive = f.Document.Meta.Archived
-			if !a.showArchive {
-				a.activeFolder = folderFor(f.Path)
-			}
-			a.revealMessage = link.Message
-
-			a.showHidden = link.Message != ""
-			a.selectChatModel()
-			a.persistSession()
-			a.status = "Conversation opened"
-		})
-	}()
+	}
+	a.openChat(target)
 }

@@ -174,7 +174,7 @@ func TestLongHistoryRevealsDistantLinkAndScrollsToLatest(t *testing.T) {
 	}
 
 	a.followLink("chatmark://conversation/" + file.Document.Meta.ID + "#" + messages[5].ID)
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if _, ok := tt.Find("History row 0005"); !ok {
 		t.Fatal("A link to a distant message did not reveal its row")
 	}

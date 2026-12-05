@@ -97,7 +97,7 @@ func TestBranchAndContextMembershipControls(t *testing.T) {
 	if err := tt.Click("Parent conversation"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, queue, func() bool { return !a.busy })
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
 	if a.file.Document.Meta.ID != parentID {
 		t.Fatal("Branch source link failed")
 	}
