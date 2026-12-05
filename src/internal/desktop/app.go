@@ -3,7 +3,6 @@
 package desktop
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -25,105 +24,67 @@ import (
 )
 
 type app struct {
-	sendAction                               string
-	settingsBraveInput, settingsOutputTokens string
-	settingsBraveRemove                      bool
-	settingsNotice, settingsThemePreview     string
-	providerEditorOpen, providerAdvanced     bool
-	chatGPTAccounts                          map[string]*chatGPTAccountView
-	antigravity                              provider.Antigravity
-	generations                              map[string]*chatGeneration
-	toolActivities                           map[string]map[string][]toolActivityRow
-	activeGeneration                         *chatGeneration
-	openingChat                              *chatOpen
-	readingChat                              bool
-	providerQuery, providerManualModel       string
-	settingsResources                        *settingsResources
-	shortcutEditing, shortcutSearch          string
-	nativeMenuItems                          []*mygo.MenuItem
-	menuColorMode                            string
+	settingsUI
+	sidebarUI
+	generationState
 
-	treeMenu                                            *treeMenuState
-	treeMenuFocus                                       string
-	problem                                             string
-	problemNotice                                       *errorNotice
-	layoutChanged                                       time.Time
-	sidebarWidth                                        float32
-	workspaceManager                                    *workspaceManager
-	chatsCollapsed, pinnedCollapsed                     bool
-	tagManager                                          bool
-	sidebarSelectionKey                                 string
-	sidebarSort                                         string
-	branchExpanded                                      map[string]bool
-	settingsSection                                     string
-	sidebarHidden, contextOpen, toolboxOpen, systemOpen bool
-	palette                                             map[string]string
-	tasksPage                                           *taskPage
-	syncTaskRegistration                                func(config, workspace string) error
-	taskMonitor                                         taskMonitor
-	recovery                                            workspaceRecovery
-	modelProfiles                                       map[modelProfileKey]*modelProfileView
-	composerSkills                                      *composerSkills
-	win                                                 *mygo.Window
-	store                                               *workspace.Store
-	entries                                             []workspace.Entry
-	sidebarSearchCache                                  sidebarSearchCache
-	file                                                *workspace.File
-	contextEstimateFile                                 weak.Pointer[workspace.File]
-	contextEstimateTokens                               uint64
-	config                                              provider.Config
-	draft, query, status                                string
-	drafts                                              map[string]composerDraft
-	ioBusy                                              bool
-	ioRevision                                          uint64
-	cancel                                              context.CancelFunc
-	stopResponse                                        context.CancelFunc
-	live                                                *conversation.Message
-	pending                                             []conversation.Message
-	quitPrompt                                          bool
-	markdownOptions                                     markdown.Options
-	mathRenderer                                        *mathrender.Renderer
-	mathInitialized                                     bool
-	dispatch                                            func(func())
-	historyAnchors                                      map[string]string
-	historyList                                         *ui.ListState
-	historyKey                                          string
-	historyRowIDs                                       []string
-	editingID, editDraft                                string
-	systemDraft                                         *string
-	renaming                                            bool
-	titleDraft                                          string
-	undo                                                map[string]conversation.UndoChange
-	undoOrder                                           []string
-	thinking                                            map[string]bool
-	focusSearch                                         bool
-	preferences                                         settings.Settings
-	configPath                                          string
-	state                                               settings.State
-	stateWriter                                         *settings.StateWriter
-	settingsOpen                                        bool
-	settingsDraft                                       *settings.Settings
-	settingsProvider                                    int
+	sendAction      string
+	antigravity     provider.Antigravity
+	nativeMenuItems []*mygo.MenuItem
+	menuColorMode   string
 
-	settingsHeaders string
-	settingsError   string
-	catalogs        map[string][]provider.Model
-	catalogBusy     bool
+	problem                              string
+	problemNotice                        *errorNotice
+	layoutChanged                        time.Time
+	workspaceManager                     *workspaceManager
+	contextOpen, toolboxOpen, systemOpen bool
+	palette                              map[string]string
+	tasksPage                            *taskPage
+	syncTaskRegistration                 func(config, workspace string) error
+	taskMonitor                          taskMonitor
+	recovery                             workspaceRecovery
+	modelProfiles                        map[modelProfileKey]*modelProfileView
+	composerSkills                       *composerSkills
+	win                                  *mygo.Window
+	store                                *workspace.Store
+	entries                              []workspace.Entry
+	file                                 *workspace.File
+	contextEstimateFile                  weak.Pointer[workspace.File]
+	contextEstimateTokens                uint64
+	config                               provider.Config
+	draft, status                        string
+	drafts                               map[string]composerDraft
+	ioBusy                               bool
+	ioRevision                           uint64
+	quitPrompt                           bool
+	markdownOptions                      markdown.Options
+	mathRenderer                         *mathrender.Renderer
+	mathInitialized                      bool
+	dispatch                             func(func())
+	historyAnchors                       map[string]string
+	historyList                          *ui.ListState
+	historyKey                           string
+	historyRowIDs                        []string
+	editingID, editDraft                 string
+	systemDraft                          *string
+	renaming                             bool
+	titleDraft                           string
+	undo                                 map[string]conversation.UndoChange
+	undoOrder                            []string
+	thinking                             map[string]bool
+	preferences                          settings.Settings
+	configPath                           string
+	state                                settings.State
+	stateWriter                          *settings.StateWriter
 
-	ollamaCatalogs      map[string]ollamaCatalog
-	ollamaDraftCatalogs map[string]ollamaCatalog
-	ollamaDiscovery     bool
-	ollamaRefresh       time.Time
+	ollamaCatalogs  map[string]ollamaCatalog
+	ollamaDiscovery bool
+	ollamaRefresh   time.Time
 
 	resolvedLanguage string
 	nativeLocale     string
 	nativeDark       *bool
 	workspaceOptions []string
-	folders          []string
-	activeFolder     string
-	showArchive      bool
-	tagFilter        string
-	expanded         map[string]bool
 	form             *organizationForm
 	trash            func(string) error
 	revealMessage    string

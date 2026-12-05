@@ -13,7 +13,7 @@ import (
 )
 
 func loadApp(root string) (*app, error) {
-	a := &app{drafts: map[string]composerDraft{}, catalogs: map[string][]provider.Model{}, status: "Choose a workspace to begin", preferences: settings.Defaults()}
+	a := &app{drafts: map[string]composerDraft{}, settingsUI: settingsUI{catalogs: map[string][]provider.Model{}}, status: "Choose a workspace to begin", preferences: settings.Defaults()}
 	path, err := settings.ConfigPath()
 	if err != nil {
 		return nil, err
