@@ -159,30 +159,16 @@ func startStream(ctx context.Context, client *http.Client, cfg Config, endpoint 
 		}
 		_ = resp.Body.Close()
 		if transientStatus(resp.StatusCode) {
-			delay := retryDelay(resp.Header.Get("Retry-After"), time.Now(), attempt)
-			if attempt >= 2 || delay > 10*time.Second {
-				return nil, HTTPError{Status: resp.StatusCode}
+			allowed, err := httpRetryPolicy.wait(ctx, resp.Header.Get("Retry-After"), attempt)
+			if err != nil {
+				return nil, err
 			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
+			if !allowed {
+				return nil, HTTPError{Status: resp.StatusCode}
 			}
 		} else {
 			// Provider error bodies may contain private request data.
 			return nil, HTTPError{Status: resp.StatusCode}
 		}
 	}
-}
-
-func retryDelay(value string, now time.Time, attempt int) time.Duration {
-	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
-		return time.Duration(seconds) * time.Second
-	}
-	if date, err := http.ParseTime(value); err == nil {
-		return max(0, date.Sub(now))
-	}
-	return time.Duration(attempt+1) * 300 * time.Millisecond
 }

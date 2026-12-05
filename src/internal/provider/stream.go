@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"chatmark/internal/conversation"
@@ -223,8 +224,8 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 				Code json.RawMessage `json:"code"`
 			}
 			if json.Unmarshal(event.Error, &detail) == nil {
-				switch strings.Trim(string(detail.Code), "\"") {
-				case "429", "502", "503", "504", "529":
+				code, _ := strconv.Atoi(strings.Trim(string(detail.Code), "\""))
+				if transientStatus(code) {
 					return interruptedStreamError{"Provider reported a temporary stream error"}
 				}
 			}

@@ -8,12 +8,10 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf8"
 )
 
 const (
-	maxStreamRetries     = 2
 	RestoringConnection  = "Restoring connection…"
 	CorrectingToolFormat = "Correcting tool-call format…"
 	FinishingFromTools   = "Finishing answer from collected results…"
@@ -112,11 +110,14 @@ func (r *streamRecovery) turn(ctx context.Context, cfg Config, messages []Messag
 			return nil, content.String(), err
 		}
 		if err != nil && offset < 0 {
-			if retries >= maxStreamRetries {
-				return nil, content.String(), err
+			if retries < streamRetryPolicy.maxRetries {
+				emit(Delta{Status: RestoringConnection})
 			}
-			emit(Delta{Status: RestoringConnection})
-			if err := waitForRetry(ctx, retryDelay("", time.Now(), retries)); err != nil {
+			allowed, waitErr := streamRetryPolicy.wait(ctx, "", retries)
+			if waitErr != nil {
+				return nil, content.String(), waitErr
+			}
+			if !allowed {
 				return nil, content.String(), err
 			}
 			retries++
@@ -182,17 +183,6 @@ func transientStreamError(err error) bool {
 type interruptedStreamError struct{ message string }
 
 func (err interruptedStreamError) Error() string { return err.message }
-
-func waitForRetry(ctx context.Context, delay time.Duration) error {
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return ctx.Err()
-	}
-}
 
 // replayOverlap removes a verbatim replay of the saved prose or its tail. Wait
 // for more chunks only while the incoming text could still be a longer match.
