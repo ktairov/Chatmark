@@ -307,7 +307,8 @@ func (a *app) openChat(target chatOpen) {
 	if target.path == "" {
 		key = "conversation:" + target.id
 	}
-	if a.openingChat != nil && a.openingChat.key == key {
+	if current := a.openingChat; current != nil && current.key == key &&
+		current.revealMessage == target.revealMessage && current.showHidden == target.showHidden {
 		return
 	}
 	a.clearOpeningChat()

@@ -262,3 +262,27 @@ func TestGenerationCompletionDoesNotReleaseUnrelatedIO(t *testing.T) {
 		t.Fatal("Completing a generation released IO")
 	}
 }
+
+func TestLatestLinkFragmentWinsWhileReadingConversation(t *testing.T) {
+	a, tt, queue := testApp(t)
+	target, err := a.store.Create("Fragment destination")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := conversation.NewMessage("user", "First target")
+	latest := conversation.NewMessage("user", "Latest target")
+	target, err = a.store.Append(target, first, latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "chatmark://conversation/" + target.Document.Meta.ID + "#"
+	a.followLink(link + first.ID)
+	a.followLink(link + latest.ID)
+	if a.openingChat == nil || a.openingChat.revealMessage != latest.ID {
+		t.Fatal("An earlier fragment replaced the latest link selection")
+	}
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
+	if a.file.Path != target.Path || !a.showHidden {
+		t.Fatal("The latest link did not open its destination")
+	}
+}
