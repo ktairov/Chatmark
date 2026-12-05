@@ -135,3 +135,28 @@ func TestIncrementalAppendMatchesFullParse(t *testing.T) {
 		})
 	}
 }
+
+func TestMetadataMutationsRejectMalformedPublicRaw(t *testing.T) {
+	for _, header := range []string{"\n", "null\n", "scalar\n", "[one, two]\n", "[one, two, three]\n", "{invalid\n"} {
+		t.Run(strings.TrimSpace(header), func(t *testing.T) {
+			d, err := New("Original")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Raw = "---\n" + header + "---\n"
+			mutations := map[string]func() (Document, error){
+				"append":   func() (Document, error) { return d.Append(NewMessage("user", "hello")) },
+				"model":    func() (Document, error) { return d.WithModel("provider", "model") },
+				"update":   func() (Document, error) { return d.Update(String("Changed"), nil) },
+				"metadata": func() (Document, error) { return d.Metadata(MetadataPatch{Title: String("Changed")}) },
+			}
+			for name, mutate := range mutations {
+				t.Run(name, func(t *testing.T) {
+					if _, err := mutate(); err == nil {
+						t.Fatal("Malformed metadata was accepted")
+					}
+				})
+			}
+		})
+	}
+}

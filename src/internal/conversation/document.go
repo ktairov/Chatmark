@@ -307,8 +307,8 @@ func (d Document) Append(messages ...Message) (Document, error) {
 	if err != nil {
 		return d, err
 	}
-	var node yaml.Node
-	if err = yaml.Unmarshal([]byte(header), &node); err != nil {
+	node, err := metaNode(header)
+	if err != nil {
 		return d, err
 	}
 	meta := node.Content[0]
@@ -322,7 +322,7 @@ func (d Document) Append(messages ...Message) (Document, error) {
 	if !updated {
 		return d, errors.New("Missing updated_at")
 	}
-	encoded, err := yaml.Marshal(&node)
+	encoded, err := yaml.Marshal(node)
 	if err != nil {
 		return d, err
 	}

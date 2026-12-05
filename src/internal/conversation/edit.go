@@ -29,8 +29,8 @@ func (d Document) WithModel(provider, model string) (Document, error) {
 	if err != nil {
 		return d, err
 	}
-	var node yaml.Node
-	if err := yaml.Unmarshal([]byte(header), &node); err != nil {
+	node, err := metaNode(header)
+	if err != nil {
 		return d, err
 	}
 	meta := node.Content[0]
@@ -51,7 +51,7 @@ func (d Document) WithModel(provider, model string) (Document, error) {
 			meta.Content = append(meta.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, field)
 		}
 	}
-	encoded, err := yaml.Marshal(&node)
+	encoded, err := yaml.Marshal(node)
 	if err != nil {
 		return d, err
 	}
@@ -189,8 +189,8 @@ func (d Document) Update(title *string, replacements map[string]Message) (Docume
 	if err != nil {
 		return d, err
 	}
-	var node yaml.Node
-	if err := yaml.Unmarshal([]byte(header), &node); err != nil {
+	node, err := metaNode(header)
+	if err != nil {
 		return d, err
 	}
 	meta := node.Content[0]
@@ -210,7 +210,7 @@ func (d Document) Update(title *string, replacements map[string]Message) (Docume
 		set("title", strings.TrimSpace(*title))
 	}
 	set("updated_at", Now())
-	encoded, err := yaml.Marshal(&node)
+	encoded, err := yaml.Marshal(node)
 	if err != nil {
 		return d, err
 	}

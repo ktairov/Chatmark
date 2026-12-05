@@ -63,13 +63,25 @@ func decodeMeta(header []byte) (Meta, error) {
 	return meta, nil
 }
 
+// metaNode validates the YAML structure before any mutation walks key/value pairs.
+func metaNode(header string) (*yaml.Node, error) {
+	var node yaml.Node
+	if err := yaml.Unmarshal([]byte(header), &node); err != nil {
+		return nil, err
+	}
+	if node.Kind != yaml.DocumentNode || len(node.Content) != 1 || node.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("Expected a YAML metadata mapping")
+	}
+	return &node, nil
+}
+
 func (d Document) withHeader(fields map[string]any, remove ...string) (Document, error) {
 	header, body, err := split(d.Raw)
 	if err != nil {
 		return d, err
 	}
-	var node yaml.Node
-	if err := yaml.Unmarshal([]byte(header), &node); err != nil {
+	node, err := metaNode(header)
+	if err != nil {
 		return d, err
 	}
 	meta := node.Content[0]
@@ -100,7 +112,7 @@ func (d Document) withHeader(fields map[string]any, remove ...string) (Document,
 			meta.Content = append(meta.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, field)
 		}
 	}
-	encoded, err := yaml.Marshal(&node)
+	encoded, err := yaml.Marshal(node)
 	if err != nil {
 		return d, err
 	}
