@@ -106,6 +106,7 @@ func TestTaskPageCreatesRunsAndPausesSchedule(t *testing.T) {
 		t.Fatalf("Unexpected interval schedule: %+v", schedule)
 	}
 	click("Edit schedule")
+	pump(t, tt, queue, func() bool { return a.tasksPage.draft != nil })
 	tt.Scroll(700, 470, 0, 200)
 	clickScheduleField(t, tt, "Interval (minutes)")
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -277,6 +278,7 @@ func TestScheduledTaskContextIsEditableAndUsed(t *testing.T) {
 		t.Fatalf("Unexpected first run context: %+v", messages)
 	}
 	click("Edit schedule")
+	pump(t, tt, queue, func() bool { return a.tasksPage.draft != nil })
 	click(originalLabel)
 	click(lastLabel)
 	tt.Scroll(700, 470, 0, 90)
@@ -320,6 +322,7 @@ func TestTaskExecutionUsesConfiguredModelsAndInstalledSkills(t *testing.T) {
 	click("Scheduled tasks")
 	pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
 	click("Edit schedule")
+	pump(t, tt, queue, func() bool { return a.tasksPage.draft != nil })
 	pump(t, tt, queue, func() bool { return !a.tasksPage.draft.skillsLoading })
 	draft := a.tasksPage.draft
 	if issue := a.taskExecutionIssue(draft); issue != "Remove unavailable skills before saving." {
@@ -631,5 +634,32 @@ func TestOpeningTasksKeepsToolbarButtonsStable(t *testing.T) {
 	checkToolbar()
 	if _, ok := tt.Find("Edit schedule"); !ok {
 		t.Fatal("Task actions did not appear when the catalog loaded")
+	}
+}
+
+func TestTaskDraftReadIsAsyncAndIgnoresReplacedPage(t *testing.T) {
+	a, tt, queue := testApp(t)
+	page := &taskPage{}
+	a.tasksPage = page
+	entry := &tasks.Entry{Path: a.file.Path, Task: conversation.Task{ID: "missing-task"}}
+	a.taskDraftFor(entry)
+	if !page.loading || a.problem != "" {
+		t.Fatal("Task read did not return before applying its result")
+	}
+	pump(t, tt, queue, func() bool { return !page.loading })
+	if a.status != "Task not found" {
+		t.Fatal("Task read did not report a missing task")
+	}
+	a.status = "unchanged"
+	a.taskDraftFor(entry)
+	a.tasksPage = &taskPage{}
+	select {
+	case finish := <-queue:
+		finish()
+	case <-time.After(5 * time.Second):
+		t.Fatal("Task read did not finish")
+	}
+	if a.status != "unchanged" || a.tasksPage.draft != nil {
+		t.Fatal("A stale task read changed the replacement page")
 	}
 }

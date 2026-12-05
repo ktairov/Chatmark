@@ -170,25 +170,42 @@ func (a *app) taskDraftFor(entry *tasks.Entry) {
 		a.editTaskDraft(&taskDraft{file: *a.file, task: task, interval: "60"})
 		return
 	}
-	file, err := a.store.Read(entry.Path)
-	if err != nil {
-		a.reportProblem(err.Error())
+	page, store := a.tasksPage, a.store
+	if page == nil || store == nil || page.loading || a.busy {
 		return
 	}
-	for _, current := range tasks.ForDocument(file.Document) {
-		if current.Task.ID == entry.Task.ID {
-			if current.Task.ResultMode == "" {
-				current.Task.ResultMode = "report"
+	path, id := entry.Path, entry.Task.ID
+	page.loading = true
+	page.loadRevision++
+	revision := page.loadRevision
+	go func() {
+		file, err := store.Read(path)
+		a.update(func() {
+			if a.store != store || a.tasksPage != page || page.loadRevision != revision {
+				return
 			}
-			draft := &taskDraft{file: file, task: current.Task, interval: "60"}
-			if value := current.Task.Schedule.IntervalMinutes; value != nil {
-				draft.interval = strconv.Itoa(*value)
+			page.loading = false
+			if err != nil {
+				a.reportError("Opening scheduled task", err)
+				return
 			}
-			a.editTaskDraft(draft)
-			return
-		}
-	}
-	a.reportProblem("Task not found")
+			for _, current := range tasks.ForDocument(file.Document) {
+				if current.Task.ID != id {
+					continue
+				}
+				if current.Task.ResultMode == "" {
+					current.Task.ResultMode = "report"
+				}
+				draft := &taskDraft{file: file, task: current.Task, interval: "60"}
+				if value := current.Task.Schedule.IntervalMinutes; value != nil {
+					draft.interval = strconv.Itoa(*value)
+				}
+				a.editTaskDraft(draft)
+				return
+			}
+			a.reportProblem("Task not found")
+		})
+	}()
 }
 
 func (a *app) saveTaskDraft() {
