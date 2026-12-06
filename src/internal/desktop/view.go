@@ -136,7 +136,9 @@ func (a *app) viewShortcuts(c *ui.Context) {
 		a.undoLast()
 	}
 	if !dialogOpen && c.Shortcut(0, ui.KeyEscape) {
-		if a.cancel != nil {
+		if a.tasksPage != nil && a.tasksPage.running && a.taskRun != nil {
+			a.taskRun.cancel()
+		} else if a.cancel != nil {
 			a.stopCurrentResponse()
 		} else if !a.busy() {
 			a.editingID, a.editDraft, a.renaming, a.systemDraft = "", "", false, nil

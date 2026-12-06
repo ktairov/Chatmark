@@ -31,6 +31,12 @@ type taskPage struct {
 	loading      bool
 	loadRevision uint64
 }
+
+type manualTaskRun struct {
+	page   *taskPage
+	id     string
+	cancel context.CancelFunc
+}
 type taskDraft struct {
 	file          workspace.File
 	task          conversation.Task
@@ -44,7 +50,11 @@ type taskDraft struct {
 }
 
 func (a *app) openTasks() {
-	if a.store == nil || a.navigationBlocked() {
+	if a.store == nil || a.pageNavigationBlocked() {
+		return
+	}
+	if a.taskRun != nil {
+		a.tasksPage = a.taskRun.page
 		return
 	}
 	if a.tasksPage == nil {
@@ -87,25 +97,30 @@ func (a *app) refreshTasks() {
 }
 
 func (a *app) taskOperation(work func() error, done func()) {
-	a.performTaskOperation(work, done, nil)
+	a.performTaskOperation(work, done, nil, nil)
 }
 
 func (a *app) scheduleOperation(work func() error, done func()) {
-	a.performTaskOperation(work, done, a.syncTaskRegistration)
+	a.performTaskOperation(work, done, a.syncTaskRegistration, nil)
 }
 
-func (a *app) performTaskOperation(work func() error, done func(), syncRegistration func(string, string) error) {
+func (a *app) performTaskOperation(work func() error, done func(), syncRegistration func(string, string) error, run *manualTaskRun) {
 	if a.tasksPage == nil || a.busy() {
 		return
 	}
 	page, store, config := a.tasksPage, a.store, a.configPath
+	activeFile := a.file
 	page.loading = false
 	page.loadRevision++
 	active, activeID := "", ""
 	if a.file != nil {
 		active, activeID = a.file.Path, a.file.Document.Meta.ID
 	}
-	a.ioBusy = true
+	if run == nil {
+		a.ioBusy = true
+	} else {
+		a.taskRun, page.running = run, true
+	}
 	go func() {
 		failure := work()
 		var registrationErr error
@@ -122,18 +137,25 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 			}
 		}
 		a.update(func() {
-			a.ioBusy, a.cancel, page.running = false, nil, false
+			if run == nil {
+				a.ioBusy = false
+			} else {
+				a.taskRun, page.running = nil, false
+			}
 			sortTaskEntries(entries, a.state.TaskSort)
 			page.entries, page.registration = entries, registration
 			page.rememberSelectedTask()
-			if listErr == nil || len(chats) > 0 {
+			if !a.ioBusy && !a.generating() && (listErr == nil || len(chats) > 0) {
 				a.setEntries(chats)
 			}
-			if refreshed != nil && a.store == store && a.file != nil && a.file.Path == active {
+			if refreshed != nil && a.store == store && a.file == activeFile && !a.ioBusy && !a.generating() {
 				a.file = refreshed
 			}
 			if failure == nil && done != nil {
 				done()
+			}
+			if run != nil && a.tasksPage != page {
+				return
 			}
 			switch {
 			case failure != nil:
@@ -248,11 +270,14 @@ func (a *app) updateTask(entry tasks.Entry, remove bool) {
 }
 
 func (a *app) runTask(entry tasks.Entry) {
+	if a.tasksPage == nil || a.busy() {
+		return
+	}
 	store, path := a.store, a.configPath
 	ctx, cancel := context.WithCancel(context.Background())
-	a.tasksPage.running, a.cancel = true, cancel
+	run := &manualTaskRun{page: a.tasksPage, id: entry.Task.ID, cancel: cancel}
 	a.status = "Running scheduled task…"
-	a.taskOperation(func() error {
+	a.performTaskOperation(func() error {
 		defer cancel()
 		prefs, err := settings.Load(path)
 		if err != nil {
@@ -266,7 +291,7 @@ func (a *app) runTask(entry tasks.Entry) {
 			return fmt.Errorf("%s", *result.Error)
 		}
 		return nil
-	}, nil)
+	}, nil, nil, run)
 }
 
 func taskKey(path, id string) string { return path + ":" + id }
@@ -443,8 +468,8 @@ func (a *app) taskPageView(c *ui.Context) {
 			ui.Text(c, title).FontSize(14).FontWeight(650).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 		if page.running {
-			if iconButton(c, a.t("Stop"), iconStop).Clicked() && a.cancel != nil {
-				a.cancel()
+			if iconButton(c, a.t("Stop"), iconStop).Clicked() && a.taskRun != nil {
+				a.taskRun.cancel()
 			}
 		} else if entry != nil {
 			a.taskActions(c, *entry)

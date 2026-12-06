@@ -663,3 +663,150 @@ func TestTaskDraftReadIsAsyncAndIgnoresReplacedPage(t *testing.T) {
 		t.Fatal("A stale task read changed the replacement page")
 	}
 }
+
+func TestManualTaskAndDetachedChatHaveIndependentCancellation(t *testing.T) {
+	for _, stopTaskFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stopTaskFirst=%v", stopTaskFirst), func(t *testing.T) {
+			chatStarted, taskStarted := make(chan struct{}, 1), make(chan struct{}, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct{ Messages []provider.Message }
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+					return
+				}
+				started := chatStarted
+				for _, message := range request.Messages {
+					if strings.Contains(message.Content, "Scheduled question") {
+						started = taskStarted
+					}
+				}
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial answer\"}}]}\n\n")
+				w.(http.Flusher).Flush()
+				started <- struct{}{}
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			defer server.CloseClientConnections()
+			a, tt, queue := testApp(t)
+			defer a.cancelGenerations()
+			a.configPath = filepath.Join(t.TempDir(), "settings.json")
+			prefs := settings.Defaults()
+			prefs.Providers = []settings.Provider{{ID: "test", Name: "Test", Kind: "openai", BaseURL: server.URL, Models: []string{"test-model"}}}
+			var err error
+			a.preferences, err = settings.Save(a.configPath, prefs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.config = provider.ConfigFromProvider(a.preferences.Providers[0])
+			a.config.Model = "test-model"
+			taskFile, err := a.store.Create("Scheduled source")
+			if err != nil {
+				t.Fatal(err)
+			}
+			taskFile, err = tasks.Save(a.store, taskFile, conversation.Task{Name: "Held task", Prompt: "Scheduled question", ProviderID: "test", Model: "test-model", Schedule: conversation.Schedule{Frequency: "daily", Time: "09:00"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.draft = "Foreground question"
+			a.send()
+			pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content != "" })
+			chatPath, chatGeneration := a.file.Path, a.activeGeneration
+			<-chatStarted
+			a.open(taskFile.Path)
+			pump(t, tt, queue, func() bool { return a.openingChat == nil })
+			a.openTasks()
+			pump(t, tt, queue, func() bool { return !a.tasksPage.loading })
+			page := a.tasksPage
+			a.runTask(*page.selectedTask())
+			select {
+			case <-taskStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Manual task did not start")
+			}
+			if a.ioBusy || a.cancel != nil || !a.busy() || a.taskRun == nil {
+				t.Fatal("Task reused the foreground cancellation or IO state")
+			}
+			if stopTaskFirst {
+				// Task-page Escape must leave the detached generation running.
+				tt.Key(0, ui.KeyEscape)
+				pump(t, tt, queue, func() bool { return a.taskRun == nil })
+				if chatGeneration.cancel == nil || len(a.generations) != 1 {
+					t.Fatal("Stopping the task canceled the detached chat")
+				}
+			}
+			if err := tt.Click("Conversations"); err != nil {
+				t.Fatal(err)
+			}
+			a.open(chatPath)
+			pump(t, tt, queue, func() bool { return a.openingChat == nil })
+			if a.activeGeneration != chatGeneration || a.cancel == nil {
+				t.Fatal("Unable to return to the background generation during a task")
+			}
+			if err := tt.Click("Stop"); err != nil {
+				t.Fatal(err)
+			}
+			pump(t, tt, queue, func() bool { return a.activeGeneration == nil })
+			if !stopTaskFirst {
+				if a.taskRun == nil || !page.running {
+					t.Fatal("Stopping the chat also canceled the manual task")
+				}
+				if err := tt.Click("Scheduled tasks"); err != nil {
+					t.Fatal(err)
+				}
+				if a.tasksPage != page {
+					t.Fatal("Returning to tasks lost the running task's page")
+				}
+				if err := tt.Click("Stop"); err != nil {
+					t.Fatal(err)
+				}
+				pump(t, tt, queue, func() bool { return a.taskRun == nil })
+			}
+		})
+	}
+}
+
+func TestTaskCompletionPreservesForegroundGenerationAndIO(t *testing.T) {
+	a, tt, queue := testApp(t)
+	target, err := a.store.Create("Streaming destination")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatCtx, cancelChat := context.WithCancel(context.Background())
+	defer cancelChat()
+	gen := &chatGeneration{file: target, cancel: cancelChat, stop: cancelChat}
+	if a.generations == nil {
+		a.generations = make(map[string]*chatGeneration)
+	}
+	a.generations[generationKey(a.store, target.Path)] = gen
+	page := &taskPage{}
+	a.tasksPage = page
+	_, cancelTask := context.WithCancel(context.Background())
+	defer cancelTask()
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	run := &manualTaskRun{page: page, id: "test", cancel: cancelTask}
+	a.performTaskOperation(func() error { <-release; return nil }, nil, nil, run)
+	a.open(target.Path)
+	pump(t, tt, queue, func() bool { return a.openingChat == nil })
+	if a.activeGeneration != gen || a.cancel == nil {
+		t.Fatal("Did not attach the foreground generation during a task")
+	}
+	status, file := a.status, a.file
+	// Another asynchronous operation may own IO by the time the task finishes.
+	a.ioBusy = true
+	close(release)
+	pump(t, tt, queue, func() bool { return a.taskRun == nil })
+	if !a.ioBusy || a.activeGeneration != gen || a.cancel == nil || a.file != file || a.status != status {
+		t.Fatal("Task completion overwrote foreground cancellation, IO or view state")
+	}
+	a.stopCurrentResponse()
+	if chatCtx.Err() != context.Canceled {
+		t.Fatal("Foreground Stop was lost after task completion")
+	}
+}

@@ -69,8 +69,10 @@ func (a *app) menuItems() []*mygo.MenuItem {
 
 func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 	ready := !a.navigationBlocked() && !a.modalOpen()
+	viewReady := !a.pageNavigationBlocked() && !a.modalOpen()
 	if a.recovery.path != "" {
 		ready = !a.workspaceRecoveryBusy() && !a.modalOpen()
+		viewReady = ready
 	}
 	workspace := a.store != nil && a.recovery.path == ""
 	chat := workspace && a.file != nil && a.tasksPage == nil
@@ -201,9 +203,9 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 			item("chatmark.task.refresh", "Refresh", "", ready && a.tasksPage != nil, a.refreshTasks),
 			item("chatmark.task.background", a.backgroundScheduleLabel(), "", ready && a.tasksPage != nil && goos == "darwin", a.toggleBackgroundSchedule)),
 		group("View",
-			item("chatmark.view.conversations", "Conversations", "", ready, view(false)),
-			item("chatmark.view.archive", "Archive", "", ready, view(true)),
-			item("chatmark.view.tasks", "Tasks", "", ready && workspace, a.openTasks), sep(),
+			item("chatmark.view.conversations", "Conversations", "", viewReady, view(false)),
+			item("chatmark.view.archive", "Archive", "", viewReady, view(true)),
+			item("chatmark.view.tasks", "Tasks", "", viewReady && workspace, a.openTasks), sep(),
 			item("chatmark.toggle-sidebar", verb(a.sidebarHidden, "Show Sidebar", "Hide Sidebar"), "CmdOrCtrl+B", ready, func() { a.sidebarHidden = !a.sidebarHidden }), sep(),
 			group("Appearance",
 				item("chatmark.theme.toggle", "Toggle Day/Night Mode", "CmdOrCtrl+D", ready, a.toggleMenuTheme),
@@ -260,8 +262,8 @@ func (a *app) scheduleCurrentConversation() {
 }
 
 func (a *app) stopTaskFromMenu(entry tasks.Entry) {
-	if a.tasksPage.running && a.cancel != nil {
-		a.cancel()
+	if a.taskRun != nil && a.taskRun.id == entry.Task.ID {
+		a.taskRun.cancel()
 	} else if entry.Last != nil && entry.Last.FinishedAt == nil {
 		store, taskID, runID := a.store, entry.Task.ID, entry.Last.ID
 		a.taskOperation(func() error { return tasks.Stop(store, taskID, runID) }, nil)

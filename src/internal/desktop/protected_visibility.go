@@ -28,7 +28,7 @@ func (a *app) discardHiddenProtectedView() {
 	a.releaseHistory()
 	id, key := a.file.Document.Meta.ID, a.key()
 	if a.file.IsUnlocked() {
-		if a.cancel != nil && (a.tasksPage == nil || !a.tasksPage.running) {
+		if a.cancel != nil {
 			a.cancel()
 		}
 		a.status, a.problem = "Conversation locked", ""

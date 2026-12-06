@@ -40,6 +40,7 @@ type app struct {
 	contextOpen, toolboxOpen, systemOpen bool
 	palette                              map[string]string
 	tasksPage                            *taskPage
+	taskRun                              *manualTaskRun
 	syncTaskRegistration                 func(config, workspace string) error
 	taskMonitor                          taskMonitor
 	recovery                             workspaceRecovery
@@ -162,10 +163,16 @@ func (a *app) protectAfterUpdate() {
 	}
 }
 func (a *app) generating() bool { return a.activeGeneration != nil }
-func (a *app) busy() bool       { return a.ioBusy || a.generating() }
+func (a *app) busy() bool       { return a.ioBusy || a.generating() || a.taskRun != nil }
 func (a *app) blocked() bool    { return a.busy() || len(a.pending) > 0 }
 func (a *app) navigationBlocked() bool {
-	return a.blocked() || a.editingID != "" || a.systemDraft != nil || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
+	return a.pageNavigationBlocked() || a.taskRun != nil
+}
+
+// A manual task prevents conflicting writes, but does not prevent returning
+// to an already-running chat or to the task's own progress page.
+func (a *app) pageNavigationBlocked() bool {
+	return a.ioBusy || a.generating() || len(a.pending) > 0 || a.editingID != "" || a.systemDraft != nil || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
 }
 func (a *app) canClose() bool {
 	if a.navigationBlocked() || len(a.generations) > 0 || a.hasDraft() || len(a.recovery.items) > 0 {

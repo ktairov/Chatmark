@@ -46,7 +46,7 @@ func (a *app) sidebarTabs(c *ui.Context) {
 				accessibleName = a.t("Scheduled tasks")
 			}
 			button := ui.ButtonBase(c).Key("sidebar-tab:"+label).Label(accessibleName).
-				Height(26).Padding(0, 8).Radius(7).AlignItems(ui.Center).Disabled(a.navigationBlocked() || i == 2 && a.store == nil)
+				Height(26).Padding(0, 8).Radius(7).AlignItems(ui.Center).Disabled(a.pageNavigationBlocked() || i == 2 && a.store == nil)
 			ink := a.chromeMuted(c)
 			if active {
 				button.Background(a.paletteColor("selected", t.Selection))

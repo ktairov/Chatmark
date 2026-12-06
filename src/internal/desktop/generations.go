@@ -79,6 +79,9 @@ func (a *app) attachGeneration() {
 }
 
 func (a *app) cancelGenerations() {
+	if a.taskRun != nil {
+		a.taskRun.cancel()
+	}
 	if a.cancel != nil {
 		a.cancel()
 	}
