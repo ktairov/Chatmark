@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -93,7 +94,7 @@ func (s *Session) Definitions() []provider.Tool {
 			define("delete_memory", "Delete one accessible memory only when explicitly requested, with its exact ID and current revision.", `{"id":{"type":"string"},"expected_revision":{"type":"string"}}`, "id", "expected_revision"),
 		)
 	}
-	return tools
+	return slices.DeleteFunc(tools, func(tool provider.Tool) bool { return !s.toolAllowed(tool.Name) })
 }
 func define(name, description, properties string, required ...string) provider.Tool {
 	keys, _ := json.Marshal(required)
@@ -128,6 +129,9 @@ type args struct {
 }
 
 func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (string, error) {
+	if !s.toolAllowed(name) {
+		return "", errors.New("Tool is unavailable or was not authorized")
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
