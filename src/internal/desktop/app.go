@@ -31,6 +31,7 @@ type app struct {
 	sendAction      string
 	antigravity     provider.Antigravity
 	nativeMenuItems []*mygo.MenuItem
+	nativeMenuCache menuCache
 	menuColorMode   string
 
 	problem                              string

@@ -203,3 +203,32 @@ func TestComposerShortcutsMatchRegistryAndHonorSavedOverrides(t *testing.T) {
 		t.Fatalf("Saved shortcuts did not take effect: %v", a.file.Document.Messages)
 	}
 }
+
+func TestUnchangedMenuDoesNotAllocateAndInvalidatesInputs(t *testing.T) {
+	a, _, _ := testApp(t)
+	a.menu()
+	if allocations := testing.AllocsPerRun(100, func() { a.menu() }); allocations != 0 {
+		t.Fatalf("Unchanged menu allocated %.0f times", allocations)
+	}
+	menu := mygo.App.Menu()
+	a.preferences.Keybindings = map[string]string{"chatmark.search": "Cmd+J"}
+	a.menu()
+	if menu.ItemByID("chatmark.search").Accelerator != "Cmd+J" {
+		t.Fatal("Shortcut change did not invalidate menu")
+	}
+	a.preferences.Keybindings["chatmark.search"] = "Cmd+L"
+	a.menu()
+	if menu.ItemByID("chatmark.search").Accelerator != "Cmd+L" {
+		t.Fatal("In-place shortcut edit was missed")
+	}
+	a.file.Document.Meta.Pinned = true
+	a.menu()
+	if menu.ItemByID("chatmark.conversation.pin").Label != "Unpin Conversation" {
+		t.Fatal("Metadata change was missed")
+	}
+	a.ioBusy = true
+	a.menu()
+	if menu.ItemByID("chatmark.search").IsEnabled() {
+		t.Fatal("Busy state did not update menu")
+	}
+}

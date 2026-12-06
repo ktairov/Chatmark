@@ -19,6 +19,11 @@ func (a *app) modalOpen() bool {
 }
 
 func (a *app) menu() {
+	state := a.currentMenuState()
+	if a.menuUnchanged(state) {
+		return
+	}
+	a.rememberMenu(state)
 	items := a.menuItems()
 	if !sameMenuStructure(a.nativeMenuItems, items) {
 		a.nativeMenuItems = items
