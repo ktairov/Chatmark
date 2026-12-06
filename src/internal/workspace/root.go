@@ -32,6 +32,13 @@ func (s *Store) writePath(path string, data []byte, mode os.FileMode, exclusive 
 		return err
 	}
 	defer root.Close()
+	return s.publish(root, path, data, mode, exclusive)
+}
+
+func (s *Store) publish(root *os.Root, path string, data []byte, mode os.FileMode, exclusive bool) error {
+	if s.publishFile != nil {
+		return s.publishFile(root, path, data, mode, exclusive)
+	}
 	return fileops.Write(root, path, data, mode, exclusive)
 }
 

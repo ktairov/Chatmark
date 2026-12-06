@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/fileops"
 )
 
 func (f File) IsUnlocked() bool  { return f.sealed != nil && len(f.key) == 32 }
@@ -265,7 +266,11 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 		}
 		clear(converted)
 		if err != nil {
-			return rollback(i, err)
+			completed := i
+			if fileops.Published(err) {
+				completed++
+			}
+			return rollback(completed, err)
 		}
 	}
 	next, err = next.ProtectionTransition(false)
@@ -273,10 +278,10 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 		return rollback(len(assets), err)
 	}
 	result, err := s.replace(saved, next)
-	if err != nil {
+	if err != nil && !fileops.Published(err) {
 		return rollback(len(assets), err)
 	}
-	return result, nil
+	return result, err
 }
 
 // If conversion was interrupted, restore the encrypted state before making

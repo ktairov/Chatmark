@@ -8,6 +8,18 @@ import (
 	"path/filepath"
 )
 
+// PublishedError reports a durability failure after the destination changed.
+// Callers must account for the new bytes even though publication returned an error.
+type PublishedError struct{ Err error }
+
+func (e *PublishedError) Error() string { return e.Err.Error() }
+func (e *PublishedError) Unwrap() error { return e.Err }
+
+func Published(err error) bool {
+	var published *PublishedError
+	return errors.As(err, &published)
+}
+
 // Stage writes and syncs a unique sibling through a confined directory handle.
 // The returned name is relative to root and remains owned by the caller.
 func Stage(root *os.Root, path string, data []byte, mode fs.FileMode) (string, error) {
@@ -54,7 +66,10 @@ func Publish(root *os.Root, temporary, path string, exclusive bool) error {
 	} else if err := root.Rename(temporary, path); err != nil {
 		return err
 	}
-	return SyncRootParent(root, path)
+	if err := SyncRootParent(root, path); err != nil {
+		return &PublishedError{Err: err}
+	}
+	return nil
 }
 
 func Write(root *os.Root, path string, data []byte, mode fs.FileMode, exclusive bool) error {

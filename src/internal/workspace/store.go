@@ -18,6 +18,7 @@ import (
 )
 
 type Store struct {
+	publishFile   func(*os.Root, string, []byte, os.FileMode, bool) error
 	Root          string
 	identity      os.FileInfo
 	recoveryErr   error
@@ -363,8 +364,12 @@ func (s *Store) replace(file File, d conversation.Document) (File, error) {
 	if err != nil {
 		return file, err
 	}
-	if err := fileops.Write(root, file.Path, []byte(d.Raw), info.Mode().Perm(), false); err != nil {
+	next := File{Path: file.Path, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}
+	if err := s.publish(root, file.Path, []byte(d.Raw), info.Mode().Perm(), false); err != nil {
+		if fileops.Published(err) {
+			return next, err
+		}
 		return file, err
 	}
-	return File{Path: file.Path, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
+	return next, nil
 }

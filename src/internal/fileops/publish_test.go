@@ -57,3 +57,35 @@ func TestExclusivePublicationPreservesExistingFile(t *testing.T) {
 		t.Fatalf("Existing file changed: %q, %v", data, err)
 	}
 }
+
+func TestReplacementReportsPublicationBeforeDurabilityFailure(t *testing.T) {
+	base := t.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	temporary, err := Stage(root, "file", []byte("new"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(base, 0300); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(base, 0700)
+	if dir, err := root.Open("."); err == nil {
+		dir.Close()
+		t.Skip("Directory read permissions are not enforced")
+	}
+	err = Publish(root, temporary, "file", false)
+	if !Published(err) {
+		t.Fatalf("Post-publication failure was not classified: %v", err)
+	}
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := root.ReadFile("file")
+	if err != nil || string(data) != "new" {
+		t.Fatalf("Unexpected published content: %q, %v", data, err)
+	}
+}

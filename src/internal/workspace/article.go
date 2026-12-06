@@ -99,27 +99,15 @@ func (s *Store) CreateArticle(ctx context.Context, source File, responseID, titl
 	if err = root.MkdirAll(filepath.Dir(relative), 0700); err != nil {
 		return Article{}, err
 	}
-	temporary := filepath.Join(filepath.Dir(relative), ".chatmark-article-"+conversation.ID())
-	staged, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	temporary, err := fileops.Stage(root, relative, []byte(d.Raw), 0600)
 	if err != nil {
 		return Article{}, err
 	}
 	defer root.Remove(temporary)
-	_, err = staged.WriteString(d.Raw)
-	if err == nil {
-		err = staged.Sync()
-	}
-	err = errors.Join(err, staged.Close())
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return Article{}, err
 	}
-	if err = ctx.Err(); err != nil {
-		return Article{}, err
-	}
-	if err = root.Link(temporary, relative); err != nil {
-		return Article{}, err
-	}
-	if err = fileops.SyncRootParent(root, relative); err != nil {
+	if err := fileops.Publish(root, temporary, relative, true); err != nil {
 		return Article{}, err
 	}
 
