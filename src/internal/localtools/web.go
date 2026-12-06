@@ -154,7 +154,7 @@ func webSearch(ctx context.Context, key, query string) (any, error) {
 	return map[string]any{"query": query, "results": results}, nil
 }
 
-func readWeb(ctx context.Context, a args) (any, error) {
+func (s *Session) readWeb(ctx context.Context, a args) (any, error) {
 	u, err := webURL(a.URL)
 	if err != nil {
 		return nil, err
@@ -175,7 +175,7 @@ func readWeb(ctx context.Context, a args) (any, error) {
 	pages := 0
 	switch {
 	case mimeType == "application/pdf" || bytes.HasPrefix(data, []byte("%PDF-")):
-		extracted, err := extractPDF(ctx, data)
+		extracted, err := s.extractPDF(ctx, data)
 		if err != nil {
 			return nil, err
 		}

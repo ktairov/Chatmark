@@ -17,7 +17,6 @@ type commandDependencies struct {
 	desktop        func(string) error
 	task           func([]string) error
 	worker         func(io.Reader, io.Writer) error
-	initialize     func() error
 	diagnostics    func(time.Duration, string) func()
 	stdin          io.Reader
 	stdout, stderr io.Writer
@@ -27,13 +26,6 @@ func main() {
 	dependencies := commandDependencies{
 		desktop: desktop.Run, task: taskCLI, worker: localtools.PDFWorker, diagnostics: memoryDiagnostics,
 		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
-		initialize: func() error {
-			executable, err := os.Executable()
-			if err == nil {
-				localtools.PDFExecutable = executable
-			}
-			return err
-		},
 	}
 	if err := runCommand(os.Args[1:], dependencies); err != nil {
 		log.Fatal(err)
@@ -63,11 +55,6 @@ func runCommand(args []string, deps commandDependencies) error {
 	}
 	if len(rest) > 1 && !taskCommand(rest[0]) {
 		return fmt.Errorf("Expected one workspace path, got %d arguments", len(rest))
-	}
-	if deps.initialize != nil {
-		if err := deps.initialize(); err != nil {
-			return err
-		}
 	}
 	stop := deps.diagnostics(*interval, *profile)
 	defer stop()

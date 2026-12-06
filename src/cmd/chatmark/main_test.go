@@ -31,7 +31,7 @@ func TestCommandRoutingAndGlobalFlags(t *testing.T) {
 func TestWorkerAndHelpDoNotInitializeDesktop(t *testing.T) {
 	for _, args := range [][]string{{"--extract-pdf-worker"}, {"--help"}} {
 		invoked := false
-		deps := commandDependencies{stderr: io.Discard, stdin: bytes.NewBufferString("PDF"), stdout: io.Discard, worker: func(io.Reader, io.Writer) error { invoked = true; return nil }, initialize: func() error { t.Fatal("Unexpected initialization"); return nil }}
+		deps := commandDependencies{stderr: io.Discard, stdin: bytes.NewBufferString("PDF"), stdout: io.Discard, worker: func(io.Reader, io.Writer) error { invoked = true; return nil }}
 		if err := runCommand(args, deps); err != nil {
 			t.Fatal(err)
 		}

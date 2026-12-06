@@ -22,6 +22,7 @@ import (
 )
 
 type Session struct {
+	pdf           PDFExtractor
 	BraveKey      string
 	DisableFiles  bool
 	DisableWeb    bool
@@ -34,12 +35,30 @@ type Session struct {
 	skillBytes    int
 }
 
-func Open(root, chatID string) (*Session, error) {
+type SessionOption func(*Session)
+
+func WithPDFExtractor(extract PDFExtractor) SessionOption {
+	return func(s *Session) { s.pdf = extract }
+}
+
+func Open(root, chatID string, options ...SessionOption) (*Session, error) {
 	folder, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	return &Session{root: folder, chatID: chatID, loaded: map[string]string{}}, nil
+	session := &Session{root: folder, chatID: chatID, loaded: map[string]string{}}
+	for _, option := range options {
+		option(session)
+	}
+	if session.pdf == nil {
+		executable, err := os.Executable()
+		if err != nil {
+			folder.Close()
+			return nil, err
+		}
+		session.pdf = NewPDFExtractor(executable)
+	}
+	return session, nil
 }
 func (s *Session) Close() error { return s.root.Close() }
 
@@ -168,7 +187,7 @@ func (s *Session) Call(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		value, err = s.ArticleWriter(ctx, a.Title, *a.Content, a.Folder)
 	case "read_web_page":
-		value, err = readWeb(ctx, a)
+		value, err = s.readWeb(ctx, a)
 	case "web_search":
 		value, err = webSearch(ctx, s.BraveKey, a.Query)
 	case "run_python":
@@ -270,7 +289,7 @@ func (s *Session) fileText(ctx context.Context, name string) (string, int, error
 		return "", 0, err
 	}
 	if strings.EqualFold(path.Ext(name), ".pdf") || bytes.HasPrefix(data, []byte("%PDF-")) {
-		pdf, err := extractPDF(ctx, data)
+		pdf, err := s.extractPDF(ctx, data)
 		return pdf.Text, pdf.Pages, err
 	}
 	if len(data) > 1<<20 || !utf8.Valid(data) || bytes.Contains(data, []byte{0}) {
