@@ -19,7 +19,7 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-type passwordForm struct{ operation, current, next, confirm, messageID string }
+type passwordForm struct{ operation, current, next, confirm, messageID, errorText string }
 
 func (a *app) lockedConversation(c *ui.Context) {
 	t := c.Theme()
@@ -71,7 +71,7 @@ func (a *app) lockChat() {
 				a.clearProtectedView()
 				a.file = &disk
 			}
-			a.result("Conversation locked", err)
+			a.result("Locking conversation", "Conversation locked", err)
 		})
 	}()
 }
@@ -115,8 +115,8 @@ func (a *app) passwordView(c *ui.Context) {
 	cancel := func() { a.password = nil }
 	a.dialog(c, a.t(title), 460, 0, a.busy(), cancel, func() {
 		dialogBody(c, func() {
-			if a.status == "Passwords must match and cannot be empty" {
-				ui.Text(c, a.t(a.status)).TextColor(c.Theme().Danger)
+			if f.errorText != "" {
+				ui.Text(c, a.t(f.errorText)).TextColor(c.Theme().Danger)
 			}
 			if f.operation == "export" {
 				ui.Text(c, a.t("The exported Markdown and copied attachments will be readable without a password."))
@@ -145,16 +145,18 @@ func (a *app) applyPassword() {
 	if a.password == nil || a.blocked() || a.file == nil {
 		return
 	}
-	f := *a.password
+	form := a.password
+	f := *form
 	if f.operation == "export" {
 		a.password = nil
 		a.exportChat(true)
 		return
 	}
 	if (f.operation == "protect" || f.operation == "change" || f.operation == "branch" || f.operation == "clone") && (f.next == "" || f.next != f.confirm) {
-		a.status = "Passwords must match and cannot be empty"
+		a.password.errorText = "Passwords must match and cannot be empty"
 		return
 	}
+	form.errorText = ""
 	if f.operation == "branch" {
 		a.createBranch(f.messageID, f.next)
 		return
@@ -197,7 +199,10 @@ func (a *app) applyPassword() {
 				a.file = &next
 				a.replaceChatEntry(s, file.Path, next.ListingEntry())
 			}
-			a.result("Protection updated", err)
+			if err != nil && a.password == form {
+				form.errorText = a.describeProblem(err).title
+			}
+			a.result("Updating protection", "Protection updated", err)
 		})
 	}()
 }
@@ -240,7 +245,7 @@ func (a *app) exportChat(decrypted bool) {
 	f, s := *a.file, a.store
 	go func() {
 		path, err := s.Export(f, paths[0], decrypted)
-		a.update(func() { a.ioBusy = false; a.result(path, err) })
+		a.update(func() { a.ioBusy = false; a.result("Exporting conversation", path, err) })
 	}()
 }
 
@@ -415,7 +420,7 @@ func (a *app) readAttachment(attachment workspace.Attachment, preview bool) {
 			if err == nil && preview {
 				a.assetPreview, a.previewID = imageSource, attachment.ID
 			}
-			a.result("Attachment ready", err)
+			a.result("Preparing attachment", "Attachment ready", err)
 		})
 	}()
 }

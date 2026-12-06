@@ -109,7 +109,7 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 				}
 			}
 			a.rememberWorkspace()
-			a.result("Changes saved", errors.Join(err, listErr, folderErr))
+			a.result("Saving changes", "Changes saved", errors.Join(err, listErr, folderErr))
 		})
 	}()
 }
@@ -133,7 +133,7 @@ func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (works
 				if a.form != nil {
 					a.form.errorText = err.Error()
 				}
-				a.result("Changes saved", err)
+				a.result("Saving changes", "Changes saved", err)
 				return
 			}
 			oldKey, newKey := generationKey(store, file.Path), generationKey(store, saved.Path)
@@ -153,7 +153,7 @@ func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (works
 				done()
 			}
 			a.rememberWorkspace()
-			a.result("Changes saved", nil)
+			a.result("Saving changes", "Changes saved", nil)
 		})
 	}()
 }
@@ -299,7 +299,7 @@ func (a *app) createWorkspaceFolder(form *organizationForm) {
 			a.folders = slices.Insert(a.folders, index, path)
 		}
 		a.form = nil
-		a.result("Changes saved", nil)
+		a.result("Saving changes", "Changes saved", nil)
 	})
 }
 

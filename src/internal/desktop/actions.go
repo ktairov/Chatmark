@@ -82,7 +82,7 @@ func (a *app) mutate(change func(conversation.Document) (conversation.Document, 
 					a.persistSession()
 				}
 			}
-			a.result("Changes saved", err)
+			a.result("Saving changes", "Changes saved", err)
 		})
 	}()
 }

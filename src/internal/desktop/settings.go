@@ -115,7 +115,7 @@ func (a *app) saveSettings() {
 			a.ioBusy = false
 			if err != nil {
 				a.settingsError = err.Error()
-				a.reportError("Loading models", err)
+				a.reportError("Saving settings", err)
 				return
 			}
 			selectedID, selectedModel := a.config.ID, a.config.Model
@@ -144,7 +144,7 @@ func (a *app) fetchSettingsCatalog() {
 	cfg := connection(a.settingsDraft.Providers[a.settingsProvider])
 	if !provider.Supported(cfg.Kind) {
 		a.reportProblem("Model discovery is unavailable for this provider")
-		a.settingsError = a.status
+		a.settingsError = "Model discovery is unavailable for this provider"
 		return
 	}
 	if a.configPath != "" {

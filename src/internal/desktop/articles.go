@@ -79,6 +79,6 @@ func (a *app) exportArticle(path string) {
 		if err == nil {
 			result, err = store.ExportArticle(file, folders[0])
 		}
-		a.update(func() { a.ioBusy = false; a.result(result, err) })
+		a.update(func() { a.ioBusy = false; a.result("Exporting article", result, err) })
 	}()
 }

@@ -186,7 +186,7 @@ func (a *app) reopenWorkspaceLocation(root, name string) {
 			}
 			a.restoreSelection()
 			a.rememberWorkspace()
-			a.result("Workspace opened", err)
+			a.result("Opening workspace", "Workspace opened", err)
 		})
 	}()
 }

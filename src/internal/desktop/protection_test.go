@@ -211,3 +211,18 @@ func TestLockReleasesDecryptedHistoryAndEstimate(t *testing.T) {
 	runtime.KeepAlive(tt)
 	runtime.KeepAlive(a)
 }
+
+func TestFreshPasswordFormDoesNotReusePreviousValidation(t *testing.T) {
+	a, tt, _ := testApp(t)
+	a.password = &passwordForm{operation: "protect", next: "one", confirm: "two"}
+	a.applyPassword()
+	tt.Frame()
+	if !tt.HasText("Passwords must match and cannot be empty") {
+		t.Fatal("Validation error was not shown")
+	}
+	a.password = &passwordForm{operation: "protect"}
+	tt.Frame()
+	if tt.HasText("Passwords must match and cannot be empty") {
+		t.Fatal("New form inherited another form's error")
+	}
+}

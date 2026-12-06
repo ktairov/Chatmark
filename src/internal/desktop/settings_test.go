@@ -650,3 +650,32 @@ func TestProviderBrowserAddsManualModelAndKeepsSettingsOpen(t *testing.T) {
 		t.Fatalf("Manual model did not persist: %+v %v", saved.Providers, err)
 	}
 }
+
+func TestSaveSettingsFailureHasCorrectDiagnosticOperation(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	prefs, err := settings.Save(a.configPath, settings.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.settingsDraft = &prefs
+	a.settingsHeaders = "{}"
+	data, err := os.ReadFile(a.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.configPath, append(data, ' '), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.saveSettings()
+	pump(t, tt, queue, func() bool { return !a.busy() })
+	if a.settingsError == "" {
+		t.Fatal("Missing settings error")
+	}
+	if err := tt.Click("Details"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Operation: Saving settings") {
+		t.Fatal("Incorrect settings save operation")
+	}
+}

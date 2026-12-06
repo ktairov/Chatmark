@@ -90,7 +90,7 @@ func (a *app) refreshTasks() {
 				a.loadTaskHistory()
 			}
 			if !a.busy() {
-				a.result("Scheduled tasks", err)
+				a.result("Loading scheduled tasks", "Scheduled tasks", err)
 			}
 		})
 	}()
@@ -109,7 +109,7 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 		return
 	}
 	page, store, config := a.tasksPage, a.store, a.configPath
-	activeFile := a.file
+	activeFile, draft := a.file, a.tasksPage.draft
 	page.loading = false
 	page.loadRevision++
 	active, activeID := "", ""
@@ -159,9 +159,9 @@ func (a *app) performTaskOperation(work func() error, done func(), syncRegistrat
 			}
 			switch {
 			case failure != nil:
-				a.reportProblem(failure.Error())
-				if page.draft != nil {
-					page.draft.errorText = a.status
+				a.reportError("Updating scheduled task", failure)
+				if draft != nil && page.draft == draft {
+					draft.errorText = a.describeProblem(failure).title
 				}
 			case err != nil:
 				a.reportProblem(err.Error())

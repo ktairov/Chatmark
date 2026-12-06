@@ -277,7 +277,7 @@ func (a *app) runGeneration(job *generationJob) {
 		}
 		if saveOnly {
 			a.ioBusy = false
-			a.result("Message saved", nil)
+			a.result("Saving message", "Message saved", nil)
 			return
 		}
 		if !antigravity && skillSelection != nil {
@@ -399,11 +399,11 @@ func (a *app) finishGeneration(job *generationJob, result generationResult) {
 	case result.saveErr != nil:
 		a.reportReplySaveError(result.saveErr, result.requestErr)
 	case result.stopped:
-		a.result("Response stopped", nil)
+		a.result("Stopping response", "Response stopped", nil)
 	case result.requestErr != nil:
 		a.status = a.describeProblem(result.requestErr).title
 	default:
-		a.result("Response saved", nil)
+		a.result("Saving response", "Response saved", nil)
 	}
 }
 

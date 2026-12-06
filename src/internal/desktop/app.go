@@ -257,7 +257,7 @@ func (a *app) openWorkspaceLocation(root, name string) {
 				a.restoreSelection()
 				a.rememberWorkspace()
 			}
-			a.result("Workspace opened", err)
+			a.result("Opening workspace", "Workspace opened", err)
 		})
 	}()
 }
@@ -265,14 +265,14 @@ func (a *app) openWorkspaceLocation(root, name string) {
 func (a *app) reportProblem(message string) {
 	a.reportError("", errors.New(message))
 }
-func (a *app) result(success string, err error) {
+func (a *app) result(operation, success string, err error) {
 	if err != nil {
-		operation := map[string]string{"Changes saved": "Saving changes", "Response saved": "Saving response", "Workspace opened": "Opening workspace", "Chat list refreshed": "Refreshing conversations", "Protection updated": "Updating protection"}[success]
 		a.reportError(operation, err)
 	} else {
 		a.status = success
 	}
 }
+
 func (a *app) refresh() {
 	if a.blocked() || a.store == nil {
 		return
@@ -289,7 +289,7 @@ func (a *app) refresh() {
 	}, func(result listing, err error) {
 		a.folders = result.folders
 		a.setEntries(result.entries)
-		a.result("Chat list refreshed", err)
+		a.result("Refreshing conversations", "Chat list refreshed", err)
 	})
 }
 
@@ -362,7 +362,7 @@ func (a *app) readOpeningChat() {
 				return
 			}
 			if err != nil {
-				a.result("", err)
+				a.result("Opening conversation", "", err)
 				return
 			}
 			a.keepDraft()
@@ -379,7 +379,7 @@ func (a *app) readOpeningChat() {
 			}
 			a.restoreDraft()
 			a.rememberWorkspace()
-			a.result("Opened "+f.Path, nil)
+			a.result("Opening conversation", "Opened "+f.Path, nil)
 			a.attachGeneration()
 		})
 	}()
@@ -436,7 +436,7 @@ func (a *app) create() {
 				a.restoreDraft()
 				a.finishDraftOpen(folder)
 			}
-			a.result("Conversation draft", err)
+			a.result("Creating conversation", "Conversation draft", err)
 			if err != nil {
 				a.attachGeneration()
 			}
@@ -483,7 +483,7 @@ func (a *app) retry() {
 			if err != nil {
 				a.reportReplySaveError(err, nil)
 			} else {
-				a.result("Response saved", nil)
+				a.result("Saving response", "Response saved", nil)
 			}
 		})
 	}()
@@ -508,7 +508,7 @@ func (a *app) reloadPending() {
 			if err == nil {
 				a.file = &current
 			}
-			a.result("Disk version loaded. Review it, then retry saving the pending reply", err)
+			a.result("Loading conversation", "Disk version loaded. Review it, then retry saving the pending reply", err)
 		})
 	}()
 }
