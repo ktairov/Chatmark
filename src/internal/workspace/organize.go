@@ -204,11 +204,19 @@ func (s *Store) relocate(file File, d conversation.Document, destination string)
 	if file.Path == destination {
 		return s.replace(file, d)
 	}
+	lease, err := s.taskLock(".moves.lock", false)
+	if err != nil {
+		return file, err
+	}
+	defer lease.Close()
 	root, err := s.openRoot()
 	if err != nil {
 		return file, err
 	}
 	defer root.Close()
+	if err := s.recoverMovesLocked(root); err != nil {
+		return file, err
+	}
 	source, target := file.Path, destination
 	info, err := root.Stat(source)
 	if err != nil {
@@ -221,25 +229,30 @@ func (s *Store) relocate(file File, d conversation.Document, destination string)
 	if err != nil {
 		return file, err
 	}
-	defer root.Remove(tmp)
+	journaled := false
+	defer func() {
+		if !journaled {
+			root.Remove(tmp)
+		}
+	}()
 	if _, err := s.check(file); err != nil {
 		return file, err
 	}
 	if _, err := s.safe(destination); err != nil {
 		return file, err
 	}
-	if err := root.Link(tmp, target); err != nil {
+	intent, journal, err := s.prepareMove(root, file, target, tmp, d.Raw)
+	if err != nil {
 		return file, err
 	}
-	// Persist the destination before removing the only durable source name.
-	if err := fileops.SyncRootParent(root, target); err != nil {
-		return file, errors.Join(err, root.Remove(target))
-	}
-	if err := root.Remove(source); err != nil {
-		return file, errors.Join(err, root.Remove(target))
-	}
-	if err := fileops.SyncRootParent(root, source); err != nil {
+	journaled = true
+	if err := finishMove(root, intent, journal); err != nil {
 		return file, err
+	}
+	if exists, err := moveFile(root, target, intent.ID, intent.TargetHash); err != nil {
+		return file, err
+	} else if !exists {
+		return file, errors.New("Move publication was interrupted; the source was preserved")
 	}
 	return File{Path: destination, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
 }

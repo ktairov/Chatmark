@@ -20,6 +20,7 @@ import (
 type Store struct {
 	Root          string
 	identity      os.FileInfo
+	recoveryErr   error
 	mu            sync.Mutex
 	searchMu      sync.Mutex
 	searchCacheMu sync.Mutex
@@ -62,7 +63,9 @@ func Open(root string) (*Store, error) {
 	if !info.IsDir() {
 		return nil, errors.New("Workspace must be a directory")
 	}
-	return &Store{Root: root, identity: info}, nil
+	store := &Store{Root: root, identity: info}
+	store.recoveryErr = store.recoverMoves()
+	return store, nil
 }
 
 // CreateRoot initializes a new workspace inside an existing directory.
@@ -137,7 +140,7 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 		return nil, err
 	}
 	var entries []Entry
-	var problems []error
+	problems := []error{s.recoveryErr}
 	add := func(path string) {
 		rel, err := filepath.Rel(s.Root, path)
 		if err != nil {

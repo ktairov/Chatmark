@@ -8,6 +8,7 @@ import (
 	"regexp"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/fileops"
 )
 
 var lockID = regexp.MustCompile(`^[A-Za-z0-9-]{1,200}$`)
@@ -25,7 +26,7 @@ func (s *Store) taskLock(name string, shared bool) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
-	if err := root.MkdirAll(filepath.Dir(name), 0700); err != nil {
+	if err := fileops.MkdirAllRoot(root, filepath.Dir(name), 0700); err != nil {
 		return nil, err
 	}
 	if info, err := os.Lstat(full); err == nil && !info.Mode().IsRegular() {
