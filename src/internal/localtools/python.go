@@ -16,7 +16,6 @@ import (
 
 	runtimeassets "chatmark"
 	"github.com/tetratelabs/wazero"
-	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 )
 
@@ -71,7 +70,7 @@ func compilePython() (*pythonRuntime, error) {
 	}
 	cfg = cfg.WithMemoryLimitPages(pages).WithCloseOnContextDone(true)
 	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
-	if _, err = wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
+	if err = instantiatePythonWASI(ctx, rt); err != nil {
 		rt.Close(ctx)
 		return nil, err
 	}
