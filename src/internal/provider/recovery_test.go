@@ -217,3 +217,56 @@ func TestRepeatedMarkupFinishesFromExistingResultsWithToolsDisabled(t *testing.T
 		t.Fatalf("Final answer recovery: %q / %q, %v, requests %d, writes %d", content, status, err, attempts.Load(), runner.calls)
 	}
 }
+
+type transientRecoveryTool struct{ calls int }
+
+func (*transientRecoveryTool) Definitions() []Tool {
+	return (&recoveryTool{}).Definitions()
+}
+
+func (r *transientRecoveryTool) Call(context.Context, string, json.RawMessage) (string, error) {
+	r.calls++
+	if r.calls == 1 {
+		return "", errors.New("Temporary disk failure")
+	}
+	return "Saved successfully", nil
+}
+
+func TestRecoveryRetriesFailedMutationAndCachesItsSuccess(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Messages []map[string]any }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		switch attempt := attempts.Add(1); attempt {
+		case 1, 3, 5:
+			sendRecoveryFrame(w, fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-%d","function":{"name":"write_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, attempt))
+		case 2:
+			last := request.Messages[len(request.Messages)-1]
+			if !strings.Contains(fmt.Sprint(last["content"]), "Temporary disk failure") {
+				t.Errorf("Initial failure was not sent to the model: %v", last)
+			}
+			return // Disconnect before completion to trigger recovery.
+		case 4, 6:
+			last := request.Messages[len(request.Messages)-1]
+			if last["content"] != "Saved successfully" {
+				t.Errorf("Expected a successful result after retry: %v", last)
+			}
+			if attempt == 4 {
+				return // Recover again and replay the now-successful action.
+			}
+			sendRecoveryFrame(w, `{"choices":[{"delta":{"content":"Done"}}]}`)
+		default:
+			t.Error("Unexpected extra request")
+		}
+		sendRecoveryFrame(w, "[DONE]")
+	}))
+	defer server.Close()
+	runner := &transientRecoveryTool{}
+	err := StreamWithTools(context.Background(), Config{Kind: "openai", BaseURL: server.URL, Model: "test"}, nil, runner, nil, func(Delta) {})
+	if err != nil || runner.calls != 2 || attempts.Load() != 6 {
+		t.Fatalf("Failed mutation was not retried safely: err=%v, executions=%d, requests=%d", err, runner.calls, attempts.Load())
+	}
+}

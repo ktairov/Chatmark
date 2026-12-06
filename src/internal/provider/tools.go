@@ -259,7 +259,9 @@ func StreamWithTools(ctx context.Context, cfg Config, messages []Message, runner
 			if len(result) > 32<<10 {
 				result = `{"error":"Tool result exceeds size limit"}`
 			}
-			if executed && key.name != "" {
+			// Failed calls may be retried after recovery. Keep successful actions
+			// cached even when their response exceeds the display size limit.
+			if executed && err == nil && key.name != "" {
 				completedActions[key] = result
 			}
 			if len(result) > maxToolResultBytes-resultBytes {
