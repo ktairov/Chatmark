@@ -15,6 +15,10 @@ var lockID = regexp.MustCompile(`^[A-Za-z0-9-]{1,200}$`)
 
 var ErrTaskBusy = errors.New("Another operation is using this task or conversation")
 
+// Task leases are always try-locks. Some paths hold a lease before s.mu, while
+// bulk mutations hold s.mu before trying a lease. An unavailable file lock must
+// return ErrTaskBusy immediately so its caller can release s.mu. Replacing
+// tryTaskLock with a blocking flock would introduce a lock-order deadlock.
 func (s *Store) taskLock(name string, shared bool) (*os.File, error) {
 	name = filepath.Join(".chatmark", "tasks", name)
 	full, err := s.safe(name)
