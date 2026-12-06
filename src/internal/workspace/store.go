@@ -220,11 +220,16 @@ func listingEntry(rel string, doc conversation.Document) Entry {
 }
 
 func (s *Store) readMeta(path string) (conversation.Meta, error) {
-	full, err := s.safe(path)
+	_, err := s.safe(path)
 	if err != nil {
 		return conversation.Meta{}, err
 	}
-	file, err := os.Open(full)
+	root, err := s.openRoot()
+	if err != nil {
+		return conversation.Meta{}, err
+	}
+	defer root.Close()
+	file, err := root.Open(path)
 	if err != nil {
 		return conversation.Meta{}, err
 	}
@@ -233,11 +238,16 @@ func (s *Store) readMeta(path string) (conversation.Meta, error) {
 }
 
 func (s *Store) Read(path string) (File, error) {
-	full, err := s.safe(path)
+	_, err := s.safe(path)
 	if err != nil {
 		return File{}, err
 	}
-	data, err := os.ReadFile(full)
+	root, err := s.openRoot()
+	if err != nil {
+		return File{}, err
+	}
+	defer root.Close()
+	data, err := root.ReadFile(path)
 	if err != nil {
 		return File{}, err
 	}
@@ -302,11 +312,16 @@ func (s *Store) check(file File) (File, error) {
 	if file.IsDraft() {
 		return file, nil
 	}
-	full, err := s.safe(file.Path)
+	_, err := s.safe(file.Path)
 	if err != nil {
 		return file, err
 	}
-	disk, err := os.Open(full)
+	root, err := s.openRoot()
+	if err != nil {
+		return file, err
+	}
+	defer root.Close()
+	disk, err := root.Open(file.Path)
 	if err != nil {
 		return file, err
 	}
@@ -333,44 +348,20 @@ func (s *Store) replace(file File, d conversation.Document) (File, error) {
 	if file.IsDraft() {
 		return s.publishDraft(file, d)
 	}
-	full, err := s.safe(file.Path)
+	if _, err := s.safe(file.Path); err != nil {
+		return file, err
+	}
+	root, err := s.openRoot()
 	if err != nil {
 		return file, err
 	}
-	info, err := os.Stat(full)
+	defer root.Close()
+	info, err := root.Stat(file.Path)
 	if err != nil {
 		return file, err
 	}
-	tmp, err := stageDocument(full, d.Raw, info.Mode().Perm())
-	if err != nil {
-		return file, err
-	}
-	defer os.Remove(tmp)
-	if _, err = s.safe(file.Path); err != nil {
-		return file, err
-	}
-	if err = os.Rename(tmp, full); err != nil {
-		return file, err
-	}
-	if err = fileops.SyncParent(full); err != nil {
+	if err := fileops.Write(root, file.Path, []byte(d.Raw), info.Mode().Perm(), false); err != nil {
 		return file, err
 	}
 	return File{Path: file.Path, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
-}
-
-func stageDocument(path, raw string, mode fs.FileMode) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".chatmark-save-*")
-	if err != nil {
-		return "", err
-	}
-	if err = tmp.Chmod(mode); err == nil {
-		_, err = tmp.WriteString(raw)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if err = errors.Join(err, tmp.Close()); err != nil {
-		return "", errors.Join(err, os.Remove(tmp.Name()))
-	}
-	return tmp.Name(), nil
 }

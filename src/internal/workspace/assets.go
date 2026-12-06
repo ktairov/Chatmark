@@ -277,12 +277,22 @@ func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attac
 	if err != nil {
 		return file, err
 	}
+	root, err := s.openRoot()
+	if err != nil {
+		return file, err
+	}
+	defer root.Close()
+	relativeDir, err := filepath.Rel(s.Root, dir)
+	if err != nil {
+		return file, err
+	}
 	var created []string
 	committed := false
 	defer func() {
 		if !committed {
 			for _, path := range created {
-				_ = os.Remove(path)
+				_ = root.Remove(path)
+				_ = fileops.SyncRootParent(root, path)
 			}
 		}
 	}()
@@ -304,7 +314,7 @@ func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attac
 		name := attachment.Name()
 		a := Attachment{ID: conversation.ID(), Name: name, Kind: attachment.Kind(), Path: attachment.source, Copied: copyFiles}
 		if copyFiles {
-			if err := os.MkdirAll(dir, 0700); err != nil {
+			if err := fileops.MkdirAllRoot(root, relativeDir, 0700); err != nil {
 				return file, err
 			}
 			if view.IsUnlocked() {
@@ -314,8 +324,8 @@ func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attac
 				}
 			}
 			filename := a.ID + filepath.Ext(name)
-			target := filepath.Join(dir, filename)
-			if err = exclusiveFile(target, data); err != nil {
+			target := filepath.Join(relativeDir, filename)
+			if err = fileops.Write(root, target, data, 0600, true); err != nil {
 				return file, err
 			}
 			created = append(created, target)
@@ -348,23 +358,22 @@ func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attac
 	return saved, err
 }
 
+// exclusiveFile pins an external publication directory before creating a file.
 func exclusiveFile(path string, data []byte) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	before, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !before.IsDir() {
+		return errors.New("Expected an ordinary publication directory")
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(data)
-	if err == nil {
-		err = file.Sync()
+	defer root.Close()
+	after, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		return errors.New("Publication directory changed on disk")
 	}
-	err = errors.Join(err, file.Close())
-	if err != nil {
-		err = errors.Join(err, os.Remove(path))
-	}
-	if err == nil {
-		err = fileops.SyncParent(path)
-	}
-	return err
+	return fileops.Write(root, filepath.Base(path), data, 0600, true)
 }
 
 func encryptedAsset(data []byte) bool { return bytes.HasPrefix(data, []byte("CHATMARK-ASSET-V1\n")) }

@@ -66,11 +66,19 @@ func (s *Store) CreateFolder(path string) error {
 	if err := ValidateFolder(path); err != nil {
 		return err
 	}
-	full, err := s.safe(filepath.FromSlash(path))
+	_, err := s.safe(filepath.FromSlash(path))
 	if err != nil {
 		return err
 	}
-	return os.Mkdir(full, 0700)
+	root, err := s.openRoot()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(filepath.FromSlash(path), 0700); err != nil {
+		return err
+	}
+	return fileops.SyncRootParent(root, filepath.FromSlash(path))
 }
 
 func (s *Store) Organize(file File, p conversation.MetadataPatch) (File, error) {
@@ -185,46 +193,52 @@ func (s *Store) SetArchived(file File, archived bool) (File, error) {
 // relocate preserves the source on failed writes. Like the original storage
 // layer, it assumes a single external writer during a checked filesystem move.
 func (s *Store) relocate(file File, d conversation.Document, destination string) (File, error) {
-	source, err := s.safe(file.Path)
+	_, err := s.safe(file.Path)
 	if err != nil {
 		return file, err
 	}
-	target, err := s.safe(destination)
+	_, err = s.safe(destination)
 	if err != nil {
 		return file, err
 	}
-	if source == target {
+	if file.Path == destination {
 		return s.replace(file, d)
 	}
-	info, err := os.Stat(source)
+	root, err := s.openRoot()
 	if err != nil {
 		return file, err
 	}
-	if err := fileops.MkdirAll(filepath.Dir(target), 0700); err != nil {
-		return file, err
-	}
-	tmp, err := stageDocument(target, d.Raw, info.Mode().Perm())
+	defer root.Close()
+	source, target := file.Path, destination
+	info, err := root.Stat(source)
 	if err != nil {
 		return file, err
 	}
-	defer os.Remove(tmp)
+	if err := fileops.MkdirAllRoot(root, filepath.Dir(target), 0700); err != nil {
+		return file, err
+	}
+	tmp, err := fileops.Stage(root, target, []byte(d.Raw), info.Mode().Perm())
+	if err != nil {
+		return file, err
+	}
+	defer root.Remove(tmp)
 	if _, err := s.check(file); err != nil {
 		return file, err
 	}
 	if _, err := s.safe(destination); err != nil {
 		return file, err
 	}
-	if err := os.Link(tmp, target); err != nil {
+	if err := root.Link(tmp, target); err != nil {
 		return file, err
 	}
 	// Persist the destination before removing the only durable source name.
-	if err := fileops.SyncParent(target); err != nil {
-		return file, errors.Join(err, os.Remove(target))
+	if err := fileops.SyncRootParent(root, target); err != nil {
+		return file, errors.Join(err, root.Remove(target))
 	}
-	if err := os.Remove(source); err != nil {
-		return file, errors.Join(err, os.Remove(target))
+	if err := root.Remove(source); err != nil {
+		return file, errors.Join(err, root.Remove(target))
 	}
-	if err := fileops.SyncParent(source); err != nil {
+	if err := fileops.SyncRootParent(root, source); err != nil {
 		return file, err
 	}
 	return File{Path: destination, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
@@ -258,27 +272,33 @@ func (s *Store) MoveFolder(from, to string) error {
 	if strings.HasPrefix(to, from+"/") {
 		return errors.New("A folder cannot be moved into itself or its child")
 	}
-	source, err := s.safe(filepath.FromSlash(from))
+	_, err := s.safe(filepath.FromSlash(from))
 	if err != nil {
 		return err
 	}
-	target, err := s.safe(filepath.FromSlash(to))
+	_, err = s.safe(filepath.FromSlash(to))
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(source)
+	root, err := s.openRoot()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	source, target := filepath.FromSlash(from), filepath.FromSlash(to)
+	info, err := root.Stat(source)
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
 		return errors.New("Folder not found")
 	}
-	if _, err := os.Lstat(target); err == nil {
+	if _, err := root.Lstat(target); err == nil {
 		return errors.New("A folder with this name already exists")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	info, err = os.Stat(filepath.Dir(target))
+	info, err = root.Stat(filepath.Dir(target))
 	if err != nil {
 		return err
 	}
@@ -315,10 +335,10 @@ func (s *Store) MoveFolder(from, to string) error {
 		}
 		updates = append(updates, update{file, next, path})
 	}
-	if err := os.Rename(source, target); err != nil {
+	if err := root.Rename(source, target); err != nil {
 		return err
 	}
-	if err := errors.Join(fileops.SyncParent(target), fileops.SyncParent(source)); err != nil {
+	if err := errors.Join(fileops.SyncRootParent(root, target), fileops.SyncRootParent(root, source)); err != nil {
 		return err
 	}
 	var saved []fileRestore
@@ -328,7 +348,7 @@ func (s *Store) MoveFolder(from, to string) error {
 		next, err := s.replace(moved, u.next)
 		if err != nil {
 			restoreErr := s.restoreFiles(saved)
-			return errors.Join(err, restoreErr, os.Rename(target, source))
+			return errors.Join(err, restoreErr, root.Rename(target, source))
 		}
 		saved = append(saved, fileRestore{u.before, next})
 	}

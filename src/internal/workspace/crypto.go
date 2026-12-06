@@ -1,9 +1,7 @@
 package workspace
 
 import (
-	"chatmark/internal/fileops"
 	"errors"
-	"os"
 	"path/filepath"
 
 	"chatmark/internal/conversation"
@@ -239,7 +237,7 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 			}
 			clear(data)
 			if err == nil {
-				err = atomicAsset(path, original)
+				err = s.atomicAsset(path, original)
 			}
 			clear(original)
 			restore = errors.Join(restore, err)
@@ -263,7 +261,7 @@ func (s *Store) convertProtection(disk File, next conversation.Document, key []b
 		}
 		clear(data)
 		if err == nil {
-			err = atomicAsset(filepath.Join(directory, asset.name), converted)
+			err = s.atomicAsset(filepath.Join(directory, asset.name), converted)
 		}
 		clear(converted)
 		if err != nil {
@@ -311,7 +309,7 @@ func (s *Store) finishProtection(file File, key []byte) (File, error) {
 		if err != nil {
 			return file, err
 		}
-		err = atomicAsset(filepath.Join(dir, asset.name), sealed)
+		err = s.atomicAsset(filepath.Join(dir, asset.name), sealed)
 		clear(sealed)
 		if err != nil {
 			return file, err
@@ -324,24 +322,8 @@ func (s *Store) finishProtection(file File, key []byte) (File, error) {
 	return s.replace(file, done)
 }
 
-func atomicAsset(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".chatmark-asset-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	err = errors.Join(err, tmp.Close())
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return fileops.SyncParent(path)
+func (s *Store) atomicAsset(path string, data []byte) error {
+	return s.writeAbsolute(path, data, false)
 }
 
 func (f File) SameRevision(other File) bool { return f.revision == other.revision }

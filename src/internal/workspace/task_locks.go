@@ -20,7 +20,7 @@ func (s *Store) taskLock(name string, shared bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(s.Root)
+	root, err := s.openRoot()
 	if err != nil {
 		return nil, err
 	}

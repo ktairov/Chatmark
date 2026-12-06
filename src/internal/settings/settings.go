@@ -296,33 +296,34 @@ func AtomicWrite(path string, data []byte) error {
 	} else if info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("Settings directory cannot be a symbolic link")
 	}
+	before, err := os.Lstat(directory)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	after, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		return errors.New("Settings directory changed on disk")
+	}
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(directory, 0700); err != nil {
+		dir, err := root.Open(".")
+		if err != nil {
 			return err
 		}
-	}
-	f, err := os.CreateTemp(directory, ".chatmark-settings-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(data)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	err = errors.Join(err, f.Close())
-	if err != nil {
-		return err
+		err = dir.Chmod(0700)
+		dir.Close()
+		if err != nil {
+			return err
+		}
 	}
 	if err := rejectLink(path); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return fileops.SyncParent(path)
+	return fileops.Write(root, filepath.Base(path), data, 0600, false)
 }
 
 // Export copies portable settings without stored credentials or opaque fields.

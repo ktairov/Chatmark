@@ -88,7 +88,7 @@ func (s *Store) CreateArticle(ctx context.Context, source File, responseID, titl
 	if _, err := s.safe(relative); err != nil {
 		return Article{}, err
 	}
-	root, err := os.OpenRoot(s.Root)
+	root, err := s.openRoot()
 	if err != nil {
 		return Article{}, err
 	}
@@ -154,6 +154,19 @@ func (s *Store) ExportArticle(file File, directory string) (string, error) {
 	if filepath.IsLocal(relative) {
 		return "", errors.New("Choose an export directory outside the workspace")
 	}
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("Choose an ordinary export directory")
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		return "", errors.New("Export directory changed on disk")
+	}
 	data := []byte(strings.Join(blocks, "\n\n") + "\n")
 	stem := filenameSlug(current.Document.Meta.Title)
 	if stem == "" {
@@ -165,10 +178,10 @@ func (s *Store) ExportArticle(file File, directory string) (string, error) {
 			name = fmt.Sprintf("%s_%d", stem, index)
 		}
 		target := filepath.Join(directory, name+".md")
-		if err := exclusiveFile(target, data); !errors.Is(err, os.ErrExist) {
+		if err := fileops.Write(root, filepath.Base(target), data, 0600, true); !errors.Is(err, os.ErrExist) {
 			return target, err
 		}
 	}
 	target := filepath.Join(directory, filenameID(conversation.ID())+"_"+stem+".md")
-	return target, exclusiveFile(target, data)
+	return target, fileops.Write(root, filepath.Base(target), data, 0600, true)
 }
