@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"chatmark/internal/fileops"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -359,6 +360,9 @@ func exclusiveFile(path string, data []byte) error {
 	err = errors.Join(err, file.Close())
 	if err != nil {
 		err = errors.Join(err, os.Remove(path))
+	}
+	if err == nil {
+		err = fileops.SyncParent(path)
 	}
 	return err
 }

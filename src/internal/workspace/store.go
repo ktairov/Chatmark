@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"chatmark/internal/fileops"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -349,6 +350,9 @@ func (s *Store) replace(file File, d conversation.Document) (File, error) {
 		return file, err
 	}
 	if err = os.Rename(tmp, full); err != nil {
+		return file, err
+	}
+	if err = fileops.SyncParent(full); err != nil {
 		return file, err
 	}
 	return File{Path: file.Path, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil

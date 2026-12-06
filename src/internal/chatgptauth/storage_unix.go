@@ -3,6 +3,7 @@
 package chatgptauth
 
 import (
+	"chatmark/internal/fileops"
 	"errors"
 	"os"
 
@@ -27,7 +28,9 @@ func owner(f *os.File, mode uint32) error {
 }
 
 func privateDir(path string) error {
-	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+	err := os.Mkdir(path, 0700)
+	created := err == nil
+	if err != nil && !os.IsExist(err) {
 		return err
 	}
 	fd, err := unix.Open(path, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -36,7 +39,13 @@ func privateDir(path string) error {
 	}
 	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
-	return owner(f, unix.S_IFDIR)
+	if err := owner(f, unix.S_IFDIR); err != nil {
+		return err
+	}
+	if created {
+		return fileops.SyncParent(path)
+	}
+	return nil
 }
 
 func privateFile(path string, flags int) (*os.File, error) {
@@ -61,5 +70,8 @@ func tryLock(f *os.File) error {
 }
 
 func replaceAuthFile(source, destination string) error {
-	return os.Rename(source, destination)
+	if err := os.Rename(source, destination); err != nil {
+		return err
+	}
+	return fileops.SyncParent(destination)
 }

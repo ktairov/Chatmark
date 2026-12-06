@@ -1,6 +1,7 @@
 package localtools
 
 import (
+	"chatmark/internal/fileops"
 	"context"
 	"errors"
 	"io/fs"
@@ -101,9 +102,15 @@ func (s *Session) atomicText(ctx context.Context, name, text string, create bool
 		return err
 	}
 	if create {
-		return s.root.Link(tmp, filepath.FromSlash(name))
+		if err := s.root.Link(tmp, filepath.FromSlash(name)); err != nil {
+			return err
+		}
+		return fileops.SyncRootParent(s.root, filepath.FromSlash(name))
 	}
-	return s.root.Rename(tmp, filepath.FromSlash(name))
+	if err := s.root.Rename(tmp, filepath.FromSlash(name)); err != nil {
+		return err
+	}
+	return fileops.SyncRootParent(s.root, filepath.FromSlash(name))
 }
 
 func (s *Session) output(ctx context.Context, a args, deleteFile bool) (any, error) {

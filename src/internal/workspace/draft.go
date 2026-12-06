@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"chatmark/internal/fileops"
 	"crypto/sha256"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ func (s *Store) publishDraft(file File, doc conversation.Document) (File, error)
 		if err != nil {
 			return file, err
 		}
-		if err := os.MkdirAll(full, 0700); err != nil {
+		if err := fileops.MkdirAll(full, 0700); err != nil {
 			return file, err
 		}
 	}
@@ -60,6 +61,9 @@ func (s *Store) publishDraft(file File, doc conversation.Document) (File, error)
 	}
 	// Publishing with a hard link is atomic and fails if the reserved name exists.
 	if err := os.Link(tmp, full); err != nil {
+		return file, err
+	}
+	if err := fileops.SyncParent(full); err != nil {
 		return file, err
 	}
 	return File{Path: path, Document: doc, diskRaw: doc.Raw, revision: sha256.Sum256([]byte(doc.Raw))}, nil

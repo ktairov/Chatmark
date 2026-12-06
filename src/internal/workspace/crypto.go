@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"chatmark/internal/fileops"
 	"errors"
 	"os"
 	"path/filepath"
@@ -337,7 +338,10 @@ func atomicAsset(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	return fileops.SyncParent(path)
 }
 
 func (f File) SameRevision(other File) bool { return f.revision == other.revision }

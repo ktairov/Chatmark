@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"chatmark/internal/fileops"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -199,7 +200,7 @@ func (s *Store) relocate(file File, d conversation.Document, destination string)
 	if err != nil {
 		return file, err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+	if err := fileops.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return file, err
 	}
 	tmp, err := stageDocument(target, d.Raw, info.Mode().Perm())
@@ -216,8 +217,15 @@ func (s *Store) relocate(file File, d conversation.Document, destination string)
 	if err := os.Link(tmp, target); err != nil {
 		return file, err
 	}
+	// Persist the destination before removing the only durable source name.
+	if err := fileops.SyncParent(target); err != nil {
+		return file, errors.Join(err, os.Remove(target))
+	}
 	if err := os.Remove(source); err != nil {
 		return file, errors.Join(err, os.Remove(target))
+	}
+	if err := fileops.SyncParent(source); err != nil {
+		return file, err
 	}
 	return File{Path: destination, Document: d, diskRaw: d.Raw, revision: sha256.Sum256([]byte(d.Raw))}, nil
 }
@@ -308,6 +316,9 @@ func (s *Store) MoveFolder(from, to string) error {
 		updates = append(updates, update{file, next, path})
 	}
 	if err := os.Rename(source, target); err != nil {
+		return err
+	}
+	if err := errors.Join(fileops.SyncParent(target), fileops.SyncParent(source)); err != nil {
 		return err
 	}
 	var saved []fileRestore

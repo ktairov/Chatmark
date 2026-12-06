@@ -3,6 +3,7 @@
 package settings
 
 import (
+	"chatmark/internal/fileops"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -287,7 +288,7 @@ func AtomicWrite(path string, data []byte) error {
 		return err
 	}
 	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0700); err != nil {
+	if err := fileops.MkdirAll(directory, 0700); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(directory); err != nil {
@@ -318,7 +319,10 @@ func AtomicWrite(path string, data []byte) error {
 	if err := rejectLink(path); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return fileops.SyncParent(path)
 }
 
 // Export copies portable settings without stored credentials or opaque fields.

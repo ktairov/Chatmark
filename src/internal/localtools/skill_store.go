@@ -1,6 +1,7 @@
 package localtools
 
 import (
+	"chatmark/internal/fileops"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -375,5 +376,8 @@ func writeSkillPackage(ctx context.Context, root *os.Root, base, id string, writ
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return root.Rename(filepath.FromSlash(stage), filepath.FromSlash(dest))
+	if err := root.Rename(filepath.FromSlash(stage), filepath.FromSlash(dest)); err != nil {
+		return err
+	}
+	return fileops.SyncRootParent(root, filepath.FromSlash(dest))
 }

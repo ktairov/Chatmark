@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"chatmark/internal/fileops"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -116,6 +117,9 @@ func (s *Store) CreateArticle(ctx context.Context, source File, responseID, titl
 		return Article{}, err
 	}
 	if err = root.Link(temporary, relative); err != nil {
+		return Article{}, err
+	}
+	if err = fileops.SyncRootParent(root, relative); err != nil {
 		return Article{}, err
 	}
 
