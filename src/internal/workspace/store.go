@@ -18,6 +18,7 @@ import (
 )
 
 type Store struct {
+	transferReady func()
 	publishFile   func(*os.Root, string, []byte, os.FileMode, bool) error
 	Root          string
 	identity      os.FileInfo

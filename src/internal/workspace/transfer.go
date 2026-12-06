@@ -39,43 +39,13 @@ func (s *Store) Import(source string) (File, error) {
 		}
 		defer lock.Close()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	dir, err := s.assetDir(d.Meta.ID)
+	d, err = s.prepareImport(d)
 	if err != nil {
 		return File{}, err
 	}
-	entries, listErr := s.ListAll()
-	for _, entry := range entries {
-		if entry.ID == d.Meta.ID {
-			return File{}, errors.New("A conversation with this ID already exists")
-		}
-	}
-	// Refuse a duplicate even if its message body cannot be parsed.
-	if listErr != nil {
-		return File{}, listErr
-	}
-	if len(d.Meta.Tasks) > 0 {
-		ids := map[string]bool{}
-		for _, entry := range entries {
-			if !entry.HasTasks {
-				continue
-			}
-			existing, err := s.Read(entry.Path)
-			if err != nil {
-				return File{}, err
-			}
-			for _, node := range existing.Document.Meta.Tasks {
-				var task struct{ ID string }
-				if node.Decode(&task) == nil && task.ID != "" {
-					ids[strings.ToLower(task.ID)] = true
-				}
-			}
-		}
-		d, err = d.PauseImportedTasks(ids)
-		if err != nil {
-			return File{}, err
-		}
+	dir, err := s.assetDir(d.Meta.ID)
+	if err != nil {
+		return File{}, err
 	}
 	sourceDir, err := filepath.EvalSymlinks(filepath.Dir(source))
 	if err != nil {
@@ -107,15 +77,18 @@ func (s *Store) Import(source string) (File, error) {
 		break
 	}
 	if d.Meta.Encrypted {
-		for _, asset := range assets {
-			data, err := asset.read()
-			if err != nil {
-				return File{}, err
-			}
-			sealed := encryptedAsset(data)
-			clear(data)
-			if !sealed {
-				return File{}, errors.New("Encrypted import contains an unencrypted copied attachment")
+		for i := range assets {
+			read := assets[i].read
+			assets[i].read = func() ([]byte, error) {
+				data, err := read()
+				if err != nil {
+					return nil, err
+				}
+				if !encryptedAsset(data) {
+					clear(data)
+					return nil, errors.New("Encrypted import contains an unencrypted copied attachment")
+				}
+				return data, nil
 			}
 		}
 	}
@@ -142,26 +115,88 @@ func (s *Store) Import(source string) (File, error) {
 			return File{}, err
 		}
 	}
-	path, err := s.conversationPath(parent, d.Meta, "")
-	if err != nil {
-		return File{}, err
-	}
-	_, err = s.safe(path)
-	if err != nil {
-		return File{}, err
-	}
 	relativeAssets, err := filepath.Rel(s.Root, dir)
 	if err != nil {
 		return File{}, err
 	}
-	cleanup, err := publishAssets(root, relativeAssets, assets)
+	if s.transferReady != nil {
+		s.transferReady()
+	}
+	prepared, err := stageAssets(root, relativeAssets, assets)
 	if err != nil {
 		return File{}, err
 	}
-	if err = fileops.Write(root, path, []byte(d.Raw), 0600, true); err != nil {
+	defer prepared.Close()
+	document, err := fileops.Stage(root, filepath.Join(parent, "import-document"), []byte(d.Raw), 0600)
+	if err != nil {
+		return File{}, err
+	}
+	defer root.Remove(document)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, scanErr := s.ListAll()
+	if scanErr != nil {
+		return File{}, scanErr
+	}
+	for _, entry := range entries {
+		if entry.ID == d.Meta.ID {
+			return File{}, errors.New("A conversation with this ID already exists")
+		}
+	}
+	path, err := s.conversationPath(parent, d.Meta, "")
+	if err != nil {
+		return File{}, err
+	}
+	if _, err := s.safe(path); err != nil {
+		return File{}, err
+	}
+	cleanup, err := prepared.publish()
+	if err != nil {
+		return File{}, err
+	}
+	if err := fileops.Publish(root, document, path, true); err != nil {
 		return File{}, errors.Join(err, cleanup())
 	}
 	return s.Read(path)
+}
+
+func (s *Store) prepareImport(d conversation.Document) (conversation.Document, error) {
+	var err error
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, listErr := s.ListAll()
+	for _, entry := range entries {
+		if entry.ID == d.Meta.ID {
+			return d, errors.New("A conversation with this ID already exists")
+		}
+	}
+	// Refuse a duplicate even if its message body cannot be parsed.
+	if listErr != nil {
+		return d, listErr
+	}
+	if len(d.Meta.Tasks) > 0 {
+		ids := map[string]bool{}
+		for _, entry := range entries {
+			if !entry.HasTasks {
+				continue
+			}
+			existing, err := s.Read(entry.Path)
+			if err != nil {
+				return d, err
+			}
+			for _, node := range existing.Document.Meta.Tasks {
+				var task struct{ ID string }
+				if node.Decode(&task) == nil && task.ID != "" {
+					ids[strings.ToLower(task.ID)] = true
+				}
+			}
+		}
+		d, err = d.PauseImportedTasks(ids)
+		if err != nil {
+			return d, err
+		}
+	}
+	return d, nil
 }
 
 func importDirectories(dir, id string) []string {
@@ -178,49 +213,13 @@ func importDirectories(dir, id string) []string {
 }
 
 func (s *Store) Export(file File, directory string, decrypted bool) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	disk, err := s.check(file)
+	doc, assets, closeAssets, err := s.exportSnapshot(file, decrypted)
 	if err != nil {
 		return "", err
 	}
-	doc := disk.Document
-	if doc.Meta.ProtectionPending {
-		return "", errors.New("Unlock the conversation to finish protecting its attachments")
-	}
-	if decrypted && disk.IsProtected() {
-		if !file.IsUnlocked() {
-			return "", errors.New("Unlock before exporting a decrypted copy")
-		}
-		view, err := unlockWith(disk, file.key)
-		if err != nil {
-			return "", err
-		}
-		doc = view.Document
-	}
-	assets, err := s.assets(doc.Meta.ID)
-	if err != nil {
-		return "", err
-	}
-	if disk.IsProtected() {
-		for i := range assets {
-			read := assets[i].read
-			assets[i].read = func() ([]byte, error) {
-				data, err := read()
-				if err != nil {
-					return nil, err
-				}
-				if decrypted {
-					defer clear(data)
-					return openExistingAsset(doc.Meta.ID, file.key, data)
-				}
-				if !encryptedAsset(data) {
-					clear(data)
-					return nil, errors.New("Encrypted export would include an unencrypted copied attachment")
-				}
-				return data, nil
-			}
-		}
+	defer closeAssets()
+	if s.transferReady != nil {
+		s.transferReady()
 	}
 	directory, err = filepath.EvalSymlinks(directory)
 	if err != nil {

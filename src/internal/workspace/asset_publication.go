@@ -34,27 +34,55 @@ func assetMatches(root *os.Root, name string, digest assetDigest) bool {
 
 // publishAssets stages every source before touching the destination. Matching
 // files are reusable after a crash; cleanup owns only newly published files.
+type stagedAssets struct {
+	root       *os.Root
+	dir, stage string
+	digests    map[string]assetDigest
+	existing   map[string]fs.FileInfo
+	directory  fs.FileInfo
+}
+
+func (p *stagedAssets) Close() {
+	if p.stage != "" {
+		p.root.RemoveAll(p.stage)
+	}
+}
+
 func publishAssets(root *os.Root, dir string, assets []assetFile) (func() error, error) {
-	noop := func() error { return nil }
+	prepared, err := stageAssets(root, dir, assets)
+	if err != nil {
+		return nil, err
+	}
+	defer prepared.Close()
+	return prepared.publish()
+}
+
+func stageAssets(root *os.Root, dir string, assets []assetFile) (*stagedAssets, error) {
 	if len(assets) == 0 {
-		return noop, nil
+		return &stagedAssets{root: root, dir: dir}, nil
 	}
 	if err := fileops.MkdirAllRoot(root, filepath.Dir(dir), 0700); err != nil {
-		return noop, err
+		return nil, err
 	}
 	stage := filepath.Join(filepath.Dir(dir), ".chatmark-assets-"+conversation.ID())
 	if err := root.Mkdir(stage, 0700); err != nil {
-		return noop, err
+		return nil, err
 	}
-	defer root.RemoveAll(stage)
+	prepared := &stagedAssets{root: root, dir: dir, stage: stage}
+	ready := false
+	defer func() {
+		if !ready {
+			prepared.Close()
+		}
+	}()
 	digests := map[string]assetDigest{}
 	total := 0
 	for _, asset := range assets {
 		if !filepath.IsLocal(asset.name) || filepath.Base(asset.name) != asset.name || asset.name == "." {
-			return noop, errors.New("Invalid attachment filename")
+			return nil, errors.New("Invalid attachment filename")
 		}
 		if _, exists := digests[asset.name]; exists {
-			return noop, errors.New("Duplicate attachment filename")
+			return nil, errors.New("Duplicate attachment filename")
 		}
 		data, err := asset.read()
 		total += len(data)
@@ -67,8 +95,52 @@ func publishAssets(root *os.Root, dir string, assets []assetFile) (func() error,
 		}
 		clear(data)
 		if err != nil {
-			return noop, err
+			return nil, err
 		}
+	}
+	prepared.digests = digests
+	prepared.existing = map[string]fs.FileInfo{}
+	info, err := root.Lstat(dir)
+	if err == nil {
+		if !info.IsDir() {
+			return nil, errors.New("Attachment destination must be an ordinary directory")
+		}
+		prepared.directory = info
+		target, err := root.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer target.Close()
+		for name, digest := range digests {
+			info, err := target.Lstat(name)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil || !assetMatches(target, name, digest) {
+				return nil, errors.New("Existing attachments conflict with the imported or exported files")
+			}
+			prepared.existing[name] = info
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	ready = true
+	return prepared, nil
+}
+
+func (p *stagedAssets) publish() (func() error, error) {
+	noop := func() error { return nil }
+	root, dir, stage, digests := p.root, p.dir, p.stage, p.digests
+	if len(digests) == 0 {
+		return noop, nil
+	}
+	current, err := root.Lstat(dir)
+	if p.directory != nil {
+		if err != nil || !os.SameFile(p.directory, current) {
+			return noop, errors.New("Attachment destination changed; retry the transfer")
+		}
+	} else if err == nil {
+		return noop, errors.New("Attachment destination appeared; retry the transfer")
 	}
 	mkdirErr := root.Mkdir(dir, 0700)
 	createdDir := mkdirErr == nil
@@ -135,50 +207,25 @@ func publishAssets(root *os.Root, dir string, assets []assetFile) (func() error,
 	fail := func(err error) (func() error, error) {
 		return noop, errors.Join(err, cleanup())
 	}
-	listing, err := target.Open(".")
-	if err != nil {
-		return fail(err)
-	}
-	entries, err := listing.ReadDir(-1)
-	listing.Close()
-	if err != nil {
-		return fail(err)
-	}
-	for _, entry := range entries {
-		digest, expected := digests[entry.Name()]
-		// Older exports and user-added files may share this directory. They
-		// remain outside this publication's ownership and must be preserved.
-		if expected && !assetMatches(target, entry.Name(), digest) {
-			return fail(errors.New("Existing attachments conflict with the imported or exported files"))
-		}
-	}
-	for name, digest := range digests {
-		if assetMatches(target, name, digest) {
+
+	for name := range digests {
+		if previous, exists := p.existing[name]; exists {
+			now, err := target.Lstat(name)
+			if err != nil || !os.SameFile(previous, now) || previous.Size() != now.Size() || !previous.ModTime().Equal(now.ModTime()) {
+				return fail(errors.New("Existing attachment changed; retry the transfer"))
+			}
 			continue
 		}
-		staged, err := root.Open(filepath.Join(stage, name))
-		if err != nil {
-			return fail(err)
-		}
-		data, err := io.ReadAll(io.LimitReader(staged, digest.size+1))
-		staged.Close()
-		if err == nil && (int64(len(data)) != digest.size || sha256.Sum256(data) != digest.sum) {
-			err = errors.New("Staged attachment changed on disk")
-		}
-		if err == nil {
-			err = fileops.Write(target, name, data, 0600, true)
-		}
-		clear(data)
-		if errors.Is(err, os.ErrExist) && assetMatches(target, name, digest) {
-			continue
-		}
-		if err != nil {
+		if err := root.Link(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {
 			return fail(err)
 		}
 		created[name], err = target.Lstat(name)
 		if err != nil {
 			return fail(err)
 		}
+	}
+	if err := fileops.SyncRootParent(root, filepath.Join(dir, "file")); err != nil {
+		return fail(err)
 	}
 	return cleanup, nil
 }
