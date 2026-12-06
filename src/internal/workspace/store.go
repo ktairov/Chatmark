@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/timestamps"
 )
 
 type Store struct {
@@ -191,10 +192,10 @@ func (s *Store) list(archive bool) ([]Entry, error) {
 		if entries[i].Pinned != entries[j].Pinned {
 			return entries[i].Pinned
 		}
-		if entries[i].Updated == entries[j].Updated {
-			return entries[i].Path < entries[j].Path
+		if order := timestamps.Compare(entries[i].Updated, entries[j].Updated); order != 0 {
+			return order > 0
 		}
-		return entries[i].Updated > entries[j].Updated
+		return entries[i].Path < entries[j].Path
 	})
 	return entries, errors.Join(problems...)
 }

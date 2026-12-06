@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/timestamps"
 	"chatmark/internal/workspace"
 )
 
@@ -68,7 +69,7 @@ func (a *app) attachGeneration() {
 			a.file = &gen.file
 			a.pending = []conversation.Message{*gen.pending}
 		} else if a.file != nil && a.file.Document.Meta.ID == gen.file.Document.Meta.ID &&
-			a.file.Document.Meta.UpdatedAt < gen.file.Document.Meta.UpdatedAt {
+			timestamps.Compare(a.file.Document.Meta.UpdatedAt, gen.file.Document.Meta.UpdatedAt) < 0 {
 			a.file = &gen.file
 		}
 		return
@@ -122,10 +123,10 @@ func (a *app) updateChatEntry(store *workspace.Store, entry workspace.Entry) {
 			}
 			return 1
 		}
-		if first.Updated == second.Updated {
-			return strings.Compare(first.Path, second.Path)
+		if order := timestamps.Compare(second.Updated, first.Updated); order != 0 {
+			return order
 		}
-		return strings.Compare(second.Updated, first.Updated)
+		return strings.Compare(first.Path, second.Path)
 	})
 }
 

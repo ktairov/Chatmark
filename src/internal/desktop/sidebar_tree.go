@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"chatmark/internal/timestamps"
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo/ui"
 )
@@ -284,7 +285,7 @@ func (a *app) sortSidebarEntries(entries []*workspace.Entry) {
 		if a.sidebarSort == "Title" {
 			return strings.Compare(strings.ToLower(x.Title), strings.ToLower(y.Title))
 		}
-		return strings.Compare(y.Created, x.Created)
+		return timestamps.Compare(y.Created, x.Created)
 	})
 }
 

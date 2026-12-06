@@ -128,3 +128,24 @@ func TestRevisionCheckUsesCanonicalDiskContent(t *testing.T) {
 		t.Fatalf("Revision check trusted replaced document: %+v %v", saved, err)
 	}
 }
+
+func TestListingOrdersFractionalTimestampsByInstant(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stamp := range []string{"2026-12-06T12:00:00.5Z", "2026-12-06T12:00:00.55Z"} {
+		d, err := conversation.New(stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := strings.ReplaceAll(d.Raw, d.Meta.UpdatedAt, stamp)
+		if err := os.WriteFile(filepath.Join(s.Root, d.Meta.ID+".md"), []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := s.ListMetadata()
+	if err != nil || len(entries) != 2 || entries[0].Updated != "2026-12-06T12:00:00.55Z" {
+		t.Fatalf("Incorrect descending listing: %+v, %v", entries, err)
+	}
+}
