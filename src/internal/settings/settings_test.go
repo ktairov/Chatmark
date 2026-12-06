@@ -202,3 +202,34 @@ func TestRememberWorkspacePreservesKnownLocations(t *testing.T) {
 		t.Fatalf("Workspace history diverged: %+v", settings)
 	}
 }
+
+func TestClearedProviderOptionsStayClearedAfterSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	original := `{"providers":[{"id":"p","name":"Provider","kind":"openai","base_url":"https://example.test","models":["m"],"max_output_tokens":4096,"thinking_modes":["high"],"future_option":true}]}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Providers[0].MaxOutputTokens, s.Providers[0].ThinkingModes = 0, nil
+	s = s.Clone()
+	if _, err := Save(path, s); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := reloaded.Providers[0]; p.MaxOutputTokens != 0 || len(p.ThinkingModes) != 0 {
+		t.Fatalf("Cleared provider options returned: %+v", p)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "max_output_tokens") || strings.Contains(string(data), "thinking_modes") || !strings.Contains(string(data), "future_option") {
+		t.Fatalf("Unexpected saved provider fields: %s", data)
+	}
+}

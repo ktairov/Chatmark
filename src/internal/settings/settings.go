@@ -118,6 +118,9 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 		}
 	}
 	delete(p.extra, "default_model")
+	// Typed optional fields own clearing as well as nonzero values.
+	delete(p.extra, "max_output_tokens")
+	delete(p.extra, "thinking_modes")
 	return nil
 }
 func (s Settings) MarshalJSON() ([]byte, error) {
