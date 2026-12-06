@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/fileops"
 )
 
 func (s *Store) Branch(file File, messageID string) (File, error) {
@@ -134,7 +135,7 @@ func (s *Store) copyConversation(file File, password, passwordError string, copy
 	if err != nil {
 		return File{}, err
 	}
-	full, err := s.safe(path)
+	_, err = s.safe(path)
 	if err != nil {
 		return File{}, err
 	}
@@ -142,11 +143,20 @@ func (s *Store) copyConversation(file File, password, passwordError string, copy
 	if err != nil {
 		return File{}, err
 	}
-	cleanup, err := publishAssets(dir, assets)
+	root, err := s.openRoot()
 	if err != nil {
 		return File{}, err
 	}
-	if err = exclusiveFile(full, []byte(d.Raw)); err != nil {
+	defer root.Close()
+	relativeAssets, err := filepath.Rel(s.Root, dir)
+	if err != nil {
+		return File{}, err
+	}
+	cleanup, err := publishAssets(root, relativeAssets, assets)
+	if err != nil {
+		return File{}, err
+	}
+	if err = fileops.Write(root, path, []byte(d.Raw), 0600, true); err != nil {
 		return File{}, errors.Join(err, cleanup())
 	}
 	return s.Read(path)

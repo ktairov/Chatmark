@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"chatmark/internal/conversation"
+	"chatmark/internal/fileops"
 )
 
 func (s *Store) Import(source string) (File, error) {
@@ -127,12 +128,17 @@ func (s *Store) Import(source string) (File, error) {
 	if d.Meta.Archived {
 		parent = filepath.Join(".chatmark", "archive")
 	}
+	root, err := s.openRoot()
+	if err != nil {
+		return File{}, err
+	}
+	defer root.Close()
 	for _, service := range []string{filepath.Join(".chatmark", "archive"), filepath.Join(".chatmark", "assets")} {
-		path, err := s.safe(service)
+		_, err := s.safe(service)
 		if err != nil {
 			return File{}, err
 		}
-		if err = os.MkdirAll(path, 0700); err != nil {
+		if err = fileops.MkdirAllRoot(root, service, 0700); err != nil {
 			return File{}, err
 		}
 	}
@@ -140,15 +146,19 @@ func (s *Store) Import(source string) (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	target, err := s.safe(path)
+	_, err = s.safe(path)
 	if err != nil {
 		return File{}, err
 	}
-	cleanup, err := publishAssets(dir, assets)
+	relativeAssets, err := filepath.Rel(s.Root, dir)
 	if err != nil {
 		return File{}, err
 	}
-	if err = exclusiveFile(target, []byte(d.Raw)); err != nil {
+	cleanup, err := publishAssets(root, relativeAssets, assets)
+	if err != nil {
+		return File{}, err
+	}
+	if err = fileops.Write(root, path, []byte(d.Raw), 0600, true); err != nil {
 		return File{}, errors.Join(err, cleanup())
 	}
 	return s.Read(path)
@@ -165,36 +175,6 @@ func importDirectories(dir, id string) []string {
 		dir = parent
 	}
 	return result
-}
-
-func publishAssets(dir string, assets []assetFile) (func() error, error) {
-	cleanup := func() error { return nil }
-	if len(assets) == 0 {
-		return cleanup, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
-		return cleanup, err
-	}
-	if err := os.Mkdir(dir, 0700); err != nil {
-		return cleanup, err
-	}
-	cleanup = func() error { return os.RemoveAll(dir) }
-	total := 0
-	for _, a := range assets {
-		data, err := a.read()
-		total += len(data)
-		if err == nil && total > 128<<20 {
-			err = errors.New("Copied attachments exceed 128 MiB")
-		}
-		if err == nil {
-			err = exclusiveFile(filepath.Join(dir, a.name), data)
-		}
-		clear(data)
-		if err != nil {
-			return cleanup, errors.Join(err, cleanup())
-		}
-	}
-	return cleanup, nil
 }
 
 func (s *Store) Export(file File, directory string, decrypted bool) (string, error) {
@@ -259,16 +239,25 @@ func (s *Store) Export(file File, directory string, decrypted bool) (string, err
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	cleanup, err := publishAssets(filepath.Join(parent, doc.Meta.ID), assets)
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		return "", errors.New("Export directory changed on disk")
+	}
+	cleanup, err := publishAssets(root, filepath.Join("assets", doc.Meta.ID), assets)
 	if err != nil {
 		return "", err
 	}
 	name := filepath.Base(file.Path)
 	target := filepath.Join(directory, name)
-	err = exclusiveFile(target, []byte(doc.Raw))
+	err = fileops.Write(root, filepath.Base(target), []byte(doc.Raw), 0600, true)
 	if errors.Is(err, os.ErrExist) {
 		target = filepath.Join(directory, strings.TrimSuffix(name, filepath.Ext(name))+"-"+conversation.ID()+".md")
-		err = exclusiveFile(target, []byte(doc.Raw))
+		err = fileops.Write(root, filepath.Base(target), []byte(doc.Raw), 0600, true)
 	}
 	if err != nil {
 		return "", errors.Join(err, cleanup())

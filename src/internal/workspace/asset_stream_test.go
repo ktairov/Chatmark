@@ -39,8 +39,14 @@ func TestPublishAssetsClearsEachBufferAndCleansUpFailures(t *testing.T) {
 			return previous, nil
 		}}
 	}
-	dir := filepath.Join(t.TempDir(), "published")
-	cleanup, err := publishAssets(dir, assets)
+	base := t.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	dir := filepath.Join(base, "published")
+	cleanup, err := publishAssets(root, "published", assets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,9 +60,9 @@ func TestPublishAssetsClearsEachBufferAndCleansUpFailures(t *testing.T) {
 			t.Fatalf("Published asset: %v", err)
 		}
 	}
-	failed := filepath.Join(t.TempDir(), "failed")
+	failed := filepath.Join(base, "failed")
 	assets[1].read = func() ([]byte, error) { return nil, errors.New("Read failed") }
-	if _, err := publishAssets(failed, assets); err == nil {
+	if _, err := publishAssets(root, "failed", assets); err == nil {
 		t.Fatal("Accepted failed asset read")
 	}
 	if _, err := os.Stat(failed); !errors.Is(err, os.ErrNotExist) {

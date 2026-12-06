@@ -358,22 +358,4 @@ func (s *Store) appendAttachmentsLocked(file File, m conversation.Message, attac
 	return saved, err
 }
 
-// exclusiveFile pins an external publication directory before creating a file.
-func exclusiveFile(path string, data []byte) error {
-	before, err := os.Lstat(filepath.Dir(path))
-	if err != nil || !before.IsDir() {
-		return errors.New("Expected an ordinary publication directory")
-	}
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	after, err := root.Stat(".")
-	if err != nil || !os.SameFile(before, after) {
-		return errors.New("Publication directory changed on disk")
-	}
-	return fileops.Write(root, filepath.Base(path), data, 0600, true)
-}
-
 func encryptedAsset(data []byte) bool { return bytes.HasPrefix(data, []byte("CHATMARK-ASSET-V1\n")) }
