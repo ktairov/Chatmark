@@ -89,7 +89,7 @@ func streamNative(ctx context.Context, cfg Config, messages []Message, round *to
 		return err
 	}
 	defer response.Close()
-	return readSSE(response, consume, &s.done)
+	return readSSE(response, withStreamProgress(response, consume), &s.done)
 }
 
 func mergeUsage(total, next Usage) Usage {

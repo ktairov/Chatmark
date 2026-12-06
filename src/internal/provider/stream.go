@@ -287,6 +287,7 @@ func streamRound(ctx context.Context, cfg Config, messages []Message, round *too
 		}
 		return nil
 	}
+	consume = withStreamProgress(resp, consume)
 	if cfg.Kind != "ollama" {
 		return readSSE(resp, consume, &finished)
 	}

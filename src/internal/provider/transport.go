@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"chatmark/internal/conversation"
@@ -106,28 +108,163 @@ func transientStatus(code int) bool {
 
 type responseBody struct {
 	io.ReadCloser
-	client *http.Client
+	client     *http.Client
+	ctx        context.Context
+	cancel     context.CancelCauseFunc
+	mu         sync.Mutex
+	timer      *time.Timer
+	deadline   time.Time
+	inactivity time.Duration
 }
 
-func (r responseBody) Close() error {
+var errStreamIdle = interruptedStreamError{"Provider stream stopped making progress before completion."}
+
+func (r *responseBody) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if cause := context.Cause(r.ctx); cause != nil {
+		return n, cause
+	}
+	return n, err
+}
+
+func (r *responseBody) progress() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deadline = time.Now().Add(r.inactivity)
+}
+
+func (r *responseBody) Close() error {
+	r.mu.Lock()
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	r.cancel(nil)
+	r.mu.Unlock()
 	err := r.ReadCloser.Close()
 	r.client.CloseIdleConnections()
 	return err
 }
 
 func streamRequest(ctx context.Context, cfg Config, endpoint string, payload any) (io.ReadCloser, error) {
+	return streamRequestWithInactivity(ctx, cfg, endpoint, payload, streamTimeout(cfg, 120*time.Second))
+}
+
+func streamRequestWithInactivity(ctx context.Context, cfg Config, endpoint string, payload any, inactivity time.Duration) (io.ReadCloser, error) {
+	request, cancel := context.WithCancelCause(ctx)
 	timeout := streamTimeout(cfg, 0)
 	if cfg.Kind == "chatgpt" {
 		// ChatGPT Plan sets an inactivity deadline on the request context.
 		timeout = 0
 	}
 	client := providerClient(timeout)
-	body, err := startStream(ctx, client, cfg, endpoint, payload)
+	body, err := startStream(request, client, cfg, endpoint, payload)
 	if err != nil {
+		cancel(nil)
 		client.CloseIdleConnections()
 		return nil, err
 	}
-	return responseBody{body, client}, nil
+	response := &responseBody{ReadCloser: body, client: client, ctx: request, cancel: cancel, inactivity: inactivity}
+	if cfg.Kind != "chatgpt" {
+		response.progress()
+		response.mu.Lock()
+		response.timer = time.AfterFunc(inactivity, func() {
+			response.mu.Lock()
+			defer response.mu.Unlock()
+			if request.Err() != nil {
+				return
+			}
+			if remaining := time.Until(response.deadline); remaining > 0 {
+				response.timer.Reset(remaining)
+			} else {
+				cancel(errStreamIdle)
+			}
+		})
+		response.mu.Unlock()
+	}
+	return response, nil
+}
+
+// Only complete, decoded protocol progress extends the idle window. Comments,
+// ping events and incomplete frames cannot keep a stalled response alive.
+func withStreamProgress(body io.Reader, consume func(string) error) func(string) error {
+	return func(raw string) error {
+		if err := consume(raw); err != nil {
+			return err
+		}
+		if response, ok := body.(*responseBody); ok && streamEventMadeProgress(raw) {
+			response.progress()
+		}
+		return nil
+	}
+}
+
+func streamEventMadeProgress(raw string) bool {
+	if raw == "[DONE]" {
+		return true
+	}
+	type delta struct {
+		Content        string            `json:"content"`
+		Role           string            `json:"role"`
+		Reasoning      string            `json:"reasoning"`
+		OtherReasoning string            `json:"reasoning_content"`
+		Thinking       string            `json:"thinking"`
+		Calls          []json.RawMessage `json:"tool_calls"`
+	}
+	var event struct {
+		Type    string `json:"type"`
+		Choices []struct {
+			Delta  delta   `json:"delta"`
+			Finish *string `json:"finish_reason"`
+		} `json:"choices"`
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text      string           `json:"text"`
+					Call      *json.RawMessage `json:"functionCall"`
+					Signature string           `json:"thoughtSignature"`
+				} `json:"parts"`
+			} `json:"content"`
+			Finish string `json:"finishReason"`
+		} `json:"candidates"`
+		Message delta `json:"message"`
+		Done    bool  `json:"done"`
+		Delta   struct {
+			Text, Thinking, Signature string
+			Input                     string `json:"partial_json"`
+			Stop                      string `json:"stop_reason"`
+		} `json:"delta"`
+	}
+	if json.Unmarshal([]byte(raw), &event) != nil {
+		return false
+	}
+	hasDelta := func(d delta) bool {
+		return d.Content != "" || d.Role != "" || d.Reasoning != "" || d.OtherReasoning != "" || d.Thinking != "" || len(d.Calls) > 0
+	}
+	if event.Done || hasDelta(event.Message) {
+		return true
+	}
+	for _, choice := range event.Choices {
+		if hasDelta(choice.Delta) || choice.Finish != nil {
+			return true
+		}
+	}
+	for _, candidate := range event.Candidates {
+		if candidate.Finish != "" && candidate.Finish != "FINISH_REASON_UNSPECIFIED" {
+			return true
+		}
+		for _, part := range candidate.Content.Parts {
+			if part.Text != "" || part.Call != nil || part.Signature != "" {
+				return true
+			}
+		}
+	}
+	switch event.Type {
+	case "message_start", "content_block_start", "content_block_stop", "message_stop":
+		return true
+	case "content_block_delta", "message_delta":
+		return event.Delta.Text != "" || event.Delta.Thinking != "" || event.Delta.Signature != "" || event.Delta.Input != "" || event.Delta.Stop != ""
+	}
+	return false
 }
 
 func streamTimeout(cfg Config, fallback time.Duration) time.Duration {
