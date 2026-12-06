@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
+
+	"chatmark/internal/fileops"
 )
 
 const limit = 2 << 20
@@ -87,6 +90,13 @@ func lock(ctx context.Context, root, id string) (*os.File, error) {
 	for {
 		err := tryLock(f)
 		if err == nil {
+			// Only the global credential lock excludes every auth.json writer.
+			if id == "" {
+				if err := cleanupAuthTemps(root); err != nil {
+					f.Close()
+					return nil, err
+				}
+			}
 			return f, nil
 		}
 		if !errors.Is(err, errLockBusy) {
@@ -101,6 +111,51 @@ func lock(ctx context.Context, root, id string) (*os.File, error) {
 		}
 	}
 }
+
+func cleanupAuthTemps(root string) error {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	listing, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, err := listing.ReadDir(-1)
+	listing.Close()
+	if err != nil {
+		return err
+	}
+	removed := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, ".chatgpt-auth-") || !authTempName.MatchString(name) {
+			continue
+		}
+		// Reuse credential ownership, permission, type and hard-link checks.
+		file, err := privateFile(filepath.Join(root, name), os.O_RDONLY)
+		if err != nil {
+			continue
+		}
+		info, statErr := file.Stat()
+		file.Close()
+		current, err := dir.Lstat(name)
+		if statErr != nil || err != nil || !os.SameFile(info, current) {
+			continue
+		}
+		if err := dir.Remove(name); err != nil {
+			return err
+		}
+		removed = true
+	}
+	if removed {
+		return fileops.SyncRootParent(dir, "auth.json")
+	}
+	return nil
+}
+
+var authTempName = regexp.MustCompile(`^\.chatgpt-auth-[A-Z2-7]{26,}$`)
 
 func read(root string) (authFile, error) {
 	value := authFile{Registrations: map[string]json.RawMessage{}}
