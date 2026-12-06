@@ -438,10 +438,7 @@ func (s *Store) TrashFolder(folder string, trash func(string) error) error {
 }
 
 func (s *Store) Find(id string) (File, error) {
-	entries, err := s.ListAll()
-	if err != nil {
-		return File{}, err
-	}
+	entries, scanErr := s.ListAll()
 	var path string
 	for _, e := range entries {
 		if e.ID == id {
@@ -452,8 +449,10 @@ func (s *Store) Find(id string) (File, error) {
 		}
 	}
 	if path == "" {
-		return File{}, errors.New("Conversation not found")
+		return File{}, errors.Join(errors.New("Conversation not found"), scanErr)
 	}
+	// Unrelated unreadable files must not hide a readable conversation. Bulk
+	// mutations still require a complete scan to preserve task locking and metadata.
 	return s.Read(path)
 }
 

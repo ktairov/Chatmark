@@ -242,3 +242,50 @@ func TestGlobalTagRemovalIncludesLockedArchivesWithoutRewritingBodies(t *testing
 		t.Fatal("Global tag removal changed encrypted body or wrong tags")
 	}
 }
+
+func TestFindUsesPartialListingWithoutWeakeningBulkMutations(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateFolder("Source"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.Create("Healthy chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err = s.Move(f, "Source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Root, "broken.md"), []byte("---\ntitle: [broken\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries, scanErr := s.ListAll()
+	if len(entries) != 1 || scanErr == nil {
+		t.Fatalf("Expected partial listing: %v, %v", entries, scanErr)
+	}
+	found, err := s.Find(f.Document.Meta.ID)
+	if err != nil || found.Path != f.Path {
+		t.Fatalf("Unrelated corruption hid a healthy chat: %s, %v", found.Path, err)
+	}
+	if _, err := s.Find("missing"); err == nil || !strings.Contains(err.Error(), "broken.md") {
+		t.Fatalf("Missing chat lost the scan diagnostic: %v", err)
+	}
+	if err := s.MoveFolder("Source", "Target"); err == nil {
+		t.Fatal("Folder move ignored an incomplete workspace scan")
+	}
+	if err := s.RemoveTag("work"); err == nil {
+		t.Fatal("Global tag removal ignored an incomplete workspace scan")
+	}
+	if _, err := s.Read(f.Path); err != nil {
+		t.Fatal("Failed bulk operation changed the healthy file", err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Root, "duplicate.md"), []byte(f.Document.Raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Find(f.Document.Meta.ID); err == nil || !strings.Contains(err.Error(), "Duplicate conversation ID") {
+		t.Fatalf("Partial scan bypassed duplicate detection: %v", err)
+	}
+}
