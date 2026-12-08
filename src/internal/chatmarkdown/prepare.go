@@ -8,6 +8,19 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+// LeadingHeading returns the visible title of an opening ATX heading.
+func LeadingHeading(source string) string {
+	line, _, _ := strings.Cut(strings.TrimLeft(source, "\r\n"), "\n")
+	if !strings.HasPrefix(strings.TrimLeft(line, " "), "#") {
+		return ""
+	}
+	doc := parser.Parse(line)
+	if doc.Len() < 2 || doc.Block(1).Kind != parser.Heading {
+		return ""
+	}
+	return parser.PlainText(doc.Inlines(1))
+}
+
 // Preview reuses the Markdown parses across successive versions of a preview.
 type Preview struct {
 	math, inlines *parser.Document

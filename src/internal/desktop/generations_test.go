@@ -174,14 +174,15 @@ func TestConversationSkillKeepsDraftUntilFirstMessage(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy() })
 
 	const title = "Первое сообщение с навыком"
-	a.draft = title
+	const message = "# **" + title + "**\n\nBody of the pasted document."
+	a.draft = message
 	a.generate("send-only", "")
 	pump(t, tt, queue, func() bool { return !a.busy() })
 	saved, err := a.store.Read(a.file.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Document.Meta.Title != title || saved.Document.Meta.ID != draft.Document.Meta.ID ||
+	if saved.Document.Meta.Title != title || len(saved.Document.Messages) != 1 || saved.Document.Messages[0].Content != message || saved.Document.Meta.ID != draft.Document.Meta.ID ||
 		!slices.Equal(saved.Document.Context.Skills, []string{"compact"}) {
 		t.Fatalf("First message did not save its title and selected skill: %+v", saved.Document)
 	}

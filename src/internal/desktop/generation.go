@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"chatmark/internal/chatmarkdown"
 	"chatmark/internal/conversation"
 	"chatmark/internal/localtools"
 	"chatmark/internal/provider"
@@ -214,7 +215,11 @@ func (a *app) runGeneration(job *generationJob) {
 		mutate, attach = lease.Mutate, lease.AppendPreparedAttachments
 	}
 	if autoTitle {
-		title := strings.Join(strings.Fields(user.Content), " ")
+		source := user.Content
+		if heading := chatmarkdown.LeadingHeading(source); strings.TrimSpace(heading) != "" {
+			source = heading
+		}
+		title := strings.Join(strings.Fields(source), " ")
 		if title == "" {
 			title = attachments[0].Name()
 		}
