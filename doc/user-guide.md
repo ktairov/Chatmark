@@ -17,7 +17,8 @@ Open **Settings → Providers** and add a connection. Select the models you want
 ## Organize and edit conversations
 
 - **New Conversation** opens a draft. The first saved message creates the chat and supplies its initial title.
-- Use folders, pins, and tags to organize chats. Search by title or message text. Use `tag:name` to match a tag exactly. The sidebar can sort conversations and tasks by **Updated**, **Created**, or **Title**.
+- Use Cmd/Ctrl+F to find text within the open chat. Enter and Shift+Enter move between matches, and Escape closes the find bar.
+- Use folders, pins, and tags to organize chats. Use Cmd/Ctrl+K to search conversations by title or message text. Use `tag:name` to match a tag exactly. The sidebar can sort conversations and tasks by **Updated**, **Created**, or **Title**.
 - **Archive** moves a conversation out of the active list. **Restore** returns it to the conversation tree. **Move to Trash** sends the selected files to the system Trash.
 - **Branch** creates a conversation from a selected message. **Clone** creates a separate copy of the conversation with its own ID and a title indicating the clone. Use either to experiment independently.
 - **Edit** opens the inline Markdown editor. **Undo change** in the conversation menu reverses the last supported change. **Restore Hidden Messages** brings back restorable messages.

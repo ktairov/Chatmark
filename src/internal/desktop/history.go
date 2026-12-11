@@ -38,6 +38,7 @@ func (a *app) historyView(c *ui.Context) {
 			}
 		}
 	}
+	a.chatFindBar(c, messages)
 	list := a.historyList
 	// The list states outlive the rendered history. Keep IDs for their keys
 	// without retaining message content in the key callback.
@@ -51,9 +52,16 @@ func (a *app) historyView(c *ui.Context) {
 			a.revealMessage = ""
 		}
 	}
+	c.Key(key)
 	ui.List(c, list, len(messages)).
 		Grow(1).FillWidth().MinHeight(0).Padding(0, scrollbarGutter(c)).Gap(8).
-		Rows(func(row ui.ListRow) { a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1) })
+		Rows(func(row ui.ListRow) {
+			var found *findRow
+			if row.Index < len(a.find.rows) && len(a.find.rows[row.Index].hits) > 0 {
+				found = &a.find.rows[row.Index]
+			}
+			a.historyMessage(row.Context, messages[row.Index], row.Index == len(messages)-1, found)
+		})
 }
 
 // Save only the scroll anchor. MyGo's list state retains its last row builder.
@@ -61,6 +69,7 @@ func (a *app) releaseHistory() {
 	if a.historyList == nil {
 		return
 	}
+	a.find = chatFind{}
 	first, last := a.historyList.Visible()
 	delete(a.historyAnchors, a.historyKey)
 	if !a.historyList.AtEnd() && last >= first && first >= 0 && first < len(a.historyRowIDs) {
@@ -155,19 +164,23 @@ func (a *app) messageMarkdown(c *ui.Context, card ui.Element, source string, str
 	if !streaming {
 		cached.preparation = chatmarkdown.Preview{}
 	}
-	if cached.listMarkerDigits > 0 && options.Theme != nil {
+	a.renderPreparedMessage(c, card, cached.rendered, streaming, options, tableWidth, cached.listMarkerDigits)
+}
+
+func (a *app) renderPreparedMessage(c *ui.Context, card ui.Element, source string, streaming bool, options *markdown.Options, tableWidth float32, digits int) {
+	if digits > 0 && options.Theme != nil {
 		theme := *options.Theme
-		fitListMarkers(c, &theme, cached.listMarkerDigits)
+		fitListMarkers(c, &theme, digits)
 		fitted := ui.Local(card, "list-markdown-options", func() markdown.Options { return markdown.Options{} })
 		copyMarkdownRendering(fitted, options)
 		fitted.Theme = &theme
 		options = fitted
 	}
-	if tableWidth > 0 && strings.Contains(cached.rendered, "|") {
-		tableAwareMarkdown(c, cached.rendered, streaming, options, tableWidth)
+	if tableWidth > 0 && strings.Contains(source, "|") {
+		tableAwareMarkdown(c, source, streaming, options, tableWidth)
 		return
 	}
-	renderMarkdown(c, cached.rendered, streaming, options)
+	renderMarkdown(c, source, streaming, options)
 }
 
 func renderMarkdown(c *ui.Context, source string, streaming bool, options *markdown.Options) {

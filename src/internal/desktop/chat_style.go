@@ -101,7 +101,7 @@ func (a *app) contextPanelDocked(window float32) bool {
 	return window > contextPanelBreakpoint && a.conversationPaneWidth(window) >= minConversationPaneWidth+contextPanelWidth
 }
 
-func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
+func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool, found *findRow) {
 	t := c.Theme()
 	icon, background, ink := assistantAvatar, a.paletteColor("selected", t.Surface), t.Text
 	switch m.Role {
@@ -119,7 +119,7 @@ func (a *app) historyMessage(c *ui.Context, m conversation.Message, last bool) {
 				ui.Column(c).Width(1).Grow(1).Background(t.Border)
 			}
 		})
-		a.message(c, m)
+		a.message(c, m, found)
 	})
 }
 

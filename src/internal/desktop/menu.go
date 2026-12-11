@@ -168,6 +168,7 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 			item("chatmark.import", "Import Conversation…", "", ready && workspace, a.importChat),
 			item("chatmark.export", "Export Conversation…", "", ready && chat, func() { a.exportChat(false) })),
 		group("Edit", role(mygo.RoleUndo), role(mygo.RoleRedo), sep(), role(mygo.RoleCut), role(mygo.RoleCopy), role(mygo.RolePaste), role(mygo.RoleSelectAll), sep(),
+			item("chatmark.find", "Find in Chat", "CmdOrCtrl+F", chat && (!protected || unlocked) && !a.modalOpen(), a.openChatFind),
 			item("chatmark.search", "Search Conversations", "CmdOrCtrl+K", ready && workspace, a.searchFromMenu)),
 		group("Conversation",
 			item("chatmark.conversation.rename", "Rename…", "", ready && chat && !archived, a.startRename),

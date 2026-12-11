@@ -26,6 +26,9 @@ func tableAwareMarkdown(c *ui.Context, source string, streaming bool, options *m
 	view := ui.Local(viewport, "table-markdown", func() markdown.Options { return markdown.Options{} })
 	copyMarkdownRendering(view, options)
 	view.Block = func(c *ui.Context, doc *parser.Document, index int) bool {
+		if options.Block != nil && options.Block(c, doc, index) {
+			return true
+		}
 		block := doc.Block(index)
 		if block.Kind != parser.Table || block.Parent != 0 {
 			return false
@@ -37,6 +40,7 @@ func tableAwareMarkdown(c *ui.Context, source string, streaming bool, options *m
 
 // Options owns a cache. Only forward the settings used by conversation Markdown.
 func copyMarkdownRendering(dst, src *markdown.Options) {
+	dst.Block, dst.CodeBlock = src.Block, src.CodeBlock
 	dst.Theme, dst.Extensions = src.Theme, src.Extensions
 	dst.OnLink, dst.Math, dst.InlineMath, dst.Reveal = src.OnLink, src.Math, src.InlineMath, src.Reveal
 }
@@ -87,6 +91,7 @@ func renderFittedTable(c *ui.Context, doc *parser.Document, index int, width flo
 	table := ui.Local(host, "standalone-table", func() markdown.Options { return markdown.Options{} })
 	copyMarkdownRendering(table, options)
 	table.Theme = &theme
+	table.Block = nil // The outer document owns the search target.
 	host.Children(func() {
 		// The outer parser already withholds incomplete rows. Let the native
 		// table shrink columns as later rows change how much space they need.

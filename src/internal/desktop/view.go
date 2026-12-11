@@ -46,7 +46,6 @@ func (a *app) workspaceContent(c *ui.Context, locked, contextDocked bool) {
 						ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
 					}
 					documentKey := filepath.Join(a.store.Root, a.file.Path)
-					c.Key(documentKey)
 					a.historyView(c)
 					if len(a.pending) > 0 {
 						ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
@@ -120,8 +119,16 @@ func (a *app) viewShortcuts(c *ui.Context) {
 			a.saveTitle()
 		}
 	}
-	if !dialogOpen && (a.win == nil && c.Shortcut(ui.Cmd, ui.KeyK) || c.Shortcut(ui.Cmd, ui.KeyF)) {
-		a.searchFromMenu()
+	if !dialogOpen && a.win == nil {
+		for _, action := range []struct {
+			id  string
+			run func()
+		}{{"chatmark.find", a.openChatFind}, {"chatmark.search", a.searchFromMenu}} {
+			chord := parseShortcutChord(a.configuredShortcut(action.id))
+			if chord.key != ui.KeyUnknown && c.Shortcut(chord.mods, chord.key) {
+				action.run()
+			}
+		}
 	}
 	if !dialogOpen && c.Shortcut(ui.Cmd, ui.KeyR) {
 		a.refresh()
@@ -136,7 +143,9 @@ func (a *app) viewShortcuts(c *ui.Context) {
 		a.undoLast()
 	}
 	if !dialogOpen && c.Shortcut(0, ui.KeyEscape) {
-		if a.tasksPage != nil && a.tasksPage.running && a.taskRun != nil {
+		if a.find.open {
+			a.find = chatFind{}
+		} else if a.tasksPage != nil && a.tasksPage.running && a.taskRun != nil {
 			a.taskRun.cancel()
 		} else if a.cancel != nil {
 			a.stopCurrentResponse()

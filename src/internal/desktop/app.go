@@ -65,6 +65,7 @@ type app struct {
 	dispatch                             func(func())
 	historyAnchors                       map[string]string
 	historyList                          *ui.ListState
+	find                                 chatFind
 	historyKey                           string
 	historyRowIDs                        []string
 	editingID, editDraft                 string
@@ -567,7 +568,7 @@ func (a *app) view(c *ui.Context) {
 	a.viewShortcuts(c)
 }
 
-func (a *app) message(c *ui.Context, m conversation.Message) {
+func (a *app) message(c *ui.Context, m conversation.Message, found *findRow) {
 	if m.State != "" && m.State != "active" && !a.showHidden {
 		return
 	}
@@ -607,6 +608,8 @@ func (a *app) message(c *ui.Context, m conversation.Message) {
 		a.messageThinking(c, m, streaming)
 		if a.editingID == m.ID {
 			a.inlineMessageEditor(c)
+		} else if found != nil {
+			a.findMessageMarkdown(c, card, found, streaming)
 		} else {
 			a.messageMarkdown(c, card, m.Content, streaming, &a.markdownOptions, a.chatMessageWidth(c))
 		}

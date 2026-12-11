@@ -79,6 +79,12 @@
       "shortcut": "CmdOrCtrl+K"
     },
     {
+      "id": "chatmark.find",
+      "label": "Find in Chat",
+      "group": "Conversation",
+      "shortcut": "CmdOrCtrl+F"
+    },
+    {
       "id": "chatmark.composer.submit",
       "label": "Send message",
       "group": "Conversation",
