@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"fmt"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -13,7 +15,7 @@ import (
 )
 
 type chatFind struct {
-	focusRevision  uint64
+	focus          bool
 	open           bool
 	query, indexed string
 	current, total int
@@ -39,7 +41,7 @@ type findHit struct {
 
 func (a *app) openChatFind() {
 	if a.file != nil && a.tasksPage == nil && (!a.file.IsProtected() || a.file.IsUnlocked()) && !a.modalOpen() {
-		a.find.focusRevision++
+		a.find.focus = true
 		a.find.open = true
 	}
 }
@@ -177,8 +179,8 @@ func (a *app) chatFindBar(c *ui.Context, messages []conversation.Message) {
 		}
 		f.total += len(row.hits)
 	}
-	c.Key(f.focusRevision)
-	bar := ui.FindBar(c, &f.open, &f.query, f.total, &f.current)
+	f.current = max(0, min(f.current, f.total-1))
+	moved := a.findControls(c)
 	if !f.open {
 		*f = chatFind{}
 		return
@@ -190,13 +192,73 @@ func (a *app) chatFindBar(c *ui.Context, messages []conversation.Message) {
 			local -= len(row.hits)
 			continue
 		}
-		if queryChanged || f.activeID != row.id || f.activeHit != local || bar.Changed() {
+		if queryChanged || f.activeID != row.id || f.activeHit != local || moved {
 			f.activeID, f.activeHit, f.reveal = row.id, local, true
 			a.historyList.ScrollTo(i, ui.Start)
 		}
 		return
 	}
 	f.activeID = ""
+}
+
+const chatFindBarHeight = 42
+
+func (a *app) findControls(c *ui.Context) bool {
+	f, t := &a.find, c.Theme()
+	step := 0
+	ui.Row(c).Key("chat-find").Role(ui.RoleToolbar).Label(a.t("Find in Chat")).
+		FillWidth().Height(chatFindBarHeight).Shrink(0).Padding(5, 10).Gap(6).AlignItems(ui.Center).
+		Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+			Border(1, t.Border).Radius(6).Background(t.Background).Children(func() {
+			ui.Icon(c, iconSearch).Size(15, 15).TextColor(t.TextMuted)
+			field := ui.TextInputBase(c, &f.query).Label(a.t("Find in Chat")).Placeholder(a.t("Find in Chat")).Grow(1).MinWidth(0)
+			if f.focus {
+				field.Focus().SetTextSelection(0, len(f.query))
+				f.focus = false
+			}
+			if field.Submitted() {
+				step = 1
+				if c.Modifiers()&ui.Shift != 0 {
+					step = -1
+				}
+			}
+		})
+		status := ""
+		if f.query != "" {
+			status = a.t("No matches")
+			if f.total > 0 {
+				status = fmt.Sprintf(a.t("%d of %d"), f.current+1, f.total)
+			}
+		}
+		ui.Text(c, status).Role(ui.RoleStatus).FontFeatures("tnum").TextColor(a.chromeMuted(c)).SingleLine()
+		if iconButton(c, a.t("Previous match"), iconChevronUp).Disabled(f.total == 0).Clicked() {
+			step = -1
+		}
+		if iconButton(c, a.t("Next match"), iconChevronDown).Disabled(f.total == 0).Clicked() {
+			step = 1
+		}
+		if quietButton(c, a.t("Done")).Clicked() {
+			f.open = false
+		}
+	})
+	if !a.modalOpen() {
+		mods, key := ui.Modifiers(0), ui.KeyF3
+		if runtime.GOOS == "darwin" {
+			mods, key = ui.Cmd, ui.KeyG
+		}
+		if c.Shortcut(mods, key) {
+			step = 1
+		}
+		if c.Shortcut(mods|ui.Shift, key) {
+			step = -1
+		}
+	}
+	if step == 0 || f.total == 0 {
+		return false
+	}
+	f.current = (f.current + f.total + step) % f.total
+	return true
 }
 
 func (a *app) findMessageMarkdown(c *ui.Context, card ui.Element, row *findRow, streaming bool) {

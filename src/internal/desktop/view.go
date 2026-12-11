@@ -37,6 +37,8 @@ func (a *app) workspaceContent(c *ui.Context, locked, contextDocked bool) {
 			})
 		} else {
 			a.chatHeader(c)
+			messages := a.prepareHistory()
+			a.chatFindBar(c, messages)
 			ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
 					a.systemDisclosure(c)
@@ -46,7 +48,7 @@ func (a *app) workspaceContent(c *ui.Context, locked, contextDocked bool) {
 						ui.Text(c, a.t(reason)).TextColor(t.TextMuted)
 					}
 					documentKey := filepath.Join(a.store.Root, a.file.Path)
-					a.historyView(c)
+					a.historyView(c, messages)
 					if len(a.pending) > 0 {
 						ui.Text(c, a.t("Reply is in memory; disk save failed. Copy it before resolving an external edit.")).TextColor(t.Danger)
 						if a.actionButton(c, a.t("Retry saving reply"), "primary").Disabled(a.busy()).Clicked() {

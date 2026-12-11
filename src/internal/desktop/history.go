@@ -13,8 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
-func (a *app) historyView(c *ui.Context) {
-	a.configureMarkdown(c)
+func (a *app) prepareHistory() []conversation.Message {
 	messages := a.displayedMessages()
 	if !a.showHidden {
 		if i := slices.IndexFunc(messages, hiddenMessage); i >= 0 {
@@ -38,7 +37,11 @@ func (a *app) historyView(c *ui.Context) {
 			}
 		}
 	}
-	a.chatFindBar(c, messages)
+	return messages
+}
+
+func (a *app) historyView(c *ui.Context, messages []conversation.Message) {
+	a.configureMarkdown(c)
 	list := a.historyList
 	// The list states outlive the rendered history. Keep IDs for their keys
 	// without retaining message content in the key callback.
@@ -52,7 +55,7 @@ func (a *app) historyView(c *ui.Context) {
 			a.revealMessage = ""
 		}
 	}
-	c.Key(key)
+	c.Key(a.historyKey)
 	ui.List(c, list, len(messages)).
 		Grow(1).FillWidth().MinHeight(0).Padding(0, scrollbarGutter(c)).Gap(8).
 		Rows(func(row ui.ListRow) {

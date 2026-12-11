@@ -547,7 +547,11 @@ func (a *app) view(c *ui.Context) {
 	if a.contextOpen && a.file != nil && !locked && a.tasksPage == nil && !contextDocked {
 		c.Key("context-drawer")
 		ui.Overlay(c, func() {
-			drawer := ui.Column(c).Absolute().Right(workspaceInset+1).Top(workspaceInset+toolbarHeight(c)).
+			top := workspaceInset + toolbarHeight(c)
+			if a.find.open {
+				top += chatFindBarHeight
+			}
+			drawer := ui.Column(c).Absolute().Right(workspaceInset+1).Top(top).
 				Bottom(workspaceInset+1).Width(contextPanelWidth).
 				Shadow(-15, 0, 35, 0, ui.RGBA(0, 0, 0, .18))
 			if drawer.OverlayShortcut(0, ui.KeyEscape) {
