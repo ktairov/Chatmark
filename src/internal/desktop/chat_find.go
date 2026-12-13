@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"chatmark/internal/chatmarkdown"
 	"chatmark/internal/conversation"
@@ -139,7 +140,7 @@ func (r *findRow) highlight(current int) string {
 	return r.marked
 }
 
-func (a *app) chatFindBar(c *ui.Context, messages []conversation.Message) {
+func (a *app) chatFindBar(c *ui.Context, messages []conversation.Message, contextDocked bool) {
 	f := &a.find
 	if !f.open {
 		*f = chatFind{}
@@ -180,7 +181,7 @@ func (a *app) chatFindBar(c *ui.Context, messages []conversation.Message) {
 		f.total += len(row.hits)
 	}
 	f.current = max(0, min(f.current, f.total-1))
-	moved := a.findControls(c)
+	moved := a.findControls(c, contextDocked)
 	if !f.open {
 		*f = chatFind{}
 		return
@@ -203,44 +204,69 @@ func (a *app) chatFindBar(c *ui.Context, messages []conversation.Message) {
 
 const chatFindBarHeight = 42
 
-func (a *app) findControls(c *ui.Context) bool {
+func (a *app) findControls(c *ui.Context, contextDocked bool) bool {
 	f, t := &a.find, c.Theme()
 	step := 0
+	gutter := chatColumnPadding + scrollbarGutter(c)
+	right := gutter
+	if a.contextOpen && contextDocked {
+		right += contextPanelWidth
+	}
 	ui.Row(c).Key("chat-find").Role(ui.RoleToolbar).Label(a.t("Find in Chat")).
-		FillWidth().Height(chatFindBarHeight).Shrink(0).Padding(5, 10).Gap(6).AlignItems(ui.Center).
-		Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
-			Border(1, t.Border).Radius(6).Background(t.Background).Children(func() {
-			ui.Icon(c, iconSearch).Size(15, 15).TextColor(t.TextMuted)
-			field := ui.TextInputBase(c, &f.query).Label(a.t("Find in Chat")).Placeholder(a.t("Find in Chat")).Grow(1).MinWidth(0)
-			if f.focus {
-				field.Focus().SetTextSelection(0, len(f.query))
-				f.focus = false
+		FillWidth().Height(chatFindBarHeight).Shrink(0).Padding(5, right, 5, gutter).
+		Justify(ui.Center).AlignItems(ui.Center).Background(t.Surface).
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).MaxWidth(a.readingWidth()).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
+				Border(1, t.Border).Radius(6).Background(t.Background).Children(func() {
+				ui.Icon(c, iconSearch).Size(15, 15).Shrink(0).TextColor(t.TextMuted)
+				field := ui.TextInputBase(c, &f.query).Label(a.t("Find in Chat")).Placeholder(a.t("Find in Chat")).
+					Grow(1).MinWidth(0).FontSize(14)
+				if f.focus {
+					field.Focus().SetTextSelection(0, utf8.RuneCountInString(f.query))
+					f.focus = false
+				}
+				if field.Submitted() {
+					step = 1
+					if c.Modifiers()&ui.Shift != 0 {
+						step = -1
+					}
+				}
+			})
+			if f.query != "" {
+				status := a.t("No matches")
+				if f.total > 0 {
+					status = fmt.Sprintf(a.t("%d of %d"), f.current+1, f.total)
+				}
+				ui.Text(c, status).Role(ui.RoleStatus).FontSize(14).FontFeatures("tnum").TextColor(a.chromeMuted(c)).
+					SingleLine().Ellipsis("…").MinWidth(0)
 			}
-			if field.Submitted() {
-				step = 1
-				if c.Modifiers()&ui.Shift != 0 {
-					step = -1
+			for _, direction := range []struct {
+				label string
+				icon  *ui.SVG
+				delta int
+			}{{"Previous match", iconChevronUp, -1}, {"Next match", iconChevronDown, 1}} {
+				label := a.t(direction.label)
+				button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(32, 32).Shrink(0).
+					Radius(8).Center().KeepFocus().Disabled(f.total == 0)
+				if f.total > 0 && button.Hovered() {
+					button.Background(t.SurfaceHover)
+				}
+				button.Children(func() {
+					ink := t.Text
+					if f.total == 0 {
+						ink = t.TextMuted
+					}
+					ui.Icon(c, direction.icon).Size(17, 17).Shrink(0).TextColor(ink)
+				})
+				if button.Clicked() {
+					step = direction.delta
 				}
 			}
-		})
-		status := ""
-		if f.query != "" {
-			status = a.t("No matches")
-			if f.total > 0 {
-				status = fmt.Sprintf(a.t("%d of %d"), f.current+1, f.total)
+			if quietButton(c, a.t("Done")).Shrink(0).Clicked() {
+				f.open = false
 			}
-		}
-		ui.Text(c, status).Role(ui.RoleStatus).FontFeatures("tnum").TextColor(a.chromeMuted(c)).SingleLine()
-		if iconButton(c, a.t("Previous match"), iconChevronUp).Disabled(f.total == 0).Clicked() {
-			step = -1
-		}
-		if iconButton(c, a.t("Next match"), iconChevronDown).Disabled(f.total == 0).Clicked() {
-			step = 1
-		}
-		if quietButton(c, a.t("Done")).Clicked() {
-			f.open = false
-		}
+		})
 	})
 	if !a.modalOpen() {
 		mods, key := ui.Modifiers(0), ui.KeyF3

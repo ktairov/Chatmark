@@ -38,7 +38,7 @@ func (a *app) workspaceContent(c *ui.Context, locked, contextDocked bool) {
 		} else {
 			a.chatHeader(c)
 			messages := a.prepareHistory()
-			a.chatFindBar(c, messages)
+			a.chatFindBar(c, messages, contextDocked)
 			ui.Row(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(7, chatColumnPadding, 8).Gap(7).Children(func() {
 					a.systemDisclosure(c)
