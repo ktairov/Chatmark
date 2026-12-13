@@ -81,6 +81,7 @@ func (a *app) readingWidth() float32 {
 
 const (
 	chatColumnPadding      = 16
+	composerLeadingInset   = 49
 	historyRowPadding      = 2
 	historyAvatarWidth     = 32
 	historyAvatarGap       = 11
@@ -241,7 +242,7 @@ func (a *app) composer(c *ui.Context, key string) {
 		return
 	}
 	disabled := a.navigationBlocked() || a.file.Document.ReadOnly
-	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, 49).Gap(5).Children(func() {
+	ui.Column(c).FillWidth().MaxWidth(a.readingWidth()).AlignSelf(ui.Center).Padding(0, 4, 0, composerLeadingInset).Gap(5).Children(func() {
 		panel := ui.Column(c).FillWidth().Gap(3).Padding(8, 9).Radius(12).Border(1, t.Border).
 			Background(t.Surface)
 		if panel.FocusWithin() {

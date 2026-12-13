@@ -207,16 +207,20 @@ const chatFindBarHeight = 42
 func (a *app) findControls(c *ui.Context, contextDocked bool) bool {
 	f, t := &a.find, c.Theme()
 	step := 0
-	gutter := chatColumnPadding + scrollbarGutter(c)
+	gutter := float32(chatColumnPadding)
 	right := gutter
 	if a.contextOpen && contextDocked {
 		right += contextPanelWidth
 	}
+	window, _ := c.Size()
+	// Keep the buttons at their previous right inset when the pane is narrow.
+	available := a.conversationPaneWidth(window) - gutter - right - 2
+	endInset := max(0, scrollbarGutter(c)-max(0, (available-a.readingWidth())/2))
 	ui.Row(c).Key("chat-find").Role(ui.RoleToolbar).Label(a.t("Find in Chat")).
 		FillWidth().Height(chatFindBarHeight).Shrink(0).Padding(5, right, 5, gutter).
 		Justify(ui.Center).AlignItems(ui.Center).Background(t.Surface).
 		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).MaxWidth(a.readingWidth()).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).MaxWidth(a.readingWidth()).Padding(0, endInset, 0, composerLeadingInset).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Height(30).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 				Border(1, t.Border).Radius(6).Background(t.Background).Children(func() {
 				ui.Icon(c, iconSearch).Size(15, 15).Shrink(0).TextColor(t.TextMuted)
