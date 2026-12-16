@@ -18,6 +18,22 @@ import (
 )
 
 const outputsBase = ".chatmark/outputs"
+const maxOutputBytes = 1_000_000
+
+// ReadOutput reads a generated file through the same confined path as the tools.
+func ReadOutput(root, name string) ([]byte, error) {
+	internal, _, err := resolveOutput(name)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	s := Session{root: dir}
+	return s.fileBytes(internal, maxOutputBytes)
+}
 
 func resolveOutput(name string) (string, string, error) {
 	relative := strings.TrimPrefix(name, "outputs/")
@@ -134,7 +150,7 @@ func (s *Session) output(ctx context.Context, a args, deleteFile bool) (any, err
 		}
 	} else {
 		content := *a.Content
-		if len(content) > 1_000_000 || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
+		if len(content) > maxOutputBytes || !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
 			return nil, errors.New("Output must be UTF-8 text of at most 1 MB")
 		}
 		if err = s.atomicText(ctx, internal, content, false); err != nil {

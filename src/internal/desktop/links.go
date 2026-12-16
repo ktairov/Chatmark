@@ -3,11 +3,15 @@ package desktop
 import (
 	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"chatmark/internal/fileops"
+	"chatmark/internal/localtools"
 	"chatmark/internal/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -125,6 +129,10 @@ func (a *app) followLink(href string) {
 	if a.chatNavigationBlocked() || a.store == nil {
 		return
 	}
+	if path, ok := outputLinkPath(href); ok {
+		a.downloadOutput(path, mygo.Dialog.Save)
+		return
+	}
 	link, err := parseConversationLink(href)
 	if err != nil {
 		u, parseErr := url.Parse(href)
@@ -139,6 +147,46 @@ func (a *app) followLink(href string) {
 		return
 	}
 	a.openLinkTarget(link)
+}
+
+func outputLinkPath(href string) (string, bool) {
+	u, err := url.Parse(href)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil ||
+		u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	path := strings.TrimPrefix(u.Path, "./")
+	return path, strings.HasPrefix(path, "outputs/")
+}
+
+func (a *app) downloadOutput(path string, save func(mygo.SaveDialogOptions) (string, error)) {
+	root := a.store.Root
+	withBusy(a, nil, func() ([]byte, error) {
+		return localtools.ReadOutput(root, path)
+	}, func(data []byte, err error) {
+		if err != nil {
+			a.reportError("Downloading generated file", err)
+			return
+		}
+		destination, err := save(mygo.SaveDialogOptions{Parent: a.win, DefaultPath: filepath.Base(path)})
+		if err != nil {
+			a.reportError("Downloading generated file", err)
+			return
+		}
+		if destination == "" {
+			return
+		}
+		withBusy(a, nil, func() (struct{}, error) {
+			dir, err := os.OpenRoot(filepath.Dir(destination))
+			if err != nil {
+				return struct{}{}, err
+			}
+			defer dir.Close()
+			return struct{}{}, fileops.Write(dir, filepath.Base(destination), data, 0600, false)
+		}, func(_ struct{}, err error) {
+			a.result("Downloading generated file", "File downloaded", err)
+		})
+	})
 }
 
 func (a *app) openLinkTarget(link conversationLink) {

@@ -820,6 +820,8 @@
   "%d of %d": "%d из %d",
   "Previous match": "Предыдущее совпадение",
   "Next match": "Следующее совпадение",
+  "Downloading generated file": "Скачивание созданного файла",
+  "File downloaded": "Файл сохранён",
   "Find in Chat": "Найти в чате",
   "Search Conversations": "Поиск разговоров",
   "Search conversations": "Поиск разговоров",
