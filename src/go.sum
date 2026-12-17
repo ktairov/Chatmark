@@ -13,8 +13,6 @@ github.com/go-jose/go-jose/v4 v4.1.4 h1:moDMcTHmvE6Groj34emNPLs/qtYXRVcd6S7NHbHz
 github.com/go-jose/go-jose/v4 v4.1.4/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/go-opentype/opentype v0.27.0 h1:5L8QXgt1FVsdLvzNf0P1mTJTW0UOKqyaea9QpiBB47E=
 github.com/go-opentype/opentype v0.27.0/go.mod h1:xzFnB0oUWXuU1AxQl0CgtQpV8iWY7f5/RRGc9diiBZs=
-github.com/go-tex/math v0.68.0 h1:1P5gJb/Lcu2V03W39MyPsYFFtVOM3XuFmCebGljPw3w=
-github.com/go-tex/math v0.68.0/go.mod h1:Wn/mxUr7OlSc8EeID1k6yA2Nw8Xpay7g5smKuyIKUv4=
 github.com/go-text/typesetting v0.3.5 h1:XZPUooClHY0Vf/rFyUyuPRNEkawARaFzLMQcXLSEyPk=
 github.com/go-text/typesetting v0.3.5/go.mod h1:XZO1hD+nQVyvVa5IicQk7FsCa4PFQaJ2soWAP1f//68=
 github.com/go-text/typesetting-utils v0.0.0-20260419141703-4ffe8874dabc h1:8FGo2It5K75XkavhTiCKExUfVaVDS1feBnLCru5qeoY=

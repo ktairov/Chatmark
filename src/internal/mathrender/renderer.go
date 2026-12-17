@@ -107,8 +107,26 @@ func (r *Renderer) Configure(o *markdown.Options, color ui.Color, size float32) 
 			ui.Text(c, tex).Selectable().Tooltip(err.Error())
 			return
 		}
-		ui.ScrollHorizontal(c).FillWidth().Children(func() {
-			ui.Icon(c, f.SVG).Width(f.Width).Height(f.Height + f.Depth).TextColor(c.Theme().Text).Label(tex)
+		scroll := ui.ScrollHorizontal(c).FillWidth().MinWidth(0).AlignItems(ui.Start)
+		overflows := func(width float32) bool { return f.Width > width+.5 }
+		reserved := overflows(scroll.LayoutBounds().W)
+		if reserved {
+			// MyGo draws the thumb over the viewport, including while dragging.
+			width := c.Theme().ScrollbarWidth
+			if width <= 0 {
+				width = 6
+			}
+			scroll.Padding(0, 0, width+6)
+		}
+		services := c.Services()
+		scroll.Draw(func(_ *ui.Painter, bounds ui.Rect) {
+			// LayoutBounds reflects the previous frame, including after a resize.
+			if overflows(bounds.W) != reserved {
+				services.Invalidate()
+			}
+		})
+		scroll.Children(func() {
+			ui.Icon(c, f.SVG).Size(f.Width, f.Height+f.Depth).Shrink(0).TextColor(c.Theme().Text).Label(tex)
 		})
 	}
 	o.InlineMath = func(tex string, size float32) (markdown.InlineObject, bool) {

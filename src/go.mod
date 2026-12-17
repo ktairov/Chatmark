@@ -23,3 +23,5 @@ require (
 	github.com/go-text/typesetting v0.3.5 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 )
+
+replace github.com/go-tex/math => ./third_party/go-tex-math
