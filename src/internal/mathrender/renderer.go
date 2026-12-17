@@ -73,6 +73,11 @@ func (r *Renderer) Render(tex string, size float32, display bool) (f Formula, er
 			r.order.Remove(last)
 		}
 	}()
+	// The engine supports display fractions but does not define the amsmath
+	// command for continued fractions.
+	if strings.Contains(tex, `\cfrac`) {
+		tex = `\def\cfrac#1#2{\dfrac{\rule[-3.5pt]{0pt}{12pt}#1}{#2}}` + tex
+	}
 	var svg string
 	var m texmath.Metrics
 	if display {
