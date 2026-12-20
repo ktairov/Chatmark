@@ -30,7 +30,7 @@ func (a *app) dialogActionButton(c *ui.Context, label, kind string) ui.Element {
 	t := c.Theme()
 	const labelSize = 14
 	button := ui.ButtonBase(c).Label(label).Height(35).Padding(0, 12).Radius(8).
-		Border(1, t.Border).AlignItems(ui.Center).Justify(ui.Center).FontSize(labelSize).FontWeight(400).TextColor(t.Text)
+		AlignItems(ui.Center).Justify(ui.Center).FontSize(labelSize).FontWeight(400).TextColor(t.Text)
 	switch kind {
 	case "primary":
 		button.Padding(0, 14).Background(filledButtonBackground(t.Accent)).TextColor(ui.Hex("#ffffff"))
