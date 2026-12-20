@@ -1105,5 +1105,8 @@
   "ChatGPT session expired": "Сессия ChatGPT истекла",
   "ChatGPT plan usage was not authorized": "Использование подписки ChatGPT не авторизовано",
   "Finish or stop active replies before switching workspaces.": "Дождитесь завершения ответов или остановите их перед переключением рабочего пространства.",
+  "Finish or stop active replies in the affected conversations first.": "Сначала дождитесь завершения ответов в затронутых разговорах или остановите их.",
+  "Replies in the selected conversations will stop before moving to Trash.": "Ответы в выбранных разговорах остановятся перед перемещением в корзину.",
+  "Save the stopped reply before moving this conversation to Trash.": "Сохраните остановленный ответ перед перемещением разговора в корзину.",
   "Finish or stop active replies before organizing the workspace.": "Дождитесь завершения ответов или остановите их перед изменением рабочего пространства."
 }

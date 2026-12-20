@@ -62,10 +62,13 @@ func (a *app) chooseWorkspaceFolder(title, start string) string {
 }
 
 func (a *app) forgetWorkspace(root string) {
-	if root == "" || a.workspaceRecoveryBusy() || !slices.Contains(a.workspaceRoots(), root) {
+	if root == "" || a.ioBusy || a.taskRun != nil || !slices.Contains(a.workspaceRoots(), root) {
 		return
 	}
 	current, config := a.currentWorkspaceRoot(), a.configPath
+	if root == current && len(a.generations) != 0 {
+		return
+	}
 	fallback := a.preferences.Clone()
 	a.ioBusy = true
 	go func() {
@@ -122,7 +125,8 @@ func (a *app) workspaceDialog(c *ui.Context) {
 	roots, current := a.workspaceRoots(), a.currentWorkspaceRoot()
 	t, muted := c.Theme(), a.chromeMuted(c)
 	_, height := c.Size()
-	disabled := a.workspaceRecoveryBusy()
+	disabled := a.ioBusy || a.taskRun != nil
+	switchDisabled := a.workspaceRecoveryBusy() || len(a.generations) != 0
 	close := func() { a.workspaceManager = nil }
 	a.dialogWithAppearance(c, a.t("Workspaces"), 720, 0, disabled, close, func() {
 		listHeight := min(400, max(96, height-158))
@@ -144,7 +148,7 @@ func (a *app) workspaceDialog(c *ui.Context) {
 					FillWidth().FontSize(11).TextColor(muted)
 				ui.Column(c).FillWidth().Children(func() {
 					for _, root := range roots {
-						a.workspaceManagerRow(c, manager, root, root == current, disabled)
+						a.workspaceManagerRow(c, manager, root, root == current, disabled, switchDisabled)
 					}
 				})
 			})
@@ -155,7 +159,7 @@ func (a *app) workspaceDialog(c *ui.Context) {
 					manager.creating = false
 				}
 				if a.dialogActionButton(c, a.t("Create Workspace"), "primary").
-					Disabled(disabled || strings.TrimSpace(manager.parent) == "" || strings.TrimSpace(manager.name) == "").Clicked() {
+					Disabled(switchDisabled || strings.TrimSpace(manager.parent) == "" || strings.TrimSpace(manager.name) == "").Clicked() {
 					a.openWorkspaceLocation(manager.parent, strings.TrimSpace(manager.name))
 				}
 				return
@@ -163,7 +167,7 @@ func (a *app) workspaceDialog(c *ui.Context) {
 			if a.dialogActionButton(c, a.t("Create Workspace…"), "").Disabled(disabled).Clicked() {
 				manager.creating = true
 			}
-			if a.dialogActionButton(c, a.t("Open Existing…"), "").Disabled(disabled).Clicked() {
+			if a.dialogActionButton(c, a.t("Open Existing…"), "").Disabled(switchDisabled).Clicked() {
 				a.choose()
 			}
 			if a.dialogActionButton(c, a.t("Done"), "").Disabled(disabled).Clicked() {
@@ -204,7 +208,7 @@ func (a *app) workspaceCreationForm(c *ui.Context, manager *workspaceManager, di
 	})
 }
 
-func (a *app) workspaceManagerRow(c *ui.Context, manager *workspaceManager, root string, current, disabled bool) {
+func (a *app) workspaceManagerRow(c *ui.Context, manager *workspaceManager, root string, current, disabled, switchDisabled bool) {
 	t := c.Theme()
 	available, checked := manager.availability[root]
 	name := filepath.Base(root)
@@ -224,7 +228,7 @@ func (a *app) workspaceManagerRow(c *ui.Context, manager *workspaceManager, root
 			ui.Text(c, root).FontSize(12).TextColor(a.chromeMuted(c)).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(root)
 		})
 		if a.dialogActionButton(c, a.t("Open"), "").Label(a.t("Open")+" · "+name).
-			Height(31).Padding(0, 9).FontSize(12).Disabled(disabled || current || !available).Clicked() {
+			Height(31).Padding(0, 9).FontSize(12).Disabled(switchDisabled || current || !available).Clicked() {
 			a.switchWorkspace(root)
 		}
 		if a.dialogActionButton(c, a.t("Show in Finder"), "").Label(a.t("Show in Finder")+" · "+name).
@@ -232,7 +236,7 @@ func (a *app) workspaceManagerRow(c *ui.Context, manager *workspaceManager, root
 			mygo.Shell.ShowItemInFolder(root)
 		}
 		if a.dialogActionButton(c, a.t("Remove"), "").Label(a.t("Remove")+" · "+name).
-			Height(31).Padding(0, 9).FontSize(12).Disabled(disabled || current && (!checked || available)).Clicked() {
+			Height(31).Padding(0, 9).FontSize(12).Disabled(disabled || current && (switchDisabled || !checked || available)).Clicked() {
 			a.forgetWorkspace(root)
 		}
 	})

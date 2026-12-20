@@ -19,6 +19,13 @@ func withBusy[T any](a *app, guard func() bool, work func() (T, error), apply fu
 	if a.busy() {
 		return
 	}
+	withWorkspaceIO(a, guard, work, apply)
+}
+
+func withWorkspaceIO[T any](a *app, guard func() bool, work func() (T, error), apply func(T, error)) {
+	if a.ioBusy {
+		return
+	}
 	a.ioBusy = true
 	a.ioRevision++
 	revision, store := a.ioRevision, a.store

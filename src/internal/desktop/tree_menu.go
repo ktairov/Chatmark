@@ -27,7 +27,7 @@ func (a *app) bindTreeMenu(row ui.Element, key string, items func() []treeMenuIt
 		row.Focus()
 		a.treeMenuFocus = ""
 	}
-	if a.navigationBlocked() || row.IsDisabled() {
+	if a.organizationUnavailable() || a.form != nil || row.IsDisabled() {
 		return
 	}
 	right := row.RightClicked()
@@ -49,7 +49,7 @@ func (a *app) drawTreeMenu(c *ui.Context) {
 	if menu == nil {
 		return
 	}
-	if a.navigationBlocked() {
+	if a.organizationUnavailable() || a.form != nil {
 		a.treeMenu = nil
 		return
 	}
@@ -134,7 +134,10 @@ func (a *app) chatTreeMenu(row ui.Element, entry workspace.Entry) {
 		}
 		patch := func(label string, icon *ui.SVG, change conversation.MetadataPatch) treeMenuItem {
 			return treeMenuItem{a.t(label), icon, false, func() {
-				a.workspaceAction(func(store *workspace.Store) (string, error) {
+				if !a.canOrganizeTarget(organizationTarget{path: entry.Path}) {
+					return
+				}
+				a.runWorkspaceOrganization(func(store *workspace.Store) (string, error) {
 					file, err := store.Read(entry.Path)
 					if err != nil {
 						return "", err

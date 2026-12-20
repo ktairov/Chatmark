@@ -362,14 +362,14 @@ func (a *app) appendSidebarChats(rows []sidebarRow, entries []*workspace.Entry, 
 func (a *app) sidebarFolderRow(c *ui.Context, path string, hasChildren bool) {
 	open := a.expanded[path]
 	label := a.t("Folder") + " " + path
-	row := a.sidebarTreeRow(c, "folder:"+path, label, a.activeFolder == path, true, a.navigationBlocked()).
+	row := a.sidebarTreeRow(c, "folder:"+path, label, a.activeFolder == path, true, a.organizationUnavailable() || a.form != nil).
 		Padding(0, 8, 0, 2).Gap(6).Drag(fileDrag{Path: path, Folder: true})
 	if hasChildren {
 		row.Expanded(open)
 	}
 	row.Children(func() {
 		if hasChildren {
-			if a.sidebarDisclosure(c, label, open).Disabled(a.navigationBlocked()).Clicked() {
+			if a.sidebarDisclosure(c, label, open).Disabled(a.organizationUnavailable() || a.form != nil).Clicked() {
 				if a.expanded == nil {
 					a.expanded = map[string]bool{}
 				}
@@ -412,7 +412,7 @@ func (a *app) sidebarTreeRow(c *ui.Context, key, label string, active, folder, d
 }
 
 func (a *app) sidebarRoot(c *ui.Context, key, label string, icon *ui.SVG, open, selected bool) ui.Element {
-	row := a.sidebarTreeRow(c, key, label, selected, true, a.navigationBlocked()).Expanded(open)
+	row := a.sidebarTreeRow(c, key, label, selected, true, a.organizationUnavailable() || a.form != nil).Expanded(open)
 	row.Height(26)
 	row.Padding(0, 9).Gap(6).Children(func() {
 		ink := a.sidebarFolderInk(c, row, selected)
@@ -472,7 +472,7 @@ func (a *app) chatRow(c *ui.Context, e workspace.Entry, hasChildren bool, parent
 	}
 	row.Children(func() {
 		if hasChildren {
-			if a.sidebarDisclosure(c, e.Title, open).Disabled(a.navigationBlocked()).Clicked() {
+			if a.sidebarDisclosure(c, e.Title, open).Disabled(a.organizationUnavailable() || a.form != nil).Clicked() {
 				if a.branchExpanded == nil {
 					a.branchExpanded = map[string]bool{}
 				}

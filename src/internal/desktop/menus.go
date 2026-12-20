@@ -51,7 +51,12 @@ func (a *app) conversationMenuItems(c *ui.Context) {
 	file := *a.file
 	meta, disabled := file.Document.Meta, a.navigationBlocked()
 	action := func(label string, icon *ui.SVG, danger, unavailable bool, run func()) {
-		if menuButton(c, a.t(label), icon, danger).Disabled(disabled || unavailable).Clicked() {
+		blocked := disabled
+		switch label {
+		case "Move to Folder", "Pin", "Unpin", "Archive", "Restore", "Move to Trash…":
+			blocked = a.organizationUnavailable() || a.form != nil
+		}
+		if menuButton(c, a.t(label), icon, danger).Disabled(blocked || unavailable).Clicked() {
 			a.toolboxOpen = false
 			run()
 		}

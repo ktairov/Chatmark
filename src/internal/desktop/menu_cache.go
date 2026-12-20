@@ -8,7 +8,7 @@ import (
 )
 
 type menuState struct {
-	ready, viewReady, workspace, chat                                           bool
+	ready, viewReady, workspace, chat, organize, manageWorkspace                bool
 	file                                                                        *workspace.File
 	raw, root, language                                                         string
 	archived, protected, unlocked, pinned, writable, scheduled, draft, hasDraft bool
@@ -25,6 +25,7 @@ type menuCache struct {
 
 func (a *app) currentMenuState() menuState {
 	state := menuState{
+		organize: !a.organizationUnavailable() && !a.modalOpen(), manageWorkspace: !a.ioBusy && a.taskRun == nil && !a.modalOpen(),
 		ready: !a.navigationBlocked() && !a.modalOpen(), viewReady: !a.pageNavigationBlocked() && !a.modalOpen(),
 		workspace: a.store != nil && a.recovery.path == "", file: a.file, root: a.currentWorkspaceRoot(), language: a.language(),
 		systemOpen: a.systemOpen, contextOpen: a.contextOpen, sidebarHidden: a.sidebarHidden, themeOverride: a.menuColorMode != "",

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ type organizationForm struct {
 	operation, path, value string
 	errorText              string
 	file                   *workspace.File
+	stopping               bool
 }
 type fileDrag struct {
 	Path   string
@@ -38,12 +40,68 @@ func (a *app) canOrganizeWorkspace() bool {
 	return !a.protectedDraftBlocksNavigation() && !a.blocked() && a.systemDraft == nil && a.store != nil
 }
 
+type organizationTarget struct {
+	path, tag string
+	folder    bool
+}
+
+func (t organizationTarget) affects(file workspace.File) bool {
+	switch {
+	case t.tag != "":
+		return slices.ContainsFunc(file.Document.Meta.Tags, func(tag string) bool {
+			return strings.EqualFold(strings.TrimSpace(tag), t.tag)
+		})
+	case t.folder:
+		folder := filepath.ToSlash(file.Document.Meta.Folder)
+		path := filepath.ToSlash(t.path)
+		return path == "" || folder == path || strings.HasPrefix(folder, path+"/") || strings.HasPrefix(filepath.ToSlash(file.Path), path+"/")
+	default:
+		return filepath.Clean(file.Path) == filepath.Clean(t.path)
+	}
+}
+
+func (f *organizationForm) target() organizationTarget {
+	if f.operation == "delete-tag" {
+		return organizationTarget{tag: strings.TrimSpace(f.value)}
+	}
+	return organizationTarget{path: f.path, folder: strings.HasSuffix(f.operation, "-folder")}
+}
+
+func (a *app) organizationBusy() bool {
+	return a.ioBusy || a.taskRun != nil || len(a.pending) > 0
+}
+
+func (a *app) organizationUnavailable() bool {
+	return a.store == nil || a.organizationBusy() || a.editingID != "" || a.systemDraft != nil ||
+		a.renaming || a.settingsOpen || a.password != nil
+}
+
+func (a *app) canOrganizeTarget(target organizationTarget) bool {
+	if a.organizationUnavailable() || a.protectedDraftBlocksNavigation() {
+		return false
+	}
+	for _, gen := range a.generations {
+		if target.affects(gen.file) {
+			a.reportProblem("Finish or stop active replies in the affected conversations first.")
+			return false
+		}
+	}
+	return true
+}
+
 func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done func()) {
 	if !a.canOrganizeWorkspace() {
 		return
 	}
+	a.runWorkspaceOrganization(work, done)
+}
+
+func (a *app) runWorkspaceOrganization(work func(*workspace.Store) (string, error), done func()) {
+	a.clearOpeningChat()
 	a.keepDraft()
 	previous := a.file
+	foreground := a.activeGeneration != nil
+	running := slices.Collect(maps.Values(a.generations))
 	store, oldEntries, id := a.store, slices.Clone(a.entries), ""
 	if a.file != nil {
 		id = a.file.Document.Meta.ID
@@ -86,8 +144,33 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 					delete(a.undo, oldKey)
 				}
 			}
-			a.folders, a.file = folders, selected
+			// I/O can finish after a response updates the sidebar and selected file.
+			a.folders = folders
+			if foreground {
+				selected = a.file
+			}
+			a.file = selected
+			currentEntries := a.entries
 			a.setEntries(entries)
+			for _, gen := range running {
+				if gen.cancel == nil && gen.pending == nil {
+					a.updateChatEntry(store, gen.file.ListingEntry())
+				}
+			}
+			if len(running) != 0 {
+				knownIDs := make(map[string]bool, len(oldEntries)+len(a.entries))
+				for _, set := range [][]workspace.Entry{oldEntries, a.entries} {
+					for _, entry := range set {
+						knownIDs[entry.ID] = true
+					}
+				}
+				// Article tools can publish a new entry while the bulk scan runs.
+				for _, entry := range currentEntries {
+					if !knownIDs[entry.ID] {
+						a.updateChatEntry(store, entry)
+					}
+				}
+			}
 			a.assetPreview = nil
 			a.restoreDraft()
 			if selected != nil {
@@ -116,9 +199,10 @@ func (a *app) workspaceAction(work func(*workspace.Store) (string, error), done 
 
 // chatAction updates just the saved chat; bulk workspace operations still reload metadata.
 func (a *app) chatAction(file workspace.File, work func(*workspace.Store) (workspace.File, error), done func()) {
-	if !a.canOrganizeWorkspace() {
+	if !a.canOrganizeTarget(organizationTarget{path: file.Path}) {
 		return
 	}
+	a.clearOpeningChat()
 	a.keepDraft()
 	store := a.store
 	a.ioBusy = true
@@ -164,7 +248,7 @@ func (a *app) changeMetadata(file workspace.File, p conversation.MetadataPatch) 
 }
 
 func (a *app) beginFolderForm(operation, path string) {
-	if a.navigationBlocked() {
+	if a.organizationUnavailable() || a.form != nil {
 		return
 	}
 	value := ""
@@ -175,7 +259,7 @@ func (a *app) beginFolderForm(operation, path string) {
 }
 func (a *app) beginChatForm(operation, path string) {
 	a.toolboxOpen = false
-	if a.navigationBlocked() || a.store == nil {
+	if a.organizationUnavailable() || a.form != nil {
 		return
 	}
 	if a.file != nil && a.file.IsDraft() && a.file.Path == path {
@@ -183,7 +267,7 @@ func (a *app) beginChatForm(operation, path string) {
 		return
 	}
 	s, origin, page := a.store, a.key(), a.tasksPage
-	withBusy(a, func() bool { return a.key() == origin && a.tasksPage == page }, func() (workspace.File, error) {
+	withWorkspaceIO(a, func() bool { return a.key() == origin && a.tasksPage == page }, func() (workspace.File, error) {
 		return s.Read(path)
 	}, func(file workspace.File, err error) {
 		if err != nil {
@@ -212,7 +296,7 @@ func (a *app) setChatForm(operation string, file workspace.File) {
 }
 
 func (a *app) applyOrganizationForm() {
-	if a.form == nil || a.blocked() {
+	if a.form == nil || a.organizationUnavailable() || a.form.stopping || a.protectedDraftBlocksNavigation() {
 		return
 	}
 	f := *a.form
@@ -244,11 +328,17 @@ func (a *app) applyOrganizationForm() {
 		}
 	}
 
+	if strings.HasPrefix(f.operation, "trash-") && a.stopRepliesForTrash(a.form) {
+		return
+	}
+	if !a.canOrganizeTarget(f.target()) {
+		return
+	}
 	trash := a.trash
 	if trash == nil {
 		trash = func(path string) error { return mygo.Shell.TrashItem(path) }
 	}
-	a.workspaceAction(func(s *workspace.Store) (string, error) {
+	a.runWorkspaceOrganization(func(s *workspace.Store) (string, error) {
 		var err error
 		switch f.operation {
 		case "rename-folder":
@@ -268,7 +358,15 @@ func (a *app) applyOrganizationForm() {
 			tags := strings.Split(f.value, ",")
 			_, err = s.Organize(*f.file, conversation.MetadataPatch{Tags: &tags})
 		case "trash-chat":
-			err = s.Trash(*f.file, trash)
+			var latest workspace.File
+			latest, err = s.Read(f.file.Path)
+			if err == nil {
+				if latest.Document.Meta.ID != f.file.Document.Meta.ID {
+					err = errors.New("File now belongs to a different chat")
+				} else {
+					err = s.Trash(latest, trash)
+				}
+			}
 		case "delete-tag":
 			err = s.RemoveTag(f.value)
 		}
@@ -276,8 +374,42 @@ func (a *app) applyOrganizationForm() {
 	}, nil)
 }
 
+func (a *app) stopRepliesForTrash(form *organizationForm) bool {
+	for _, gen := range a.generations {
+		if form.target().affects(gen.file) && gen.cancel != nil {
+			form.stopping = true
+			if gen.stop != nil {
+				gen.stop()
+			} else {
+				gen.cancel()
+			}
+		}
+	}
+	return form.stopping
+}
+
+// Called after the final write, before Trash reads the latest revision.
+func (a *app) resumeTrashAfterReply(store *workspace.Store, original workspace.File, saveErr error) {
+	form := a.form
+	if a.store != store || form == nil || !form.stopping || !form.target().affects(original) {
+		return
+	}
+	if saveErr != nil {
+		form.stopping = false
+		form.errorText = "Save the stopped reply before moving this conversation to Trash."
+		return
+	}
+	for _, gen := range a.generations {
+		if form.target().affects(gen.file) && gen.cancel != nil {
+			return
+		}
+	}
+	form.stopping = false
+	a.applyOrganizationForm()
+}
+
 func (a *app) createWorkspaceFolder(form *organizationForm) {
-	if !a.canOrganizeWorkspace() {
+	if a.organizationUnavailable() || a.protectedDraftBlocksNavigation() {
 		return
 	}
 	name := strings.TrimSpace(form.value)
@@ -288,7 +420,7 @@ func (a *app) createWorkspaceFolder(form *organizationForm) {
 	path := filepath.ToSlash(filepath.Join(form.path, name))
 	store := a.store
 	form.errorText = ""
-	withBusy(a, func() bool { return a.form == form }, func() (struct{}, error) {
+	withWorkspaceIO(a, func() bool { return a.form == form }, func() (struct{}, error) {
 		return struct{}{}, store.CreateFolder(path)
 	}, func(_ struct{}, err error) {
 		if err != nil {
@@ -306,15 +438,15 @@ func (a *app) createWorkspaceFolder(form *organizationForm) {
 func (a *app) newFolderDialog(c *ui.Context, form *organizationForm) {
 	dismiss := func() { a.form = nil }
 	submit := false
-	a.dialog(c, a.t("New folder"), 460, 0, a.busy(), dismiss, func() {
+	a.dialog(c, a.t("New folder"), 460, 0, a.organizationBusy(), dismiss, func() {
 		dialogBody(c, func() {
 			if form.errorText != "" {
 				ui.Text(c, a.t(form.errorText)).TextColor(c.Theme().Danger)
 			}
-			submit = a.formInput(c, "folder-name", a.t("Folder name"), &form.value).AutoFocus().ReadOnly(a.busy()).Submitted()
+			submit = a.formInput(c, "folder-name", a.t("Folder name"), &form.value).AutoFocus().ReadOnly(a.organizationBusy()).Submitted()
 		})
 		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.organizationBusy()).Clicked() {
 				dismiss()
 			}
 			if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(strings.TrimSpace(form.value) == "").Clicked() {
@@ -322,7 +454,7 @@ func (a *app) newFolderDialog(c *ui.Context, form *organizationForm) {
 			}
 		})
 	})
-	if submit && a.form == form && !a.blocked() && strings.TrimSpace(form.value) != "" {
+	if submit && a.form == form && !a.organizationBusy() && strings.TrimSpace(form.value) != "" {
 		previousError := form.errorText
 		a.applyOrganizationForm()
 		if form.errorText != previousError {
@@ -339,7 +471,8 @@ func (a *app) organizationFormView(c *ui.Context) {
 	}
 	label := map[string]string{"rename-folder": "Rename folder", "move-folder": "Move folder", "trash-folder": "Move folder to Trash", "rename-chat": "Rename conversation", "move-chat": "Move conversation", "tags": "Tags (comma separated)", "trash-chat": "Move conversation to Trash", "delete-tag": "Delete tag everywhere", "discard-draft": "Discard conversation?"}[f.operation]
 	cancel := func() { a.form = nil }
-	a.dialog(c, a.t(label), 460, 0, a.busy(), cancel, func() {
+	disabled := a.organizationBusy() || f.stopping
+	a.dialog(c, a.t(label), 460, 0, disabled, cancel, func() {
 		dialogBody(c, func() {
 			if f.errorText != "" {
 				ui.Text(c, a.t(f.errorText)).TextColor(c.Theme().Danger)
@@ -348,6 +481,12 @@ func (a *app) organizationFormView(c *ui.Context) {
 				ui.Text(c, a.t("This unsaved conversation will be discarded."))
 			} else if strings.HasPrefix(f.operation, "trash") {
 				ui.Text(c, a.t("This moves the selected files to the system Trash."))
+				for _, gen := range a.generations {
+					if gen.cancel != nil && f.target().affects(gen.file) {
+						ui.Text(c, a.t("Replies in the selected conversations will stop before moving to Trash."))
+						break
+					}
+				}
 			} else if f.operation == "delete-tag" {
 				ui.Text(c, f.value).FontWeight(650)
 				ui.Text(c, a.t("Deleting a tag removes it from every conversation in this workspace."))
@@ -360,7 +499,7 @@ func (a *app) organizationFormView(c *ui.Context) {
 				label := a.t("Destination folder")
 				formLabel(c, label)
 				c.Key("destination")
-				if formSelect(c, label, &selected, options, a.busy()).FillWidth().Changed() {
+				if formSelect(c, label, &selected, options, a.organizationBusy()).FillWidth().Changed() {
 					if selected == a.t("Workspace root") {
 						f.value = ""
 					} else {
@@ -368,14 +507,21 @@ func (a *app) organizationFormView(c *ui.Context) {
 					}
 				}
 			} else if f.operation == "rename-chat" {
-				a.formInput(c, "rename-chat", a.t("Conversation title"), &f.value).Disabled(a.busy())
+				a.formInput(c, "rename-chat", a.t("Conversation title"), &f.value).Disabled(a.organizationBusy())
 			} else {
 				c.Key("organization-input")
-				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.busy())
+				a.formInput(c, "organization-value", a.t("Folder name or tags"), &f.value).Disabled(a.organizationBusy())
 			}
 		})
 		if f.operation == "rename-chat" {
-			a.renameConversationFooter(c, cancel, a.applyOrganizationForm)
+			dialogFooter(c, func() {
+				if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(disabled).Clicked() {
+					cancel()
+				}
+				if a.dialogActionButton(c, a.t("Confirm"), "primary").Disabled(disabled).Clicked() {
+					a.applyOrganizationForm()
+				}
+			})
 			return
 		}
 		apply, destructive := "Apply", false
@@ -392,14 +538,14 @@ func (a *app) organizationFormView(c *ui.Context) {
 			apply, destructive = "Delete", true
 		}
 		if destructive {
-			a.destructiveDialogFooter(c, a.t(apply), a.busy(), a.busy(), cancel, a.applyOrganizationForm)
+			a.destructiveDialogFooter(c, a.t(apply), disabled, disabled, cancel, a.applyOrganizationForm)
 			return
 		}
 		dialogFooter(c, func() {
-			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.busy()).Clicked() {
+			if a.dialogActionButton(c, a.t("Cancel"), "").Disabled(a.organizationBusy()).Clicked() {
 				cancel()
 			}
-			if a.dialogActionButton(c, a.t(apply), "primary").Disabled(a.busy()).Clicked() {
+			if a.dialogActionButton(c, a.t(apply), "primary").Disabled(a.organizationBusy()).Clicked() {
 				a.applyOrganizationForm()
 			}
 		})
@@ -410,8 +556,8 @@ func (a *app) dropFolder(row ui.Element, folder string, accent ui.Color) {
 	if _, over := ui.DragOver[fileDrag](row); over {
 		row.Border(1, accent)
 	}
-	if drag, ok := ui.Drop[fileDrag](row); ok && !a.navigationBlocked() {
-		a.workspaceAction(func(s *workspace.Store) (string, error) {
+	if drag, ok := ui.Drop[fileDrag](row); ok && a.form == nil && a.canOrganizeTarget(organizationTarget{path: drag.Path, folder: drag.Folder}) {
+		a.runWorkspaceOrganization(func(s *workspace.Store) (string, error) {
 			if drag.Folder {
 				return "", s.MoveFolder(drag.Path, filepath.ToSlash(filepath.Join(folder, filepath.Base(drag.Path))))
 			}

@@ -74,6 +74,7 @@ func (a *app) menuItems() []*mygo.MenuItem {
 
 func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 	ready := !a.navigationBlocked() && !a.modalOpen()
+	organize := !a.organizationUnavailable() && !a.modalOpen()
 	viewReady := !a.pageNavigationBlocked() && !a.modalOpen()
 	if a.recovery.path != "" {
 		ready = !a.workspaceRecoveryBusy() && !a.modalOpen()
@@ -161,9 +162,9 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 	menus := []*mygo.MenuItem{
 		group("File",
 			item("chatmark.new-conversation", "New Conversation", "CmdOrCtrl+N", ready && workspace, a.create),
-			item("chatmark.new-folder", "New Folder…", "", ready && workspace, func() { a.beginFolderForm("new-folder", a.activeFolder) }), sep(),
+			item("chatmark.new-folder", "New Folder…", "", organize && workspace, func() { a.beginFolderForm("new-folder", a.activeFolder) }), sep(),
 			item("chatmark.workspace.open", "Open Workspace…", "CmdOrCtrl+O", ready, a.choose), recent,
-			item("chatmark.workspace.manage", "Manage Workspaces…", "", ready, a.openWorkspaceManager),
+			item("chatmark.workspace.manage", "Manage Workspaces…", "", !a.ioBusy && a.taskRun == nil && !a.modalOpen(), a.openWorkspaceManager),
 			item("chatmark.workspace.reveal", "Reveal Workspace in Finder", "", ready && workspace, func() { mygo.Shell.ShowItemInFolder(a.store.Root) }), sep(),
 			item("chatmark.import", "Import Conversation…", "", ready && workspace, a.importChat),
 			item("chatmark.export", "Export Conversation…", "", ready && chat, func() { a.exportChat(false) })),
@@ -172,9 +173,9 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 			item("chatmark.search", "Search Conversations", "CmdOrCtrl+K", ready && workspace, a.searchFromMenu)),
 		group("Conversation",
 			item("chatmark.conversation.rename", "Rename…", "", ready && chat && !archived, a.startRename),
-			item("chatmark.conversation.tags", "Edit Tags…", "", ready && chat && !archived, form("tags")),
-			item("chatmark.conversation.move", "Move to Folder…", "", ready && chat && !archived, form("move-chat")),
-			item("chatmark.conversation.pin", verb(pinned, "Unpin Conversation", "Pin Conversation"), "", ready && chat && !archived, func() {
+			item("chatmark.conversation.tags", "Edit Tags…", "", organize && chat && !archived, form("tags")),
+			item("chatmark.conversation.move", "Move to Folder…", "", organize && chat && !archived, form("move-chat")),
+			item("chatmark.conversation.pin", verb(pinned, "Unpin Conversation", "Pin Conversation"), "", organize && chat && !archived, func() {
 				file := *a.file
 				a.changeMetadata(file, conversation.MetadataPatch{Pinned: conversation.Bool(!file.Document.Meta.Pinned)})
 			}), sep(),
@@ -194,11 +195,11 @@ func (a *app) menuItemsForPlatform(goos string) []*mygo.MenuItem {
 				}),
 			item("chatmark.conversation.password", "Change Password…", "", ready && chat && protected && !archived && !a.hasDraft(), password("change")),
 			item("chatmark.conversation.decrypt", "Remove Encryption…", "", ready && chat && unlocked && !archived && !a.hasDraft(), password("remove")), sep(),
-			item("chatmark.archive", verb(archived, "Restore Conversation", "Archive Conversation"), "CmdOrCtrl+Shift+A", ready && chat && !a.file.IsDraft(), func() {
+			item("chatmark.archive", verb(archived, "Restore Conversation", "Archive Conversation"), "CmdOrCtrl+Shift+A", organize && chat && !a.file.IsDraft(), func() {
 				file := *a.file
 				a.changeMetadata(file, conversation.MetadataPatch{Archived: conversation.Bool(!file.Document.Meta.Archived)})
 			}),
-			item("chatmark.conversation.trash", "Move to Trash…", "", ready && chat, form("trash-chat"))),
+			item("chatmark.conversation.trash", "Move to Trash…", "", organize && chat, form("trash-chat"))),
 		group("Tasks",
 			item("chatmark.task.schedule", "Schedule Current Conversation…", "", canSchedule, a.scheduleCurrentConversation),
 			item("chatmark.task.edit", "Edit Schedule…", "", canTask, withTask(func(entry tasks.Entry) { a.taskDraftFor(&entry) })), sep(),

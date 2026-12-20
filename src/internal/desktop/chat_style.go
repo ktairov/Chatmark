@@ -307,7 +307,7 @@ func (a *app) chatHeader(c *ui.Context) {
 		if iconButton(c, a.t("Rename"), iconEdit).Disabled(a.navigationBlocked() || file.Document.Meta.Archived).Clicked() {
 			a.startRename()
 		}
-		if iconButton(c, a.t("Edit Tags"), iconTag).Disabled(a.navigationBlocked()).Clicked() {
+		if iconButton(c, a.t("Edit Tags"), iconTag).Disabled(a.organizationUnavailable()).Clicked() {
 			a.beginChatForm("tags", file.Path)
 		}
 		more := iconButton(c, a.t("Conversation actions"), iconMore)

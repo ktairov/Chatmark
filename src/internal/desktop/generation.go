@@ -394,6 +394,7 @@ func (a *app) runGeneration(job *generationJob) {
 }
 
 func (a *app) finishGeneration(job *generationJob, result generationResult) {
+	defer a.resumeTrashAfterReply(job.store, result.saved, result.saveErr)
 	if result.saveErr == nil {
 		a.updateChatEntry(job.store, result.entry)
 	}

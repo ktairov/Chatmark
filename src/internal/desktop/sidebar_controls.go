@@ -160,7 +160,7 @@ func (a *app) workspaceFooter(c *ui.Context) {
 				a.switchWorkspace(current)
 			}
 		}
-		if iconButton(c, a.t("Manage workspaces"), iconFolder).Size(24, 26).Disabled(a.navigationBlocked()).Clicked() {
+		if iconButton(c, a.t("Manage workspaces"), iconFolder).Size(24, 26).Disabled(a.ioBusy || a.taskRun != nil).Clicked() {
 			a.openWorkspaceManager()
 		}
 		if iconButton(c, a.t("Import conversation"), iconImport).Size(24, 26).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
@@ -197,7 +197,7 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 	slices.Sort(keys)
 
 	_, height := c.Size()
-	a.dialogWithAppearance(c, a.t("Manage tags"), 720, 0, a.busy(), close, func() {
+	a.dialogWithAppearance(c, a.t("Manage tags"), 720, 0, a.organizationBusy(), close, func() {
 		scroll := ui.Scroll(c).FillWidth().MinHeight(0).MaxHeight(min(394, max(60, height-160)))
 		scroll.Children(func() {
 			ui.Column(c).FillWidth().Padding(17, 20, 21).Gap(12).Children(func() {
@@ -220,7 +220,7 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 								label = "conversation"
 							}
 							ui.Text(c, strconv.Itoa(count)+" "+a.t(label)).FontSize(11).TextColor(muted).SingleLine()
-							remove := ui.ButtonBase(c).Label(a.t("Delete")+" · "+tag).Disabled(a.busy()).
+							remove := ui.ButtonBase(c).Label(a.t("Delete")+" · "+tag).Disabled(a.organizationBusy()).
 								Height(24).Padding(3, 5).Radius(5).AlignItems(ui.Center).Gap(4)
 							if remove.Hovered() {
 								remove.Background(t.SurfaceHover)
@@ -238,12 +238,12 @@ func (a *app) tagManagerDialog(c *ui.Context) {
 			})
 		})
 		dialogFooter(c, func() {
-			addDisabled := a.navigationBlocked() || a.file == nil || a.file.Document.Meta.Archived
+			addDisabled := a.organizationUnavailable() || a.file == nil || a.file.Document.Meta.Archived
 			if a.dialogActionButton(c, a.t("Add to current conversation"), "").Disabled(addDisabled).Clicked() {
 				close()
 				a.beginChatForm("tags", a.file.Path)
 			}
-			if a.dialogActionButton(c, a.t("Done"), "").Disabled(a.busy()).Clicked() {
+			if a.dialogActionButton(c, a.t("Done"), "").Disabled(a.organizationBusy()).Clicked() {
 				close()
 			}
 		})

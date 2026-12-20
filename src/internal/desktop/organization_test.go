@@ -1,6 +1,9 @@
 package desktop
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -301,5 +304,93 @@ func TestSingleChatChangesDoNotReloadUnrelatedFiles(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.status != "Changes saved" || len(a.file.Document.Messages) != 1 {
 		t.Fatalf("Mutation reloaded workspace: %s", a.status)
+	}
+}
+
+func TestOrganizeDuringReplyAndStopBeforeTrash(t *testing.T) {
+	for _, folderTrash := range []bool{false, true} {
+		name := "conversation"
+		if folderTrash {
+			name = "folder"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Partial answer\"}}]}\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			defer server.CloseClientConnections()
+
+			a, tt, queue := testApp(t)
+			a.config.BaseURL = server.URL
+			for _, folder := range []string{"Active", "Other"} {
+				if err := a.store.CreateFolder(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+			active, err := a.store.Move(*a.file, "Active")
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := a.store.Create("Unrelated conversation")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.file, a.draft = &active, "Question"
+			a.send()
+			pump(t, tt, queue, func() bool { return a.live != nil && a.live.Content == "Partial answer" })
+
+			if err := tt.Click("New folder"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("Research")
+			tt.Key(0, ui.KeyEnter)
+			pump(t, tt, queue, func() bool { return a.form == nil && !a.ioBusy })
+			if !a.generating() {
+				t.Fatal("Folder creation interrupted the reply")
+			}
+
+			a.beginChatForm("move-chat", other.Path)
+			pump(t, tt, queue, func() bool { return !a.ioBusy && a.form != nil })
+			a.form.value = "Other"
+			a.applyOrganizationForm()
+			pump(t, tt, queue, func() bool { return !a.ioBusy && a.form == nil })
+			moved, err := a.store.Find(other.Document.Meta.ID)
+			if err != nil || moved.Document.Meta.Folder != "Other" || !a.generating() {
+				t.Fatalf("Unrelated conversation move failed: %v", err)
+			}
+
+			a.beginFolderForm("rename-folder", "Active")
+			a.form.value = "Renamed"
+			a.applyOrganizationForm()
+			if a.ioBusy || a.form == nil || !a.generating() {
+				t.Fatal("Renaming the active conversation's folder was not blocked")
+			}
+			a.form = nil
+
+			trash := t.TempDir()
+			a.trash = func(path string) error { return os.Rename(path, filepath.Join(trash, filepath.Base(path))) }
+			movedPath := filepath.Join(trash, filepath.Base(active.Path))
+			if folderTrash {
+				a.beginFolderForm("trash-folder", "Active")
+				movedPath = filepath.Join(trash, active.Path)
+			} else {
+				a.beginChatForm("trash-chat", active.Path)
+				pump(t, tt, queue, func() bool { return !a.ioBusy && a.form != nil })
+			}
+			a.applyOrganizationForm()
+			if a.form == nil || !a.form.stopping {
+				t.Fatal("Trash did not wait for the stopped reply")
+			}
+			pump(t, tt, queue, func() bool { return !a.ioBusy && !a.generating() && a.form == nil })
+			data, err := os.ReadFile(movedPath)
+			if err != nil || !strings.Contains(string(data), "Partial answer") {
+				t.Fatalf("The stopped reply was not saved before Trash: %v", err)
+			}
+			if _, err := a.store.Read(active.Path); !os.IsNotExist(err) {
+				t.Fatalf("Conversation still exists in the workspace: %v", err)
+			}
+		})
 	}
 }

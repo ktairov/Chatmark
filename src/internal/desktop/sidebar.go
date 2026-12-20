@@ -128,7 +128,7 @@ func (a *app) sidebar(c *ui.Context) {
 				a.workspaceTitleArea(c).Children(func() {
 					ui.Text(c, "Chatmark").FontWeight(650).FontSize(14).SingleLine().MinWidth(0).Ellipsis("…")
 				})
-				if a.headerControl(c, a.t("New folder"), iconFolder, a.store == nil || a.navigationBlocked()).Clicked() {
+				if a.headerControl(c, a.t("New folder"), iconFolder, a.organizationUnavailable() || a.form != nil).Clicked() {
 					a.beginFolderForm("new-folder", a.activeFolder)
 				}
 				if a.headerControl(c, a.t("New chat"), iconNewChat, a.store == nil || a.chatNavigationBlocked()).Clicked() {
@@ -163,7 +163,7 @@ func (a *app) sidebar(c *ui.Context) {
 						ui.Icon(c, iconTag).Size(13, 13).TextColor(c.Theme().TextMuted)
 						ui.Text(c, a.t("Tags")).FontSize(11).TextColor(c.Theme().TextMuted)
 						ui.Spacer(c)
-						if quietButton(c, a.t("Manage")).FontSize(11).TextColor(c.Theme().Accent).Disabled(a.store == nil || a.navigationBlocked()).Clicked() {
+						if quietButton(c, a.t("Manage")).FontSize(11).TextColor(c.Theme().Accent).Disabled(a.organizationUnavailable()).Clicked() {
 							a.tagManager = true
 						}
 					})
