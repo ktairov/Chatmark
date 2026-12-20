@@ -41,7 +41,8 @@ func (a *app) dialogActionButton(c *ui.Context, label, kind string) ui.Element {
 			button.Background(t.SurfaceHover)
 		}
 	}
-	return button.Children(func() { ui.Text(c, label).SingleLine() })
+	// Lift the line box slightly so the rendered glyphs sit at the visual center.
+	return button.Children(func() { ui.Text(c, label).SingleLine().Margin(0, 0, 4) })
 }
 
 func (a *app) formInput(c *ui.Context, key, label string, value *string) ui.Element {
