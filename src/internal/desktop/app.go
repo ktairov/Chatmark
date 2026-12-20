@@ -150,6 +150,9 @@ func (a *app) update(fn func()) {
 	update := func() {
 		fn()
 		a.protectAfterUpdate()
+		if a.win != nil {
+			a.finishQuitIfReady(mygo.App.Quit)
+		}
 	}
 	if a.dispatch != nil {
 		a.dispatch(update)
@@ -175,24 +178,6 @@ func (a *app) navigationBlocked() bool {
 // to an already-running chat or to the task's own progress page.
 func (a *app) pageNavigationBlocked() bool {
 	return a.ioBusy || a.generating() || len(a.pending) > 0 || a.editingID != "" || a.systemDraft != nil || a.renaming || a.settingsOpen || a.form != nil || a.password != nil
-}
-func (a *app) canClose() bool {
-	if a.navigationBlocked() || len(a.generations) > 0 || a.hasDraft() || len(a.recovery.items) > 0 {
-		return false
-	}
-	active := ""
-	if a.file != nil {
-		active = filepath.Join(a.store.Root, a.file.Path)
-	}
-	for path, draft := range a.drafts {
-		if path == active {
-			continue
-		}
-		if draft.hasContent() {
-			return false
-		}
-	}
-	return true
 }
 func (a *app) choose() {
 	if a.recovery.path == "" && a.navigationBlocked() || a.recovery.path != "" && a.workspaceRecoveryBusy() {

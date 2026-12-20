@@ -19,7 +19,7 @@ type settingsUI struct {
 	shortcutEditing, shortcutSearch          string
 	settingsSection                          string
 	settingsOpen                             bool
-	settingsDraft                            *settings.Settings
+	settingsDraft, settingsBaseline          *settings.Settings
 	settingsProvider                         int
 	settingsHeaders                          string
 	settingsError                            string

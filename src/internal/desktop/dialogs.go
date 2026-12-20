@@ -69,26 +69,34 @@ func (a *app) destructiveDialogFooter(c *ui.Context, label string, cancelDisable
 
 func (a *app) quitDialog(c *ui.Context) {
 	stay := func() { a.quitPrompt = false }
+	busy, pending := a.workspaceRecoveryBusy(), a.hasPendingQuitReply()
 	a.dialog(c, a.t("Quit Chatmark"), 440, 0, false, stay, func() {
 		dialogBody(c, func() {
-			if a.busy() || len(a.generations) > 0 {
-				ui.Text(c, a.t("Waiting for the current operation to finish…"))
-			} else {
-				ui.Text(c, a.t("Discard unsaved changes before quitting?"))
+			message := "Discard unsaved changes before quitting?"
+			switch {
+			case busy:
+				message = "Waiting for the current operation to finish…"
+			case pending:
+				message = "Save the reply kept in memory before quitting."
 			}
+			ui.Text(c, a.t(message)).FillWidth()
 		})
-		busy := a.blocked() || len(a.generations) > 0
-		if a.recovery.path != "" {
-			busy = a.workspaceRecoveryBusy()
+		if busy || pending {
+			dialogFooter(c, func() {
+				if a.dialogActionButton(c, a.t("Cancel"), "").Clicked() {
+					stay()
+				}
+			})
+			return
 		}
-		a.destructiveDialogFooter(c, a.t("Discard drafts and quit"), false, busy, stay, func() {
+		a.destructiveDialogFooter(c, a.t("Discard drafts and quit"), false, false, stay, func() {
 			if a.recovery.path != "" {
 				a.clearUnavailableWorkspace()
 			}
 			a.recovery.items = nil
 			a.draft = ""
-			a.editingID, a.editDraft, a.renaming = "", "", false
-			a.settingsOpen, a.settingsDraft, a.form = false, nil, nil
+			a.editingID, a.editDraft, a.renaming, a.systemDraft = "", "", false, nil
+			a.settingsOpen, a.settingsDraft, a.settingsBaseline, a.form = false, nil, nil, nil
 			a.password, a.composerSkills, a.pendingAttachments = nil, nil, nil
 			clear(a.drafts)
 			stay()
