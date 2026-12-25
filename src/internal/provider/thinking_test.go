@@ -14,6 +14,7 @@ func TestChatGPTThinkingUsesModelChoicesInResponses(t *testing.T) {
 	}{
 		{"gpt-6.2-sol", "max", "max", standard},
 		{"gpt-6.2-astra", "off", "", standard},
+		{"gpt-6.3-astra", "high", "high", standard},
 		{"gpt-6.1-terra", "off", "none", withOff},
 		{"gpt-6-luna", "xhigh", "xhigh", withOff},
 		{"gpt-6.2-sol-custom", "low", "", []string{"auto"}},
