@@ -2,6 +2,9 @@ package desktop
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +15,47 @@ import (
 	"chatmark/internal/tasks"
 	"chatmark/internal/workspace"
 )
+
+func TestFirstMessageRenamesBranchAndKeepsItOpen(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Branch reply\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	a, tt, queue := testApp(t)
+	a.config.BaseURL = server.URL
+	fork := conversation.NewMessage("assistant", "Original discussion")
+	source, err := a.store.Append(*a.file, fork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.file = &source
+	a.branchAt(fork.ID)
+	pump(t, tt, queue, func() bool { return !a.busy() })
+	branch := *a.file
+	a.draft = "# New **topic**\n\nA different question"
+	a.send()
+	pump(t, tt, queue, func() bool { return !a.busy() })
+	if a.file.Path == branch.Path || a.file.Document.Meta.Title != "New topic" ||
+		a.file.Document.Meta.ID != branch.Document.Meta.ID || !tt.HasText("New topic") {
+		t.Fatalf("Unexpected branch after sending: %s (%s)", a.file.Document.Meta.Title, a.file.Path)
+	}
+	for _, entry := range a.entries {
+		if entry.Path == branch.Path {
+			t.Fatal("The previous branch path is still visible in the sidebar")
+		}
+	}
+	current, err := a.store.Read(a.file.Path)
+	if err != nil || len(current.Document.Messages) != 3 || current.Document.Messages[2].Content != "Branch reply" ||
+		current.Document.Meta.ForkID == nil || *current.Document.Meta.ForkID != fork.ID {
+		t.Fatalf("The renamed branch lost its parent link or response: %v", err)
+	}
+	a.draft = "A later question"
+	a.generate("send-only", "")
+	pump(t, tt, queue, func() bool { return !a.busy() })
+	if a.file.Document.Meta.Title != "New topic" {
+		t.Fatal("A later message renamed the branch again")
+	}
+}
 
 func TestLegacyCompactControlsRestoreSources(t *testing.T) {
 	a, tt, queue := testApp(t)

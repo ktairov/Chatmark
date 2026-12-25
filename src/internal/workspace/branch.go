@@ -6,9 +6,34 @@ import (
 	"path/filepath"
 	"slices"
 
+	"chatmark/internal/chatmarkdown"
 	"chatmark/internal/conversation"
 	"chatmark/internal/fileops"
 )
+
+func titleBranchAfterAppend(previous, next conversation.Document) (conversation.Document, error) {
+	count := len(previous.Messages)
+	if count == 0 || count >= len(next.Messages) ||
+		next.Messages[count-1].ID != previous.Messages[count-1].ID ||
+		next.Meta.Title != previous.Meta.Title || !previous.NeedsBranchTitle() {
+		return next, nil
+	}
+	for _, message := range next.Messages[count:] {
+		if message.Role != "user" || message.TaskID != "" {
+			continue
+		}
+		var firstAttachment Attachment
+		if len(message.Attachments) > 0 {
+			_ = json.Unmarshal(message.Attachments[0], &firstAttachment)
+		}
+		title := chatmarkdown.ConversationTitle(message.Content, firstAttachment.Name)
+		if title != "" {
+			return next.Metadata(conversation.MetadataPatch{Title: &title})
+		}
+		break
+	}
+	return next, nil
+}
 
 func (s *Store) Branch(file File, messageID string) (File, error) {
 	return s.BranchProtected(file, messageID, "")

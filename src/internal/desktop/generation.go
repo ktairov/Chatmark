@@ -216,16 +216,11 @@ func (a *app) runGeneration(job *generationJob) {
 		mutate, attach = lease.Mutate, lease.AppendPreparedAttachments
 	}
 	if autoTitle {
-		source := user.Content
-		if heading := chatmarkdown.LeadingHeading(source); strings.TrimSpace(heading) != "" {
-			source = heading
+		fallback := ""
+		if len(attachments) > 0 {
+			fallback = attachments[0].Name()
 		}
-		title := strings.Join(strings.Fields(source), " ")
-		if title == "" {
-			title = attachments[0].Name()
-		}
-		characters := []rune(title)
-		title = string(characters[:min(64, len(characters))])
+		title := chatmarkdown.ConversationTitle(user.Content, fallback)
 		saved.Document, err = saved.Document.Update(&title, nil)
 	}
 	if err != nil {
@@ -277,8 +272,9 @@ func (a *app) runGeneration(job *generationJob) {
 			a.pendingAttachments = nil
 			delete(a.drafts, key)
 		}
-		a.updateChatEntry(store, entry)
-		if file.IsDraft() {
+		a.migrateChatKey(key, savedKey)
+		a.replaceChatEntry(store, file.Path, entry)
+		if file.IsDraft() || savedKey != key {
 			a.persistSession()
 		}
 		if saveOnly {

@@ -131,6 +131,9 @@ func (d Document) Metadata(p MetadataPatch) (Document, error) {
 			return d, errors.New("Title cannot be empty")
 		}
 		fields["title"] = strings.TrimSpace(*p.Title)
+		if d.Meta.ParentID != nil {
+			fields["branch_title_pending"] = false
+		}
 	}
 	if p.Tags != nil {
 		tags := []string{}

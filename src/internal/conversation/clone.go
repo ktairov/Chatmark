@@ -44,7 +44,7 @@ func (d Document) Clone(title string) (Document, error) {
 		}
 		fields["tasks"] = tasks
 	}
-	clone, err := d.withHeader(fields, "parent_conversation_id", "forked_from_message_id", "crypto")
+	clone, err := d.withHeader(fields, "parent_conversation_id", "forked_from_message_id", "branch_title_pending", "crypto")
 	if err != nil || len(taskIDs) == 0 {
 		return clone, err
 	}

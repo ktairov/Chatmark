@@ -73,6 +73,14 @@ func (s *Store) Reload(file File) (File, error) {
 
 func (s *Store) saveView(disk, view File, d conversation.Document) (File, error) {
 	if !view.IsUnlocked() {
+		// Titles are public metadata, so protected messages cannot supply them.
+		if !view.IsProtected() {
+			titled, err := titleBranchAfterAppend(view.Document, d)
+			if err != nil {
+				return view, err
+			}
+			d = titled
+		}
 		return s.saveDocument(disk, d)
 	}
 	if d.Raw == view.Document.Raw {

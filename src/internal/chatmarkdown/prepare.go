@@ -21,6 +21,19 @@ func LeadingHeading(source string) string {
 	return parser.PlainText(doc.Inlines(1))
 }
 
+// ConversationTitle uses the opening heading or the message's first 64 characters.
+func ConversationTitle(source, fallback string) string {
+	if heading := LeadingHeading(source); strings.TrimSpace(heading) != "" {
+		source = heading
+	}
+	title := strings.Join(strings.Fields(source), " ")
+	if title == "" {
+		title = strings.TrimSpace(fallback)
+	}
+	characters := []rune(title)
+	return string(characters[:min(64, len(characters))])
+}
+
 // Preview reuses the Markdown parses across successive versions of a preview.
 type Preview struct {
 	math, inlines *parser.Document

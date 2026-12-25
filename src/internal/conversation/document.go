@@ -84,6 +84,8 @@ type Meta struct {
 	Pinned            bool           `yaml:"pinned"`
 	ParentID          *string        `yaml:"parent_conversation_id"`
 	ForkID            *string        `yaml:"forked_from_message_id"`
+
+	BranchTitlePending *bool `yaml:"branch_title_pending,omitempty"`
 }
 
 type Document struct {

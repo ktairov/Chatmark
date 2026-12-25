@@ -194,22 +194,25 @@ func (d Document) Update(title *string, replacements map[string]Message) (Docume
 		return d, err
 	}
 	meta := node.Content[0]
-	set := func(key, value string) {
+	set := func(key string, value *yaml.Node) {
 		for i := 0; i < len(meta.Content); i += 2 {
 			if meta.Content[i].Value == key {
-				meta.Content[i+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
+				meta.Content[i+1] = value
 				return
 			}
 		}
-		meta.Content = append(meta.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
+		meta.Content = append(meta.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, value)
 	}
 	if title != nil {
 		if strings.TrimSpace(*title) == "" {
 			return d, errors.New("Title cannot be empty")
 		}
-		set("title", strings.TrimSpace(*title))
+		set("title", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: strings.TrimSpace(*title)})
+		if d.Meta.ParentID != nil {
+			set("branch_title_pending", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+		}
 	}
-	set("updated_at", Now())
+	set("updated_at", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: Now()})
 	encoded, err := yaml.Marshal(node)
 	if err != nil {
 		return d, err
@@ -293,6 +296,8 @@ type UndoChange struct {
 	invalid                     error
 	messages                    []messageChange
 	titleBefore, titleAfter     *string
+	branchTitleBefore           *bool
+	branchTitleChanged          bool
 	systemBefore, systemAfter   *string
 	contextBefore, contextAfter *Context
 }
@@ -326,6 +331,8 @@ func NewUndoChange(before, after Document) UndoChange {
 	if before.Meta.Title != after.Meta.Title {
 		change.titleBefore, change.titleAfter = String(before.Meta.Title), String(after.Meta.Title)
 	}
+	change.branchTitleChanged = !reflect.DeepEqual(before.Meta.BranchTitlePending, after.Meta.BranchTitlePending)
+	change.branchTitleBefore = before.Meta.BranchTitlePending
 	if before.System != after.System {
 		change.systemBefore, change.systemAfter = String(strings.Clone(before.System)), String(strings.Clone(after.System))
 	}
@@ -373,6 +380,16 @@ func (change UndoChange) Apply(d Document) (Document, error) {
 	next, err := d.Update(change.titleBefore, changes)
 	if err != nil {
 		return d, err
+	}
+	if change.branchTitleChanged {
+		if change.branchTitleBefore == nil {
+			next, err = next.withHeader(map[string]any{}, "branch_title_pending")
+		} else {
+			next, err = next.withHeader(map[string]any{"branch_title_pending": *change.branchTitleBefore})
+		}
+		if err != nil {
+			return d, err
+		}
 	}
 	if change.contextBefore != nil {
 		next, err = next.WithContext(*change.contextBefore)

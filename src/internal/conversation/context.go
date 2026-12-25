@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"chatmark/internal/timestamps"
 )
 
 // WithContext preserves unknown context fields and never touches quoted markers
@@ -190,25 +192,51 @@ func (d Document) Branch(messageID string) (Document, error) {
 			messages = append(messages, m)
 		}
 	}
-	text := strings.Join(strings.Fields(d.Messages[end].Content), " ")
-	runes := []rune(text)
-	if len(runes) > 48 {
-		text = string(runes[:47]) + "…"
-	}
-	if text == "" {
-		text = fmt.Sprintf("Branch at message %d", end+1)
-	}
 	branch, err := d.withMessages(messages, true)
 	if err != nil {
 		return d, err
 	}
-	branch, err = branch.withHeader(map[string]any{"id": ID(), "title": text, "created_at": Now(), "parent_conversation_id": d.Meta.ID, "forked_from_message_id": messageID, "archived": false}, "tasks", "article_source", "crypto")
+	branch, err = branch.withHeader(map[string]any{
+		"id": ID(), "title": branchTitle(d.Messages[end].Content, end), "created_at": Now(),
+		"parent_conversation_id": d.Meta.ID, "forked_from_message_id": messageID,
+		"branch_title_pending": true, "archived": false,
+	}, "tasks", "article_source", "crypto")
 	if err != nil {
 		return d, err
 	}
 	next := branch.Context
 	next.Excluded = slices.DeleteFunc(slices.Clone(next.Excluded), func(id string) bool { return !keep[id] })
 	return branch.WithContext(next)
+}
+
+func branchTitle(content string, position int) string {
+	title := strings.Join(strings.Fields(content), " ")
+	if title == "" {
+		return fmt.Sprintf("Branch at message %d", position+1)
+	}
+	if runes := []rune(title); len(runes) > 48 {
+		return string(runes[:47]) + "…"
+	}
+	return title
+}
+
+// NeedsBranchTitle recognizes an untouched provisional title, including in
+// branches created before the explicit pending flag was introduced.
+func (d Document) NeedsBranchTitle() bool {
+	if d.Meta.ParentID == nil || d.Meta.ForkID == nil || d.Meta.Archived ||
+		d.Meta.BranchTitlePending != nil && !*d.Meta.BranchTitlePending {
+		return false
+	}
+	fork := slices.IndexFunc(d.Messages, func(m Message) bool { return m.ID == *d.Meta.ForkID })
+	if fork < 0 || d.Meta.BranchTitlePending == nil && d.Meta.Title != branchTitle(d.Messages[fork].Content, fork) {
+		return false
+	}
+	// Compacted summaries can inherit source messages that follow the fork in
+	// the file. Only messages written since branch creation count as new.
+	return !slices.ContainsFunc(d.Messages[fork+1:], func(m Message) bool {
+		return m.Role == "user" && m.TaskID == "" &&
+			(m.CreatedAt == "" || timestamps.Compare(m.CreatedAt, d.Meta.CreatedAt) >= 0)
+	})
 }
 
 func (d Document) compactPositions(ids []string) ([]int, error) {
