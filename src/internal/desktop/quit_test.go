@@ -1,10 +1,45 @@
 package desktop
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"chatmark/internal/conversation"
 )
+
+func TestQuitIgnoresUnchangedSettingsLoadedFromDisk(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.configPath = filepath.Join(t.TempDir(), "settings.json")
+	raw := `{
+		"providers": [
+			{"id": "plan", "name": "ChatGPT Plan", "kind": "chatgpt", "models": ["gpt-6.3-astra"]}
+		],
+		"future_setting": { "preserve": true }
+	}`
+	if err := os.WriteFile(a.configPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.openSettings()
+	pump(t, tt, queue, func() bool { return a.settingsOpen })
+	if !a.canClose() {
+		t.Fatal("Opening settings without edits should allow quitting")
+	}
+	language := a.settingsDraft.Language
+	a.settingsDraft.Language = "ru"
+	if a.canClose() {
+		t.Fatal("Quitting should still protect settings edits")
+	}
+	a.settingsDraft.Language = language
+	a.settingsHeaders = `{"X-Test": "changed"}`
+	if a.canClose() {
+		t.Fatal("Quitting should protect provider edits still in the form")
+	}
+	a.settingsHeaders = "{ }"
+	if !a.canClose() {
+		t.Fatal("Restoring the original settings should allow quitting")
+	}
+}
 
 func TestWaitingToQuitOnlyAsksToDiscardActualChanges(t *testing.T) {
 	a, tt, _ := testApp(t)

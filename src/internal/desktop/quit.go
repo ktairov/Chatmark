@@ -1,9 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"encoding/json"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 )
@@ -63,7 +63,8 @@ func (a *app) hasUnsavedSettings() bool {
 	if !a.settingsOpen || draft == nil {
 		return false
 	}
-	if a.settingsBaseline == nil || !reflect.DeepEqual(draft, a.settingsBaseline) ||
+	current, err := json.Marshal(draft)
+	if err != nil || !bytes.Equal(current, a.settingsBaseline) ||
 		a.settingsBraveRemove || strings.TrimSpace(a.settingsBraveInput) != "" {
 		return true
 	}

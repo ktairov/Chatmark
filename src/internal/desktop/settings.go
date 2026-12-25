@@ -38,8 +38,7 @@ func (a *app) openSettingsSection(section string) {
 			if a.store != nil {
 				prefs.RememberWorkspace(a.store.Root)
 			}
-			baseline := prefs.Clone()
-			a.settingsBaseline = &baseline
+			a.settingsBaseline, _ = json.Marshal(prefs)
 			a.settingsDraft, a.settingsOpen, a.settingsProvider, a.settingsError = &prefs, true, 0, ""
 			a.ollamaDraftCatalogs = nil
 			a.settingsSection = section
