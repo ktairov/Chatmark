@@ -10,7 +10,7 @@ import (
 func ThinkingChoices(cfg Config) []string {
 	choices := []string{"auto"}
 	if cfg.Kind == "chatgpt" {
-		return append(choices, chatGPTThinkingModes(cfg.Model)...)
+		return append(choices, cfg.ThinkingModes...)
 	}
 	if len(cfg.ThinkingModes) > 0 {
 		for _, mode := range cfg.ThinkingModes {
@@ -54,20 +54,6 @@ func ThinkingChoices(cfg Config) []string {
 		}
 	}
 	return choices
-}
-
-// ChatGPT Plan uses model-specific efforts. Unknown model IDs use the provider default.
-func chatGPTThinkingModes(model string) []string {
-	switch model {
-	case "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.5":
-		return []string{"off", "low", "medium", "high", "xhigh"}
-	// https://developers.openai.com/api/docs/guides/deployment-checklist
-	case "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra":
-		return []string{"low", "medium", "high", "xhigh", "max"}
-	case "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra":
-		return []string{"off", "low", "medium", "high", "xhigh", "max"}
-	}
-	return nil
 }
 
 func ThinkingMode(cfg Config, mode string) string {

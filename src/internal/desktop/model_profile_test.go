@@ -7,33 +7,34 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"chatmark/internal/provider"
 )
 
-func TestChatGPTPlanThinkingPickerPersistsModelMode(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.3-astra"} {
-		t.Run(model, func(t *testing.T) {
-			a, tt, queue := testApp(t)
-			a.config = provider.Config{
-				ID: "plan", Kind: "chatgpt", Model: model, ThinkingModes: []string{"auto"},
-			}
-			tt.Frame()
-			if err := tt.Click("Thinking mode"); err != nil {
-				t.Fatal(err)
-			}
-			if !tt.HasText("Extra high") || !tt.HasText("Maximum") || tt.HasText("Off") {
-				t.Fatalf("Unexpected Thinking menu: %v", tt.Texts())
-			}
-			if err := tt.Click("Maximum"); err != nil {
-				t.Fatal(err)
-			}
-			pump(t, tt, queue, func() bool { return !a.busy() })
-			file, err := a.store.Read(a.file.Path)
-			if err != nil || file.Document.Meta.ThinkingMode != "max" || !tt.HasText("Thinking: Maximum") {
-				t.Fatalf("The selected Thinking mode did not persist: %q, %v", file.Document.Meta.ThinkingMode, err)
-			}
-		})
+func TestChatGPTPlanThinkingPickerPersistsCatalogMode(t *testing.T) {
+	a, tt, queue := testApp(t)
+	a.config = provider.Config{ID: "plan", Kind: "chatgpt", Model: "new-model"}
+	a.modelProfiles = map[modelProfileKey]*modelProfileView{
+		modelKey(a.config): {
+			profile: provider.ModelProfile{ThinkingModes: []string{"low", "max"}},
+			expires: time.Now().Add(time.Minute),
+		},
+	}
+	tt.Frame()
+	if err := tt.Click("Thinking mode"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Low") || !tt.HasText("Maximum") || tt.HasText("Off") || tt.HasText("Extra high") {
+		t.Fatalf("Unexpected Thinking menu: %v", tt.Texts())
+	}
+	if err := tt.Click("Maximum"); err != nil {
+		t.Fatal(err)
+	}
+	pump(t, tt, queue, func() bool { return !a.busy() })
+	file, err := a.store.Read(a.file.Path)
+	if err != nil || file.Document.Meta.ThinkingMode != "max" || !tt.HasText("Thinking: Maximum") {
+		t.Fatalf("The selected Thinking mode did not persist: %q, %v", file.Document.Meta.ThinkingMode, err)
 	}
 }
 

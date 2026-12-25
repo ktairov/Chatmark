@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	"chatmark/internal/provider"
@@ -21,7 +22,7 @@ func modelKey(cfg provider.Config) modelProfileKey {
 }
 
 func (a *app) inspectModel(cfg provider.Config, allocation, force bool) *modelProfileView {
-	if cfg.ID == "" || cfg.BaseURL == "" || !provider.CanInspectModel(cfg) || a.win == nil && a.dispatch == nil {
+	if cfg.ID == "" || (cfg.BaseURL == "" && cfg.Kind != "chatgpt") || !provider.CanInspectModel(cfg) || a.win == nil && a.dispatch == nil {
 		return nil
 	}
 	key, now := modelKey(cfg), time.Now()
@@ -35,6 +36,9 @@ func (a *app) inspectModel(cfg provider.Config, allocation, force bool) *modelPr
 	}
 	if !entry.loading && (force || !now.Before(entry.expires)) {
 		entry.loading = true
+		if cfg.Kind == "chatgpt" && a.configPath != "" {
+			cfg.AuthDirectory = filepath.Dir(a.configPath)
+		}
 		go func() {
 			profile, err := provider.InspectModel(context.Background(), cfg)
 			a.update(func() {

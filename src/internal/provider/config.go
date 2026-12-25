@@ -12,9 +12,13 @@ import (
 // ConfigFromProvider returns an independent snapshot for an interactive or
 // scheduled request. Callers may safely specialize it without changing settings.
 func ConfigFromProvider(p settings.Provider) Config {
+	var modes []string
+	if p.Kind != "chatgpt" {
+		modes = slices.Clone(p.ThinkingModes)
+	}
 	return Config{ID: p.ID, Kind: p.Kind, BaseURL: p.BaseURL, APIKey: p.APIKey,
 		Headers: maps.Clone(p.Headers), TimeoutSeconds: p.TimeoutSeconds,
-		MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: slices.Clone(p.ThinkingModes)}
+		MaxOutputTokens: p.MaxOutputTokens, ThinkingModes: modes}
 }
 
 // Endpoint preserves custom base paths while applying protocol defaults.

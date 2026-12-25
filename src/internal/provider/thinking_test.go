@@ -3,25 +3,29 @@ package provider
 import (
 	"slices"
 	"testing"
+
+	"chatmark/internal/settings"
 )
 
-func TestChatGPTThinkingUsesModelChoicesInResponses(t *testing.T) {
-	standard := []string{"auto", "low", "medium", "high", "xhigh", "max"}
-	withOff := []string{"auto", "off", "low", "medium", "high", "xhigh", "max"}
+func TestChatGPTThinkingUsesCatalogChoicesInResponses(t *testing.T) {
 	for _, tc := range []struct {
-		model, selection, effort string
-		choices                  []string
+		name, selection, effort string
+		modes                   []string
 	}{
-		{"gpt-6.2-sol", "max", "max", standard},
-		{"gpt-6.2-astra", "off", "", standard},
-		{"gpt-6.3-astra", "high", "high", standard},
-		{"gpt-6.1-terra", "off", "none", withOff},
-		{"gpt-6-luna", "xhigh", "xhigh", withOff},
-		{"gpt-6.2-sol-custom", "low", "", []string{"auto"}},
+		{"new-model", "max", "max", []string{"low", "max"}},
+		{"no-off", "off", "", []string{"low", "high"}},
+		{"supports-off", "off", "none", []string{"off", "high"}},
+		{"auto", "auto", "", []string{"low", "high"}},
+		{"missing-catalog", "low", "", nil},
 	} {
-		t.Run(tc.model, func(t *testing.T) {
-			cfg := Config{Kind: "chatgpt", Model: tc.model, ThinkingModes: []string{"auto"}}
-			if choices := ThinkingChoices(cfg); !slices.Equal(choices, tc.choices) {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := ConfigFromProvider(settings.Provider{Kind: "chatgpt", ThinkingModes: []string{"medium"}})
+			cfg.Model = tc.name
+			if cfg.ThinkingModes != nil {
+				t.Fatal("Saved provider-level modes should not replace the ChatGPT catalog")
+			}
+			cfg.ThinkingModes = tc.modes
+			if choices := ThinkingChoices(cfg); !slices.Equal(choices, append([]string{"auto"}, tc.modes...)) {
 				t.Fatalf("Unexpected reasoning choices: %v", choices)
 			}
 			cfg.Thinking = ThinkingMode(cfg, tc.selection)

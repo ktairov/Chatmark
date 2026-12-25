@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-type Model struct{ ID, Name string }
+type Model struct {
+	ID, Name string
+	Profile  *ModelProfile
+}
 
 // Models fetches the catalog using saved connection credentials and headers.
 // It never changes the user's enabled models or default selection.
@@ -47,7 +50,7 @@ func Models(ctx context.Context, cfg Config) ([]Model, error) {
 		if name == "" {
 			name = id
 		}
-		models = append(models, Model{id, name})
+		models = append(models, Model{ID: id, Name: name})
 	}
 	cursors := map[string]bool{}
 	for page := 0; page < 20; page++ {
@@ -130,9 +133,10 @@ func readChatGPTCatalog(ctx context.Context, client *http.Client, cfg Config, en
 	seen := make(map[string]bool, len(payload.Models))
 	for _, raw := range payload.Models {
 		var item struct {
-			Slug        string `json:"slug"`
-			DisplayName any    `json:"display_name"`
-			Visibility  string `json:"visibility"`
+			Slug            string          `json:"slug"`
+			DisplayName     any             `json:"display_name"`
+			Visibility      string          `json:"visibility"`
+			ReasoningLevels json.RawMessage `json:"supported_reasoning_levels"`
 		}
 		if err := json.Unmarshal(raw, &item); err != nil || item.Visibility != "list" {
 			continue
@@ -146,9 +150,29 @@ func readChatGPTCatalog(ctx context.Context, client *http.Client, cfg Config, en
 		if name = strings.TrimSpace(name); name == "" {
 			name = id
 		}
-		models = append(models, Model{ID: id, Name: name})
+		models = append(models, Model{ID: id, Name: name, Profile: chatGPTCatalogProfile(item.ReasoningLevels)})
 	}
 	return models, nil
+}
+
+func chatGPTCatalogProfile(raw json.RawMessage) *ModelProfile {
+	var levels []struct {
+		Effort string `json:"effort"`
+	}
+	if json.Unmarshal(raw, &levels) != nil || levels == nil {
+		return nil
+	}
+	modes := make([]string, 0, len(levels))
+	for _, level := range levels {
+		// The catalog also advertises modes that use a different request protocol.
+		if effort := NormalizeEffort(level.Effort); effort != "" {
+			if effort == "none" {
+				effort = "off"
+			}
+			modes = appendMode(modes, effort)
+		}
+	}
+	return &ModelProfile{ThinkingModes: modes}
 }
 
 func readModelPage[T any](ctx context.Context, client *http.Client, cfg Config, endpoint string) (T, error) {

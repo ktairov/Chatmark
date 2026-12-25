@@ -18,7 +18,7 @@ Cross-process locks and atomic writes allow the desktop app and task workers to 
 
 ## Requests and tools
 
-The Go adapter uses streamed Responses requests with `store: false`, the selected model, and the required conversation context. It supports text, copied image input for eligible models, and [Chatmark tools](built-in-tools.md). Thinking options are model-specific.
+The Go adapter uses streamed Responses requests with `store: false`, the selected model, and the required conversation context. It supports text, copied image input for eligible models, and [Chatmark tools](built-in-tools.md). The Thinking menu uses the signed-in account's catalog to show the selected model's supported standard reasoning levels. **Auto** leaves the effort to the provider and remains available when the catalog provides no usable levels.
 
 Completed tool calls and their results are handled within the turn. Temporary stream interruptions can use bounded recovery, and completed changes are protected against replay. Stop cancels the request. The inactivity limit tracks meaningful progress, including streamed tool-call arguments.
 

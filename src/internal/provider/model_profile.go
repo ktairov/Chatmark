@@ -18,13 +18,25 @@ type ModelProfile struct {
 }
 
 func CanInspectModel(cfg Config) bool {
-	return cfg.Model != "" && (cfg.Kind == "ollama" || cfg.Kind == "openrouter" &&
+	return cfg.Model != "" && (cfg.Kind == "chatgpt" || cfg.Kind == "ollama" || cfg.Kind == "openrouter" &&
 		cfg.Model != "openrouter/auto" && cfg.Model != "openrouter/free")
 }
 
 func InspectModel(ctx context.Context, cfg Config) (ModelProfile, error) {
 	if !CanInspectModel(cfg) {
 		return ModelProfile{}, nil
+	}
+	if cfg.Kind == "chatgpt" {
+		models, err := Models(ctx, cfg)
+		if err != nil {
+			return ModelProfile{}, err
+		}
+		for _, model := range models {
+			if model.ID == cfg.Model && model.Profile != nil {
+				return *model.Profile, nil
+			}
+		}
+		return ModelProfile{ThinkingModes: []string{}}, nil
 	}
 	u, err := providerURL(cfg.BaseURL)
 	if err != nil {

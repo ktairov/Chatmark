@@ -117,8 +117,13 @@ func (a *app) changeChatGPTAccount(id string, view *chatGPTAccountView, action s
 			view.busy, view.cancel = false, nil
 			if err == nil {
 				view.session = info
-				if action == "sign-out" {
+				if action == "sign-in" || action == "sign-out" {
 					delete(a.catalogs, id)
+					for key := range a.modelProfiles {
+						if key.id == id && key.kind == "chatgpt" {
+							delete(a.modelProfiles, key)
+						}
+					}
 				}
 			} else if !errors.Is(err, context.Canceled) {
 				view.err = err

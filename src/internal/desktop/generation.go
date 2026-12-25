@@ -75,7 +75,8 @@ func (a *app) buildGeneration(mode, id string) *generationPlan {
 		a.reportProblem("Antigravity is unavailable in encrypted conversations")
 		return nil
 	}
-	cfg.Thinking = provider.ThinkingMode(a.discoveredThinking(cfg), d.Meta.ThinkingMode)
+	cfg = a.discoveredThinking(cfg)
+	cfg.Thinking = provider.ThinkingMode(cfg, d.Meta.ThinkingMode)
 	if a.configPath != "" {
 		cfg.AuthDirectory = filepath.Dir(a.configPath)
 	}
@@ -415,6 +416,14 @@ func (a *app) finishGeneration(job *generationJob, result generationResult) {
 
 func (a *app) requestGeneration(job *generationJob, saved workspace.File, request conversation.Document, replyID string, messages []provider.Message, emit func(provider.Delta)) error {
 	ctx, cfg, store := job.ctx, job.cfg, job.store
+	// A saved chat can send before its asynchronous catalog lookup completes.
+	mode := saved.Document.Meta.ThinkingMode
+	if cfg.Kind == "chatgpt" && cfg.ThinkingModes == nil && mode != "" && mode != "auto" {
+		if profile, err := provider.InspectModel(ctx, cfg); err == nil {
+			cfg.ThinkingModes = profile.ThinkingModes
+			cfg.Thinking = provider.ThinkingMode(cfg, mode)
+		}
+	}
 	antigravity, toolsEnabled, articleEnabled, braveKey := job.antigravity, job.toolsEnabled, job.articleEnabled, job.braveKey
 	activityChatID := saved.Document.Meta.ID
 	var err error
