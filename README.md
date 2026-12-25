@@ -1,40 +1,53 @@
+<img src="src/branding/icon.png" alt="" width="96" align="right">
+
 # Chatmark
 
-Chatmark is a local desktop app for long-running conversations with language models. It stores conversations as Markdown and supports branches, full clones, message editing, attachments, and per-conversation encryption. The app is written in Go with a native MyGo interface.
+Chatmark is a native desktop app for working with language models. It saves each conversation as a Markdown file in your workspace, so you can keep a local archive, edit past messages, and branch a discussion without losing its context.
 
-## Get started
+## What you can do
 
-1. Open or create a workspace.
-2. In **Settings → Providers**, add a connection and select its models. You can set a default model for new conversations.
-3. Create a conversation, choose a model, and send your first message.
+- **Branch a conversation** at any message or clone the full chat. A new branch takes its title from your first new message unless you name it yourself.
+- **Search and organize chats** with folders, tags, pins, and an archive. Link directly to a conversation or an individual message.
+- **Choose a model per chat.** Adjust Thinking where the model supports it, stop a streaming reply, continue it, or regenerate an answer.
+- **Work with Markdown and files.** Render code, tables, and math, attach files, and save an answer as a separate Markdown article.
+- **Give models workspace tools** for files, Python, memory, web research, and reusable skills. Schedule reports or recurring tasks on macOS.
+- **Encrypt individual conversations** and copied attachments with a password.
 
-Chatmark supports Ollama, OpenRouter, OpenAI, Anthropic, Gemini, and OpenAI-compatible endpoints. [ChatGPT Plan](doc/chatgpt-provider.md) uses browser sign-in. [Antigravity](doc/user-guide.md#choose-a-provider) connects through ACP for interactive chats and uses the account and model configured in the official CLI.
+## Get started on macOS
 
-## Features
-
-- Organize conversations in workspaces and folders with tags, pins, search, archive, and system Trash.
-- Stream replies with Thinking, Stop, Continue, and Regenerate. Branch from a message or clone a full conversation before experimenting.
-- Render Markdown tables, math, code, and [conversation links](doc/conversation-links.md). Save an article as a separate document and export plain Markdown.
-- Use [workspace skills](doc/skills.md), [built-in tools](doc/built-in-tools.md), and [explicit memory](doc/memory-tools.md). The bundled Compact skill creates a handoff for a new conversation.
-- Schedule reports and monitoring runs through [Scheduled Tasks](doc/scheduled-tasks.md). On macOS, the background scheduler can run while the app window is closed.
-- Configure appearance, keyboard shortcuts, the interface language, and the size of the sidebar and composer.
-
-## Build and test
-
-Use Go 1.27.3 or later and the Xcode tools for macOS builds. Run these commands from the repository root:
+Build from the repository root with Go 1.27.3 or later and the Xcode tools.
 
 ```sh
-make -C src native-dev
-make -C src native-test
 make -C src native-build
+open "src/build/native/darwin-$(go env GOARCH)/Chatmark.app"
 ```
 
-Pass `WORKSPACE=/path/to/workspace` to `native-dev` to open a specific workspace. Set `CHATMARK_CONFIG_DIR` to a separate directory for an isolated test configuration.
+1. Open or create a workspace folder.
+2. In **Settings → Providers**, add a connection and enable the models you want to use.
+3. Open a new conversation, choose a model, and send a message.
 
-`native-build` produces `src/build/native/darwin-<arch>/Chatmark.app`. `native-package` produces a universal macOS app and DMG. Each packaging run reserves the next patch version in `src/mygo.json`. Set the local signing identity with `git config --local chatmark.signingIdentity`, or pass `-sign` to `go run ./tools/buildapp` from `src/`.
+Connect to Ollama for local inference or to OpenRouter, OpenAI, Anthropic, Gemini, and OpenAI-compatible endpoints. **ChatGPT Plan** uses browser sign-in and reads Thinking levels from the model catalog for your account. **Google Antigravity** uses your configured ACP CLI for interactive chats. [Provider setup](doc/user-guide.md#choose-a-provider) · [ChatGPT Plan](doc/chatgpt-provider.md)
 
-## Data and documentation
+## Workspace data
 
-Active conversations live in the workspace as Markdown files. The hidden `.chatmark/` directory holds archived chats, attachments, skills, memory, and temporary task state. Copy the entire workspace to back it up or move it to another machine. Provider credentials and native window state are stored separately.
+Active conversations are Markdown files. The workspace’s hidden `.chatmark/` directory holds archives, copied attachments, skills, memory, and task state. Copy the entire workspace for a backup or transfer. Provider credentials and window state live outside the workspace. Model requests send the selected context to the configured provider, and titles and other conversation metadata remain readable when the body is encrypted. [Storage and encryption](doc/storage.md)
 
-[User guide](doc/user-guide.md) · [Storage and encryption](doc/storage.md) · [Architecture](doc/architecture.md) · [Testing](doc/testing.md)
+## Development
+
+Chatmark is written in Go with a native MyGo interface.
+
+| Command | Result |
+| --- | --- |
+| `make -C src native-dev` | Run from source. Add `WORKSPACE=/path/to/workspace` to open a specific workspace. |
+| `make -C src native-test` | Run the test suite, Go vet, and the race detector. |
+| `make -C src native-build` | Build a `Chatmark.app` bundle for the host architecture. |
+| `make -C src native-package` | Build a universal macOS app and disk image. |
+
+Set `CHATMARK_CONFIG_DIR` to a separate directory for an isolated test configuration. Build and packaging commands reserve the next patch version in `src/mygo.json`. Set a local signing identity with `git config --local chatmark.signingIdentity`, or pass `-sign` to `go run ./tools/buildapp` from `src/`.
+
+## Documentation
+
+- [User guide](doc/user-guide.md)
+- [Built-in tools](doc/built-in-tools.md), [workspace skills](doc/skills.md), and [memory](doc/memory-tools.md)
+- [Scheduled tasks](doc/scheduled-tasks.md)
+- [Architecture](doc/architecture.md) and [testing](doc/testing.md)
