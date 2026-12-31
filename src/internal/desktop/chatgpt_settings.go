@@ -3,7 +3,9 @@ package desktop
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 
 	"chatmark/internal/chatgptauth"
@@ -13,10 +15,12 @@ import (
 )
 
 type chatGPTAccountView struct {
-	session chatgptauth.Session
-	err     error
-	busy    bool
-	cancel  context.CancelFunc
+	session       chatgptauth.Session
+	err           error
+	busy          bool
+	cancel        context.CancelFunc
+	signInURL     string
+	browserFailed bool
 }
 
 func (a *app) chatGPTAccount(c *ui.Context, id string, disabled bool) {
@@ -56,7 +60,14 @@ func (a *app) chatGPTAccount(c *ui.Context, id string, disabled bool) {
 		}
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
 			if view.busy && view.cancel != nil {
-				ui.Text(c, a.t("Waiting for browser sign-in…")).FontSize(12).TextColor(t.TextMuted)
+				status := "Waiting for browser sign-in…"
+				if view.browserFailed {
+					status = "Open the sign-in link in your browser."
+				}
+				ui.Text(c, a.t(status)).FontSize(12).TextColor(t.TextMuted)
+				if view.signInURL != "" && quietButton(c, a.t("Copy sign-in link")).Clicked() {
+					c.WriteClipboard(view.signInURL)
+				}
 				if quietButton(c, a.t("Cancel")).Clicked() {
 					view.cancel()
 				}
@@ -90,20 +101,14 @@ func (a *app) changeChatGPTAccount(id string, view *chatGPTAccountView, action s
 		switch action {
 		case "sign-in":
 			info, err = chatgptauth.SignIn(ctx, root, id, func(target string) error {
-				opened := make(chan error, 1)
 				a.update(func() {
-					if ctx.Err() != nil {
-						opened <- ctx.Err()
-						return
+					if ctx.Err() == nil {
+						a.openChatGPTSignInPage(ctx, view, target)
 					}
-					opened <- mygo.Shell.OpenExternal(target)
 				})
-				select {
-				case err := <-opened:
-					return err
-				case <-ctx.Done():
-					return ctx.Err()
-				}
+				// The callback listener must remain available for manual sign-in
+				// even when neither desktop launcher can open the browser.
+				return ctx.Err()
 			})
 		case "sign-out":
 			err = chatgptauth.SignOut(ctx, root, id)
@@ -115,6 +120,7 @@ func (a *app) changeChatGPTAccount(id string, view *chatGPTAccountView, action s
 		}
 		a.update(func() {
 			view.busy, view.cancel = false, nil
+			view.signInURL, view.browserFailed = "", false
 			if err == nil {
 				view.session = info
 				if action == "sign-in" || action == "sign-out" {
@@ -129,5 +135,25 @@ func (a *app) changeChatGPTAccount(id string, view *chatGPTAccountView, action s
 				view.err = err
 			}
 		})
+	}()
+}
+
+func (a *app) openChatGPTSignInPage(ctx context.Context, view *chatGPTAccountView, target string) {
+	view.signInURL = target
+	openNative := func() {
+		if ctx.Err() == nil && view.signInURL == target {
+			view.browserFailed = mygo.Shell.OpenExternal(target) != nil
+		}
+	}
+	if runtime.GOOS != "linux" {
+		openNative()
+		return
+	}
+	// Some Linux launchers wait for the browser to exit, so never wait for
+	// xdg-open on the UI thread or tie the browser lifetime to sign-in.
+	go func() {
+		if ctx.Err() == nil && exec.Command("xdg-open", target).Run() != nil {
+			a.update(openNative)
+		}
 	}()
 }
