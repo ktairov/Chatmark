@@ -2,9 +2,13 @@ package desktop
 
 import "github.com/egoist/mygo/ui"
 
+func centeredButton(c *ui.Context, label string) ui.Element {
+	return ui.ButtonBase(c).Label(label).Height(36).AlignItems(ui.Center)
+}
+
 func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 	t := c.Theme()
-	button := ui.ButtonBase(c).Label(label).Height(36).Padding(0, 12).Radius(8).AlignItems(ui.Center).Justify(ui.Center).
+	button := centeredButton(c, label).Padding(0, 12).Radius(8).Justify(ui.Center).
 		Border(1, t.Border).Background(t.Background).TextColor(t.Text).FontSize(16)
 	switch kind {
 	case "primary":
@@ -28,9 +32,8 @@ func (a *app) actionButton(c *ui.Context, label, kind string) ui.Element {
 
 func (a *app) dialogActionButton(c *ui.Context, label, kind string) ui.Element {
 	t := c.Theme()
-	const labelSize = 14
-	button := ui.ButtonBase(c).Label(label).Height(35).Padding(0, 12).Radius(8).
-		AlignItems(ui.Center).Justify(ui.Center).FontSize(labelSize).FontWeight(400).TextColor(t.Text)
+	button := centeredButton(c, label).Padding(0, 12).Radius(8).
+		Justify(ui.Center).FontSize(14).FontWeight(400).TextColor(t.Text)
 	switch kind {
 	case "primary":
 		button.Padding(0, 14).Background(filledButtonBackground(t.Accent)).TextColor(ui.Hex("#ffffff"))
@@ -42,11 +45,7 @@ func (a *app) dialogActionButton(c *ui.Context, label, kind string) ui.Element {
 			button.Background(t.SurfaceHover)
 		}
 	}
-	// Center the font's em box, keeping the space for descenders below the
-	// baseline. The font's extra ascender space is not part of that box.
-	metrics := (ui.Font{Family: t.Font, Size: labelSize}).Metrics()
-	ascenderSpace := max(0, metrics.Ascent+metrics.Descent-labelSize)
-	return button.Children(func() { ui.Text(c, label).SingleLine().Translate(0, -ascenderSpace/2) })
+	return button.Children(func() { ui.Text(c, label).SingleLine() })
 }
 
 func (a *app) formInput(c *ui.Context, key, label string, value *string) ui.Element {

@@ -347,8 +347,8 @@ func (a *app) providerEditor(c *ui.Context, draft *settings.Settings, disabled b
 			})
 		})
 		dialogFooter(c, func() {
-			remove := ui.ButtonBase(c).Label(a.t("Remove provider")).Padding(5).Gap(5).
-				AlignItems(ui.Center).Justify(ui.Center).FontSize(11).TextColor(c.Theme().Danger).Disabled(disabled)
+			remove := centeredButton(c, a.t("Remove provider")).Padding(0, 5).Gap(5).
+				Justify(ui.Center).FontSize(11).TextColor(c.Theme().Danger).Disabled(disabled)
 			remove.Children(func() {
 				ui.Icon(c, iconTrash).Size(14, 14)
 				ui.Text(c, a.t("Remove provider")).SingleLine()

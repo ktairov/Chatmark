@@ -62,8 +62,8 @@ func (a *app) exportSettings() {
 
 func (a *app) settingsAction(c *ui.Context, label string, glyph *ui.SVG, disabled bool) ui.Element {
 	t := c.Theme()
-	button := ui.ButtonBase(c).Label(a.t(label)).Height(36).Gap(7).Padding(0, 10).Radius(8).FontSize(13).
-		AlignItems(ui.Center).Border(1, t.Border).Background(a.paletteColor("code", t.Background)).Disabled(disabled)
+	button := centeredButton(c, a.t(label)).Gap(7).Padding(0, 10).Radius(8).FontSize(13).
+		Border(1, t.Border).Background(a.paletteColor("code", t.Background)).Disabled(disabled)
 	if button.Hovered() {
 		button.Background(t.SurfaceHover)
 	}
