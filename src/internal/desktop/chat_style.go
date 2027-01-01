@@ -289,15 +289,36 @@ func (a *app) sidebarToggle(c *ui.Context) {
 	}
 }
 
+func (a *app) chatTitle(c *ui.Context) {
+	meta := a.file.Document.Meta
+	a.workspaceTitleArea(c).Padding(0, 10).Gap(8).Children(func() {
+		ui.Text(c, meta.Title).FontWeight(650).FontSize(14).MinWidth(0).SingleLine().Ellipsis("…")
+		if meta.Archived {
+			t := c.Theme()
+			ink := a.chromeMuted(c)
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Padding(3, 6).Radius(6).
+				Background(t.Surface).Children(func() {
+				ui.Icon(c, iconArchive).Size(12, 12).TextColor(ink)
+				ui.Text(c, a.t("Archived")).FontSize(11).TextColor(ink).SingleLine()
+			})
+		}
+	})
+}
+
+func (a *app) restoreArchivedButton(c *ui.Context) {
+	if a.file.Document.Meta.Archived &&
+		quietButton(c, a.t("Restore")).Shrink(0).Disabled(a.organizationUnavailable() || a.form != nil).Clicked() {
+		a.changeMetadata(*a.file, conversation.MetadataPatch{Archived: conversation.Bool(false)})
+	}
+}
+
 func (a *app) chatHeader(c *ui.Context) {
 	t := c.Theme()
 	file := *a.file
 	a.workspaceToolbar(c).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Gap(3).Children(func() {
 		a.sidebarToggle(c)
-		a.workspaceTitleArea(c).Padding(0, 10).Children(func() {
-			ui.Text(c, file.Document.Meta.Title).FontWeight(650).FontSize(14).MinWidth(0).SingleLine().Ellipsis("…")
-		})
+		a.chatTitle(c)
 		for _, tag := range file.Document.Meta.Tags {
 			ui.Text(c, tag).FontSize(11).Padding(2, 6).Radius(8).Background(t.Surface).TextColor(t.TextMuted).SingleLine()
 		}
@@ -328,6 +349,7 @@ func (a *app) chatHeader(c *ui.Context) {
 		if context.Clicked() {
 			a.contextOpen = !a.contextOpen
 		}
+		a.restoreArchivedButton(c)
 	})
 }
 

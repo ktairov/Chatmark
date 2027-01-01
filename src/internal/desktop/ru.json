@@ -985,6 +985,7 @@
   "Select the original provider and model to continue this response": "Для продолжения выберите исходные провайдер и модель",
   "Only the latest assistant response can be continued": "Продолжить можно только последний ответ ассистента",
   "Archived chat": "Архивный чат",
+  "Archived": "В архиве",
   "Model discovery…": "Загрузка каталога…",
   "Message": "Сообщение",
   "Interrupted": "Прервано",

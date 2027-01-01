@@ -27,9 +27,7 @@ func (a *app) lockedConversation(c *ui.Context) {
 	a.workspaceToolbar(c).Gap(6).
 		BorderWidth(0, 0, 1).BorderColor(t.Border).Children(func() {
 		a.sidebarToggle(c)
-		a.workspaceTitleArea(c).Children(func() {
-			ui.Text(c, a.file.Document.Meta.Title).FontSize(14).Bold().MinWidth(0).SingleLine().Ellipsis("…")
-		})
+		a.chatTitle(c)
 		glyph := iconMoon
 		if t.Dark {
 			glyph = iconSun
@@ -37,6 +35,7 @@ func (a *app) lockedConversation(c *ui.Context) {
 		if a.composerIcon(c, a.t("Toggle Day/Night Mode"), glyph, 17, false, false).Background(ui.Transparent).Clicked() {
 			a.toggleMenuTheme()
 		}
+		a.restoreArchivedButton(c)
 	})
 	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Justify(ui.Center).AlignItems(ui.Center).Padding(0, 20).Children(func() {
 		ui.Icon(c, iconLockKeyhole).Size(42, 42).TextColor(muted)

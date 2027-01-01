@@ -115,8 +115,11 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	if !a.showArchive || !a.file.Document.Meta.Archived {
 		t.Fatal("Archive did not navigate to archived file")
 	}
-	if err := tt.Click("Conversation actions"); err != nil {
-		t.Fatal(err)
+	if !tt.HasText("Archived") || tt.HasText("Archived chat") {
+		t.Fatal("The archived state should appear in the header")
+	}
+	if _, ok := tt.Find("Message"); ok {
+		t.Fatal("Archived conversations should not show the composer")
 	}
 	if err := tt.Click("Restore"); err != nil {
 		t.Fatal(err)
@@ -124,6 +127,9 @@ func TestOrganizationControlsAndFullTextSearch(t *testing.T) {
 	pump(t, tt, queue, func() bool { return !a.busy() })
 	if a.showArchive || a.file.Document.Meta.Archived {
 		t.Fatal("Restore failed")
+	}
+	if _, ok := tt.Find("Message"); !ok || tt.HasText("Archived") {
+		t.Fatal("Restoring should bring the composer back and clear the archived badge")
 	}
 }
 
